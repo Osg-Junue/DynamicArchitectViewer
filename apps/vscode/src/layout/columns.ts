@@ -111,17 +111,10 @@ export function computeSingleGroupLayout(
   const multiComps: string[][] = [];
   const singletonIds: string[] = [];
 
-  if (topGroupId !== undefined) {
-    for (const comp of components) {
-      if (comp.includes(topGroupId)) topGroupComp = comp;
-      else if (comp.length >= 2) multiComps.push(comp);
-      else if (comp[0] !== undefined) singletonIds.push(comp[0]);
-    }
-  } else {
-    for (const comp of components) {
-      if (comp.length >= 2) multiComps.push(comp);
-      else if (comp[0] !== undefined) singletonIds.push(comp[0]);
-    }
+  for (const comp of components) {
+    if (topGroupId !== undefined && comp.includes(topGroupId)) topGroupComp = comp;
+    else if (comp.length >= 2) multiComps.push(comp);
+    else if (comp[0] !== undefined) singletonIds.push(comp[0]);
   }
 
   const sortMulti = (comps: string[][]) => {
@@ -171,77 +164,52 @@ export function computeSingleGroupLayout(
     maxY = Math.max(maxY, r.y + r.height);
   };
 
+  const docLoops = selfLoopRoom(doc);
+  const appendLayout = (lay: Layout, shiftBelow: boolean) => {
+    const nEntries = Object.entries(lay.nodes);
+    const gEntries = Object.entries(lay.groups);
+    if (nEntries.length === 0 && gEntries.length === 0) return;
+    let dx = 0;
+    let dy = 0;
+    if (shiftBelow) {
+      const cMinX = Math.min(...nEntries.map(([, r]) => r.x), ...gEntries.map(([, r]) => r.x));
+      const cVisualTop = Math.min(
+        ...nEntries.map(([id, r]) => r.y - (docLoops.get(id) ?? 0)),
+        ...gEntries.map(([, r]) => r.y),
+      );
+      dx = (Number.isFinite(minX) ? minX : ORIGIN.x) - cMinX;
+      dy = (Number.isFinite(maxY) ? maxY + ISOLATED_ROW_GAP : ORIGIN.y) - cVisualTop;
+    }
+    for (const [entries, target] of [
+      [nEntries, nodes],
+      [gEntries, groups],
+    ] as const) {
+      for (const [id, r] of entries) {
+        const placed: Rect = shiftBelow ? { ...r, x: r.x + dx, y: r.y + dy } : r;
+        target[id] = placed;
+        trackRect(placed);
+      }
+    }
+  };
+
   if (mainComp) {
     const mainBlockSet = new Set(mainComp);
-    const mainNodes = new Set<string>();
-    for (const n of doc.nodes) {
-      if (mainBlockSet.has(owners.get(n.id) ?? n.id)) mainNodes.add(n.id);
-    }
+    const mainNodes = new Set(
+      doc.nodes.filter((n) => mainBlockSet.has(owners.get(n.id) ?? n.id)).map((n) => n.id),
+    );
     const mDoc = subdoc(mainNodes, isolatedGroupId === undefined && topGroupId !== undefined);
-    const mainLayout = straightenNodes(mDoc, layoutMain(mDoc));
-    for (const [id, r] of Object.entries(mainLayout.nodes)) {
-      nodes[id] = r;
-      trackRect(r);
-    }
-    for (const [id, r] of Object.entries(mainLayout.groups)) {
-      groups[id] = r;
-      trackRect(r);
-    }
+    appendLayout(straightenNodes(mDoc, layoutMain(mDoc)), false);
   }
 
-  const docLoops = selfLoopRoom(doc);
   for (const comp of multiComps) {
-    const cNodes = new Set(comp);
-    const cDoc = subdoc(cNodes, false);
-    const cLayout = straightenNodes(cDoc, computeColumnLayout(cDoc));
-    const entries = Object.entries(cLayout.nodes);
-    if (entries.length === 0) continue;
-    const cMinX = Math.min(...entries.map(([, r]) => r.x));
-    const cVisualTop = Math.min(...entries.map(([id, r]) => r.y - (docLoops.get(id) ?? 0)));
-    const targetX = Number.isFinite(minX) ? minX : ORIGIN.x;
-    const targetTop = Number.isFinite(maxY) ? maxY + ISOLATED_ROW_GAP : ORIGIN.y;
-    const dx = targetX - cMinX;
-    const dy = targetTop - cVisualTop;
-    for (const [id, r] of entries) {
-      const shifted: Rect = { ...r, x: r.x + dx, y: r.y + dy };
-      nodes[id] = shifted;
-      trackRect(shifted);
-    }
+    const cDoc = subdoc(new Set(comp), false);
+    appendLayout(straightenNodes(cDoc, computeColumnLayout(cDoc)), true);
   }
 
   if (isolatedGroupId !== undefined) {
-    const gNodes = new Set<string>();
-    for (const n of doc.nodes) {
-      if (owners.get(n.id) === isolatedGroupId) gNodes.add(n.id);
-    }
+    const gNodes = new Set(doc.nodes.filter((n) => owners.get(n.id) === isolatedGroupId).map((n) => n.id));
     const gDoc = subdoc(gNodes, true);
-    const gLayout = straightenNodes(gDoc, layoutMain(gDoc));
-    const nodeEntries = Object.entries(gLayout.nodes);
-    const groupEntries = Object.entries(gLayout.groups);
-    if (nodeEntries.length > 0 || groupEntries.length > 0) {
-      const gMinX = Math.min(
-        ...nodeEntries.map(([, r]) => r.x),
-        ...groupEntries.map(([, r]) => r.x),
-      );
-      const gVisualTop = Math.min(
-        ...nodeEntries.map(([id, r]) => r.y - (docLoops.get(id) ?? 0)),
-        ...groupEntries.map(([, r]) => r.y),
-      );
-      const targetX = Number.isFinite(minX) ? minX : ORIGIN.x;
-      const targetTop = Number.isFinite(maxY) ? maxY + ISOLATED_ROW_GAP : ORIGIN.y;
-      const dx = targetX - gMinX;
-      const dy = targetTop - gVisualTop;
-      for (const [id, r] of nodeEntries) {
-        const shifted: Rect = { ...r, x: r.x + dx, y: r.y + dy };
-        nodes[id] = shifted;
-        trackRect(shifted);
-      }
-      for (const [id, r] of groupEntries) {
-        const shifted: Rect = { ...r, x: r.x + dx, y: r.y + dy };
-        groups[id] = shifted;
-        trackRect(shifted);
-      }
-    }
+    appendLayout(straightenNodes(gDoc, layoutMain(gDoc)), true);
   }
 
   if (singletonIds.length > 0) {

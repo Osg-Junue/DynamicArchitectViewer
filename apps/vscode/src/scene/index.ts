@@ -1,3 +1,5 @@
+import './registerLayoutEvaluator';
+
 export { BUBBLE_HEADROOM, boundsOf } from './bounds';
 export {
   activeLabelFill,

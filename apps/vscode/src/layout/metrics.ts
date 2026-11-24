@@ -87,8 +87,20 @@ export function rectRecord(): Record<string, Rect> {
   return Object.create(null);
 }
 
+export const rightOf = (r: Rect): number => r.x + r.width;
+export const bottomOf = (r: Rect): number => r.y + r.height;
+
 export function rectOverlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+export function overlapsGap(a: Rect, b: Rect, gap: number): boolean {
+  return (
+    a.x < b.x + b.width + gap &&
+    b.x < a.x + a.width + gap &&
+    a.y < b.y + b.height + gap &&
+    b.y < a.y + a.height + gap
+  );
 }
 
 export function rectContains(outer: Rect, inner: Rect): boolean {

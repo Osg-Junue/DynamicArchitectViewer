@@ -42,6 +42,7 @@ import {
 } from './zoneFinish';
 import {
   buildZoneSlackMeta,
+  captureAuxSides,
   cloneBlockNodes,
   deriveRefineBudget,
   hasMultipleNodeRows,
@@ -49,6 +50,7 @@ import {
   optimizeZoneFlips,
   optimizeZoneSlackRanks,
   polishZoneCoordinates,
+  preservesAuxBands,
   type RefineBudget,
   refineZoneNodeOrder,
   snapshot,
@@ -63,6 +65,7 @@ import {
   extent,
   type FlowContext,
   isClear,
+  placedRectMap,
   refreshSegments,
 } from './zoneScore';
 
@@ -107,7 +110,6 @@ const compareId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 interface Arrangement {
   connDoc: DavDocument;
   connected: Block[];
-  links: BlockLink[];
   flow: FlowAnalysis;
   flowCtx: FlowContext;
   preserveFlow: boolean;
@@ -192,7 +194,6 @@ function arrange(
   const connBlockNodes = connected.reduce((sum, b) => sum + b.nodes.size, 0);
   const refineBudget = deriveRefineBudget(connected.length, connBlockNodes, preserveFlow);
 
-  const placed: Placed[] = connected.map((block) => ({ block, x: 0, y: 0, flip: 0 }));
   const adj = new Map<string, string[]>();
   for (const e of connConns) {
     if (e.from === e.to) continue;
@@ -209,7 +210,6 @@ function arrange(
   return {
     connDoc,
     connected,
-    links: buildLinks(connDoc, placed, flow),
     flow,
     flowCtx,
     preserveFlow,
@@ -310,52 +310,6 @@ function preservesRowBands(
   return true;
 }
 
-function captureAuxSides(
-  placed: readonly Placed[],
-  flowCtx: FlowContext,
-): Map<string, 'above' | 'below'> {
-  const auxSide = new Map<string, 'above' | 'below'>();
-  if (!flowCtx.preserveFlow || flowCtx.auxiliaryZones.size === 0) return auxSide;
-  let priMinY = Number.POSITIVE_INFINITY;
-  let priMaxBot = Number.NEGATIVE_INFINITY;
-  for (const p of placed) {
-    if (flowCtx.auxiliaryZones.has(p.block.id)) continue;
-    priMinY = Math.min(priMinY, p.y);
-    priMaxBot = Math.max(priMaxBot, p.y + p.block.height);
-  }
-  if (!Number.isFinite(priMinY)) return auxSide;
-  for (const p of placed) {
-    if (!flowCtx.auxiliaryZones.has(p.block.id)) continue;
-    if (p.y + p.block.height <= priMinY + 1e-6) auxSide.set(p.block.id, 'above');
-    else if (p.y >= priMaxBot - 1e-6) auxSide.set(p.block.id, 'below');
-  }
-  return auxSide;
-}
-
-function preservesAuxBands(
-  placed: readonly Placed[],
-  flowCtx: FlowContext,
-  auxSide: ReadonlyMap<string, 'above' | 'below'>,
-): boolean {
-  if (auxSide.size === 0) return true;
-  let priMinY = Number.POSITIVE_INFINITY;
-  let priMaxBot = Number.NEGATIVE_INFINITY;
-  for (const p of placed) {
-    if (flowCtx.auxiliaryZones.has(p.block.id)) continue;
-    priMinY = Math.min(priMinY, p.y);
-    priMaxBot = Math.max(priMaxBot, p.y + p.block.height);
-  }
-  if (!Number.isFinite(priMinY)) return true;
-  for (const p of placed) {
-    const side = auxSide.get(p.block.id);
-    if (side === 'above' && p.y + p.block.height > priMinY - (VERTICAL_CLEARANCE + 24)) {
-      return false;
-    }
-    if (side === 'below' && p.y < priMaxBot + (VERTICAL_CLEARANCE + 24)) return false;
-  }
-  return true;
-}
-
 function runWithBandGuard(
   placed: readonly Placed[],
   links: readonly BlockLink[],
@@ -440,31 +394,9 @@ function solveStagedPipeline(
   });
 
   const layoutRows = () => {
-    if (!arr.grid.wrapped) {
-      const cols = rowsCopy[0] ?? [];
-      const colHeights = cols.map(
-        (c) => c.reduce((s, b) => s + b.height, 0) + Math.max(0, c.length - 1) * ROW_GAP,
-      );
-      const tallest = Math.max(0, ...colHeights);
-      let x = 0;
-      cols.forEach((c, ci) => {
-        const colW = Math.max(0, ...c.map((b) => b.width));
-        let y = (tallest - (colHeights[ci] ?? 0)) / 2;
-        for (const b of c) {
-          const p = pm.get(b.id);
-          if (p) {
-            p.x = x + (colW - b.width) / 2;
-            p.y = y;
-          }
-          y += b.height + ROW_GAP;
-        }
-        x += colW + STAGE_GAP;
-      });
-      return;
-    }
-
+    const activeRows = arr.grid.wrapped ? rowsCopy : [rowsCopy[0] ?? []];
     let rowY = 0;
-    for (const rowCols of rowsCopy) {
+    for (const rowCols of activeRows) {
       const colHeights = rowCols.map(
         (c) => c.reduce((s, b) => s + b.height, 0) + Math.max(0, c.length - 1) * ROW_GAP,
       );
@@ -483,11 +415,43 @@ function solveStagedPipeline(
         }
         x += colW + STAGE_GAP;
       });
-      rowY += rowH + ROW_BAND_GAP;
+      if (arr.grid.wrapped) rowY += rowH + ROW_BAND_GAP;
     }
   };
 
   layoutRows();
+  const predScore = new Map<string, number>();
+  const sortColumnByNeighbors = (ri: number, ci: number, col: Block[], predOnly: boolean): boolean => {
+    predScore.clear();
+    for (const blk of col) {
+      let sw = 0;
+      let swy = 0;
+      for (const { id: nid, otherNode, w } of nbrWeights.get(blk.id) ?? []) {
+        const nc = cellOf.get(nid);
+        if (flow.auxiliaryZones.has(nid)) continue;
+        if (predOnly) {
+          if (!nc || nc.ri > ri || (nc.ri === ri && nc.ci >= ci)) continue;
+        } else if (nc && nc.ri === ri && nc.ci === ci) {
+          continue;
+        }
+        const np = pm.get(nid);
+        if (np) {
+          swy += stationY(np, otherNode) * w;
+          sw += w;
+        }
+      }
+      predScore.set(blk.id, sw > 0 ? swy / sw : Number.POSITIVE_INFINITY);
+    }
+    const prevIds = col.map((b) => b.id);
+    col.sort(
+      (a, b) =>
+        (predScore.get(a.id) as number) - (predScore.get(b.id) as number) || compareId(a.id, b.id),
+    );
+    if (!col.some((b, idx) => b.id !== prevIds[idx])) return false;
+    layoutRows();
+    return true;
+  };
+
   // Forward topological predecessor initialization so stage columns align with upstream lanes
   // before bidirectional barycenter sweeps run (preventing lexicographic tie inversions).
   for (let ri = 0; ri < rowsCopy.length; ri++) {
@@ -495,66 +459,24 @@ function solveStagedPipeline(
     if (!rowCols) continue;
     for (let ci = 0; ci < rowCols.length; ci++) {
       const col = rowCols[ci];
-      if (!col || col.length < 2) continue;
-      col.sort((a, b) => {
-        const predY = (id: string) => {
-          let sw = 0;
-          let swy = 0;
-          for (const { id: nid, otherNode, w } of nbrWeights.get(id) ?? []) {
-            const nc = cellOf.get(nid);
-            if (!nc || flow.auxiliaryZones.has(nid)) continue;
-            if (nc.ri > ri || (nc.ri === ri && nc.ci >= ci)) continue;
-            const np = pm.get(nid);
-            if (np) {
-              swy += stationY(np, otherNode) * w;
-              sw += w;
-            }
-          }
-          return sw > 0 ? swy / sw : Number.POSITIVE_INFINITY;
-        };
-        return predY(a.id) - predY(b.id) || compareId(a.id, b.id);
-      });
-      layoutRows();
+      if (col && col.length >= 2) sortColumnByNeighbors(ri, ci, col, true);
     }
   }
 
   for (let sweep = 0; sweep < 6; sweep++) {
-    const rowIndices =
-      sweep % 2 === 0
-        ? rowsCopy.map((_, ri) => ri)
-        : rowsCopy.map((_, ri) => rowsCopy.length - 1 - ri);
-    for (const ri of rowIndices) {
+    let sweepMoved = false;
+    const rev = sweep % 2 !== 0;
+    for (let r = 0; r < rowsCopy.length; r++) {
+      const ri = rev ? rowsCopy.length - 1 - r : r;
       const rowCols = rowsCopy[ri];
       if (!rowCols) continue;
-      const colIndices =
-        sweep % 2 === 0
-          ? rowCols.map((_, ci) => ci)
-          : rowCols.map((_, ci) => rowCols.length - 1 - ci);
-      for (const ci of colIndices) {
+      for (let c = 0; c < rowCols.length; c++) {
+        const ci = rev ? rowCols.length - 1 - c : c;
         const col = rowCols[ci];
-        if (!col || col.length < 2) continue;
-        col.sort((a, b) => {
-          const targetY = (id: string) => {
-            let sw = 0;
-            let swy = 0;
-            for (const { id: nid, otherNode, w } of nbrWeights.get(id) ?? []) {
-              const nc = cellOf.get(nid);
-              if ((nc && nc.ri === ri && nc.ci === ci) || flow.auxiliaryZones.has(nid)) {
-                continue;
-              }
-              const np = pm.get(nid);
-              if (np) {
-                swy += stationY(np, otherNode) * w;
-                sw += w;
-              }
-            }
-            return sw > 0 ? swy / sw : Number.POSITIVE_INFINITY;
-          };
-          return targetY(a.id) - targetY(b.id) || compareId(a.id, b.id);
-        });
-        layoutRows();
+        if (col && col.length >= 2 && sortColumnByNeighbors(ri, ci, col, false)) sweepMoved = true;
       }
     }
+    if (!sweepMoved) break;
   }
 
   // Align single-block columns with intermediate corridor bridges (`allowed`) so non-allowed
@@ -746,15 +668,7 @@ function clearCorridorIntrusions(
 ): void {
   if (!flowCtx.preserveFlow || flowCtx.corridors.length === 0) return;
   const rowOf = flowCtx.wrapped ? flowCtx.rowOfBlock : undefined;
-  const countIntrusions = () => {
-    const rectMap = new Map(
-      placed.map((p) => [
-        p.block.id,
-        { x: p.x, y: p.y, width: p.block.width, height: p.block.height },
-      ]),
-    );
-    return countCorridorIntrusions(flowCtx.corridors, rectMap, rowOf);
-  };
+  const countIntrusions = () => countCorridorIntrusions(flowCtx.corridors, placedRectMap(placed), rowOf);
   let curInt = countIntrusions();
   if (curInt === 0) return;
 
@@ -977,10 +891,11 @@ export function searchZonePlacement(
       const rowGuard = arr.grid.wrapped ? arr.grid.rowOfBlock : undefined;
       let ranksByZone = new Map<string, Readonly<Record<string, number>>>();
 
-      if (arr.grid.wrapped) {
-        runWithBandGuard(trialPlaced, trialLinks, flowCtx, auxSide, rowGuard, () => {
-          compact(trialLinks, trialPlaced, false, flowCtx, hClear);
-        });
+      const runFlips = (
+        extra: Pick<Parameters<typeof optimizeZoneFlips>[0], 'preserveFlowOverride' | 'flippability'>,
+        cap: number,
+        mask?: Uint8Array,
+      ): boolean =>
         optimizeZoneFlips(
           {
             doc: connDoc,
@@ -989,16 +904,24 @@ export function searchZonePlacement(
             flow,
             flowCtx,
             fallback: 'score-greedy',
+            ...extra,
           },
-          refineBudget.flipBitmaskCap,
-          entryMask,
+          cap,
+          mask,
         );
-        if (
-          refineZoneNodeOrder(trialPlaced, nodeParent, owners, adj, docLinks, refineBudget, flow)
-        ) {
+      const tryRefineOrder = (): void => {
+        if (refineZoneNodeOrder(trialPlaced, nodeParent, owners, adj, docLinks, refineBudget, flow)) {
           trialLinks = buildLinks(connDoc, trialPlaced, flow);
           refreshSegments(trialLinks);
         }
+      };
+
+      if (arr.grid.wrapped) {
+        runWithBandGuard(trialPlaced, trialLinks, flowCtx, auxSide, rowGuard, () => {
+          compact(trialLinks, trialPlaced, false, flowCtx, hClear);
+        });
+        runFlips({}, refineBudget.flipBitmaskCap, entryMask);
+        tryRefineOrder();
         runWithBandGuard(trialPlaced, trialLinks, flowCtx, auxSide, rowGuard, () => {
           straighten(trialLinks, trialPlaced, STRAIGHT_WORTH, flowCtx, hClear);
         });
@@ -1038,19 +961,7 @@ export function searchZonePlacement(
           });
         }
         if (
-          optimizeZoneFlips(
-            {
-              doc: connDoc,
-              placed: trialPlaced,
-              links: trialLinks,
-              flow,
-              flowCtx,
-              preserveFlowOverride: true,
-              fallback: 'score-greedy',
-            },
-            refineBudget.flipBitmaskCap,
-            entryMask,
-          ) &&
+          runFlips({ preserveFlowOverride: true }, refineBudget.flipBitmaskCap, entryMask) &&
           arr.auxiliary.length > 0 &&
           auxMode === 'bands'
         ) {
@@ -1068,25 +979,9 @@ export function searchZonePlacement(
           refreshSegments(trialLinks);
         }
         if (!hasNestedGroups && refineBudget.slackRanks) {
-          optimizeZoneFlips(
-            {
-              doc: connDoc,
-              placed: trialPlaced,
-              links: trialLinks,
-              flow,
-              flowCtx,
-              flippability: 'unflippable',
-              fallback: 'score-greedy',
-            },
-            0,
-          );
+          runFlips({ flippability: 'unflippable' }, 0);
         }
-        if (
-          refineZoneNodeOrder(trialPlaced, nodeParent, owners, adj, docLinks, refineBudget, flow)
-        ) {
-          trialLinks = buildLinks(connDoc, trialPlaced, flow);
-          refreshSegments(trialLinks);
-        }
+        tryRefineOrder();
         polishZoneCoordinates(
           trialPlaced,
           trialLinks,
@@ -1097,12 +992,7 @@ export function searchZonePlacement(
           hClear,
           auxMode === 'bands',
         );
-        if (
-          refineZoneNodeOrder(trialPlaced, nodeParent, owners, adj, docLinks, refineBudget, flow)
-        ) {
-          trialLinks = buildLinks(connDoc, trialPlaced, flow);
-          refreshSegments(trialLinks);
-        }
+        tryRefineOrder();
         if (breathe) {
           restoreStageBreathingRoom(trialPlaced, flowCtx);
           refreshSegments(trialLinks);
@@ -1112,12 +1002,12 @@ export function searchZonePlacement(
         });
       }
 
+      const layoutAspOf = (lay: ReturnType<typeof toLayout>): number => {
+        const b = enclosingRect([...Object.values(lay.nodes), ...Object.values(lay.groups)]);
+        return b.width / Math.max(1, b.height);
+      };
       const candLayout = toLayout(trialPlaced);
-      const layoutBounds = enclosingRect([
-        ...Object.values(candLayout.nodes),
-        ...Object.values(candLayout.groups),
-      ]);
-      const layoutAsp = layoutBounds.width / Math.max(1, layoutBounds.height);
+      const layoutAsp = layoutAspOf(candLayout);
       const score = evaluateArrangementScore(connDoc, trialPlaced, trialLinks, flow, flowCtx, {
         mode: 'full',
         layout: candLayout,
@@ -1153,12 +1043,7 @@ export function searchZonePlacement(
             refreshSegments(trialLinks);
           }
           if (flowCtx.preserveFlow) {
-            const postLay = toLayout(trialPlaced);
-            const postB = enclosingRect([
-              ...Object.values(postLay.nodes),
-              ...Object.values(postLay.groups),
-            ]);
-            const postAsp = postB.width / Math.max(1, postB.height);
+            const postAsp = layoutAspOf(toLayout(trialPlaced));
             if (
               (postAsp < 1.08 && layoutAsp >= 1.08) ||
               (breathe && firstAuxIdx < 0 && postAsp < 1.78 && layoutAsp >= 1.78)

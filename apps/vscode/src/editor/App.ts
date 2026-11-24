@@ -1,3 +1,4 @@
+import '../scene/registerLayoutEvaluator';
 import {
   INITIAL_DOC_ELEMENT_ID,
   type InitialDocPayload,

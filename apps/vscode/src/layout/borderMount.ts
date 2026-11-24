@@ -2,6 +2,7 @@ import { synthesizedConnections } from '../model/connections';
 import type { DavDocument, DavNode } from '../model/types';
 import { ancestorIds, parentMap } from '../model/zones';
 import {
+  bottomOf,
   enclosingRect,
   GROUP_PADDING,
   groupHeaderHeight,
@@ -9,6 +10,7 @@ import {
   NODE_SIZE,
   type Rect,
   rectRecord,
+  rightOf,
   STATION_CENTER,
   zoneMinWidth,
   zoneNeededWidth,
@@ -56,24 +58,18 @@ function subtreeIds(
 function spaceAlongSide(targets: number[], minSep: number, lo: number, hi: number): number[] {
   if (targets.length === 0) return [];
   const out = targets.map((v) => clamp(v, lo, hi));
-  if (out.length === 1) return out;
-  for (let i = 1; i < out.length; i++) {
-    const prev = out[i - 1] ?? lo;
-    const cur = out[i] ?? lo;
-    if (cur < prev + minSep) out[i] = prev + minSep;
-  }
+  const enforceSep = () => {
+    for (let i = 1; i < out.length; i++) {
+      const minNext = (out[i - 1] ?? lo) + minSep;
+      if ((out[i] ?? lo) < minNext) out[i] = minNext;
+    }
+  };
+  enforceSep();
   const last = out[out.length - 1] ?? hi;
   if (last > hi) {
     const shift = last - hi;
-    for (let i = 0; i < out.length; i++) out[i] = (out[i] ?? lo) - shift;
-    for (let i = 0; i < out.length; i++) {
-      if ((out[i] ?? lo) < lo) out[i] = lo;
-    }
-    for (let i = 1; i < out.length; i++) {
-      const prev = out[i - 1] ?? lo;
-      const cur = out[i] ?? lo;
-      if (cur < prev + minSep) out[i] = prev + minSep;
-    }
+    for (let i = 0; i < out.length; i++) out[i] = Math.max(lo, (out[i] ?? lo) - shift);
+    enforceSep();
   }
   return out;
 }
@@ -454,146 +450,111 @@ export function applyBorderMounts(doc: DavDocument, layout: Layout): Layout {
     // or expand outward within available parent/sibling clearance when a mounted node's station
     // or label would otherwise intrude into interior members (e.g. top-mounted IGW above a subnet).
     let newLeft = oldRect.x;
-    let newRight = oldRect.x + oldRect.width;
+    let newRight = rightOf(oldRect);
     let newTop = oldRect.y;
-    let newBot = oldRect.y + oldRect.height;
+    let newBot = bottomOf(oldRect);
 
     if (inner) {
       const origMounted = mounted
         .map((m) => layout.nodes[m.id])
         .filter((r): r is Rect => r !== undefined);
+      const minW = zoneMinWidth(group.label, Boolean(group.icon));
+      let hdrH = 0;
 
-      if (bySide.left.length > 0) {
-        const maxLeft = inner.x - MIN_INNER_CLEAR_X;
-        const desired = Math.max(
-          ...bySide.left.map((e) => centerOf(nodes[e.node.id] as Rect, true).x),
-        );
-        if (maxLeft >= oldRect.x + MIN_EDGE_INSET_X) {
-          newLeft = Math.round(clamp(desired, oldRect.x + MIN_EDGE_INSET_X, maxLeft));
-        } else if (maxLeft < oldRect.x) {
-          let minAllowedLeft = grandparentRect
-            ? grandparentRect.x + GROUP_PADDING + MOUNT_OUTER_CLEAR
-            : Number.NEGATIVE_INFINITY;
-          for (const sr of siblingRects) {
-            if (sr.y < newBot && sr.y + sr.height > newTop && sr.x + sr.width <= oldRect.x + 1) {
-              minAllowedLeft = Math.max(minAllowedLeft, sr.x + sr.width + MOUNT_OUTER_CLEAR);
+      const adjustSide = (side: Side): number => {
+        const isY = side === 'top' || side === 'bottom';
+        const isLow = side === 'left' || side === 'top';
+        const sgn = isLow ? 1 : -1;
+        const oldEdge = isY
+          ? isLow
+            ? oldRect.y
+            : bottomOf(oldRect)
+          : isLow
+            ? oldRect.x
+            : rightOf(oldRect);
+        const oppEdge = isY ? (isLow ? newBot : newTop) : isLow ? newRight : newLeft;
+        const innerEdge = isY
+          ? isLow
+            ? inner.y
+            : bottomOf(inner)
+          : isLow
+            ? inner.x
+            : rightOf(inner);
+        const [perpLo, perpHi] = isY ? [newLeft, newRight] : [newTop, newBot];
+        const edgeInset = isY ? MIN_EDGE_INSET_Y : MIN_EDGE_INSET_X;
+        const minSpan = isY ? 80 : minW;
+        const boundEdge =
+          side === 'left'
+            ? inner.x - MIN_INNER_CLEAR_X
+            : side === 'right'
+              ? Math.max(rightOf(inner) + MIN_INNER_CLEAR_X, newLeft + minW)
+              : side === 'top'
+                ? inner.y - Math.max(hdrH + MIN_INNER_CLEAR_Y, TOP_MOUNT_INNER_CLEAR)
+                : bottomOf(inner) + Math.max(MIN_INNER_CLEAR_Y, BOT_MOUNT_INNER_CLEAR);
+        const entries = bySide[side];
+        if (entries.length > 0) {
+          const vals = entries.map((e) => {
+            const c = centerOf(nodes[e.node.id] as Rect, true);
+            return isY ? c.y : c.x;
+          });
+          const desired = isLow ? Math.max(...vals) : Math.min(...vals);
+          const insetLimit = oldEdge + sgn * edgeInset;
+          if (sgn * (boundEdge - insetLimit) >= 0) {
+            return Math.round(
+              isLow ? clamp(desired, insetLimit, boundEdge) : clamp(desired, boundEdge, insetLimit),
+            );
+          }
+          if (sgn * (boundEdge - oldEdge) < 0) {
+            let allowed = !grandparentRect
+              ? isLow
+                ? Number.NEGATIVE_INFINITY
+                : Number.POSITIVE_INFINITY
+              : side === 'left'
+                ? grandparentRect.x + GROUP_PADDING + MOUNT_OUTER_CLEAR
+                : side === 'right'
+                  ? rightOf(grandparentRect) - GROUP_PADDING - MOUNT_OUTER_CLEAR
+                  : side === 'top'
+                    ? grandparentRect.y + grandparentHdrH + GROUP_PADDING + MOUNT_OUTER_CLEAR
+                    : bottomOf(grandparentRect) - GROUP_PADDING - MOUNT_OUTER_CLEAR;
+            for (const sr of siblingRects) {
+              const p0 = isY ? sr.x : sr.y;
+              const p1 = isY ? rightOf(sr) : bottomOf(sr);
+              if (p0 >= perpHi || p1 <= perpLo) continue;
+              const sibOpp = isY ? (isLow ? bottomOf(sr) : sr.y) : isLow ? rightOf(sr) : sr.x;
+              if (sgn * (sibOpp - oldEdge) <= 1) {
+                const lim = sibOpp + sgn * MOUNT_OUTER_CLEAR;
+                allowed = isLow ? Math.max(allowed, lim) : Math.min(allowed, lim);
+              }
+            }
+            if (sgn * (allowed - oldEdge) < 0) {
+              return Math.round(
+                isLow ? Math.max(allowed, boundEdge) : Math.min(allowed, boundEdge),
+              );
             }
           }
-          if (minAllowedLeft < oldRect.x) {
-            newLeft = Math.round(Math.max(minAllowedLeft, maxLeft));
-          }
+          return oldEdge;
         }
-      } else if (origMounted.some((r) => r.x < inner.x) && inner.x - GROUP_PADDING > newLeft) {
-        newLeft = Math.round(
-          Math.min(
-            inner.x - GROUP_PADDING,
-            newRight - zoneMinWidth(group.label, Boolean(group.icon)),
-          ),
+        const hadOutside = origMounted.some(
+          (r) =>
+            sgn * ((isY ? (isLow ? r.y : bottomOf(r)) : isLow ? r.x : rightOf(r)) - innerEdge) < 0,
         );
-        if (newLeft < oldRect.x) newLeft = oldRect.x;
-      }
-      if (bySide.right.length > 0) {
-        const minRight = Math.max(
-          inner.x + inner.width + MIN_INNER_CLEAR_X,
-          newLeft + zoneMinWidth(group.label, Boolean(group.icon)),
-        );
-        const desired = Math.min(
-          ...bySide.right.map((e) => centerOf(nodes[e.node.id] as Rect, true).x),
-        );
-        if (minRight <= oldRect.x + oldRect.width - MIN_EDGE_INSET_X) {
-          newRight = Math.round(
-            clamp(desired, minRight, oldRect.x + oldRect.width - MIN_EDGE_INSET_X),
-          );
-        } else if (minRight > oldRect.x + oldRect.width) {
-          let maxAllowedRight = grandparentRect
-            ? grandparentRect.x + grandparentRect.width - GROUP_PADDING - MOUNT_OUTER_CLEAR
-            : Number.POSITIVE_INFINITY;
-          for (const sr of siblingRects) {
-            if (
-              sr.y < newBot &&
-              sr.y + sr.height > newTop &&
-              sr.x >= oldRect.x + oldRect.width - 1
-            ) {
-              maxAllowedRight = Math.min(maxAllowedRight, sr.x - MOUNT_OUTER_CLEAR);
-            }
-          }
-          if (maxAllowedRight > oldRect.x + oldRect.width) {
-            newRight = Math.round(Math.min(maxAllowedRight, minRight));
-          }
+        const retracted = innerEdge - sgn * (side === 'top' ? hdrH + GROUP_PADDING : GROUP_PADDING);
+        if (hadOutside && sgn * (retracted - oldEdge) > 0) {
+          const clamped = isLow
+            ? Math.min(retracted, oppEdge - minSpan)
+            : Math.max(retracted, oppEdge + minSpan);
+          return isLow
+            ? Math.max(oldEdge, Math.round(clamped))
+            : Math.min(oldEdge, Math.round(clamped));
         }
-      } else if (
-        origMounted.some((r) => r.x + r.width > inner.x + inner.width) &&
-        inner.x + inner.width + GROUP_PADDING < newRight
-      ) {
-        newRight = Math.round(
-          Math.max(
-            inner.x + inner.width + GROUP_PADDING,
-            newLeft + zoneMinWidth(group.label, Boolean(group.icon)),
-          ),
-        );
-        if (newRight > oldRect.x + oldRect.width) newRight = oldRect.x + oldRect.width;
-      }
-      const hdrH = groupHeaderHeight(group.label, newRight - newLeft, Boolean(group.icon));
-      if (bySide.top.length > 0) {
-        const maxTop = inner.y - Math.max(hdrH + MIN_INNER_CLEAR_Y, TOP_MOUNT_INNER_CLEAR);
-        const desired = Math.max(
-          ...bySide.top.map((e) => centerOf(nodes[e.node.id] as Rect, true).y),
-        );
-        if (maxTop >= oldRect.y + MIN_EDGE_INSET_Y) {
-          newTop = Math.round(clamp(desired, oldRect.y + MIN_EDGE_INSET_Y, maxTop));
-        } else if (maxTop < oldRect.y) {
-          let minAllowedTop = grandparentRect
-            ? grandparentRect.y + grandparentHdrH + GROUP_PADDING + MOUNT_OUTER_CLEAR
-            : Number.NEGATIVE_INFINITY;
-          for (const sr of siblingRects) {
-            if (sr.x < newRight && sr.x + sr.width > newLeft && sr.y + sr.height <= oldRect.y + 1) {
-              minAllowedTop = Math.max(minAllowedTop, sr.y + sr.height + MOUNT_OUTER_CLEAR);
-            }
-          }
-          if (minAllowedTop < oldRect.y) {
-            newTop = Math.round(Math.max(minAllowedTop, maxTop));
-          }
-        }
-      } else if (
-        origMounted.some((r) => r.y < inner.y) &&
-        inner.y - hdrH - GROUP_PADDING > newTop
-      ) {
-        newTop = Math.round(Math.min(inner.y - hdrH - GROUP_PADDING, newBot - 80));
-        if (newTop < oldRect.y) newTop = oldRect.y;
-      }
-      if (bySide.bottom.length > 0) {
-        const minBot = inner.y + inner.height + Math.max(MIN_INNER_CLEAR_Y, BOT_MOUNT_INNER_CLEAR);
-        const desired = Math.min(
-          ...bySide.bottom.map((e) => centerOf(nodes[e.node.id] as Rect, true).y),
-        );
-        if (minBot <= oldRect.y + oldRect.height - MIN_EDGE_INSET_Y) {
-          newBot = Math.round(
-            clamp(desired, minBot, oldRect.y + oldRect.height - MIN_EDGE_INSET_Y),
-          );
-        } else if (minBot > oldRect.y + oldRect.height) {
-          let maxAllowedBot = grandparentRect
-            ? grandparentRect.y + grandparentRect.height - GROUP_PADDING - MOUNT_OUTER_CLEAR
-            : Number.POSITIVE_INFINITY;
-          for (const sr of siblingRects) {
-            if (
-              sr.x < newRight &&
-              sr.x + sr.width > newLeft &&
-              sr.y >= oldRect.y + oldRect.height - 1
-            ) {
-              maxAllowedBot = Math.min(maxAllowedBot, sr.y - MOUNT_OUTER_CLEAR);
-            }
-          }
-          if (maxAllowedBot > oldRect.y + oldRect.height) {
-            newBot = Math.round(Math.min(maxAllowedBot, minBot));
-          }
-        }
-      } else if (
-        origMounted.some((r) => r.y + r.height > inner.y + inner.height) &&
-        inner.y + inner.height + GROUP_PADDING < newBot
-      ) {
-        newBot = Math.round(Math.max(inner.y + inner.height + GROUP_PADDING, newTop + 80));
-        if (newBot > oldRect.y + oldRect.height) newBot = oldRect.y + oldRect.height;
-      }
+        return oldEdge;
+      };
+
+      newLeft = adjustSide('left');
+      newRight = adjustSide('right');
+      hdrH = groupHeaderHeight(group.label, newRight - newLeft, Boolean(group.icon));
+      newTop = adjustSide('top');
+      newBot = adjustSide('bottom');
     }
 
     const newRect: Rect = {

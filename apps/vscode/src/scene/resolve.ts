@@ -350,50 +350,38 @@ function resolveEdges(
   const overviewLabels = showLabels && !ctx.step ? connectionLabels(ctx.doc) : undefined;
   const overviewColors = !ctx.step ? connectionColors(ctx.doc) : undefined;
 
-  if (ctx.step) {
-    for (const sc of stepConnections(ctx.step, canonicalIds)) {
-      const from = endpointOf(sc.from);
-      const to = endpointOf(sc.to);
-      if (!from || !to || !from.visible || !to.visible) continue;
+  const pushEdge = (
+    spec: Pick<ResolvedEdge, 'id' | 'from' | 'to' | 'style' | 'direction'>,
+    color: string,
+    activeColor: string | undefined,
+    label: string | undefined,
+    checkFocus: boolean,
+  ): boolean => {
+    const from = endpointOf(spec.from);
+    const to = endpointOf(spec.to);
+    if (!from?.visible || !to?.visible) return false;
+    if (checkFocus && ctx.filtering && !(from.focused && to.focused)) return false;
+    edges.push({
+      ...spec,
+      color,
+      path: rails.railOf(from.endpoint, to.endpoint),
+      active: activeColor !== undefined,
+      ...(activeColor !== undefined ? { flowColor: activeColor } : {}),
+      ...(label !== undefined ? { label } : {}),
+    });
+    return true;
+  };
+  for (const sc of ctx.step ? stepConnections(ctx.step, canonicalIds) : []) {
+    const label = sc.staticLabel ?? (showLabels ? sc.animateLabel : undefined);
+    if (pushEdge(sc, sc.staticColor ?? DEFAULT_EDGE_COLOR, activeEdges.get(sc.id), label, false)) {
       stepPairs.add(unorderedPairKey(sc.from, sc.to));
-      const activeColor = activeEdges.get(sc.id);
-      const edge: ResolvedEdge = {
-        id: sc.id,
-        from: sc.from,
-        to: sc.to,
-        style: sc.style,
-        direction: sc.direction,
-        color: sc.staticColor ?? DEFAULT_EDGE_COLOR,
-        path: rails.railOf(from.endpoint, to.endpoint),
-        active: activeColor !== undefined,
-      };
-      if (activeColor !== undefined) edge.flowColor = activeColor;
-      const label = sc.staticLabel ?? (showLabels ? sc.animateLabel : undefined);
-      if (label !== undefined) edge.label = label;
-      edges.push(edge);
     }
   }
-
   for (const conn of overview) {
     const pk = unorderedPairKey(conn.from, conn.to);
-    if (stepPairs.has(pk)) continue;
-    const from = endpointOf(conn.from);
-    const to = endpointOf(conn.to);
-    if (!from || !to || !from.visible || !to.visible) continue;
-    if (ctx.filtering && !(from.focused && to.focused)) continue;
-    const edge: ResolvedEdge = {
-      id: conn.id,
-      from: conn.from,
-      to: conn.to,
-      style: conn.style,
-      direction: conn.direction,
-      color: overviewColors?.get(pk) ?? DEFAULT_EDGE_COLOR,
-      path: rails.railOf(from.endpoint, to.endpoint),
-      active: false,
-    };
-    const overviewLabel = overviewLabels?.get(pk);
-    if (overviewLabel !== undefined) edge.label = overviewLabel;
-    edges.push(edge);
+    if (!stepPairs.has(pk)) {
+      pushEdge(conn, overviewColors?.get(pk) ?? DEFAULT_EDGE_COLOR, undefined, overviewLabels?.get(pk), true);
+    }
   }
 
   if (ctx.step || showLabels) {

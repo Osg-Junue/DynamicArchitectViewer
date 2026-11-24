@@ -47,13 +47,31 @@ function axisSpec(axis: Axis, horizontalClearance: number, verticalClearance = V
       };
 }
 
-function alignmentCandidates(a: Placed, b: Placed): Array<{ x: number; y: number }> {
-  return [
-    { x: a.x, y: b.y },
-    { x: a.x, y: b.y + b.block.height - a.block.height },
-    { x: a.x, y: b.y + (b.block.height - a.block.height) / 2 },
-    { x: b.x, y: a.y },
-  ];
+function evalSingleMove(
+  links: readonly BlockLink[],
+  placed: readonly Placed[],
+  a: Placed,
+  toX: number,
+  toY: number,
+  ctx: FlowContext | undefined,
+  horizontalClearance: number,
+  verticalClearance = VERTICAL_CLEARANCE,
+): number {
+  return evaluateMove(
+    links,
+    placed,
+    a,
+    toX,
+    toY,
+    a.flip,
+    undefined,
+    0,
+    0,
+    0,
+    ctx,
+    horizontalClearance,
+    verticalClearance,
+  );
 }
 
 /** Lines up zone edges where that barely costs anything, so that the result reads as tidy. */
@@ -66,52 +84,70 @@ export function alignEdges(
 ): void {
   let current = linkCost(links, placed, ctx);
   let base = current;
-  const linked = new Set<string>();
-  for (const l of links) {
-    linked.add(`${l.source.block.id}\0${l.target.block.id}`);
-    linked.add(`${l.target.block.id}\0${l.source.block.id}`);
+  const preserveFlow = ctx?.preserveFlow ?? false;
+  let curWalls = preserveFlow ? wallDetourCount(links, placed, ctx) : 0;
+  const linked = new Map<Placed, Set<Placed>>();
+  const addNeighbor = (u: Placed, v: Placed) => {
+    let s = linked.get(u);
+    if (!s) {
+      s = new Set();
+      linked.set(u, s);
+    }
+    s.add(v);
+  };
+  for (let i = 0; i < links.length; i++) {
+    const l = links[i] as BlockLink;
+    addNeighbor(l.source, l.target);
+    addNeighbor(l.target, l.source);
   }
-  const tryAlign = (a: Placed, to: { x: number; y: number }, tol: number) => {
+  const tryAlign = (a: Placed, toX: number, toY: number, tol: number) => {
     const prevX = a.x;
     const prevY = a.y;
-    const moved = to.x !== prevX || to.y !== prevY;
-    if (!moved || Math.abs(to.x - prevX) > ALIGN_REACH || Math.abs(to.y - prevY) > ALIGN_REACH) {
+    if (
+      (toX === prevX && toY === prevY) ||
+      Math.abs(toX - prevX) > ALIGN_REACH ||
+      Math.abs(toY - prevY) > ALIGN_REACH
+    ) {
       return;
     }
-    const wallsBefore = ctx?.preserveFlow ? wallDetourCount(links, placed, ctx) : 0;
-    const change = evaluateMove(
+    const change = evalSingleMove(
       links,
       placed,
       a,
-      to.x,
-      to.y,
-      a.flip,
-      undefined,
-      0,
-      0,
-      0,
+      toX,
+      toY,
       ctx,
       horizontalClearance,
       verticalClearance,
     );
     if (Number.isNaN(change)) return;
-    const wallsOk = !ctx?.preserveFlow || wallDetourCount(links, placed, ctx) <= wallsBefore;
-    if (wallsOk && current + change <= base + tol) {
-      current += change;
-      base = Math.min(base, current);
-    } else {
-      a.x = prevX;
-      a.y = prevY;
-      refreshTouchingSegments(links, a, undefined);
+    if (current + change <= base + tol) {
+      const nextWalls = preserveFlow ? wallDetourCount(links, placed, ctx) : 0;
+      if (nextWalls <= curWalls) {
+        current += change;
+        base = Math.min(base, current);
+        curWalls = nextWalls;
+        return;
+      }
     }
+    a.x = prevX;
+    a.y = prevY;
+    refreshTouchingSegments(links, a, undefined);
   };
   for (let round = 0; round < 3; round++) {
-    for (const a of placed) {
-      for (const b of placed) {
-        if (a === b) continue;
-        const tol =
-          !ctx?.preserveFlow || linked.has(`${a.block.id}\0${b.block.id}`) ? ALIGN_TOLERANCE : 0;
-        for (const to of alignmentCandidates(a, b)) tryAlign(a, to, tol);
+    for (let i = 0; i < placed.length; i++) {
+      const a = placed[i] as Placed;
+      const aNbrs = linked.get(a);
+      for (let j = 0; j < placed.length; j++) {
+        if (i === j) continue;
+        const b = placed[j] as Placed;
+        const tol = !preserveFlow || aNbrs?.has(b) ? ALIGN_TOLERANCE : 0;
+        const bH = b.block.height;
+        const aH = a.block.height;
+        tryAlign(a, a.x, b.y, tol);
+        tryAlign(a, a.x, b.y + bH - aH, tol);
+        tryAlign(a, a.x, b.y + (bH - aH) / 2, tol);
+        tryAlign(a, b.x, a.y, tol);
       }
     }
   }
@@ -162,17 +198,12 @@ export function tighten(
             if (Math.abs(toGo) < step) break;
             const before = a[axis];
             const next = before + Math.sign(toGo) * step;
-            const change = evaluateMove(
+            const change = evalSingleMove(
               links,
               placed,
               a,
               axis === 'x' ? next : a.x,
               axis === 'y' ? next : a.y,
-              a.flip,
-              undefined,
-              0,
-              0,
-              0,
               ctx,
               horizontalClearance,
               verticalClearance,
@@ -247,7 +278,15 @@ function moveTogether(
     const { width, height } = extent(placed);
     return width <= outer.width && height <= outer.height;
   };
-  let best = { cost: linkCost(links, placed, ctx), along: 0, step: 0 };
+  let bestCost = Number.NaN;
+  let bestAlong = 0;
+  let bestStep = 0;
+  const ensureBaseCost = () => {
+    if (Number.isNaN(bestCost)) {
+      put(0, 0);
+      bestCost = linkCost(links, placed, ctx);
+    }
+  };
   /** Tries the moves that start with that step aside, and tells what stops the part. */
   const slide = (step: number): { stopped: Placed; stopper: Placed } | undefined => {
     put(0, step);
@@ -270,13 +309,18 @@ function moveTogether(
     }
     // With nothing ahead, the part would only drift along the rest of the diagram.
     if (!stop) return undefined;
-    for (let along = room; along >= COMPACT_MIN_SHIFT; along /= 2) {
-      put(along, step);
-      if (step !== 0 && !fits()) continue;
-      const cost = linkCost(links, placed, ctx);
-      if (cost < best.cost) {
-        best = { cost, along, step };
-        break;
+    if (room >= COMPACT_MIN_SHIFT) {
+      ensureBaseCost();
+      for (let along = room; along >= COMPACT_MIN_SHIFT; along /= 2) {
+        put(along, step);
+        if (step !== 0 && !fits()) continue;
+        const cost = linkCost(links, placed, ctx);
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestAlong = along;
+          bestStep = step;
+          break;
+        }
       }
     }
     return stop;
@@ -288,8 +332,8 @@ function moveTogether(
     slide(stopper[across] + stopper.block[acrossSize] + acrossClearance - from);
     slide(stopper[across] - acrossClearance - stopped.block[acrossSize] - from);
   }
-  put(best.along, best.step);
-  return best.along !== 0;
+  put(bestAlong, bestStep);
+  return bestAlong !== 0;
 }
 
 export function compact(
@@ -460,37 +504,50 @@ export function straighten(
             reach: number;
           }
         | undefined;
+      const collidesWith = (p: Placed, b: Placed): boolean =>
+        p.x < b.x + b.block.width + horizontalClearance &&
+        b.x < p.x + p.block.width + horizontalClearance &&
+        p.y < b.y + b.block.height + verticalClearance &&
+        b.y < p.y + p.block.height + verticalClearance;
+      const maybeAccept = (
+        change: number,
+        straightGain: number,
+        auxGain: number,
+        cand: {
+          x: number;
+          y: number;
+          partner?: Placed;
+          px: number;
+          py: number;
+          third?: Placed;
+          ty?: number;
+          reach: number;
+        },
+      ): void => {
+        const gain = Math.max(straightGain, straightGain >= 0 ? auxGain : 0);
+        if (
+          gain > 0 &&
+          change <= gain * worth &&
+          wallDetourCount(links, placed, ctx) <= wallsBefore &&
+          (!best || gain > best.gain || (gain === best.gain && cand.reach < best.reach))
+        ) {
+          best = { ...cand, gain };
+        }
+      };
       for (const to of moves) {
         const dxMove = to.x - homeX;
         const dyMove = to.y - homeY;
         const reach = Math.abs(dxMove) + Math.abs(dyMove);
-        const change = evaluateMove(
-          links,
-          placed,
-          a,
-          to.x,
-          to.y,
-          a.flip,
-          undefined,
-          0,
-          0,
-          0,
-          ctx,
-          horizontalClearance,
-          verticalClearance,
+        const change = evalSingleMove(
+          links, placed, a, to.x, to.y, ctx, horizontalClearance, verticalClearance,
         );
         if (!Number.isNaN(change)) {
-          const straightGain = straightLinks(links, placed, a) - before;
-          const biasGain = alignedPrimaryFor(a) - beforeBias;
-          const gain = Math.max(straightGain, straightGain >= 0 ? biasGain : 0);
-          if (
-            gain > 0 &&
-            change <= gain * worth &&
-            wallDetourCount(links, placed, ctx) <= wallsBefore &&
-            (!best || gain > best.gain || (gain === best.gain && reach < best.reach))
-          ) {
-            best = { x: to.x, y: to.y, px: 0, py: 0, gain, reach };
-          }
+          maybeAccept(
+            change,
+            straightLinks(links, placed, a) - before,
+            alignedPrimaryFor(a) - beforeBias,
+            { x: to.x, y: to.y, px: 0, py: 0, reach },
+          );
           a.x = homeX;
           a.y = homeY;
           refreshTouchingSegments(links, a, undefined);
@@ -498,62 +555,29 @@ export function straighten(
           // If a single block sits directly beneath/beside `a`, try nudging `(a, blocker)` together.
           a.x = to.x;
           a.y = to.y;
-          const blockers = placed.filter(
-            (b) =>
-              b !== a &&
-              a.x < b.x + b.block.width + horizontalClearance &&
-              b.x < a.x + a.block.width + horizontalClearance &&
-              a.y < b.y + b.block.height + verticalClearance &&
-              b.y < a.y + a.block.height + verticalClearance,
-          );
+          const blockers = placed.filter((b) => b !== a && collidesWith(a, b));
           a.x = homeX;
           a.y = homeY;
           const aux = blockers[0];
           if (
             blockers.length === 1 &&
             aux &&
-            (ctx.auxiliaryZones.has(aux.block.id) ||
-              (dyMove > 0 && aux.y >= homeY + a.block.height))
+            (ctx.auxiliaryZones.has(aux.block.id) || (dyMove > 0 && aux.y >= homeY + a.block.height))
           ) {
             const prevAuxX = aux.x;
             const prevAuxY = aux.y;
             const beforePair = straightLinks(links, placed, a, aux);
             const beforePairBias = alignedPrimaryFor(a, aux);
             const pairChange = evaluateMove(
-              links,
-              placed,
-              a,
-              to.x,
-              to.y,
-              a.flip,
-              aux,
-              prevAuxX + dxMove,
-              prevAuxY + dyMove,
-              aux.flip,
-              ctx,
-              horizontalClearance,
-              verticalClearance,
+              links, placed, a, to.x, to.y, a.flip, aux, prevAuxX + dxMove, prevAuxY + dyMove, aux.flip, ctx, horizontalClearance, verticalClearance,
             );
             if (!Number.isNaN(pairChange)) {
-              const straightGain = straightLinks(links, placed, a, aux) - beforePair;
-              const biasGain = alignedPrimaryFor(a, aux) - beforePairBias;
-              const gain = Math.max(straightGain, straightGain >= 0 ? biasGain : 0);
-              if (
-                gain > 0 &&
-                pairChange <= gain * worth &&
-                wallDetourCount(links, placed, ctx) <= wallsBefore &&
-                (!best || gain > best.gain || (gain === best.gain && reach < best.reach))
-              ) {
-                best = {
-                  x: to.x,
-                  y: to.y,
-                  partner: aux,
-                  px: prevAuxX + dxMove,
-                  py: prevAuxY + dyMove,
-                  gain,
-                  reach,
-                };
-              }
+              maybeAccept(
+                pairChange,
+                straightLinks(links, placed, a, aux) - beforePair,
+                alignedPrimaryFor(a, aux) - beforePairBias,
+                { x: to.x, y: to.y, partner: aux, px: prevAuxX + dxMove, py: prevAuxY + dyMove, reach },
+              );
               a.x = homeX;
               a.y = homeY;
               aux.x = prevAuxX;
@@ -565,22 +589,15 @@ export function straighten(
 
         // Small-delta coupled primary shift (`<= 28px`): straighten a primary link on `a` while
         // moving an already straight-linked downstream neighbor `partner` vertically in lockstep.
-        if (
-          ctx?.preserveFlow &&
-          to.primaryY &&
-          Math.abs(dyMove) > 0 &&
-          Math.abs(dyMove) <= 28 &&
-          dxMove === 0
-        ) {
+        if (ctx?.preserveFlow && to.primaryY && Math.abs(dyMove) > 0 && Math.abs(dyMove) <= 28 && dxMove === 0) {
           const hasVerticalLink = (p: Placed): boolean =>
-            links.some(
-              (vl) => (vl.source === p || vl.target === p) && Math.abs(vl.ax - vl.bx) < 0.5,
-            );
+            links.some((vl) => (vl.source === p || vl.target === p) && Math.abs(vl.ax - vl.bx) < 0.5);
           if (!a.block.flippable || hasVerticalLink(a)) continue;
           const partners = new Set<Placed>();
           for (const sl of links) {
-            if (sl.role !== 'primary' || Math.abs(sl.ay - sl.by) >= 0.5) continue;
             if (
+              sl.role === 'primary' &&
+              Math.abs(sl.ay - sl.by) < 0.5 &&
               sl.source === a &&
               sl.target.x > a.x &&
               sl.target.block.flippable &&
@@ -595,10 +612,7 @@ export function straighten(
             for (const pl of links) {
               if (
                 pl.role === 'primary' &&
-                (pl.source === a ||
-                  pl.target === a ||
-                  partners.has(pl.source) ||
-                  partners.has(pl.target)) &&
+                (pl.source === a || pl.target === a || partners.has(pl.source) || partners.has(pl.target)) &&
                 Math.abs(pl.by - (pl.ay + corridorReturnBiasY(pl, links))) < 0.5
               ) {
                 cnt++;
@@ -612,40 +626,15 @@ export function straighten(
             const beforePair = straightLinks(links, placed, a, partner);
             const beforePrimaryLevel = alignedPrimaryCount();
             const pairChange = evaluateMove(
-              links,
-              placed,
-              a,
-              to.x,
-              to.y,
-              a.flip,
-              partner,
-              prevPX,
-              prevPY + dyMove,
-              partner.flip,
-              ctx,
-              horizontalClearance,
-              verticalClearance,
+              links, placed, a, to.x, to.y, a.flip, partner, prevPX, prevPY + dyMove, partner.flip, ctx, horizontalClearance, verticalClearance,
             );
             if (!Number.isNaN(pairChange)) {
-              const straightGain = straightLinks(links, placed, a, partner) - beforePair;
-              const levelGain = alignedPrimaryCount() - beforePrimaryLevel;
-              const gain = Math.max(straightGain, straightGain >= 0 ? levelGain : 0);
-              if (
-                gain > 0 &&
-                pairChange <= gain * worth &&
-                wallDetourCount(links, placed, ctx) <= wallsBefore &&
-                (!best || gain > best.gain || (gain === best.gain && reach < best.reach))
-              ) {
-                best = {
-                  x: to.x,
-                  y: to.y,
-                  partner,
-                  px: prevPX,
-                  py: prevPY + dyMove,
-                  gain,
-                  reach,
-                };
-              }
+              maybeAccept(
+                pairChange,
+                straightLinks(links, placed, a, partner) - beforePair,
+                alignedPrimaryCount() - beforePrimaryLevel,
+                { x: to.x, y: to.y, partner, px: prevPX, py: prevPY + dyMove, reach },
+              );
               a.x = homeX;
               a.y = homeY;
               partner.x = prevPX;
@@ -657,17 +646,7 @@ export function straighten(
               a.y = to.y;
               partner.y = prevPY + dyMove;
               const blockers = placed.filter(
-                (b) =>
-                  b !== a &&
-                  b !== partner &&
-                  ((a.x < b.x + b.block.width + horizontalClearance &&
-                    b.x < a.x + a.block.width + horizontalClearance &&
-                    a.y < b.y + b.block.height + verticalClearance &&
-                    b.y < a.y + a.block.height + verticalClearance) ||
-                    (partner.x < b.x + b.block.width + horizontalClearance &&
-                      b.x < partner.x + partner.block.width + horizontalClearance &&
-                      partner.y < b.y + b.block.height + verticalClearance &&
-                      b.y < partner.y + partner.block.height + verticalClearance)),
+                (b) => b !== a && b !== partner && (collidesWith(a, b) || collidesWith(partner, b)),
               );
               a.y = homeY;
               partner.y = prevPY;
@@ -680,34 +659,18 @@ export function straighten(
                 a.y = to.y;
                 partner.y = prevPY + dyMove;
                 third.y = prevTY + dyMove;
-                const allClear =
+                if (
                   isClear(a, placed, horizontalClearance, verticalClearance) &&
                   isClear(partner, placed, horizontalClearance, verticalClearance) &&
-                  isClear(third, placed, horizontalClearance, verticalClearance);
-                if (allClear) {
+                  isClear(third, placed, horizontalClearance, verticalClearance)
+                ) {
                   refreshSegments(links);
-                  const straightGain = straightLinks(links, placed) - straightBefore;
-                  const levelGain = alignedPrimaryCount() - levelBefore;
-                  const gain = Math.max(straightGain, straightGain >= 0 ? levelGain : 0);
-                  const delta = linkCost(links, placed, ctx) - costBefore;
-                  if (
-                    gain > 0 &&
-                    delta <= gain * worth &&
-                    wallDetourCount(links, placed, ctx) <= wallsBefore &&
-                    (!best || gain > best.gain || (gain === best.gain && reach < best.reach))
-                  ) {
-                    best = {
-                      x: to.x,
-                      y: to.y,
-                      partner,
-                      px: prevPX,
-                      py: prevPY + dyMove,
-                      third,
-                      ty: prevTY + dyMove,
-                      gain,
-                      reach,
-                    };
-                  }
+                  maybeAccept(
+                    linkCost(links, placed, ctx) - costBefore,
+                    straightLinks(links, placed) - straightBefore,
+                    alignedPrimaryCount() - levelBefore,
+                    { x: to.x, y: to.y, partner, px: prevPX, py: prevPY + dyMove, third, ty: prevTY + dyMove, reach },
+                  );
                 }
                 a.y = homeY;
                 partner.y = prevPY;
@@ -773,20 +736,7 @@ export function eliminateShortJogs(
         }
         for (const to of candidates) {
           const reach = Math.abs(to.x - homeX) + Math.abs(to.y - homeY);
-          const change = evaluateMove(
-            links,
-            placed,
-            a,
-            to.x,
-            to.y,
-            a.flip,
-            undefined,
-            0,
-            0,
-            0,
-            ctx,
-            horizontalClearance,
-          );
+          const change = evalSingleMove(links, placed, a, to.x, to.y, ctx, horizontalClearance);
           if (Number.isNaN(change)) continue;
           const after = estimateRoutingDefects(links, placed, true);
           const drop = before.jogs - after.jogs;

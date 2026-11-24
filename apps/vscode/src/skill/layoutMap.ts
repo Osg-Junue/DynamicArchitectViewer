@@ -1,3 +1,4 @@
+import '../scene/registerLayoutEvaluator';
 import { computeLayout, type Rect } from '../layout';
 import { segmentsOf } from '../layout/links';
 import { synthesizedConnections } from '../model/connections';

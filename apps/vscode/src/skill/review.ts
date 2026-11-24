@@ -1,3 +1,4 @@
+import '../scene/registerLayoutEvaluator';
 import { computeLayout } from '../layout';
 import type { Animation, DavDocument, DavStep } from '../model/types';
 import { CALLOUT_CODE_MAX_LINES, type TextCut, textCuts } from '../scene/textCuts';

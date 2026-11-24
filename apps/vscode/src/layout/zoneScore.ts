@@ -16,16 +16,27 @@ import {
   properlyCross,
   type Segment,
 } from './links';
-import { enclosingRect, type Layout, ORIGIN, type Rect, STATION_CENTER } from './metrics';
+import { enclosingRect, type Layout, ORIGIN, STATION_CENTER } from './metrics';
 import {
   type Block,
   flippedY,
   HORIZONTAL_CLEARANCE,
+  isClear,
   LONG_LINK,
   type Placed,
   toLayout,
   VERTICAL_CLEARANCE,
 } from './zoneBlocks';
+
+export { isClear };
+
+export function placedRectMap(
+  placed: readonly Placed[],
+): Map<string, { x: number; y: number; width: number; height: number }> {
+  return new Map(
+    placed.map((p) => [p.block.id, { x: p.x, y: p.y, width: p.block.width, height: p.block.height }]),
+  );
+}
 
 /**
  * Width to height of the canvas an arrangement is fitted into. A preview beside an editor is
@@ -114,6 +125,14 @@ export function buildFlowContext(
   const rawStagePairs: Array<readonly [string, string]> = [];
   const seenStagePairs = new Set<string>();
 
+  const recordStagePair = (za: string, zb: string): void => {
+    if ((flow.zoneStage.get(za) ?? 0) >= (flow.zoneStage.get(zb) ?? 0)) return;
+    const dirKey = `${za}\0${zb}`;
+    if (seenStagePairs.has(dirKey)) return;
+    seenStagePairs.add(dirKey);
+    rawStagePairs.push([za, zb]);
+  };
+
   for (const c of flow.connections) {
     const za = owners.get(c.from) ?? c.from;
     const zb = owners.get(c.to) ?? c.to;
@@ -126,17 +145,12 @@ export function buildFlowContext(
       returnPairs.add(`${za}\0${zb}`);
       continue;
     }
-    if (c.role !== 'primary') continue;
-    if (flow.auxiliaryZones.has(za) || flow.auxiliaryZones.has(zb)) continue;
+    if (c.role !== 'primary' || flow.auxiliaryZones.has(za) || flow.auxiliaryZones.has(zb)) {
+      continue;
+    }
     if (!outPrimary.has(za)) outPrimary.set(za, new Set());
     outPrimary.get(za)?.add(zb);
-    if ((flow.zoneStage.get(za) ?? 0) < (flow.zoneStage.get(zb) ?? 0)) {
-      const dirKey = `${za}\0${zb}`;
-      if (!seenStagePairs.has(dirKey)) {
-        seenStagePairs.add(dirKey);
-        rawStagePairs.push([za, zb]);
-      }
-    }
+    recordStagePair(za, zb);
   }
   // Honor explicit stage-ordering pairs promoted into `flow.primaryZonePairs` (e.g. a standby
   // peer pulled out of `auxiliary` into its active peer's column) so compaction keeps it aligned
@@ -146,14 +160,7 @@ export function buildFlowContext(
     if (sep < 0) continue;
     const za = key.slice(0, sep);
     const zb = key.slice(sep + 1);
-    if (flow.auxiliaryZones.has(za) || flow.auxiliaryZones.has(zb)) continue;
-    if ((flow.zoneStage.get(za) ?? 0) < (flow.zoneStage.get(zb) ?? 0)) {
-      const dirKey = `${za}\0${zb}`;
-      if (!seenStagePairs.has(dirKey)) {
-        seenStagePairs.add(dirKey);
-        rawStagePairs.push([za, zb]);
-      }
-    }
+    if (!flow.auxiliaryZones.has(za) && !flow.auxiliaryZones.has(zb)) recordStagePair(za, zb);
   }
 
   // Keep pendant local feedback loops (single neighbor `za`, returns to `za`, no further primary
@@ -243,6 +250,7 @@ interface Anchor {
   p: Placed;
   x: number;
   y: readonly [number, number];
+  free: readonly [number, number];
 }
 
 function runsThroughBox(
@@ -319,31 +327,18 @@ function offStraight(l: BlockLink): number {
   return off;
 }
 
+const roleWeight = (
+  l: BlockLink,
+  p: boolean,
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): number => (p ? a : b)[l.role === 'primary' ? 0 : l.role === 'return' ? 1 : 2] as number;
+
 const crossingWeight = (l: BlockLink, preserveFlow: boolean): number =>
-  preserveFlow
-    ? l.role === 'primary'
-      ? 1.2
-      : l.role === 'return'
-        ? 0.7
-        : 0.5
-    : l.role === 'primary'
-      ? 1
-      : l.role === 'return'
-        ? 0.85
-        : 0.7;
+  roleWeight(l, preserveFlow, [1.2, 0.7, 0.5], [1, 0.85, 0.7]);
 
 const throughWeight = (l: BlockLink, preserveFlow: boolean): number =>
-  preserveFlow
-    ? l.role === 'primary'
-      ? 1.2
-      : l.role === 'return'
-        ? 0.75
-        : 0.6
-    : l.role === 'primary'
-      ? 1
-      : l.role === 'return'
-        ? 0.8
-        : 0.75;
+  roleWeight(l, preserveFlow, [1.2, 0.75, 0.6], [1, 0.8, 0.75]);
 
 function shapeCost(l: BlockLink, preserveFlow: boolean, ctx?: FlowContext): number {
   const dx = l.bx - l.ax;
@@ -543,14 +538,61 @@ export interface RoutingDefects {
  * - `portWindings` / `primaryPortWindings`: links lacking any unobstructed 0-, 1-, or 2-turn channel.
  * - `sharedCrossings` / `orthoPrimaryCrossings`: polyline crossings on approximate orthogonal routes.
  */
+let _defectCapLinks = 0;
+let _polyX = new Float64Array(0);
+let _polyY = new Float64Array(0);
+let _polyOff = new Int32Array(0);
+let _polyLen = new Uint8Array(0);
+let _polyMinX = new Float64Array(0);
+let _polyMaxX = new Float64Array(0);
+let _polyMinY = new Float64Array(0);
+let _polyMaxY = new Float64Array(0);
+
+function ensureDefectPool(nLinks: number): void {
+  if (nLinks <= _defectCapLinks) return;
+  const cap = Math.max(64, nLinks * 2);
+  _defectCapLinks = cap;
+  _polyX = new Float64Array(cap * 5);
+  _polyY = new Float64Array(cap * 5);
+  _polyOff = new Int32Array(cap);
+  _polyLen = new Uint8Array(cap);
+  _polyMinX = new Float64Array(cap);
+  _polyMaxX = new Float64Array(cap);
+  _polyMinY = new Float64Array(cap);
+  _polyMaxY = new Float64Array(cap);
+}
+
+function emptyDefects(): RoutingDefects {
+  return {
+    jogs: 0,
+    portWindings: 0,
+    primaryPortWindings: 0,
+    sharedCrossings: 0,
+    orthoPrimaryCrossings: 0,
+  };
+}
+
 export function estimateRoutingDefects(
   links: readonly BlockLink[],
   placed: readonly Placed[],
   includePartialFacingJogs = false,
 ): RoutingDefects {
+  const nLinks = links.length;
+  if (nLinks === 0) return emptyDefects();
+  ensureDefectPool(nLinks);
+  const polyX = _polyX;
+  const polyY = _polyY;
+  const polyOff = _polyOff;
+  const polyLen = _polyLen;
+  const polyMinX = _polyMinX;
+  const polyMaxX = _polyMaxX;
+  const polyMinY = _polyMinY;
+  const polyMaxY = _polyMaxY;
+
   let jogs = 0;
   let portWindings = 0;
   let primaryPortWindings = 0;
+  const nPlaced = placed.length;
 
   const corridorClear = (
     l: BlockLink,
@@ -559,7 +601,8 @@ export function estimateRoutingDefects(
     minY: number,
     maxY: number,
   ): boolean => {
-    for (const p of placed) {
+    for (let k = 0; k < nPlaced; k++) {
+      const p = placed[k] as Placed;
       if (p === l.source || p === l.target) continue;
       if (p.x < maxX && p.x + p.block.width > minX && p.y < maxY && p.y + p.block.height > minY) {
         return false;
@@ -568,9 +611,65 @@ export function estimateRoutingDefects(
     return true;
   };
 
-  const polys: Array<ReadonlyArray<readonly [number, number]>> = [];
+  let ptCursor = 0;
+  const writePoly = (
+    i: number,
+    n: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    x2 = 0,
+    y2 = 0,
+    x3 = 0,
+    y3 = 0,
+    x4 = 0,
+    y4 = 0,
+  ): void => {
+    const off = ptCursor;
+    polyOff[i] = off;
+    polyLen[i] = n;
+    polyX[off] = x0;
+    polyY[off] = y0;
+    polyX[off + 1] = x1;
+    polyY[off + 1] = y1;
+    let mnX = Math.min(x0, x1);
+    let mxX = Math.max(x0, x1);
+    let mnY = Math.min(y0, y1);
+    let mxY = Math.max(y0, y1);
+    if (n >= 3) {
+      polyX[off + 2] = x2;
+      polyY[off + 2] = y2;
+      mnX = Math.min(mnX, x2);
+      mxX = Math.max(mxX, x2);
+      mnY = Math.min(mnY, y2);
+      mxY = Math.max(mxY, y2);
+    }
+    if (n >= 4) {
+      polyX[off + 3] = x3;
+      polyY[off + 3] = y3;
+      mnX = Math.min(mnX, x3);
+      mxX = Math.max(mxX, x3);
+      mnY = Math.min(mnY, y3);
+      mxY = Math.max(mxY, y3);
+    }
+    if (n >= 5) {
+      polyX[off + 4] = x4;
+      polyY[off + 4] = y4;
+      mnX = Math.min(mnX, x4);
+      mxX = Math.max(mxX, x4);
+      mnY = Math.min(mnY, y4);
+      mxY = Math.max(mxY, y4);
+    }
+    polyMinX[i] = mnX;
+    polyMaxX[i] = mxX;
+    polyMinY[i] = mnY;
+    polyMaxY[i] = mxY;
+    ptCursor = off + n;
+  };
 
-  for (const l of links) {
+  for (let i = 0; i < nLinks; i++) {
+    const l = links[i] as BlockLink;
     const sf = l.sourceFree[l.source.flip] ?? 0;
     const tf = l.targetFree[l.target.flip] ?? 0;
     const sLeft = l.source.x;
@@ -581,211 +680,171 @@ export function estimateRoutingDefects(
     const tRight = tLeft + l.target.block.width;
     const tTop = l.target.y;
     const tBot = tTop + l.target.block.height;
-
     const minX = Math.min(l.ax, l.bx);
     const maxX = Math.max(l.ax, l.bx);
     const minY = Math.min(l.ay, l.by);
     const maxY = Math.max(l.ay, l.by);
 
-    const hRight =
-      sRight <= tLeft &&
-      (sf & 1) !== 0 &&
-      (tf & 2) !== 0 &&
-      corridorClear(l, sRight, tLeft, minY - 2, maxY + 2);
-    const hLeft =
-      tRight <= sLeft &&
-      (sf & 2) !== 0 &&
-      (tf & 1) !== 0 &&
-      corridorClear(l, tRight, sLeft, minY - 2, maxY + 2);
-    const vDown =
-      sBot <= tTop &&
-      (sf & 4) !== 0 &&
-      (tf & 8) !== 0 &&
-      corridorClear(l, minX - 2, maxX + 2, sBot, tTop);
-    const vUp =
-      tBot <= sTop &&
-      (sf & 8) !== 0 &&
-      (tf & 4) !== 0 &&
-      corridorClear(l, minX - 2, maxX + 2, tBot, sTop);
-
-    const lHV =
-      ((l.bx > sRight && (sf & 1) !== 0) || (l.bx < sLeft && (sf & 2) !== 0)) &&
-      ((l.ay < tTop && (tf & 8) !== 0) || (l.ay > tBot && (tf & 4) !== 0)) &&
-      corridorClear(l, minX, maxX, l.ay - 2, l.ay + 2) &&
-      corridorClear(l, l.bx - 2, l.bx + 2, minY, maxY);
-    const lVH =
-      ((l.by > sBot && (sf & 4) !== 0) || (l.by < sTop && (sf & 8) !== 0)) &&
-      ((l.ax < tLeft && (tf & 2) !== 0) || (l.ax > tRight && (tf & 1) !== 0)) &&
-      corridorClear(l, l.ax - 2, l.ax + 2, minY, maxY) &&
-      corridorClear(l, minX, maxX, l.by - 2, l.by + 2);
-
-    const partialHRight =
-      includePartialFacingJogs &&
-      !hRight &&
-      sRight <= tLeft &&
-      ((sf & 1) !== 0 || (tf & 2) !== 0) &&
-      corridorClear(l, sRight, tLeft, minY - 2, maxY + 2);
-    const partialHLeft =
-      includePartialFacingJogs &&
-      !hLeft &&
-      tRight <= sLeft &&
-      ((sf & 2) !== 0 || (tf & 1) !== 0) &&
-      corridorClear(l, tRight, sLeft, minY - 2, maxY + 2);
-
-    if (hRight || hLeft || partialHRight || partialHLeft) {
+    const hRight = sRight <= tLeft && (sf & 1) !== 0 && (tf & 2) !== 0 && corridorClear(l, sRight, tLeft, minY - 2, maxY + 2);
+    const hLeft = !hRight && tRight <= sLeft && (sf & 2) !== 0 && (tf & 1) !== 0 && corridorClear(l, tRight, sLeft, minY - 2, maxY + 2);
+    if (hRight || hLeft) {
       const apart = Math.abs(l.by - l.ay);
       if (apart >= 0.5 && apart <= 120) jogs++;
-      if (hRight || hLeft) {
-        if (apart < 0.5) {
-          polys.push([
-            [l.ax, l.ay],
-            [l.bx, l.by],
-          ]);
-        } else {
-          const midX = hRight ? (sRight + tLeft) / 2 : (tRight + sLeft) / 2;
-          polys.push([
-            [l.ax, l.ay],
-            [midX, l.ay],
-            [midX, l.by],
-            [l.bx, l.by],
-          ]);
-        }
-        continue;
+      if (apart < 0.5) writePoly(i, 2, l.ax, l.ay, l.bx, l.by);
+      else {
+        const midX = hRight ? (sRight + tLeft) / 2 : (tRight + sLeft) / 2;
+        writePoly(i, 4, l.ax, l.ay, midX, l.ay, midX, l.by, l.bx, l.by);
+      }
+      continue;
+    }
+
+    if (includePartialFacingJogs) {
+      const partialH =
+        (sRight <= tLeft && ((sf & 1) !== 0 || (tf & 2) !== 0) && corridorClear(l, sRight, tLeft, minY - 2, maxY + 2)) ||
+        (tRight <= sLeft && ((sf & 2) !== 0 || (tf & 1) !== 0) && corridorClear(l, tRight, sLeft, minY - 2, maxY + 2));
+      if (partialH) {
+        const apart = Math.abs(l.by - l.ay);
+        if (apart >= 0.5 && apart <= 120) jogs++;
       }
     }
+
+    const vDown = sBot <= tTop && (sf & 4) !== 0 && (tf & 8) !== 0 && corridorClear(l, minX - 2, maxX + 2, sBot, tTop);
+    const vUp = !vDown && tBot <= sTop && (sf & 8) !== 0 && (tf & 4) !== 0 && corridorClear(l, minX - 2, maxX + 2, tBot, sTop);
     if (vDown || vUp) {
       const apart = Math.abs(l.bx - l.ax);
       if (apart >= 0.5 && apart <= 120) jogs++;
-      if (apart < 0.5) {
-        polys.push([
-          [l.ax, l.ay],
-          [l.bx, l.by],
-        ]);
-      } else {
+      if (apart < 0.5) writePoly(i, 2, l.ax, l.ay, l.bx, l.by);
+      else {
         const midY = vDown ? (sBot + tTop) / 2 : (tBot + sTop) / 2;
-        polys.push([
-          [l.ax, l.ay],
-          [l.ax, midY],
-          [l.bx, midY],
-          [l.bx, l.by],
-        ]);
+        writePoly(i, 4, l.ax, l.ay, l.ax, midY, l.bx, midY, l.bx, l.by);
       }
       continue;
     }
-    if (lHV) {
-      polys.push([
-        [l.ax, l.ay],
-        [l.bx, l.ay],
-        [l.bx, l.by],
-      ]);
-      continue;
-    }
-    if (lVH) {
-      polys.push([
-        [l.ax, l.ay],
-        [l.ax, l.by],
-        [l.bx, l.by],
-      ]);
+
+    if (
+      ((l.bx > sRight && (sf & 1) !== 0) || (l.bx < sLeft && (sf & 2) !== 0)) &&
+      ((l.ay < tTop && (tf & 8) !== 0) || (l.ay > tBot && (tf & 4) !== 0)) &&
+      corridorClear(l, minX, maxX, l.ay - 2, l.ay + 2) &&
+      corridorClear(l, l.bx - 2, l.bx + 2, minY, maxY)
+    ) {
+      writePoly(i, 3, l.ax, l.ay, l.bx, l.ay, l.bx, l.by);
       continue;
     }
 
-    const cTop =
-      (sf & 8) !== 0 &&
-      (tf & 8) !== 0 &&
-      !(sTop > tTop && l.ax >= tLeft && l.ax <= tRight) &&
-      !(tTop > sTop && l.bx >= sLeft && l.bx <= sRight) &&
-      corridorClear(l, minX, maxX, Math.min(sTop, tTop) - 16, Math.max(sTop, tTop));
-    const cBot =
-      (sf & 4) !== 0 &&
-      (tf & 4) !== 0 &&
-      !(sBot < tBot && l.ax >= tLeft && l.ax <= tRight) &&
-      !(tBot < sBot && l.bx >= sLeft && l.bx <= sRight) &&
-      corridorClear(l, minX, maxX, Math.min(sBot, tBot), Math.max(sBot, tBot) + 16);
-    const cLeft =
-      (sf & 2) !== 0 &&
-      (tf & 2) !== 0 &&
-      !(sLeft > tLeft && l.ay >= tTop && l.ay <= tBot) &&
-      !(tLeft > sLeft && l.by >= sTop && l.by <= sBot) &&
-      corridorClear(l, Math.min(sLeft, tLeft) - 16, Math.max(sLeft, tLeft), minY, maxY);
-    const cRight =
-      (sf & 1) !== 0 &&
-      (tf & 1) !== 0 &&
-      !(sRight < tRight && l.ay >= tTop && l.ay <= tBot) &&
-      !(tRight < sRight && l.by >= sTop && l.by <= sBot) &&
-      corridorClear(l, Math.min(sRight, tRight), Math.max(sRight, tRight) + 16, minY, maxY);
-
-    if (cTop || cBot) {
-      const bridgeY = cTop ? Math.min(sTop, tTop) - 14 : Math.max(sBot, tBot) + 14;
-      polys.push([
-        [l.ax, l.ay],
-        [l.ax, bridgeY],
-        [l.bx, bridgeY],
-        [l.bx, l.by],
-      ]);
-    } else if (cLeft || cRight) {
-      const bridgeX = cLeft ? Math.min(sLeft, tLeft) - 14 : Math.max(sRight, tRight) + 14;
-      polys.push([
-        [l.ax, l.ay],
-        [bridgeX, l.ay],
-        [bridgeX, l.by],
-        [l.bx, l.by],
-      ]);
-    } else {
-      portWindings++;
-      if (l.role === 'primary') primaryPortWindings++;
-      const exitY = l.by < l.ay ? sTop - 14 : sBot + 14;
-      const enterX = l.ax < l.bx ? tLeft - 14 : tRight + 14;
-      polys.push([
-        [l.ax, l.ay],
-        [l.ax, exitY],
-        [enterX, exitY],
-        [enterX, l.by],
-        [l.bx, l.by],
-      ]);
+    if (
+      ((l.by > sBot && (sf & 4) !== 0) || (l.by < sTop && (sf & 8) !== 0)) &&
+      ((l.ax < tLeft && (tf & 2) !== 0) || (l.ax > tRight && (tf & 1) !== 0)) &&
+      corridorClear(l, l.ax - 2, l.ax + 2, minY, maxY) &&
+      corridorClear(l, minX, maxX, l.by - 2, l.by + 2)
+    ) {
+      writePoly(i, 3, l.ax, l.ay, l.ax, l.by, l.bx, l.by);
+      continue;
     }
+
+    const tryBridge = (
+      bit: number,
+      sEdge: number,
+      tEdge: number,
+      sign: -1 | 1,
+      isVert: boolean,
+    ): boolean => {
+      if ((sf & bit) === 0 || (tf & bit) === 0) return false;
+      const sBehind = sign < 0 ? sEdge > tEdge : sEdge < tEdge;
+      const tBehind = sign < 0 ? tEdge > sEdge : tEdge < sEdge;
+      if (isVert) {
+        if (sBehind && l.ax >= tLeft && l.ax <= tRight) return false;
+        if (tBehind && l.bx >= sLeft && l.bx <= sRight) return false;
+        const loE = Math.min(sEdge, tEdge);
+        const hiE = Math.max(sEdge, tEdge);
+        if (!corridorClear(l, minX, maxX, sign < 0 ? loE - 16 : loE, sign < 0 ? hiE : hiE + 16)) {
+          return false;
+        }
+        const by = (sign < 0 ? loE : hiE) + sign * 14;
+        writePoly(i, 4, l.ax, l.ay, l.ax, by, l.bx, by, l.bx, l.by);
+        return true;
+      }
+      if (sBehind && l.ay >= tTop && l.ay <= tBot) return false;
+      if (tBehind && l.by >= sTop && l.by <= sBot) return false;
+      const loE = Math.min(sEdge, tEdge);
+      const hiE = Math.max(sEdge, tEdge);
+      if (!corridorClear(l, sign < 0 ? loE - 16 : loE, sign < 0 ? hiE : hiE + 16, minY, maxY)) {
+        return false;
+      }
+      const bx = (sign < 0 ? loE : hiE) + sign * 14;
+      writePoly(i, 4, l.ax, l.ay, bx, l.ay, bx, l.by, l.bx, l.by);
+      return true;
+    };
+    if (
+      tryBridge(8, sTop, tTop, -1, true) ||
+      tryBridge(4, sBot, tBot, 1, true) ||
+      tryBridge(2, sLeft, tLeft, -1, false) ||
+      tryBridge(1, sRight, tRight, 1, false)
+    ) {
+      continue;
+    }
+
+    portWindings++;
+    if (l.role === 'primary') primaryPortWindings++;
+    const exitY = l.by < l.ay ? sTop - 14 : sBot + 14;
+    const enterX = l.ax < l.bx ? tLeft - 14 : tRight + 14;
+    writePoly(i, 5, l.ax, l.ay, l.ax, exitY, enterX, exitY, enterX, l.by, l.bx, l.by);
   }
 
   let sharedCrossings = 0;
   let orthoPrimaryCrossings = 0;
-  const segsProperlyCross = (
-    p1: readonly [number, number],
-    p2: readonly [number, number],
-    q1: readonly [number, number],
-    q2: readonly [number, number],
-  ): boolean => {
-    const s1 = (p2[0] - p1[0]) * (q1[1] - p1[1]) - (p2[1] - p1[1]) * (q1[0] - p1[0]);
-    const s2 = (p2[0] - p1[0]) * (q2[1] - p1[1]) - (p2[1] - p1[1]) * (q2[0] - p1[0]);
-    if (s1 * s2 >= -1e-6) return false;
-    const s3 = (q2[0] - q1[0]) * (p1[1] - q1[1]) - (q2[1] - q1[1]) * (p1[0] - q1[0]);
-    const s4 = (q2[0] - q1[0]) * (p2[1] - q1[1]) - (q2[1] - q1[1]) * (p2[0] - q1[0]);
-    return s3 * s4 < -1e-6;
-  };
 
-  for (let i = 0; i < links.length; i++) {
-    const la = links[i];
-    const pa = polys[i];
-    if (!la || !pa) continue;
-    for (let j = i + 1; j < links.length; j++) {
-      const lb = links[j];
-      const pb = polys[j];
-      if (!lb || !pb) continue;
+  for (let i = 0; i < nLinks; i++) {
+    const la = links[i] as BlockLink;
+    const aOff = polyOff[i] as number;
+    const aEnd = aOff + (polyLen[i] as number) - 1;
+    const aMinX = polyMinX[i] as number;
+    const aMaxX = polyMaxX[i] as number;
+    const aMinY = polyMinY[i] as number;
+    const aMaxY = polyMaxY[i] as number;
+    const aFrom = la.fromIdx;
+    const aTo = la.toIdx;
+    const aPrimary = la.role === 'primary';
+    for (let j = i + 1; j < nLinks; j++) {
+      const lb = links[j] as BlockLink;
+      const bFrom = lb.fromIdx;
+      const bTo = lb.toIdx;
       const shared =
-        (la.fromIdx === lb.fromIdx ? 1 : 0) +
-        (la.fromIdx === lb.toIdx ? 1 : 0) +
-        (la.toIdx === lb.fromIdx ? 1 : 0) +
-        (la.toIdx === lb.toIdx ? 1 : 0);
+        (aFrom === bFrom ? 1 : 0) +
+        (aFrom === bTo ? 1 : 0) +
+        (aTo === bFrom ? 1 : 0) +
+        (aTo === bTo ? 1 : 0);
       if (shared === 2) continue;
-      if (shared === 0 && (la.role !== 'primary' || lb.role !== 'primary')) continue;
+      if (shared === 0 && (!aPrimary || lb.role !== 'primary')) continue;
       let hits = 0;
-      for (let sa = 0; sa + 1 < pa.length; sa++) {
-        const a1 = pa[sa];
-        const a2 = pa[sa + 1];
-        if (!a1 || !a2) continue;
-        for (let sb = 0; sb + 1 < pb.length; sb++) {
-          const b1 = pb[sb];
-          const b2 = pb[sb + 1];
-          if (!b1 || !b2) continue;
-          if (segsProperlyCross(a1, a2, b1, b2)) hits++;
+      if (
+        aMaxX >= (polyMinX[j] as number) &&
+        (polyMaxX[j] as number) >= aMinX &&
+        aMaxY >= (polyMinY[j] as number) &&
+        (polyMaxY[j] as number) >= aMinY
+      ) {
+        const bOff = polyOff[j] as number;
+        const bEnd = bOff + (polyLen[j] as number) - 1;
+        for (let sa = aOff; sa < aEnd; sa++) {
+          const ax1 = polyX[sa] as number;
+          const ay1 = polyY[sa] as number;
+          const ax2 = polyX[sa + 1] as number;
+          const ay2 = polyY[sa + 1] as number;
+          const adx = ax2 - ax1;
+          const ady = ay2 - ay1;
+          for (let sb = bOff; sb < bEnd; sb++) {
+            const bx1 = polyX[sb] as number;
+            const by1 = polyY[sb] as number;
+            const bx2 = polyX[sb + 1] as number;
+            const by2 = polyY[sb + 1] as number;
+            const s1 = adx * (by1 - ay1) - ady * (bx1 - ax1);
+            const s2 = adx * (by2 - ay1) - ady * (bx2 - ax1);
+            if (s1 * s2 >= -1e-6) continue;
+            const bdx = bx2 - bx1;
+            const bdy = by2 - by1;
+            const s3 = bdx * (ay1 - by1) - bdy * (ax1 - bx1);
+            const s4 = bdx * (ay2 - by1) - bdy * (ax2 - bx1);
+            if (s3 * s4 < -1e-6) hits++;
+          }
         }
       }
       if (hits > 0) {
@@ -794,7 +853,7 @@ export function estimateRoutingDefects(
       } else if (shared === 1) {
         // Detect spread-rail inversions where two links sharing one station fan out in the same
         // quadrant with the closer-X target turning further vertically than the further-X target.
-        const sameFrom = la.fromIdx === lb.fromIdx;
+        const sameFrom = aFrom === bFrom;
         const ux = sameFrom ? la.ax : la.bx;
         const uy = sameFrom ? la.ay : la.by;
         const v1x = sameFrom ? la.bx : la.ax;
@@ -836,31 +895,11 @@ export function extent(placed: readonly Placed[]): { width: number; height: numb
   return { width: right - left, height: bottom - top };
 }
 
-/**
- * What the size of an arrangement costs it, and what each unit its links run off the flow
- * counts in an arrangement of that size.
- */
-function sizeCost(
-  placed: readonly Placed[],
-  preserveFlow: boolean,
-): { spread: number; offFlowWeight: number } {
-  const { width, height } = extent(placed);
-  const narrow =
-    (OFF_FLOW_NONE_ASPECT - width / Math.max(1, height)) /
-    (OFF_FLOW_NONE_ASPECT - OFF_FLOW_FULL_ASPECT);
-  const minFlow = preserveFlow ? 0.35 : 0;
-  const ribbonExcess = preserveFlow ? Math.max(0, width - height * RIBBON_MAX_ASPECT) * 3.5 : 0;
-  return {
-    // The longer side of the canvas the arrangement needs: growing along the other side is
-    // free, so the search fills the canvas instead of stretching into a strip.
-    spread: Math.max(width, height * CANVAS_ASPECT) * 1.2 + ribbonExcess,
-    offFlowWeight: OFF_FLOW_WEIGHT * Math.min(1, Math.max(minFlow, narrow)),
-  };
-}
+let movedTouchBuf = new Int32Array(64);
+let movedTouchFlags = new Uint8Array(64);
 
-function flowPenalty(placed: readonly Placed[], ctx?: FlowContext): number {
-  if (!ctx?.preserveFlow) return 0;
-  const { slots, slotOf, stagePairIdx, pendantPairIdx, corridorIdx } = ctx;
+function populateFlowSlots(placed: readonly Placed[], ctx: FlowContext): void {
+  const { slots, slotOf } = ctx;
   slots.fill(undefined);
   if (ctx.placedSlots.length < placed.length) {
     ctx.placedSlots = new Int32Array(placed.length);
@@ -880,35 +919,22 @@ function flowPenalty(placed: readonly Placed[], ctx?: FlowContext): number {
       placedSlots[i] = -1;
     }
   }
+}
 
-  let penalty = 0;
-  for (let i = 0; i < stagePairIdx.length; i++) {
-    const pair = stagePairIdx[i];
-    if (!pair) continue;
-    const u = slots[pair[0]];
-    const v = slots[pair[1]];
-    if (!u || !v) continue;
-    if (isCrossRow(ctx, u.block.id, v.block.id)) continue;
-    const overlap = u.x + u.block.width + ctx.horizontalClearance - v.x;
-    if (overlap > 0) penalty += STAGE_OVERLAP_COST + overlap * 3.0;
-  }
-  for (let i = 0; i < pendantPairIdx.length; i++) {
-    const pair = pendantPairIdx[i];
-    if (!pair) continue;
-    const u = slots[pair[0]];
-    const v = slots[pair[1]];
-    if (!u || !v) continue;
-    if (isCrossRow(ctx, u.block.id, v.block.id)) continue;
-    const leftDrift = u.x - v.x;
-    if (leftDrift > 0) penalty += STAGE_OVERLAP_COST + leftDrift * 3.0;
-  }
+function countIndexedCorridorIntrusions(
+  placed: readonly Placed[],
+  ctx: FlowContext,
+  wrapped: boolean,
+): number {
+  const { slots, placedSlots, corridorIdx } = ctx;
+  let intrusions = 0;
   for (let i = 0; i < corridorIdx.length; i++) {
     const c = corridorIdx[i];
     if (!c) continue;
     const ra = slots[c.a];
     const rb = slots[c.b];
     if (!ra || !rb) continue;
-    if (isCrossRow(ctx, ra.block.id, rb.block.id)) continue;
+    if (wrapped && isCrossRow(ctx, ra.block.id, rb.block.id)) continue;
     const ax = ra.x + ra.block.width / 2;
     const bx = rb.x + rb.block.width / 2;
     const minX = Math.min(ax, bx);
@@ -919,16 +945,77 @@ function flowPenalty(placed: readonly Placed[], ctx?: FlowContext): number {
       const rc = placed[j];
       const sIdx = placedSlots[j] ?? -1;
       if (!rc || rc === ra || rc === rb || (sIdx >= 0 && c.allowedSlots[sIdx] === 1)) continue;
-      if (isCrossRow(ctx, ra.block.id, rc.block.id) || isCrossRow(ctx, rb.block.id, rc.block.id)) {
+      if (
+        wrapped &&
+        (isCrossRow(ctx, ra.block.id, rc.block.id) || isCrossRow(ctx, rb.block.id, rc.block.id))
+      ) {
         continue;
       }
       const cx = rc.x + rc.block.width / 2;
       if (cx > minX && cx < maxX && rc.y < bandBot && rc.y + rc.block.height > bandTop) {
-        penalty += LAYER_INTRUSION_COST;
+        intrusions++;
       }
     }
   }
-  return penalty;
+  return intrusions;
+}
+
+function flowPenalty(placed: readonly Placed[], ctx?: FlowContext): number {
+  if (!ctx?.preserveFlow) return 0;
+  const { slots, stagePairIdx, pendantPairIdx } = ctx;
+  const wrapped = ctx.wrapped && ctx.rowOfBlock !== undefined;
+  populateFlowSlots(placed, ctx);
+
+  let penalty = 0;
+  const addPairPen = (
+    pairs: ReadonlyArray<readonly [number, number]>,
+    excessOf: (u: Placed, v: Placed) => number,
+  ): void => {
+    for (let i = 0; i < pairs.length; i++) {
+      const pair = pairs[i];
+      if (!pair) continue;
+      const u = slots[pair[0]];
+      const v = slots[pair[1]];
+      if (!u || !v || (wrapped && isCrossRow(ctx, u.block.id, v.block.id))) continue;
+      const excess = excessOf(u, v);
+      if (excess > 0) penalty += STAGE_OVERLAP_COST + excess * 3.0;
+    }
+  };
+  addPairPen(stagePairIdx, (u, v) => u.x + u.block.width + ctx.horizontalClearance - v.x);
+  addPairPen(pendantPairIdx, (u, v) => u.x - v.x);
+  return penalty + countIndexedCorridorIntrusions(placed, ctx, wrapped) * LAYER_INTRUSION_COST;
+}
+
+let _spreadCost = 0;
+let _offFlowWeight = 0;
+
+function computeSpreadAndOffFlow(placed: readonly Placed[], preserveFlow: boolean): void {
+  let width = 0;
+  let height = 0;
+  if (placed.length > 0) {
+    let left = Number.POSITIVE_INFINITY;
+    let right = Number.NEGATIVE_INFINITY;
+    let top = Number.POSITIVE_INFINITY;
+    let bottom = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < placed.length; i++) {
+      const p = placed[i] as Placed;
+      if (p.x < left) left = p.x;
+      const r = p.x + p.block.width;
+      if (r > right) right = r;
+      if (p.y < top) top = p.y;
+      const b = p.y + p.block.height;
+      if (b > bottom) bottom = b;
+    }
+    width = right - left;
+    height = bottom - top;
+  }
+  const narrow =
+    (OFF_FLOW_NONE_ASPECT - width / Math.max(1, height)) /
+    (OFF_FLOW_NONE_ASPECT - OFF_FLOW_FULL_ASPECT);
+  const minFlow = preserveFlow ? 0.35 : 0;
+  const ribbonExcess = preserveFlow ? Math.max(0, width - height * RIBBON_MAX_ASPECT) * 3.5 : 0;
+  _spreadCost = Math.max(width, height * CANVAS_ASPECT) * 1.2 + ribbonExcess;
+  _offFlowWeight = OFF_FLOW_WEIGHT * Math.min(1, Math.max(minFlow, narrow));
 }
 
 /** The cost of the whole arrangement. */
@@ -938,8 +1025,9 @@ export function linkCost(
   ctx?: FlowContext,
 ): number {
   const preserveFlow = ctx?.preserveFlow ?? false;
-  const { spread, offFlowWeight } = sizeCost(placed, preserveFlow);
-  let total = spread + flowPenalty(placed, ctx);
+  computeSpreadAndOffFlow(placed, preserveFlow);
+  const offFlowWeight = _offFlowWeight;
+  let total = _spreadCost + flowPenalty(placed, ctx);
   for (let i = 0; i < links.length; i++) {
     const s = links[i];
     if (!s) continue;
@@ -974,50 +1062,60 @@ function movedCost(
   ctx?: FlowContext,
 ): number {
   const preserveFlow = ctx?.preserveFlow ?? false;
-  const { spread, offFlowWeight } = sizeCost(placed, preserveFlow);
-  let total = spread + flowPenalty(placed, ctx);
-  for (let i = 0; i < links.length; i++) {
-    const s = links[i];
-    if (!s) continue;
+  computeSpreadAndOffFlow(placed, preserveFlow);
+  const offFlowWeight = _offFlowWeight;
+  let total = _spreadCost + flowPenalty(placed, ctx);
+  const nLinks = links.length;
+  if (nLinks > movedTouchBuf.length) {
+    movedTouchBuf = new Int32Array(nLinks * 2);
+    movedTouchFlags = new Uint8Array(nLinks * 2);
+  }
+  let nTouch = 0;
+  for (let i = 0; i < nLinks; i++) {
+    const s = links[i] as BlockLink;
     if (!touches(s, a, b)) {
+      movedTouchFlags[i] = 0;
       const w = throughWeight(s, preserveFlow);
       total += zoneObstruction(s, a) * w;
       if (b) total += zoneObstruction(s, b) * w;
-    } else if (refreshTouching) {
-      updateSegment(s);
+    } else {
+      movedTouchFlags[i] = 1;
+      movedTouchBuf[nTouch++] = i;
+      if (refreshTouching) updateSegment(s);
     }
     total += offFlow(s) * offFlowWeight;
   }
-  for (let i = 0; i < links.length; i++) {
-    const s = links[i];
-    if (!s || !touches(s, a, b)) continue;
+  for (let ti = 0; ti < nTouch; ti++) {
+    const i = movedTouchBuf[ti] as number;
+    const s = links[i] as BlockLink;
     total += shapeCost(s, preserveFlow, ctx) + throughCost(s, placed, preserveFlow);
-    for (let j = 0; j < links.length; j++) {
-      const t = links[j];
-      if (t && j !== i && (j > i || !touches(t, a, b))) total += crossingCost(s, t, preserveFlow);
+    for (let j = 0; j < nLinks; j++) {
+      if (j !== i && (j > i || movedTouchFlags[j] === 0)) {
+        total += crossingCost(s, links[j] as BlockLink, preserveFlow);
+      }
     }
   }
   return total;
 }
 
-export function isClear(
+function applyPairPose(
   a: Placed,
-  placed: readonly Placed[],
-  horizontalClearance = HORIZONTAL_CLEARANCE,
-  verticalClearance = VERTICAL_CLEARANCE,
-): boolean {
-  for (const b of placed) {
-    if (b === a) continue;
-    if (
-      a.x < b.x + b.block.width + horizontalClearance &&
-      b.x < a.x + a.block.width + horizontalClearance &&
-      a.y < b.y + b.block.height + verticalClearance &&
-      b.y < a.y + a.block.height + verticalClearance
-    ) {
-      return false;
-    }
+  ax: number,
+  ay: number,
+  aFlip: 0 | 1,
+  other: Placed | undefined,
+  ox: number,
+  oy: number,
+  oFlip: 0 | 1,
+): void {
+  a.x = ax;
+  a.y = ay;
+  a.flip = aFlip;
+  if (other) {
+    other.x = ox;
+    other.y = oy;
+    other.flip = oFlip;
   }
-  return true;
 }
 
 export function refreshTouchingSegments(
@@ -1058,88 +1156,57 @@ export function evaluateMove(
   const prevOY = other ? other.y : 0;
   const prevOFlip: 0 | 1 = other ? other.flip : 0;
 
-  a.x = nextAX;
-  a.y = nextAY;
-  a.flip = nextAFlip;
-  if (other) {
-    other.x = nextOX;
-    other.y = nextOY;
-    other.flip = nextOFlip;
-  }
+  applyPairPose(a, nextAX, nextAY, nextAFlip, other, nextOX, nextOY, nextOFlip);
   const clear =
     isClear(a, placed, horizontalClearance, verticalClearance) &&
     (!other || isClear(other, placed, horizontalClearance, verticalClearance));
-  a.x = prevAX;
-  a.y = prevAY;
-  a.flip = prevAFlip;
-  if (other) {
-    other.x = prevOX;
-    other.y = prevOY;
-    other.flip = prevOFlip;
-  }
+  applyPairPose(a, prevAX, prevAY, prevAFlip, other, prevOX, prevOY, prevOFlip);
   if (!clear) return Number.NaN;
 
   const before = movedCost(links, placed, a, other, false, ctx);
-  a.x = nextAX;
-  a.y = nextAY;
-  a.flip = nextAFlip;
-  if (other) {
-    other.x = nextOX;
-    other.y = nextOY;
-    other.flip = nextOFlip;
-  }
+  applyPairPose(a, nextAX, nextAY, nextAFlip, other, nextOX, nextOY, nextOFlip);
   return movedCost(links, placed, a, other, true, ctx) - before;
 }
 
-/** No other node of the zone stands beside the node on that side: 0 right, 1 left, 2 below, 3 above. */
-function isFreeSide(block: Block, id: string, side: number, flip: 0 | 1): boolean {
+/** Computes all 4 free-side bits (0 right, 1 left, 2 below, 3 above) in one pass over `block.nodes`. */
+function freeSideMask(block: Block, id: string, flip: 0 | 1): number {
   const own = block.nodes.get(id);
-  if (!own) return false;
-  const top = (nid: string, r: Rect) => (flip ? flippedY(block, r, nid) : r.y);
+  if (!own) return 0;
   const x = own.x + own.width / 2;
-  const ownTop = top(id, own);
+  const ownTop = flip ? flippedY(block, own, id) : own.y;
   const y = ownTop + STATION_CENTER;
+  let bits = 15;
   for (const [other, r] of block.nodes) {
     if (other === id) continue;
-    const otherTop = top(other, r);
-    const inRow = y > otherTop && y < otherTop + r.height;
-    const inColumn = x > r.x && x < r.x + r.width;
-    if (side === 0 && inRow && r.x > own.x) return false;
-    if (side === 1 && inRow && r.x < own.x) return false;
-    if (side === 2 && inColumn && otherTop > ownTop) return false;
-    if (side === 3 && inColumn && otherTop < ownTop) return false;
-  }
-  return true;
-}
-
-function freeSideMask(block: Block, id: string, flip: 0 | 1): number {
-  let bits = 0;
-  for (const side of [0, 1, 2, 3] as const) {
-    if (isFreeSide(block, id, side, flip)) bits |= 1 << side;
+    const otherTop = flip ? flippedY(block, r, other) : r.y;
+    if (y > otherTop && y < otherTop + r.height) {
+      if (r.x > own.x) bits &= ~1;
+      else if (r.x < own.x) bits &= ~2;
+    }
+    if (x > r.x && x < r.x + r.width) {
+      if (otherTop > ownTop) bits &= ~4;
+      else if (otherTop < ownTop) bits &= ~8;
+    }
+    if (bits === 0) break;
   }
   return bits;
 }
 
-function openWays(source: Block, from: string, target: Block, to: string): BlockLink['open'] {
-  const ways = (sourceFlip: 0 | 1, targetFlip: 0 | 1) => {
-    let bits = 0;
-    // A target to the right is met on its left side, and so on.
-    for (const [side, facing] of [
-      [0, 1],
-      [1, 0],
-      [2, 3],
-      [3, 2],
-    ] as const) {
-      if (
-        isFreeSide(source, from, side, sourceFlip) &&
-        isFreeSide(target, to, facing, targetFlip)
-      ) {
-        bits |= 1 << side;
-      }
-    }
-    return bits;
-  };
-  return [ways(0, 0), ways(0, 1), ways(1, 0), ways(1, 1)];
+function openWaysFromMasks(
+  sFree: readonly [number, number],
+  tFree: readonly [number, number],
+): BlockLink['open'] {
+  const ways = (sf: number, tf: number): number =>
+    ((sf & 1) & ((tf >> 1) & 1)) |
+    ((sf & 2) & ((tf << 1) & 2)) |
+    ((sf & 4) & ((tf >> 1) & 4)) |
+    ((sf & 8) & ((tf << 1) & 8));
+  return [
+    ways(sFree[0], tFree[0]),
+    ways(sFree[0], tFree[1]),
+    ways(sFree[1], tFree[0]),
+    ways(sFree[1], tFree[1]),
+  ];
 }
 
 /** The links between the zones placed as `placed`. A link inside one zone moves with it. */
@@ -1158,43 +1225,45 @@ export function buildLinks(
         p,
         x: r.x + r.width / 2,
         y: [r.y + STATION_CENTER, flippedY(p.block, r, id) + STATION_CENTER],
+        free: [freeSideMask(p.block, id, 0), freeSideMask(p.block, id, 1)],
       });
       blockOf.set(id, p.block.id);
     }
   }
-  return flow.connections.flatMap((e) => {
+  const out: BlockLink[] = [];
+  for (let i = 0; i < flow.connections.length; i++) {
+    const e = flow.connections[i] as FlowAnalysis['connections'][number];
     const a = anchorOf.get(e.from);
     const b = anchorOf.get(e.to);
-    if (!a || !b || a.p === b.p) return [];
+    if (!a || !b || a.p === b.p) continue;
     const auxTouch = flow.auxiliaryZones.has(a.p.block.id) || flow.auxiliaryZones.has(b.p.block.id);
-    return [
-      {
-        role: isLateAuxAlert(e, flow, blockOf) ? 'return' : e.role,
-        auxTouch,
-        source: a.p,
-        target: b.p,
-        sourceX: a.x,
-        targetX: b.x,
-        sourceY: a.y,
-        targetY: b.y,
-        from: e.from,
-        to: e.to,
-        fromIdx: a.idx,
-        toIdx: b.idx,
-        open: openWays(a.p.block, e.from, b.p.block, e.to),
-        sourceFree: [freeSideMask(a.p.block, e.from, 0), freeSideMask(a.p.block, e.from, 1)],
-        targetFree: [freeSideMask(b.p.block, e.to, 0), freeSideMask(b.p.block, e.to, 1)],
-        ax: 0,
-        ay: 0,
-        bx: 0,
-        by: 0,
-        minX: 0,
-        maxX: 0,
-        minY: 0,
-        maxY: 0,
-      },
-    ];
-  });
+    out.push({
+      role: isLateAuxAlert(e, flow, blockOf) ? 'return' : e.role,
+      auxTouch,
+      source: a.p,
+      target: b.p,
+      sourceX: a.x,
+      targetX: b.x,
+      sourceY: a.y,
+      targetY: b.y,
+      from: e.from,
+      to: e.to,
+      fromIdx: a.idx,
+      toIdx: b.idx,
+      open: openWaysFromMasks(a.free, b.free),
+      sourceFree: a.free,
+      targetFree: b.free,
+      ax: 0,
+      ay: 0,
+      bx: 0,
+      by: 0,
+      minX: 0,
+      maxX: 0,
+      minY: 0,
+      maxY: 0,
+    });
+  }
+  return out;
 }
 
 /**
@@ -1304,6 +1373,33 @@ export interface ArrangementScoreOptions {
  * staged-pipeline scoring (`'staged'`), corridor-intrusion cleanup (`'intrusion'`), and
  * flip/slack-rank evaluation (`'flip'`).
  */
+function toNodesOnlyLayout(placed: readonly Placed[]): Layout {
+  const nodes: Layout['nodes'] = {};
+  if (placed.length === 0) return { nodes, groups: {} };
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < placed.length; i++) {
+    const p = placed[i] as Placed;
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+  }
+  for (let i = 0; i < placed.length; i++) {
+    const p = placed[i] as Placed;
+    const left = Math.round(p.x - minX + ORIGIN.x);
+    const top = Math.round(p.y - minY + ORIGIN.y);
+    const { block } = p;
+    for (const [id, r] of block.nodes) {
+      nodes[id] = {
+        x: left + r.x,
+        y: top + (p.flip ? flippedY(block, r, id) : r.y),
+        width: r.width,
+        height: r.height,
+      };
+    }
+  }
+  return { nodes, groups: {} };
+}
+
 export function evaluateArrangementScore(
   doc: DavDocument,
   placed: readonly Placed[],
@@ -1314,49 +1410,30 @@ export function evaluateArrangementScore(
 ): number {
   refreshSegments(links);
   const mode = opts.mode ?? 'full';
-  const candLayout = opts.layout ?? toLayout(placed);
-
-  if (mode === 'flip') {
-    const preserveCrossing = opts.preserveFlowOverride ?? flowCtx.preserveFlow;
-    let obj =
-      linkCost(links, placed, flowCtx) +
-      diagramCrossingPenalty(doc, candLayout, flow, preserveCrossing);
-    if (opts.entryMask) {
-      for (let i = 0; i < placed.length; i++) {
-        if (opts.entryMask[i] === 1 && placed[i]?.flip === 1) obj += 120;
-      }
+  const candLayout = opts.layout ?? (mode === 'full' ? toLayout(placed) : toNodesOnlyLayout(placed));
+  const preserveCross =
+    mode === 'intrusion'
+      ? (opts.preserveFlowOverride ?? true)
+      : mode === 'full'
+        ? flowCtx.preserveFlow
+        : (opts.preserveFlowOverride ?? flowCtx.preserveFlow);
+  const baseObj =
+    linkCost(links, placed, flowCtx) + diagramCrossingPenalty(doc, candLayout, flow, preserveCross);
+  let entryPen = 0;
+  if (opts.entryMask && (mode === 'flip' || mode === 'full')) {
+    for (let i = 0; i < placed.length; i++) {
+      if (opts.entryMask[i] === 1 && placed[i]?.flip === 1) entryPen += 120;
     }
-    return obj;
   }
+  if (mode === 'flip') return baseObj + entryPen;
 
+  const ext = extent(placed);
+  const asp = ext.width / Math.max(1, ext.height);
   if (mode === 'intrusion') {
-    const ext = extent(placed);
-    const a = ext.width / Math.max(1, ext.height);
-    const tallAspectPen = a < 1.35 ? (1.35 - a) * 10000 : 0;
-    const intrusions = opts.intrusions ?? 0;
-    return (
-      linkCost(links, placed, flowCtx) +
-      diagramCrossingPenalty(doc, candLayout, flow, opts.preserveFlowOverride ?? true) +
-      intrusions * 4200 +
-      tallAspectPen
-    );
+    return baseObj + (opts.intrusions ?? 0) * 4200 + (asp < 1.35 ? (1.35 - asp) * 10000 : 0);
   }
-
   if (mode === 'staged') {
-    const ext = extent(placed);
-    const asp = ext.width / Math.max(1, ext.height);
-    const portraitPen = asp < 1.2 ? (1.2 - asp) * 35000 : 0;
-    return (
-      linkCost(links, placed, flowCtx) +
-      diagramCrossingPenalty(
-        doc,
-        candLayout,
-        flow,
-        opts.preserveFlowOverride ?? flowCtx.preserveFlow,
-      ) +
-      portraitPen -
-      straightLinks(links, placed) * STRAIGHT_WORTH
-    );
+    return baseObj + (asp < 1.2 ? (1.2 - asp) * 35000 : 0) - straightLinks(links, placed) * STRAIGHT_WORTH;
   }
 
   const layoutBounds = enclosingRect([
@@ -1364,8 +1441,6 @@ export function evaluateArrangementScore(
     ...Object.values(candLayout.groups),
   ]);
   const layoutAsp = layoutBounds.width / Math.max(1, layoutBounds.height);
-  const ext = extent(placed);
-  const asp = ext.width / Math.max(1, ext.height);
   const connectedCount = placed.length;
   const minAsp = connectedCount >= 7 ? 1.28 : 1.08;
   const portraitPen =
@@ -1390,12 +1465,6 @@ export function evaluateArrangementScore(
           ? (minNoAuxAsp - clampedAsp) * 18000
           : 0
       : 0;
-  let entryPen = 0;
-  if (opts.entryMask) {
-    for (let i = 0; i < placed.length; i++) {
-      if (opts.entryMask[i] === 1 && placed[i]?.flip === 1) entryPen += 120;
-    }
-  }
 
   let primaryThroughPen = 0;
   if (flowCtx.preserveFlow && firstAuxIdx >= 0 && !hasNestedGroups) {
@@ -1412,19 +1481,9 @@ export function evaluateArrangementScore(
     }
   }
   const rShare = flowCtx.preserveFlow ? rightwardShare(links, flowCtx) : 1;
-  const lowRightPen =
-    flowCtx.preserveFlow && connectedCount <= 6 && rShare < 0.5 ? (0.5 - rShare) * 25000 : 0;
-  const needDefects =
-    flowCtx.preserveFlow && connectedCount <= 6 && (hasNestedGroups || firstAuxIdx >= 0);
-  const defects = needDefects
-    ? estimateRoutingDefects(links, placed)
-    : {
-        jogs: 0,
-        portWindings: 0,
-        primaryPortWindings: 0,
-        sharedCrossings: 0,
-        orthoPrimaryCrossings: 0,
-      };
+  const lowRightPen = flowCtx.preserveFlow && connectedCount <= 6 && rShare < 0.5 ? (0.5 - rShare) * 25000 : 0;
+  const needDefects = flowCtx.preserveFlow && connectedCount <= 6 && (hasNestedGroups || firstAuxIdx >= 0);
+  const defects = needDefects ? estimateRoutingDefects(links, placed) : emptyDefects();
   const auxPriCrossExtra =
     flowCtx.preserveFlow && firstAuxIdx >= 0 && connectedCount <= 6
       ? primaryCrossingsOf(flow.connections, candLayout) * 350
@@ -1451,39 +1510,24 @@ export function evaluateArrangementScore(
       if (isCrossRow(flowCtx, za, zb)) continue;
       const u = byId.get(za);
       const v = byId.get(zb);
-      if (u && v && u.x + u.block.width + HORIZONTAL_CLEARANCE > v.x) {
-        stageOverlapExtra += 6000;
-      }
+      if (u && v && u.x + u.block.width + HORIZONTAL_CLEARANCE > v.x) stageOverlapExtra += 6000;
     }
     if (connectedCount >= 7) {
-      const rectMap = new Map(
-        placed.map((p) => [
-          p.block.id,
-          { x: p.x, y: p.y, width: p.block.width, height: p.block.height },
-        ]),
-      );
       stageOverlapExtra +=
-        countCorridorIntrusions(
-          flowCtx.corridors,
-          rectMap,
-          flowCtx.wrapped ? flowCtx.rowOfBlock : undefined,
-        ) *
+        countCorridorIntrusions(flowCtx.corridors, placedRectMap(placed), flowCtx.wrapped ? flowCtx.rowOfBlock : undefined) *
           4200 +
         primaryCrossingsOf(flow.connections, candLayout) * 420;
     }
   }
 
-  const sparsePen = !flowCtx.preserveFlow
-    ? (() => {
-        const area = placed.reduce((s, p) => s + p.block.width * p.block.height, 0);
-        const fill = area / Math.max(1, ext.width * ext.height);
-        return fill < 0.54 ? (0.54 - fill) * 12000 : 0;
-      })()
-    : 0;
+  let sparsePen = 0;
+  if (!flowCtx.preserveFlow) {
+    const fill = placed.reduce((s, p) => s + p.block.width * p.block.height, 0) / Math.max(1, ext.width * ext.height);
+    if (fill < 0.54) sparsePen = (0.54 - fill) * 12000;
+  }
 
   return (
-    linkCost(links, placed, flowCtx) +
-    diagramCrossingPenalty(doc, candLayout, flow, flowCtx.preserveFlow) +
+    baseObj +
     entryPen +
     wallPen +
     sparsePen +
@@ -1616,12 +1660,12 @@ export function createFastCrossingEvaluator(
     const tby = sBy[j] ?? 0;
     const s1 = dx1 * (tay - ay) - dy1 * (tax - ax);
     const s2 = dx1 * (tby - ay) - dy1 * (tbx - ax);
-    if (Math.sign(s1) * Math.sign(s2) >= 0) return false;
+    if (s1 > 0 ? s2 >= 0 : s1 < 0 ? s2 <= 0 : true) return false;
     const dx2 = tbx - tax;
     const dy2 = tby - tay;
     const s3 = dx2 * (ay - tay) - dy2 * (ax - tax);
     const s4 = dx2 * ((sBy[i] ?? 0) - tay) - dy2 * ((sBx[i] ?? 0) - tax);
-    return Math.sign(s3) * Math.sign(s4) < 0;
+    return s3 > 0 ? s4 < 0 : s3 < 0 ? s4 > 0 : false;
   };
 
   syncSegCoords(placed);
@@ -1714,11 +1758,16 @@ export function evaluateAnchoredObjective(
   backPriCount: number,
 ): number {
   const { totalCross, priCross } = evaluator.syncAndCountCrossings(placed);
-  const intrusions = evaluator.countIntrusions(
-    placed,
-    flowCtx.corridors,
-    flowCtx.wrapped ? flowCtx.rowOfBlock : undefined,
-  );
+  let intrusions = 0;
+  const { corridors } = flowCtx;
+  if (corridors.length > 0) {
+    if (flowCtx.wrapped && flowCtx.rowOfBlock) {
+      intrusions = evaluator.countIntrusions(placed, corridors, flowCtx.rowOfBlock);
+    } else {
+      populateFlowSlots(placed, flowCtx);
+      intrusions = countIndexedCorridorIntrusions(placed, flowCtx, false);
+    }
+  }
   const e = extent(placed);
   const a = e.width / Math.max(1, e.height);
   const pPen = a < 1.28 ? (1.28 - a) * 35000 : 0;

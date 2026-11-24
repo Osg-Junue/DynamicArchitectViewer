@@ -137,10 +137,7 @@ function subtractIntervals(lo: number, hi: number, gaps: readonly Interval[]): I
 function gappedGroupBorderPath(rect: Rect, mountedMasks: readonly Rect[]): string | null {
   const { x, y, width: w, height: h } = rect;
   const r = Math.min(GROUP_RADIUS, w / 2, h / 2);
-  const topGaps: Interval[] = [];
-  const rightGaps: Interval[] = [];
-  const botGaps: Interval[] = [];
-  const leftGaps: Interval[] = [];
+  const gaps: [Interval[], Interval[], Interval[], Interval[]] = [[], [], [], []];
   const tol = 2;
 
   for (const box of mountedMasks) {
@@ -148,38 +145,17 @@ function gappedGroupBorderPath(rect: Rect, mountedMasks: readonly Rect[]): strin
     const bx2 = box.x + box.width + MOUNT_BORDER_GAP_PAD;
     const by1 = box.y - MOUNT_BORDER_GAP_PAD;
     const by2 = box.y + box.height + MOUNT_BORDER_GAP_PAD;
-    if (box.y <= y + tol && box.y + box.height >= y - tol && bx2 > x + r && bx1 < x + w - r) {
-      topGaps.push([bx1, bx2]);
+    if (bx2 > x + r && bx1 < x + w - r) {
+      if (box.y <= y + tol && box.y + box.height >= y - tol) gaps[0].push([bx1, bx2]);
+      if (box.y <= y + h + tol && box.y + box.height >= y + h - tol) gaps[2].push([bx1, bx2]);
     }
-    if (
-      box.x <= x + w + tol &&
-      box.x + box.width >= x + w - tol &&
-      by2 > y + r &&
-      by1 < y + h - r
-    ) {
-      rightGaps.push([by1, by2]);
-    }
-    if (
-      box.y <= y + h + tol &&
-      box.y + box.height >= y + h - tol &&
-      bx2 > x + r &&
-      bx1 < x + w - r
-    ) {
-      botGaps.push([bx1, bx2]);
-    }
-    if (box.x <= x + tol && box.x + box.width >= x - tol && by2 > y + r && by1 < y + h - r) {
-      leftGaps.push([by1, by2]);
+    if (by2 > y + r && by1 < y + h - r) {
+      if (box.x <= x + w + tol && box.x + box.width >= x + w - tol) gaps[1].push([by1, by2]);
+      if (box.x <= x + tol && box.x + box.width >= x - tol) gaps[3].push([by1, by2]);
     }
   }
 
-  if (
-    topGaps.length === 0 &&
-    rightGaps.length === 0 &&
-    botGaps.length === 0 &&
-    leftGaps.length === 0
-  ) {
-    return null;
-  }
+  if (gaps.every((g) => g.length === 0)) return null;
 
   const fmt = (n: number) => Number(n.toFixed(2));
   const cmds: string[] = [];
@@ -192,44 +168,35 @@ function gappedGroupBorderPath(rect: Rect, mountedMasks: readonly Rect[]): strin
       curY = py;
     }
   };
-  const lineTo = (px: number, py: number) => {
-    cmds.push(`L ${fmt(px)} ${fmt(py)}`);
-    curX = px;
-    curY = py;
+  const emitSide = (
+    lo: number,
+    hi: number,
+    sideGaps: Interval[],
+    rev: boolean,
+    pt: (t: number) => [number, number],
+    arcFrom: [number, number],
+    arcEnd: [number, number],
+  ) => {
+    const segs = subtractIntervals(lo, hi, sideGaps);
+    if (rev) segs.reverse();
+    for (const [a, b] of segs) {
+      const [sx, sy] = pt(rev ? b : a);
+      const [ex, ey] = pt(rev ? a : b);
+      moveTo(sx, sy);
+      cmds.push(`L ${fmt(ex)} ${fmt(ey)}`);
+      curX = ex;
+      curY = ey;
+    }
+    moveTo(arcFrom[0], arcFrom[1]);
+    cmds.push(`A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(arcEnd[0])} ${fmt(arcEnd[1])}`);
+    curX = arcEnd[0];
+    curY = arcEnd[1];
   };
-  const arcTo = (px: number, py: number) => {
-    cmds.push(`A ${fmt(r)} ${fmt(r)} 0 0 1 ${fmt(px)} ${fmt(py)}`);
-    curX = px;
-    curY = py;
-  };
 
-  for (const [a, b] of subtractIntervals(x + r, x + w - r, topGaps)) {
-    moveTo(a, y);
-    lineTo(b, y);
-  }
-  moveTo(x + w - r, y);
-  arcTo(x + w, y + r);
-
-  for (const [a, b] of subtractIntervals(y + r, y + h - r, rightGaps)) {
-    moveTo(x + w, a);
-    lineTo(x + w, b);
-  }
-  moveTo(x + w, y + h - r);
-  arcTo(x + w - r, y + h);
-
-  for (const [a, b] of subtractIntervals(x + r, x + w - r, botGaps).reverse()) {
-    moveTo(b, y + h);
-    lineTo(a, y + h);
-  }
-  moveTo(x + r, y + h);
-  arcTo(x, y + h - r);
-
-  for (const [a, b] of subtractIntervals(y + r, y + h - r, leftGaps).reverse()) {
-    moveTo(x, b);
-    lineTo(x, a);
-  }
-  moveTo(x, y + r);
-  arcTo(x + r, y);
+  emitSide(x + r, x + w - r, gaps[0], false, (t) => [t, y], [x + w - r, y], [x + w, y + r]);
+  emitSide(y + r, y + h - r, gaps[1], false, (t) => [x + w, t], [x + w, y + h - r], [x + w - r, y + h]);
+  emitSide(x + r, x + w - r, gaps[2], true, (t) => [t, y + h], [x + r, y + h], [x, y + h - r]);
+  emitSide(y + r, y + h - r, gaps[3], true, (t) => [x, t], [x, y + r], [x + r, y]);
 
   return cmds.join(' ');
 }
@@ -240,65 +207,39 @@ function groupElement(g: ResolvedGroup, mountedMasks: readonly Rect[]): VElement
   // Attenuate fill opacity slightly at deeper nesting levels so 4–6 stacked frames do not darken
   // sub-labels inside leaf subnets.
   const fillOpacity = g.color
-    ? g.depth === 0
-      ? 0.14
-      : g.depth === 1
-        ? 0.08
-        : g.depth === 2
-          ? 0.055
-          : 0.04
-    : g.depth === 0
-      ? 0.07
-      : g.depth === 1
-        ? 0.04
-        : 0.025;
+    ? ([0.14, 0.08, 0.055][g.depth] ?? 0.04)
+    : ([0.07, 0.04][g.depth] ?? 0.025);
+  const fill = g.color ? paint(g.color) : THEME_COLOR.fg;
   const strokeAttrs = {
     // A hairline in the zone's own color: boost stroke contrast slightly at depth >= 2 where
     // fill opacity is heavily attenuated so deep nested boundaries (e.g. AZ/Subnet) stay crisp.
-    stroke: g.color ? paint(g.color) : THEME_COLOR.fg,
+    stroke: fill,
     'stroke-opacity': g.color ? (g.depth >= 2 ? 0.72 : 0.55) : g.depth >= 2 ? 0.42 : 0.28,
     'stroke-width':
       g.border === 'dashed' ? (g.depth >= 2 ? 1.5 : 1.25) : g.depth >= 2 ? 1.15 : 0.75,
     'stroke-dasharray': g.border === 'dashed' ? '7 5' : undefined,
     'vector-effect': 'non-scaling-stroke',
   };
+  const rectBase = { x, y, width, height, rx: GROUP_RADIUS, fill, 'fill-opacity': fillOpacity };
   const gappedPath = mountedMasks.length > 0 ? gappedGroupBorderPath(g.rect, mountedMasks) : null;
-  if (gappedPath) {
-    return h(
-      'g',
-      { class: dimClass('dav-group', g.dimmed), 'data-id': g.id },
-      h('rect', {
-        x,
-        y,
-        width,
-        height,
-        rx: GROUP_RADIUS,
-        fill: g.color ? paint(g.color) : THEME_COLOR.fg,
-        'fill-opacity': fillOpacity,
-        stroke: 'none',
-      }),
-      h('path', {
-        d: gappedPath,
-        fill: 'none',
-        class: 'dav-group-border',
-        ...strokeAttrs,
-      }),
-    );
-  }
-  return h(
-    'g',
-    { class: dimClass('dav-group', g.dimmed), 'data-id': g.id },
-    h('rect', {
-      x,
-      y,
-      width,
-      height,
-      rx: GROUP_RADIUS,
-      fill: g.color ? paint(g.color) : THEME_COLOR.fg,
-      'fill-opacity': fillOpacity,
-      ...strokeAttrs,
-    }),
-  );
+  const children = gappedPath
+    ? [
+        h('rect', { ...rectBase, stroke: 'none' }),
+        h('path', { d: gappedPath, fill: 'none', class: 'dav-group-border', ...strokeAttrs }),
+      ]
+    : [h('rect', { ...rectBase, ...strokeAttrs })];
+  return h('g', { class: dimClass('dav-group', g.dimmed), 'data-id': g.id }, ...children);
+}
+
+function wrappedTspans(
+  lines: readonly string[],
+  x: number,
+  lineHeight: number,
+  fallback: string,
+): Array<VElement | string> {
+  return lines.length > 1
+    ? lines.map((line, i) => h('tspan', { x, dy: i === 0 ? 0 : lineHeight }, line))
+    : [lines[0] ?? fallback];
 }
 
 /** A zone's name (and optional icon), in a layer above the rails so that no line can run over it. */
@@ -307,24 +248,19 @@ function groupLabelElement(g: ResolvedGroup, icons: IconShapes): VElement {
   const hasIcon = g.icon !== undefined;
   const room = zoneLabelRoom(width, hasIcon);
   const labelX = x + ZONE_LABEL.inset + (hasIcon ? ZONE_LABEL.iconOffset : 0);
-  const lines = wrapText(g.label, ZONE_LABEL.size, room, 2);
-  const content =
-    lines.length > 1
-      ? lines.map((line, i) =>
-          h('tspan', { x: labelX, dy: i === 0 ? 0 : ZONE_LABEL.lineHeight }, line),
-        )
-      : [lines[0] ?? fitText(g.label, ZONE_LABEL.size, room)];
+  const content = wrappedTspans(
+    wrapText(g.label, ZONE_LABEL.size, room, 2),
+    labelX,
+    ZONE_LABEL.lineHeight,
+    fitText(g.label, ZONE_LABEL.size, room),
+  );
   const iconEl = g.icon
     ? iconGlyph(
         icons,
         g.icon,
         { x: x + ZONE_LABEL.inset + ZONE_LABEL.iconSize / 2, y: y + ZONE_LABEL.baseline - 5.5 },
         ZONE_LABEL.iconSize,
-        {
-          stroke: g.color ? paint(g.color) : THEME_COLOR.fg,
-          'stroke-width': 2.1,
-          class: 'dav-group-icon',
-        },
+        { stroke: g.color ? paint(g.color) : THEME_COLOR.fg, 'stroke-width': 2.1, class: 'dav-group-icon' },
       )
     : null;
   return h(
@@ -333,13 +269,7 @@ function groupLabelElement(g: ResolvedGroup, icons: IconShapes): VElement {
     iconEl,
     h(
       'text',
-      {
-        x: labelX,
-        y: y + ZONE_LABEL.baseline,
-        class: 'dav-group-label',
-        'font-size': ZONE_LABEL.size,
-        fill: THEME_COLOR.fg,
-      },
+      { x: labelX, y: y + ZONE_LABEL.baseline, class: 'dav-group-label', 'font-size': ZONE_LABEL.size, fill: THEME_COLOR.fg },
       ...content,
     ),
   );
@@ -449,16 +379,21 @@ const NODE_LABEL_OFFSET = 94;
 const NODE_LABEL_WRAP_OFFSET = 86;
 const NODE_LABEL_WRAP_LINE_HEIGHT = 15;
 
-/** Bounding box of a border-mounted node's label and sub-label for group border stroke gaps. */
-function mountedLabelBox(n: ResolvedNode): Rect {
+function nodeLabelMetrics(n: ResolvedNode) {
   const { x, y, width } = n.rect;
-  const cx = x + width / 2;
   const labelLines = wrapText(n.label, NODE_LABEL_SIZE, width, 2, 'bold');
   const wrapped = labelLines.length > 1;
   const labelY = y + (wrapped ? NODE_LABEL_WRAP_OFFSET : NODE_LABEL_OFFSET);
   const subY =
     y +
     (wrapped ? NODE_LABEL_WRAP_OFFSET + NODE_LABEL_WRAP_LINE_HEIGHT + 14 : NODE_LABEL_OFFSET + 17);
+  return { cx: x + width / 2, labelLines, wrapped, labelY, subY };
+}
+
+/** Bounding box of a border-mounted node's label and sub-label for group border stroke gaps. */
+function mountedLabelBox(n: ResolvedNode): Rect {
+  const { width } = n.rect;
+  const { cx, labelLines, wrapped, labelY, subY } = nodeLabelMetrics(n);
   const labelW = Math.max(0, ...labelLines.map((line) => textWidth(line, NODE_LABEL_SIZE, 'bold')));
   const subW = n.sub ? textWidth(fitText(n.sub, NODE_SUB_SIZE, width), NODE_SUB_SIZE) : 0;
   const maskW = Math.min(width, Math.max(labelW, subW) + 8);
@@ -475,79 +410,46 @@ function mountedLabelBox(n: ResolvedNode): Rect {
 }
 
 function nodeElement(n: ResolvedNode, icons: IconShapes): VElement {
-  const { x, y, width } = n.rect;
+  const { width } = n.rect;
   const station = stationRect(n.rect, n.icon);
   const isWindow = n.icon === 'screen' || n.icon === 'modal';
-  const accent = n.accent ? paint(n.accent) : undefined;
+  const strokeColor = n.accent ? paint(n.accent) : THEME_COLOR.fg;
 
-  const cx = x + width / 2;
+  const { cx, labelLines, labelY, subY } = nodeLabelMetrics(n);
   const cy = station.y + station.height / 2;
-  const shape = {
-    fill: THEME_COLOR.nodeBg,
-    stroke: accent ?? THEME_COLOR.fg,
-    'stroke-width': 3.5,
-    class: 'dav-station',
-  };
-  const iconCy = isWindow ? cy + WINDOW_BAR / 2 : cy;
-  const iconSize = isWindow ? WINDOW_ICON_SIZE : ICON_SIZE;
-  const labelLines = wrapText(n.label, NODE_LABEL_SIZE, width, 2, 'bold');
-  const wrapped = labelLines.length > 1;
-  const labelY = y + (wrapped ? NODE_LABEL_WRAP_OFFSET : NODE_LABEL_OFFSET);
-  const subY =
-    y +
-    (wrapped ? NODE_LABEL_WRAP_OFFSET + NODE_LABEL_WRAP_LINE_HEIGHT + 14 : NODE_LABEL_OFFSET + 17);
-  const labelContent = wrapped
-    ? labelLines.map((line, i) =>
-        h('tspan', { x: cx, dy: i === 0 ? 0 : NODE_LABEL_WRAP_LINE_HEIGHT }, line),
-      )
-    : [labelLines[0] ?? fitText(n.label, NODE_LABEL_SIZE, width, 'bold')];
+  const shape = { fill: THEME_COLOR.nodeBg, stroke: strokeColor, 'stroke-width': 3.5, class: 'dav-station' };
+  const labelContent = wrappedTspans(
+    labelLines,
+    cx,
+    NODE_LABEL_WRAP_LINE_HEIGHT,
+    fitText(n.label, NODE_LABEL_SIZE, width, 'bold'),
+  );
 
   return h(
     'g',
     { class: dimClass('dav-node', n.dimmed), 'data-id': n.id },
     h('title', {}, n.sub ? `${n.label}\n${n.sub}` : n.label),
     isWindow
-      ? h('rect', {
-          x: station.x,
-          y: station.y,
-          width: station.width,
-          height: station.height,
-          rx: 6,
-          ...shape,
-        })
+      ? h('rect', { x: station.x, y: station.y, width: station.width, height: station.height, rx: 6, ...shape })
       : h('circle', { cx, cy, r: station.width / 2, ...shape }),
-    isWindow ? windowBar(station, shape.stroke) : null,
-    iconGlyph(icons, n.icon, { x: cx, y: iconCy }, iconSize, {
-      stroke: accent ?? THEME_COLOR.fg,
+    isWindow ? windowBar(station, strokeColor) : null,
+    iconGlyph(icons, n.icon, { x: cx, y: isWindow ? cy + WINDOW_BAR / 2 : cy }, isWindow ? WINDOW_ICON_SIZE : ICON_SIZE, {
+      stroke: strokeColor,
       'stroke-width': 2,
     }),
     h(
       'text',
-      {
-        x: cx,
-        y: labelY,
-        'text-anchor': 'middle',
-        class: 'dav-node-label',
-        'font-size': NODE_LABEL_SIZE,
-        fill: THEME_COLOR.fg,
-      },
+      { x: cx, y: labelY, 'text-anchor': 'middle', class: 'dav-node-label', 'font-size': NODE_LABEL_SIZE, fill: THEME_COLOR.fg },
       ...labelContent,
     ),
     n.sub
       ? h(
           'text',
-          {
-            x: cx,
-            y: subY,
-            'text-anchor': 'middle',
-            class: 'dav-node-sub',
-            'font-size': NODE_SUB_SIZE,
-            fill: THEME_COLOR.fg,
-          },
+          { x: cx, y: subY, 'text-anchor': 'middle', class: 'dav-node-sub', 'font-size': NODE_SUB_SIZE, fill: THEME_COLOR.fg },
           fitText(n.sub, NODE_SUB_SIZE, width),
         )
       : null,
-    n.badge ? badge(cx, station.y, n.badge, accent ?? THEME_COLOR.fg) : null,
+    n.badge ? badge(cx, station.y, n.badge, strokeColor) : null,
   );
 }
 
@@ -556,19 +458,8 @@ function windowBar(station: Rect, stroke: string): VElement {
   return h(
     'g',
     {},
-    h('path', {
-      d: `M ${station.x} ${lineY} H ${station.x + station.width}`,
-      stroke,
-      'stroke-width': 1.75,
-    }),
-    ...[0, 1].map((i) =>
-      h('circle', {
-        cx: station.x + 7 + i * 5,
-        cy: station.y + WINDOW_BAR / 2 + 0.5,
-        r: 1.4,
-        fill: stroke,
-      }),
-    ),
+    h('path', { d: `M ${station.x} ${lineY} H ${station.x + station.width}`, stroke, 'stroke-width': 1.75 }),
+    ...[0, 1].map((i) => h('circle', { cx: station.x + 7 + i * 5, cy: station.y + WINDOW_BAR / 2 + 0.5, r: 1.4, fill: stroke })),
   );
 }
 
@@ -580,16 +471,6 @@ function badge(cx: number, stationTop: number, text: string, color: string): VEl
     'g',
     { class: 'dav-badge' },
     h('rect', { x: cx - width / 2, y, width, height: 20, rx: 10, fill: color }),
-    h(
-      'text',
-      {
-        x: cx,
-        y: y + 14,
-        'text-anchor': 'middle',
-        'font-size': BADGE_SIZE,
-        fill: THEME_COLOR.bg,
-      },
-      label,
-    ),
+    h('text', { x: cx, y: y + 14, 'text-anchor': 'middle', 'font-size': BADGE_SIZE, fill: THEME_COLOR.bg }, label),
   );
 }

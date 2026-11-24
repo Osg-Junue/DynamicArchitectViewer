@@ -1,9 +1,8 @@
 import { pushToMap } from '../model/text';
 import type { DavDocument } from '../model/types';
-import { idPair, parentMap, topLevelGroups, zoneOfGroups } from '../model/zones';
+import { idPair, parentMap, topLevelGroups } from '../model/zones';
 import { analyzeFlow, analyzeScopeFlow, type FlowAnalysis, flowPairKey } from './flow';
 import {
-  EMPTY_GROUP_CONTENT,
   enclosingRect,
   GROUP_PADDING,
   groupHeaderHeight,
@@ -14,12 +13,17 @@ import {
   selfLoopRoom,
   zoneMinWidth,
 } from './metrics';
+import { isUnequalTwinTemplateActive, mirrorUnequalTwinBlocks } from './twinAlign';
 import {
   type Block,
   buildSingleZoneBlock,
   type ColumnLayout,
   computeFlipMetadata,
+  emptyGroupBlock,
   flippedY,
+  getMemoizedDocLoops,
+  getMemoizedRecursiveBlock,
+  getMemoizedZoneOfGroups,
   NESTED_SPACING,
   ownersOf,
   type Placed,
@@ -185,25 +189,69 @@ function detectIsomorphicSiblings(
   return symmetryGroups;
 }
 
+const blockExtraTop = (b: Block): number => (b.groups.size === 0 ? b.loopRoom : 0);
+
+const colBlocksHeight = (col: readonly Block[], rowGap: number, includeLoop = true): number =>
+  col.reduce((s, b) => s + b.height + (includeLoop ? blockExtraTop(b) : 0), 0) +
+  Math.max(0, col.length - 1) * rowGap;
+
+const nodesWithinPeerRatio = (a: Block, b: Block): boolean =>
+  Math.abs(a.nodes.size - b.nodes.size) <= Math.max(1, Math.floor(Math.min(a.nodes.size, b.nodes.size) / 2));
+
+function buildGroupBlock(
+  zoneId: string,
+  width: number,
+  height: number,
+  head: number,
+  contentHeight: number,
+  loopRoom: number,
+  nodeLoopRoom: Map<string, number>,
+  flippable: boolean,
+  nodes: Map<string, Rect>,
+  groups: Map<string, Rect>,
+  descNodes: ReadonlyArray<{ id: string; parentId?: string }>,
+  descGroups: ReadonlyArray<{ id: string; parentId?: string }>,
+  recursive = false,
+): Block {
+  const { groupsFlipped, reflectConst } = computeFlipMetadata(
+    zoneId,
+    descNodes,
+    descGroups,
+    loopRoom,
+    nodes,
+    groups,
+  );
+  return {
+    id: zoneId,
+    width,
+    height,
+    head,
+    contentHeight,
+    loopRoom,
+    nodeLoopRoom,
+    flippable,
+    nodes,
+    groups,
+    groupsFlipped,
+    reflectConst,
+    ...(recursive ? { recursive: true } : {}),
+  };
+}
+
 /** Expands a rigid `Block`'s width to `targetWidth`, centering all contained nodes and groups horizontally. */
 function widenBlock(block: Block, targetWidth: number): Block {
   if (targetWidth <= block.width) return block;
   const dx = Math.round((targetWidth - block.width) / 2);
   const shiftRect = (r: Rect): Rect => ({ ...r, x: r.x + dx });
-  const nodes = new Map([...block.nodes].map(([id, r]) => [id, shiftRect(r)]));
-  const groups = new Map(
-    [...block.groups].map(([id, r]) => [
-      id,
-      id === block.id ? { ...r, width: targetWidth } : shiftRect(r),
-    ]),
-  );
-  const groupsFlipped = new Map(
-    [...block.groupsFlipped].map(([id, r]) => [
-      id,
-      id === block.id ? { ...r, width: targetWidth } : shiftRect(r),
-    ]),
-  );
-  return { ...block, width: targetWidth, nodes, groups, groupsFlipped };
+  const remapGroups = (src: ReadonlyMap<string, Rect>): Map<string, Rect> =>
+    new Map([...src].map(([id, r]) => [id, id === block.id ? { ...r, width: targetWidth } : shiftRect(r)]));
+  return {
+    ...block,
+    width: targetWidth,
+    nodes: new Map([...block.nodes].map(([id, r]) => [id, shiftRect(r)])),
+    groups: remapGroups(block.groups),
+    groupsFlipped: remapGroups(block.groupsFlipped),
+  };
 }
 
 /**
@@ -362,16 +410,12 @@ function makeNodeBlock(id: string, docLoops: ReadonlyMap<string, number>): Block
 
 /** Computes the visual bounding box of placed child blocks, preserving room for self-loops on direct nodes. */
 function visualBoundsOf(placed: readonly Placed[]): Rect {
-  const rects: Rect[] = placed.map((p) => {
-    const extraTop = p.block.groups.size === 0 ? p.block.loopRoom : 0;
-    return {
-      x: p.x,
-      y: p.y - extraTop,
-      width: p.block.width,
-      height: p.block.height + extraTop,
-    };
-  });
-  return enclosingRect(rects);
+  return enclosingRect(
+    placed.map((p) => {
+      const extraTop = blockExtraTop(p.block);
+      return { x: p.x, y: p.y - extraTop, width: p.block.width, height: p.block.height + extraTop };
+    }),
+  );
 }
 
 /** Wraps placed child blocks inside a parent group's frame, honoring header width/height guarantees. */
@@ -381,27 +425,7 @@ function wrapPlacedChildren(doc: DavDocument, zoneId: string, placed: readonly P
   const groupLabel = group?.label ?? '';
   const hasIcon = Boolean(group?.icon);
 
-  if (placed.length === 0) {
-    const rawWidth = EMPTY_GROUP_CONTENT.width + pad * 2;
-    const width = Math.max(rawWidth, zoneMinWidth(groupLabel, hasIcon));
-    const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad;
-    const height = head + EMPTY_GROUP_CONTENT.height + pad;
-    const groupsMap = new Map<string, Rect>([[zoneId, { x: 0, y: 0, width, height }]]);
-    return {
-      id: zoneId,
-      width,
-      height,
-      head,
-      contentHeight: EMPTY_GROUP_CONTENT.height,
-      loopRoom: 0,
-      nodeLoopRoom: new Map(),
-      flippable: false,
-      nodes: new Map(),
-      groups: groupsMap,
-      groupsFlipped: new Map(groupsMap),
-      reflectConst: new Map(),
-    };
-  }
+  if (placed.length === 0) return emptyGroupBlock(zoneId, groupLabel, hasIcon);
 
   const bounds = visualBoundsOf(placed);
   const roundedPlaced = placed.map((p) => ({
@@ -413,14 +437,12 @@ function wrapPlacedChildren(doc: DavDocument, zoneId: string, placed: readonly P
   let maxBot = 0;
   let minTop = 0;
   for (const { p, rx, ry } of roundedPlaced) {
-    const extraTop = p.block.groups.size === 0 ? p.block.loopRoom : 0;
-    minTop = Math.min(minTop, ry - extraTop);
+    minTop = Math.min(minTop, ry - blockExtraTop(p.block));
     maxRight = Math.max(maxRight, rx + p.block.width);
     maxBot = Math.max(maxBot, ry + p.block.height);
   }
-  const contentWidth = maxRight;
   const contentHeight = maxBot - minTop;
-  const rawWidth = contentWidth + pad * 2;
+  const rawWidth = maxRight + pad * 2;
   const width = Math.max(rawWidth, zoneMinWidth(groupLabel, hasIcon));
   const padLeft = pad + Math.round((width - rawWidth) / 2);
   const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad;
@@ -435,18 +457,12 @@ function wrapPlacedChildren(doc: DavDocument, zoneId: string, placed: readonly P
     const bx = padLeft + rx;
     const by = head + ry - minTop;
     for (const [nid, nr] of block.nodes) {
-      nodesMap.set(nid, {
-        ...nr,
-        x: bx + nr.x,
-        y: by + (p.flip ? flippedY(block, nr, nid) : nr.y),
-      });
+      nodesMap.set(nid, { ...nr, x: bx + nr.x, y: by + (p.flip ? flippedY(block, nr, nid) : nr.y) });
     }
     for (const [gid, gr] of p.flip ? block.groupsFlipped : block.groups) {
       groupsMap.set(gid, { ...gr, x: bx + gr.x, y: by + gr.y });
     }
-    for (const [nid, room] of block.nodeLoopRoom) {
-      nodeLoopRoom.set(nid, room);
-    }
+    for (const [nid, room] of block.nodeLoopRoom) nodeLoopRoom.set(nid, room);
   }
 
   const detachParent = <T extends { parentId?: string }>(item: T) => {
@@ -454,34 +470,21 @@ function wrapPlacedChildren(doc: DavDocument, zoneId: string, placed: readonly P
     const { parentId: _p, ...rest } = item;
     return rest;
   };
-  const descNodes = doc.nodes.filter((n) => nodesMap.has(n.id)).map(detachParent);
-  const descGroups = doc.groups
-    .filter((g) => g.id !== zoneId && groupsMap.has(g.id))
-    .map(detachParent);
-  const { groupsFlipped, reflectConst } = computeFlipMetadata(
+  return buildGroupBlock(
     zoneId,
-    descNodes,
-    descGroups,
-    0,
-    nodesMap,
-    groupsMap,
-  );
-
-  return {
-    id: zoneId,
     width,
     height,
     head,
     contentHeight,
-    loopRoom: 0,
+    0,
     nodeLoopRoom,
-    flippable: false,
-    nodes: nodesMap,
-    groups: groupsMap,
-    groupsFlipped,
-    reflectConst,
-    recursive: true,
-  };
+    false,
+    nodesMap,
+    groupsMap,
+    doc.nodes.filter((n) => nodesMap.has(n.id)).map(detachParent),
+    doc.groups.filter((g) => g.id !== zoneId && groupsMap.has(g.id)).map(detachParent),
+    true,
+  );
 }
 
 interface WrappedRowPlan {
@@ -507,11 +510,7 @@ function planContainerRowWrap(
   if (depth < 1 || k < 2) return undefined;
 
   const colW = columns.map((c) => Math.max(0, ...c.map((b) => b.width)));
-  const colH = columns.map(
-    (c) =>
-      c.reduce((s, b) => s + b.height + (b.groups.size === 0 ? b.loopRoom : 0), 0) +
-      Math.max(0, c.length - 1) * spacing.rowGap,
-  );
+  const colH = columns.map((c) => colBlocksHeight(c, spacing.rowGap));
   const colHasGroup = columns.map((c) => c.some((b) => b.groups.size > 0));
   const W1 = colW.reduce((s, w) => s + w, 0) + (k - 1) * spacing.stageGap;
   const H1 = Math.max(1, ...colH);
@@ -667,10 +666,20 @@ function placeContainerChildren(
 ): Placed[] {
   if (blocks.length === 0) return [];
   if (blocks.length === 1 && blocks[0]) {
-    const b = blocks[0];
-    const extraTop = b.groups.size === 0 ? b.loopRoom : 0;
-    return [{ block: b, x: 0, y: extraTop, flip: 0 }];
+    return [{ block: blocks[0], x: 0, y: blockExtraTop(blocks[0]), flip: 0 }];
   }
+
+  const forEachInternalConn = (
+    cb: (c: FlowAnalysis['connections'][number], bu: string, bv: string) => void,
+  ): void => {
+    for (const c of scopeFlow.connections) {
+      const bu = childOwners.get(c.from);
+      const bv = childOwners.get(c.to);
+      if (bu && bv && bu !== bv) cb(c, bu, bv);
+    }
+  };
+  const directChildGroupCount = (gid: string): number =>
+    doc.groups.filter((g) => g.parentId === gid).length;
 
   // Classify each child block by internal inter-child edges vs external boundary edges.
   const internalConnectedIds = new Set<string>();
@@ -679,10 +688,7 @@ function placeContainerChildren(
   const isEgressChild = new Map<string, boolean>(blocks.map((b) => [b.id, false]));
   const egressPairs = fullFlow.egressReturnPairs ?? new Set<string>();
 
-  for (const c of scopeFlow.connections) {
-    const bu = childOwners.get(c.from);
-    const bv = childOwners.get(c.to);
-    if (!bu || !bv || bu === bv) continue;
+  forEachInternalConn((c, bu, bv) => {
     internalConnectedIds.add(bu);
     internalConnectedIds.add(bv);
     if (c.role === 'primary') {
@@ -691,7 +697,7 @@ function placeContainerChildren(
     } else if (c.role === 'static' && egressPairs.has(flowPairKey(c.from, c.to))) {
       isEgressChild.set(bv, true);
     }
-  }
+  });
 
   const extInCount = new Map<string, number>(blocks.map((b) => [b.id, 0]));
   const extOutCount = new Map<string, number>(blocks.map((b) => [b.id, 0]));
@@ -761,7 +767,7 @@ function placeContainerChildren(
       // Non-auxiliary stage containers stack disconnected children vertically facing the next stage.
       let y = 0;
       for (const b of sorted) {
-        const extraTop = b.groups.size === 0 ? b.loopRoom : 0;
+        const extraTop = blockExtraTop(b);
         placedActive.push({ block: b, x: 0, y: y + extraTop, flip: 0 });
         y += extraTop + b.height + spacing.rowGap;
       }
@@ -813,14 +819,11 @@ function placeContainerChildren(
         let hasValidRefGroup = false;
         let hasLaterNonGroupRef = false;
 
-        for (const c of scopeFlow.connections) {
-          if (c.role !== 'primary') continue;
-          const bu = childOwners.get(c.from);
-          const bv = childOwners.get(c.to);
-          if (!bu || !bv || bu === bv || bv !== b.id) continue;
+        forEachInternalConn((c, bu, bv) => {
+          if (c.role !== 'primary' || bv !== b.id) return;
           const srcCol = colOfBlockId.get(bu);
           const srcBlock = blockById.get(bu);
-          if (srcCol === undefined || !srcBlock) continue;
+          if (srcCol === undefined || !srcBlock) return;
           if (srcBlock.groups.size >= 1 && srcBlock.nodes.size >= 2) {
             const srcStep = blockFirstPriStep.get(bu) ?? Number.POSITIVE_INFINITY;
             if (srcCol < ci && extStep <= srcStep) {
@@ -831,7 +834,7 @@ function placeContainerChildren(
             if (srcCol > maxUpstreamNonGroupCol) maxUpstreamNonGroupCol = srcCol;
             hasLaterNonGroupRef = true;
           }
-        }
+        });
 
         if (!hasValidRefGroup || !Number.isFinite(minRefGroupCol)) continue;
         let targetCol = Math.max(0, minRefGroupCol - 1);
@@ -851,9 +854,8 @@ function placeContainerChildren(
         if (!col) continue;
         for (let bi = col.length - 1; bi >= 0; bi--) {
           const b = col[bi];
-          if (!b) continue;
-          const info = relocatedTo.get(b.id);
-          if (!info) continue;
+          const info = b ? relocatedTo.get(b.id) : undefined;
+          if (!b || !info) continue;
           col.splice(bi, 1);
           movedBlocks.push({ block: b, targetCol: info.targetCol });
         }
@@ -862,18 +864,15 @@ function placeContainerChildren(
         const destCol = columns[targetCol];
         if (!destCol) continue;
         destCol.push(block);
-        const destStage =
-          destCol.find((x) => x.id !== block.id) !== undefined
-            ? (scopeFlow.zoneStage.get(destCol[0]?.id ?? '') ?? targetCol)
-            : targetCol;
+        const destStage = destCol.some((x) => x.id !== block.id)
+          ? (scopeFlow.zoneStage.get(destCol[0]?.id ?? '') ?? targetCol)
+          : targetCol;
         scopeFlow.zoneStage.set(block.id, destStage);
       }
       for (let ci = columns.length - 1; ci >= 0; ci--) {
         if (columns[ci]?.length === 0) columns.splice(ci, 1);
       }
 
-      // Demote downstream-group -> relocated-entry-sink primary references to `'return'` inside
-      // this container scope so downstream refinement keeps the node on the entry side.
       const demotedPairs = new Set<string>();
       for (const [bId, { minRefCol }] of relocatedTo) {
         for (const [srcId, srcCol] of colOfBlockId) {
@@ -890,10 +889,7 @@ function placeContainerChildren(
             if (c.role !== 'primary') return c;
             const bu = childOwners.get(c.from);
             const bv = childOwners.get(c.to);
-            if (bu && bv && demotedPairs.has(`${bu}\0${bv}`)) {
-              return { ...c, role: 'return' as const };
-            }
-            return c;
+            return bu && bv && demotedPairs.has(`${bu}\0${bv}`) ? { ...c, role: 'return' as const } : c;
           }),
         };
       }
@@ -908,28 +904,24 @@ function placeContainerChildren(
     const anyDirPair = new Set<string>();
     const hasStaticBetween = new Set<string>();
     const hasBidirBetween = new Set<string>();
-    for (const c of scopeFlow.connections) {
-      const bu = childOwners.get(c.from);
-      const bv = childOwners.get(c.to);
-      if (!bu || !bv || bu === bv) continue;
+    forEachInternalConn((c, bu, bv) => {
       const pk = flowPairKey(bu, bv);
-      anyDirPair.add(`${bu}\0${bv}`);
+      const dk = `${bu}\0${bv}`;
+      anyDirPair.add(dk);
       if (c.role === 'primary') {
-        const fs = fullFlow.pairFirstStep.get(flowPairKey(c.from, c.to)) ?? 0;
-        const dk = `${bu}\0${bv}`;
-        const prev = firstStepByDirPair.get(dk);
-        if (prev === undefined || fs < prev) firstStepByDirPair.set(dk, fs);
+        recordMinStep(firstStepByDirPair, dk, fullFlow.pairFirstStep.get(flowPairKey(c.from, c.to)) ?? 0);
         if (c.direction === 'bidirectional') hasBidirBetween.add(pk);
       } else if (c.role === 'static') {
         hasStaticBetween.add(pk);
       }
-    }
-    const directChildGroupCount = (gid: string): number =>
-      doc.groups.filter((g) => g.parentId === gid).length;
+    });
     let nextSymId = Math.max(0, ...effectiveSymmetryGroups.values()) + 1;
+    const syncSym = (aId: string, bId: string): void => {
+      const sym = effectiveSymmetryGroups.get(aId) ?? nextSymId++;
+      effectiveSymmetryGroups.set(aId, sym);
+      effectiveSymmetryGroups.set(bId, sym);
+    };
 
-    // Pull a standby peer container (e.g. Standby AZ linked only via static failover + replication)
-    // back out of `auxiliary` into its active peer's column when both share an upstream distributor.
     if (auxiliary.length > 0) {
       for (let ai = auxiliary.length - 1; ai >= 0; ai--) {
         const aux = auxiliary[ai];
@@ -940,20 +932,14 @@ function placeContainerChildren(
           const colA = columns[ci];
           if (!colA) continue;
           for (const a of colA) {
-            if (a.groups.size < 1 || a.nodes.size < 2) continue;
-            if (directChildGroupCount(a.id) !== auxSub) continue;
-            const minN = Math.min(a.nodes.size, aux.nodes.size);
-            if (Math.abs(a.nodes.size - aux.nodes.size) > Math.max(1, Math.floor(minN / 2))) {
-              continue;
-            }
+            if (a.groups.size < 1 || a.nodes.size < 2 || directChildGroupCount(a.id) !== auxSub) continue;
+            if (!nodesWithinPeerRatio(a, aux)) continue;
             const pk = flowPairKey(a.id, aux.id);
             if (!hasStaticBetween.has(pk) && !hasBidirBetween.has(pk)) continue;
             let upstreamId: string | undefined;
             for (const prevCol of columns.slice(0, ci)) {
               const found = prevCol.find(
-                (p) =>
-                  firstStepByDirPair.has(`${p.id}\0${a.id}`) &&
-                  anyDirPair.has(`${p.id}\0${aux.id}`),
+                (p) => firstStepByDirPair.has(`${p.id}\0${a.id}`) && anyDirPair.has(`${p.id}\0${aux.id}`),
               );
               if (found) {
                 upstreamId = found.id;
@@ -966,11 +952,7 @@ function placeContainerChildren(
             scopeFlow.auxiliaryZones.delete(aux.id);
             scopeFlow.zoneStage.set(aux.id, scopeFlow.zoneStage.get(a.id) ?? ci);
             scopeFlow.primaryZonePairs.add(idPair(upstreamId, aux.id));
-            if (a.nodes.size === aux.nodes.size) {
-              const sym = effectiveSymmetryGroups.get(a.id) ?? nextSymId++;
-              effectiveSymmetryGroups.set(a.id, sym);
-              effectiveSymmetryGroups.set(aux.id, sym);
-            }
+            if (a.nodes.size === aux.nodes.size) syncSym(a.id, aux.id);
             merged = true;
             break;
           }
@@ -1006,19 +988,18 @@ function placeContainerChildren(
           childOwners.get(c.to) === a.id,
       );
       if (hasReversePrimary) return false;
-      // Every forward primary edge from `a` into `b` must originate from an internal fan-out hub
-      // inside `a` that also sends primary flow to another child sub-group of `a` (e.g. an ALB in
-      // AZ-A's Public Subnet fanning out to both AZ-A App Subnet and AZ-B App Subnet).
       const aSubOwners = subOwnersOf(a.id);
       return aToB.every((edge) => {
         const srcSub = aSubOwners.get(edge.from);
-        if (srcSub === undefined) return false;
-        return fullFlow.connections.some(
-          (ic) =>
-            ic.role === 'primary' &&
-            ic.from === edge.from &&
-            aSubOwners.has(ic.to) &&
-            aSubOwners.get(ic.to) !== srcSub,
+        return (
+          srcSub !== undefined &&
+          fullFlow.connections.some(
+            (ic) =>
+              ic.role === 'primary' &&
+              ic.from === edge.from &&
+              aSubOwners.has(ic.to) &&
+              aSubOwners.get(ic.to) !== srcSub,
+          )
         );
       });
     };
@@ -1033,36 +1014,23 @@ function placeContainerChildren(
           if (!colB) continue;
           for (let bi = colB.length - 1; bi >= 0; bi--) {
             const b = colB[bi];
-            if (!b || b.groups.size < 1 || b.nodes.size < 2) continue;
-            const minN = Math.min(a.nodes.size, b.nodes.size);
-            if (Math.abs(a.nodes.size - b.nodes.size) > Math.max(1, Math.floor(minN / 2))) {
-              continue;
-            }
+            if (!b || b.groups.size < 1 || b.nodes.size < 2 || !nodesWithinPeerRatio(a, b)) continue;
             const pk = flowPairKey(a.id, b.id);
             if (!hasStaticBetween.has(pk) && !hasBidirBetween.has(pk)) continue;
-            // Match either (1) a shared external upstream distributor feeding both `a` and `b` in
-            // the same step, or (2) a composite peer whose internal entry hub fans out to both
-            // its own sub-groups and `b`.
             const sameSubCount = directChildGroupCount(a.id) === directChildGroupCount(b.id);
             const sharedParallelParent =
               sameSubCount &&
               columns.slice(0, ci).some((prevCol) =>
                 prevCol.some((p) => {
                   const sa = firstStepByDirPair.get(`${p.id}\0${a.id}`);
-                  const sb = firstStepByDirPair.get(`${p.id}\0${b.id}`);
-                  return sa !== undefined && sb !== undefined && sa === sb;
+                  return sa !== undefined && sa === firstStepByDirPair.get(`${p.id}\0${b.id}`);
                 }),
               );
             if (!sharedParallelParent && !isInternalFanoutPeer(a, b)) continue;
             colA.push(b);
             colB.splice(bi, 1);
             scopeFlow.zoneStage.set(b.id, scopeFlow.zoneStage.get(a.id) ?? ci);
-            // Synchronize flip polarity for merged peer groups with identical structure.
-            if (sameSubCount && a.nodes.size === b.nodes.size) {
-              const sym = effectiveSymmetryGroups.get(a.id) ?? nextSymId++;
-              effectiveSymmetryGroups.set(a.id, sym);
-              effectiveSymmetryGroups.set(b.id, sym);
-            }
+            if (sameSubCount && a.nodes.size === b.nodes.size) syncSym(a.id, b.id);
           }
           if (colB.length === 0) {
             columns.splice(cj, 1);
@@ -1102,6 +1070,12 @@ function placeContainerChildren(
     }
   }
 
+  const estimateColumnsSize = (cols: readonly (readonly Block[])[]): readonly [number, number] => [
+    cols.reduce((s, col) => s + Math.max(0, ...col.map((b) => b.width)), 0) +
+      (cols.length - 1) * spacing.stageGap,
+    Math.max(1, ...cols.map((col) => colBlocksHeight(col, spacing.rowGap, false))),
+  ];
+
   // Fold a dead-end internal sidecar sink group (zero external edges, zero outgoing primary edges)
   // out of the rightmost primary column into the auxiliary band when upstream primary stages have
   // external egress and keeping the sidecar inline would create an overly wide ribbon.
@@ -1120,16 +1094,7 @@ function placeContainerChildren(
         .slice(0, -1)
         .some((col) => col.some((b) => (extOutCount.get(b.id) ?? 0) > 0));
       if (upstreamHasExtOut) {
-        const estW =
-          columns.reduce((s, col) => s + Math.max(0, ...col.map((b) => b.width)), 0) +
-          (columns.length - 1) * spacing.stageGap;
-        const estH = Math.max(
-          1,
-          ...columns.map(
-            (col) =>
-              col.reduce((s, b) => s + b.height, 0) + Math.max(0, col.length - 1) * spacing.rowGap,
-          ),
-        );
+        const [estW, estH] = estimateColumnsSize(columns);
         if (estW >= 1000 && estW / estH >= 2.4) {
           columns.pop();
           auxiliary.push(sink);
@@ -1165,16 +1130,7 @@ function placeContainerChildren(
           childOwners.get(c.to) === tail.id,
       );
       if (fedByCol0) {
-        const estW =
-          columns.reduce((s, col) => s + Math.max(0, ...col.map((b) => b.width)), 0) +
-          (columns.length - 1) * spacing.stageGap;
-        const estH = Math.max(
-          1,
-          ...columns.map(
-            (col) =>
-              col.reduce((s, b) => s + b.height, 0) + Math.max(0, col.length - 1) * spacing.rowGap,
-          ),
-        );
+        const [estW, estH] = estimateColumnsSize(columns);
         const col1W = Math.max(tail.width, ...col1.map((b) => b.width));
         const col1H =
           col1.reduce((s, b) => s + b.height, 0) + tail.height + col1.length * spacing.rowGap;
@@ -1240,26 +1196,21 @@ function placeContainerChildren(
   // step ordering or asymmetric neighbor pulls never invert AZ-b above AZ-a.
   const peerEdgePairs = new Set<string>();
   if (depth >= 1) {
-    for (const c of scopeFlow.connections) {
-      const bu = childOwners.get(c.from);
-      const bv = childOwners.get(c.to);
-      if (!bu || !bv || bu === bv) continue;
-      if (c.role === 'static' || c.direction === 'bidirectional') {
-        peerEdgePairs.add(flowPairKey(bu, bv));
-      }
-    }
+    forEachInternalConn((c, bu, bv) => {
+      if (c.role === 'static' || c.direction === 'bidirectional') peerEdgePairs.add(flowPairKey(bu, bv));
+    });
   }
-  const childGrpCount = (gid: string): number =>
-    doc.groups.filter((g) => g.parentId === gid).length;
   const areColumnPeers = (a: Block, b: Block): boolean => {
-    if (depth < 1 || a.groups.size < 1 || b.groups.size < 1) return false;
-    if (a.nodes.size < 2 || b.nodes.size < 2) return false;
+    if (depth < 1 || a.groups.size < 1 || b.groups.size < 1 || a.nodes.size < 2 || b.nodes.size < 2) {
+      return false;
+    }
     const symA = effectiveSymmetryGroups.get(a.id);
     if (symA !== undefined && symA === effectiveSymmetryGroups.get(b.id)) return true;
-    const minN = Math.min(a.nodes.size, b.nodes.size);
-    if (Math.abs(a.nodes.size - b.nodes.size) > Math.max(1, Math.floor(minN / 2))) return false;
-    if (Math.abs(childGrpCount(a.id) - childGrpCount(b.id)) > 1) return false;
-    return peerEdgePairs.has(flowPairKey(a.id, b.id));
+    return (
+      nodesWithinPeerRatio(a, b) &&
+      Math.abs(directChildGroupCount(a.id) - directChildGroupCount(b.id)) <= 1 &&
+      peerEdgePairs.has(flowPairKey(a.id, b.id))
+    );
   };
   const preservePeerDeclOrder = (col: Block[]): void => {
     if (depth < 1 || col.length < 2) return;
@@ -1309,6 +1260,74 @@ function placeContainerChildren(
   const hClear = spacing.horizontalClearance;
   const vClear = spacing.verticalClearance;
 
+  const layoutColumnBand = (
+    cols: typeof colsCopy,
+    baseY: number,
+    rowOfBlock?: Map<string, number>,
+    rowIdx?: number,
+  ): number => {
+    const colHeights = cols.map((c) => colBlocksHeight(c, spacing.rowGap));
+    const bandH = Math.max(0, ...colHeights);
+    let x = 0;
+    cols.forEach((c, ci) => {
+      const colW = Math.max(0, ...c.map((b) => b.width));
+      let y = baseY + (bandH - (colHeights[ci] ?? 0)) / 2;
+      for (const b of c) {
+        if (rowOfBlock && rowIdx !== undefined) rowOfBlock.set(b.id, rowIdx);
+        const extraTop = blockExtraTop(b);
+        const p = pm.get(b.id);
+        if (p) {
+          p.x = x + (colW - b.width) / 2;
+          p.y = y + extraTop;
+        }
+        y += extraTop + b.height + spacing.rowGap;
+      }
+      x += colW + spacing.stageGap;
+    });
+    return bandH;
+  };
+
+  const runZoneFlips = (
+    placed: Placed[],
+    activeFlowCtx: ReturnType<typeof buildFlowContext>,
+    rowFilter: 'any' | 'multi-node',
+    passes: number,
+    fallbackTargets?: Placed[],
+    preserveFlowOverride?: boolean,
+  ): ReturnType<typeof buildLinks> => {
+    const links = buildLinks(doc, placed, scopeFlow);
+    refreshSegments(links);
+    optimizeZoneFlips(
+      {
+        doc,
+        placed,
+        links,
+        flow: scopeFlow,
+        flowCtx: activeFlowCtx,
+        ...(preserveFlowOverride !== undefined ? { preserveFlowOverride } : {}),
+        rowFilter,
+        fallback: 'score-greedy',
+        ...(fallbackTargets !== undefined ? { fallbackTargets } : {}),
+        symmetryGroups: effectiveSymmetryGroups,
+      },
+      passes,
+    );
+    return links;
+  };
+
+  const placeAuxBand = () => {
+    const auxPlaced: Placed[] = auxiliary.map((block) => ({ block, x: 0, y: 0, flip: 0 }));
+    const orderedAux = placeAuxiliaryBlocks(auxPlaced, primaryPlaced, childOwners, scopeFlow, {
+      auxMode: 'bands',
+      cols: colsCopy,
+      sideMode: 'stationY',
+      clampMaxSource: true,
+      decayStatic: true,
+      spacing,
+    });
+    return { auxPlaced, orderedAux };
+  };
+
   // Check if wrapping wide multi-stage / asymmetric / parallel-ingress sibling columns into
   // multiple rows produces a substantially better 2D aspect ratio or eliminates dead space.
   const wrappedPlan = planContainerRowWrap(
@@ -1348,29 +1367,7 @@ function placeContainerChildren(
     const rowOfBlock = new Map<string, number>();
     let rowY = 0;
     wrappedRows.forEach((rowCols, rowIdx) => {
-      const colHeights = rowCols.map(
-        (c) =>
-          c.reduce((s, b) => s + b.height + (b.groups.size === 0 ? b.loopRoom : 0), 0) +
-          Math.max(0, c.length - 1) * spacing.rowGap,
-      );
-      const rowH = Math.max(0, ...colHeights);
-      let x = 0;
-      rowCols.forEach((c, ci) => {
-        const colW = Math.max(0, ...c.map((b) => b.width));
-        let y = rowY + (rowH - (colHeights[ci] ?? 0)) / 2;
-        for (const b of c) {
-          rowOfBlock.set(b.id, rowIdx);
-          const extraTop = b.groups.size === 0 ? b.loopRoom : 0;
-          const p = pm.get(b.id);
-          if (p) {
-            p.x = x + (colW - b.width) / 2;
-            p.y = y + extraTop;
-          }
-          y += extraTop + b.height + spacing.rowGap;
-        }
-        x += colW + spacing.stageGap;
-      });
-      rowY += rowH + rowBandGap;
+      rowY += layoutColumnBand(rowCols, rowY, rowOfBlock, rowIdx) + rowBandGap;
     });
 
     const wrappedFlowCtx = buildFlowContext(
@@ -1382,93 +1379,32 @@ function placeContainerChildren(
       hClear,
     );
     if (primaryPlaced.length >= 2) {
-      const priLinks = buildLinks(doc, primaryPlaced, scopeFlow);
-      refreshSegments(priLinks);
-      optimizeZoneFlips(
-        {
-          doc,
-          placed: primaryPlaced,
-          links: priLinks,
-          flow: scopeFlow,
-          flowCtx: wrappedFlowCtx,
-          rowFilter: 'any',
-          fallback: 'score-greedy',
-          symmetryGroups: effectiveSymmetryGroups,
-        },
-        5,
-      );
+      runZoneFlips(primaryPlaced, wrappedFlowCtx, 'any', 5);
     }
 
     const allWrappedPlaced: Placed[] = [...primaryPlaced];
     if (auxiliary.length > 0) {
-      const auxPlaced: Placed[] = auxiliary.map((block) => ({ block, x: 0, y: 0, flip: 0 }));
-      const orderedAux = placeAuxiliaryBlocks(auxPlaced, primaryPlaced, childOwners, scopeFlow, {
-        auxMode: 'bands',
-        cols: colsCopy,
-        sideMode: 'stationY',
-        clampMaxSource: true,
-        decayStatic: true,
-        spacing,
-      });
+      const { auxPlaced, orderedAux } = placeAuxBand();
       allWrappedPlaced.push(...auxPlaced);
-      const allLinks = buildLinks(doc, allWrappedPlaced, scopeFlow);
-      refreshSegments(allLinks);
-      optimizeZoneFlips(
-        {
-          doc,
-          placed: allWrappedPlaced,
-          links: allLinks,
-          flow: scopeFlow,
-          flowCtx: wrappedFlowCtx,
-          preserveFlowOverride: true,
-          rowFilter: 'multi-node',
-          fallback: 'score-greedy',
-          fallbackTargets: orderedAux,
-          symmetryGroups: effectiveSymmetryGroups,
-        },
-        0,
-      );
+      runZoneFlips(allWrappedPlaced, wrappedFlowCtx, 'multi-node', 0, orderedAux, true);
     }
     return [...allWrappedPlaced, ...placeIsolatedBlocks(trulyIsolated, allWrappedPlaced, spacing)];
   }
 
   const layoutColumns = () => {
-    const colHeights = colsCopy.map(
-      (c) =>
-        c.reduce((s, b) => s + b.height + (b.groups.size === 0 ? b.loopRoom : 0), 0) +
-        Math.max(0, c.length - 1) * spacing.rowGap,
-    );
-    const tallest = Math.max(0, ...colHeights);
-    let x = 0;
-    colsCopy.forEach((c, ci) => {
-      const colW = Math.max(0, ...c.map((b) => b.width));
-      let y = (tallest - (colHeights[ci] ?? 0)) / 2;
-      for (const b of c) {
-        const extraTop = b.groups.size === 0 ? b.loopRoom : 0;
-        const p = pm.get(b.id);
-        if (p) {
-          p.x = x + (colW - b.width) / 2;
-          p.y = y + extraTop;
-        }
-        y += extraTop + b.height + spacing.rowGap;
-      }
-      x += colW + spacing.stageGap;
-    });
+    layoutColumnBand(colsCopy, 0);
   };
 
   layoutColumns();
 
   // Build inter-child neighbor weights for 4 barycenter vertical ordering sweeps.
   const nbrWeights = new Map<string, Array<{ id: string; otherNode: string; w: number }>>();
-  for (const c of scopeFlow.connections) {
-    const bu = childOwners.get(c.from);
-    const bv = childOwners.get(c.to);
-    if (!bu || !bv || bu === bv) continue;
-    if (scopeFlow.auxiliaryZones.has(bu) || scopeFlow.auxiliaryZones.has(bv)) continue;
+  forEachInternalConn((c, bu, bv) => {
+    if (scopeFlow.auxiliaryZones.has(bu) || scopeFlow.auxiliaryZones.has(bv)) return;
     const w = c.role === 'primary' ? 3 : c.role === 'return' ? 0.6 : 0.08;
     pushToMap(nbrWeights, bu, { id: bv, otherNode: c.to, w });
     pushToMap(nbrWeights, bv, { id: bu, otherNode: c.from, w });
-  }
+  });
   const stationY = (p: Placed, nodeId: string): number => {
     const r = p.block.nodes.get(nodeId);
     return p.y + (r ? r.y + STATION_CENTER : p.block.height / 2);
@@ -1510,21 +1446,7 @@ function placeContainerChildren(
   const flowCtx = buildFlowContext(scopeFlow, childOwners, preserveFlow, false, undefined, hClear);
 
   if (primaryPlaced.length >= 2) {
-    const priLinks = buildLinks(doc, primaryPlaced, scopeFlow);
-    refreshSegments(priLinks);
-    optimizeZoneFlips(
-      {
-        doc,
-        placed: primaryPlaced,
-        links: priLinks,
-        flow: scopeFlow,
-        flowCtx,
-        rowFilter: 'any',
-        fallback: 'score-greedy',
-        symmetryGroups: effectiveSymmetryGroups,
-      },
-      5,
-    );
+    const priLinks = runZoneFlips(primaryPlaced, flowCtx, 'any', 5);
     compact(priLinks, primaryPlaced, false, flowCtx, hClear, vClear);
     tighten(priLinks, primaryPlaced, flowCtx, hClear, vClear);
     compact(priLinks, primaryPlaced, false, flowCtx, hClear, vClear);
@@ -1537,15 +1459,7 @@ function placeContainerChildren(
   // height and zero corridor intrusion) before falling back to a full-width top/bottom band.
   const allActivePlaced: Placed[] = [...primaryPlaced];
   if (auxiliary.length > 0) {
-    const auxPlaced: Placed[] = auxiliary.map((block) => ({ block, x: 0, y: 0, flip: 0 }));
-    const orderedAux = placeAuxiliaryBlocks(auxPlaced, primaryPlaced, childOwners, scopeFlow, {
-      auxMode: 'bands',
-      cols: colsCopy,
-      sideMode: 'stationY',
-      clampMaxSource: true,
-      decayStatic: true,
-      spacing,
-    });
+    const { auxPlaced, orderedAux } = placeAuxBand();
     if (depth >= 1 && colsCopy.length >= 2 && primaryPlaced.length >= 2) {
       const auxGap = spacing.auxGap;
       const auxW =
@@ -1567,16 +1481,12 @@ function placeContainerChildren(
       // Score candidate corner pockets on the leftmost (0) and rightmost (last) primary columns.
       const auxIds = new Set(auxPlaced.map((p) => p.block.id));
       const auxPeerIds = new Map<string, number>();
-      for (const c of scopeFlow.connections) {
-        const bu = childOwners.get(c.from);
-        const bv = childOwners.get(c.to);
-        if (!bu || !bv || bu === bv) continue;
-        if (auxIds.has(bu) && !auxIds.has(bv)) {
-          auxPeerIds.set(bv, (auxPeerIds.get(bv) ?? 0) + 1);
-        } else if (auxIds.has(bv) && !auxIds.has(bu)) {
-          auxPeerIds.set(bu, (auxPeerIds.get(bu) ?? 0) + 1);
+      forEachInternalConn((_c, bu, bv) => {
+        if (auxIds.has(bu) !== auxIds.has(bv)) {
+          const peer = auxIds.has(bu) ? bv : bu;
+          auxPeerIds.set(peer, (auxPeerIds.get(peer) ?? 0) + 1);
         }
-      }
+      });
       // External links into/out of aux blocks bias toward left (ingress) or right (egress) side.
       const auxExtLeft = [...auxIds].reduce((s, id) => s + (extInCount.get(id) ?? 0), 0);
       const auxExtRight = [...auxIds].reduce((s, id) => s + (extOutCount.get(id) ?? 0), 0);
@@ -1596,7 +1506,6 @@ function placeContainerChildren(
         if (!cb || cb.h + auxGap + auxH > priH + 24) continue;
         const nextCb = colIdx === 0 ? colBounds[1] : undefined;
         const prevCb = colIdx === colsCopy.length - 1 ? colBounds[colIdx - 1] : undefined;
-        // Center aux over this outer column, keeping horizontal clearance from the adjacent column.
         let auxX = Math.round(cb.minX + (cb.w - auxW) / 2);
         if (nextCb) {
           const maxRight = nextCb.minX - spacing.horizontalClearance;
@@ -1614,27 +1523,16 @@ function placeContainerChildren(
             side === 'top'
               ? Math.max(0, auxY + auxH + auxGap - cb.minY)
               : Math.min(0, auxY - auxGap - cb.maxB);
-          // Ensure shifted column stays inside the existing primary vertical bounds.
-          if (cb.minY + colShiftY < priMinY - 24 || cb.maxB + colShiftY > priMaxBot + 24) {
-            continue;
-          }
-          // Score by Manhattan distance from aux center to connected primary peers + external bias.
+          if (cb.minY + colShiftY < priMinY - 24 || cb.maxB + colShiftY > priMaxBot + 24) continue;
           const auxCx = auxX + auxW / 2;
           const auxCy = auxY + auxH / 2;
-          let score = 0;
+          let score = (side === 'bottom' ? 60 : 0) + (colIdx === 0 ? auxExtRight - auxExtLeft : auxExtLeft - auxExtRight) * 180;
           for (const [peerId, w] of auxPeerIds) {
             const peer = pm.get(peerId);
             if (!peer) continue;
             const py = cb.items.includes(peer) ? peer.y + colShiftY : peer.y;
-            score +=
-              w *
-              (Math.abs(auxCx - (peer.x + peer.block.width / 2)) +
-                Math.abs(auxCy - (py + peer.block.height / 2)));
+            score += w * (Math.abs(auxCx - (peer.x + peer.block.width / 2)) + Math.abs(auxCy - (py + peer.block.height / 2)));
           }
-          // Mild preference for top side (matches typical observability/security header band) and external pull.
-          if (side === 'bottom') score += 60;
-          if (colIdx === 0) score += (auxExtRight - auxExtLeft) * 180;
-          else score += (auxExtLeft - auxExtRight) * 180;
           if (!bestPocket || score < bestPocket.score) {
             bestPocket = { colIdx, side, auxX, auxY, colShiftY, score };
           }
@@ -1655,23 +1553,7 @@ function placeContainerChildren(
       }
     }
     allActivePlaced.push(...auxPlaced);
-    const allLinks = buildLinks(doc, allActivePlaced, scopeFlow);
-    refreshSegments(allLinks);
-    optimizeZoneFlips(
-      {
-        doc,
-        placed: allActivePlaced,
-        links: allLinks,
-        flow: scopeFlow,
-        flowCtx,
-        preserveFlowOverride: true,
-        rowFilter: 'multi-node',
-        fallback: 'score-greedy',
-        fallbackTargets: orderedAux,
-        symmetryGroups: effectiveSymmetryGroups,
-      },
-      0,
-    );
+    runZoneFlips(allActivePlaced, flowCtx, 'multi-node', 0, orderedAux, true);
   }
 
   return [...allActivePlaced, ...placeIsolatedBlocks(trulyIsolated, allActivePlaced, spacing)];
@@ -1740,194 +1622,207 @@ export function buildRecursiveZoneBlock(
   depth = 0,
   parentHint?: ParentScopeHint,
 ): Block {
-  const directGroups = doc.groups.filter((g) => g.parentId === zoneId);
-  const directNodes = doc.nodes.filter((n) => n.parentId === zoneId);
+  const hintKey = parentHint
+    ? `${Math.round(parentHint.targetAspect * 1e4)}\0${parentHint.parentScopeFlow.zoneStage.get(zoneId) ?? -1}\0${parentHint.parentScopeFlow.auxiliaryZones.has(zoneId) ? 1 : 0}`
+    : '';
+  const baseKey = `${zoneId}\0${isAuxiliary ? 1 : 0}\0${depth}\0${fullFlow.connections.length}\0${hintKey}`;
+  return getMemoizedRecursiveBlock(doc, zoneId, baseKey, () => {
+    const directGroups = doc.groups.filter((g) => g.parentId === zoneId);
+    const directNodes = doc.nodes.filter((n) => n.parentId === zoneId);
 
-  // Case 0 & 1: Leaf group (no nested child groups).
-  if (directGroups.length === 0) {
-    // Edge-less auxiliary peer bags with >= 4 nodes lay out as a compact 2D grid instead of a
-    // tall 1xN vertical pole so horizontal auxiliary bands stay compact and balanced.
-    if (isAuxiliary && directNodes.length >= 4) {
-      const idSet = new Set(directNodes.map((n) => n.id));
-      const hasIntraEdge = fullFlow.connections.some(
-        (c) => c.from !== c.to && idSet.has(c.from) && idSet.has(c.to),
-      );
-      if (!hasIntraEdge) {
-        const pad = GROUP_PADDING;
-        const hGap = 36;
-        const vGap = 14;
-        const group = doc.groups.find((g) => g.id === zoneId);
-        const groupLabel = group?.label ?? '';
-        const hasIcon = Boolean(group?.icon);
-        const nodeLoopRoom = selfLoopRoom({
-          steps: doc.steps.map((s) => ({
-            ...s,
-            animations: s.animations.filter((a) => idSet.has(a.from) && idSet.has(a.to)),
-            statics: s.statics.filter((st) => idSet.has(st.from) && idSet.has(st.to)),
-          })),
-        });
-        const loopRoom = Math.max(0, ...nodeLoopRoom.values());
-        const cols = Math.min(4, Math.ceil(directNodes.length / 2));
-        const rows = Math.ceil(directNodes.length / cols);
-        const contentW = cols * NODE_SIZE.width + Math.max(0, cols - 1) * hGap;
-        const contentH = rows * NODE_SIZE.height + Math.max(0, rows - 1) * (vGap + loopRoom);
-        const rawWidth = contentW + pad * 2;
-        const width = Math.max(rawWidth, zoneMinWidth(groupLabel, hasIcon));
-        const padLeft = pad + Math.round((width - rawWidth) / 2);
-        const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad + loopRoom;
-        const height = head + contentH + pad;
-        const nodesMap = new Map<string, Rect>();
-        directNodes.forEach((n, idx) => {
-          const row = Math.floor(idx / cols);
-          const col = idx % cols;
-          nodesMap.set(n.id, {
-            x: padLeft + col * (NODE_SIZE.width + hGap),
-            y: head + row * (NODE_SIZE.height + vGap + loopRoom),
-            width: NODE_SIZE.width,
-            height: NODE_SIZE.height,
-          });
-        });
-        const groupsMap = new Map<string, Rect>([[zoneId, { x: 0, y: 0, width, height }]]);
-        const detached = directNodes.map(({ parentId: _p, ...rest }) => rest);
-        const { groupsFlipped, reflectConst } = computeFlipMetadata(
-          zoneId,
-          detached,
-          [],
-          loopRoom,
-          nodesMap,
-          groupsMap,
+    // Case 0 & 1: Leaf group (no nested child groups).
+    if (directGroups.length === 0) {
+      // Edge-less auxiliary peer bags with >= 4 nodes lay out as a compact 2D grid instead of a
+      // tall 1xN vertical pole so horizontal auxiliary bands stay compact and balanced.
+      if (isAuxiliary && directNodes.length >= 4) {
+        const idSet = new Set(directNodes.map((n) => n.id));
+        const hasIntraEdge = fullFlow.connections.some(
+          (c) => c.from !== c.to && idSet.has(c.from) && idSet.has(c.to),
         );
-        return {
-          id: zoneId,
-          width,
-          height,
-          head,
-          contentHeight: contentH,
-          loopRoom,
-          nodeLoopRoom,
-          flippable: loopRoom === 0,
-          nodes: nodesMap,
-          groups: groupsMap,
-          groupsFlipped,
-          reflectConst,
-        };
-      }
-    }
-    const leafOwners = parentHint?.parentOwners ?? ownersOf(doc);
-    const leafFlow: FlowAnalysis = parentHint
-      ? {
-          ...fullFlow,
-          zoneStage: parentHint.parentScopeFlow.zoneStage,
-          auxiliaryZones: parentHint.parentScopeFlow.auxiliaryZones,
+        if (!hasIntraEdge) {
+          const pad = GROUP_PADDING;
+          const hGap = 36;
+          const vGap = 14;
+          const group = doc.groups.find((g) => g.id === zoneId);
+          const groupLabel = group?.label ?? '';
+          const hasIcon = Boolean(group?.icon);
+          const nodeLoopRoom = selfLoopRoom({
+            steps: doc.steps.map((s) => ({
+              ...s,
+              animations: s.animations.filter((a) => idSet.has(a.from) && idSet.has(a.to)),
+              statics: s.statics.filter((st) => idSet.has(st.from) && idSet.has(st.to)),
+            })),
+          });
+          const loopRoom = Math.max(0, ...nodeLoopRoom.values());
+          const cols = Math.min(4, Math.ceil(directNodes.length / 2));
+          const rows = Math.ceil(directNodes.length / cols);
+          const contentW = cols * NODE_SIZE.width + Math.max(0, cols - 1) * hGap;
+          const contentH = rows * NODE_SIZE.height + Math.max(0, rows - 1) * (vGap + loopRoom);
+          const rawWidth = contentW + pad * 2;
+          const width = Math.max(rawWidth, zoneMinWidth(groupLabel, hasIcon));
+          const padLeft = pad + Math.round((width - rawWidth) / 2);
+          const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad + loopRoom;
+          const height = head + contentH + pad;
+          const nodesMap = new Map<string, Rect>();
+          directNodes.forEach((n, idx) => {
+            const row = Math.floor(idx / cols);
+            const col = idx % cols;
+            nodesMap.set(n.id, {
+              x: padLeft + col * (NODE_SIZE.width + hGap),
+              y: head + row * (NODE_SIZE.height + vGap + loopRoom),
+              width: NODE_SIZE.width,
+              height: NODE_SIZE.height,
+            });
+          });
+          const groupsMap = new Map<string, Rect>([[zoneId, { x: 0, y: 0, width, height }]]);
+          const detached = directNodes.map(({ parentId: _p, ...rest }) => rest);
+          return buildGroupBlock(
+            zoneId,
+            width,
+            height,
+            head,
+            contentH,
+            loopRoom,
+            nodeLoopRoom,
+            loopRoom === 0,
+            nodesMap,
+            groupsMap,
+            detached,
+            [],
+          );
         }
-      : fullFlow;
-    const zoneOf = zoneOfGroups(doc.groups);
-    // Map only this leaf's direct nodes to `zoneId` so `buildSingleZoneBlock` extracts them cleanly.
-    const scopedOwners = new Map(leafOwners);
-    for (const n of directNodes) scopedOwners.set(n.id, zoneId);
-    return buildSingleZoneBlock(
-      doc,
-      zoneId,
-      columnLayout,
-      undefined,
-      zoneOf,
-      scopedOwners,
-      leafFlow,
-    );
-  }
-
-  // Case 2: Single-child wrapper group (e.g. outer cloud/account wrapping a single child container).
-  if (directGroups.length === 1 && directNodes.length === 0 && directGroups[0]) {
-    const childBlock = buildRecursiveZoneBlock(
-      doc,
-      directGroups[0].id,
-      columnLayout,
-      fullFlow,
-      isAuxiliary,
-      depth + 1,
-      parentHint,
-    );
-    return wrapPlacedChildren(doc, zoneId, [{ block: childBlock, x: 0, y: 0, flip: 0 }]);
-  }
-
-  // Case 3: Composite container with nested child groups.
-  const childOwners = mapDescendantOwners(doc, zoneId);
-  const childGroupIdSet = new Set(directGroups.map((g) => g.id));
-  const childBlockIds = [...directGroups.map((g) => g.id), ...directNodes.map((n) => n.id)].sort(
-    compareId,
-  );
-  const scopeFlow = analyzeScopeFlow(childGroupIdSet, childBlockIds, childOwners, fullFlow);
-  const symmetryGroups = detectIsomorphicSiblings(doc, directGroups, fullFlow, scopeFlow);
-  const docLoops = selfLoopRoom(doc);
-
-  const descCounts = groupDescendantNodeCount(doc);
-  const currentTargetAspect =
-    parentHint?.targetAspect ??
-    childStageTargetAspect(
-      ROOT_TARGET_ASPECT,
-      topLevelGroups(doc.groups),
-      fullFlow.zoneStage,
-      fullFlow.auxiliaryZones,
-      descCounts,
-      zoneId,
-    );
-
-  const rawBlocks: Block[] = [
-    ...directGroups.map((cg) =>
-      buildRecursiveZoneBlock(
+      }
+      const leafOwners = parentHint?.parentOwners ?? ownersOf(doc);
+      const leafFlow: FlowAnalysis = parentHint
+        ? {
+            ...fullFlow,
+            zoneStage: parentHint.parentScopeFlow.zoneStage,
+            auxiliaryZones: parentHint.parentScopeFlow.auxiliaryZones,
+          }
+        : fullFlow;
+      const zoneOf = getMemoizedZoneOfGroups(doc);
+      // Map only this leaf's direct nodes to `zoneId` so `buildSingleZoneBlock` extracts them cleanly.
+      const scopedOwners = new Map(leafOwners);
+      for (const n of directNodes) scopedOwners.set(n.id, zoneId);
+      return buildSingleZoneBlock(
         doc,
-        cg.id,
+        zoneId,
+        columnLayout,
+        undefined,
+        zoneOf,
+        scopedOwners,
+        leafFlow,
+      );
+    }
+
+    // Case 2: Single-child wrapper group (e.g. outer cloud/account wrapping a single child container).
+    if (directGroups.length === 1 && directNodes.length === 0 && directGroups[0]) {
+      const childBlock = buildRecursiveZoneBlock(
+        doc,
+        directGroups[0].id,
         columnLayout,
         fullFlow,
-        scopeFlow.auxiliaryZones.has(cg.id),
+        isAuxiliary,
         depth + 1,
-        {
-          parentOwners: childOwners,
-          parentScopeFlow: scopeFlow,
-          targetAspect: childStageTargetAspect(
-            currentTargetAspect,
-            directGroups,
-            scopeFlow.zoneStage,
-            scopeFlow.auxiliaryZones,
-            descCounts,
-            cg.id,
-          ),
-        },
+        parentHint,
+      );
+      return wrapPlacedChildren(doc, zoneId, [{ block: childBlock, x: 0, y: 0, flip: 0 }]);
+    }
+
+    // Case 3: Composite container with nested child groups.
+    const childOwners = mapDescendantOwners(doc, zoneId);
+    const childGroupIdSet = new Set(directGroups.map((g) => g.id));
+    const childBlockIds = [...directGroups.map((g) => g.id), ...directNodes.map((n) => n.id)].sort(
+      compareId,
+    );
+    const scopeFlow = analyzeScopeFlow(childGroupIdSet, childBlockIds, childOwners, fullFlow);
+    const symmetryGroups = detectIsomorphicSiblings(doc, directGroups, fullFlow, scopeFlow);
+    const docLoops = getMemoizedDocLoops(doc);
+
+    const descCounts = groupDescendantNodeCount(doc);
+    const currentTargetAspect =
+      parentHint?.targetAspect ??
+      childStageTargetAspect(
+        ROOT_TARGET_ASPECT,
+        topLevelGroups(doc.groups),
+        fullFlow.zoneStage,
+        fullFlow.auxiliaryZones,
+        descCounts,
+        zoneId,
+      );
+
+    const rawBlocks: Block[] = [
+      ...directGroups.map((cg) =>
+        buildRecursiveZoneBlock(
+          doc,
+          cg.id,
+          columnLayout,
+          fullFlow,
+          scopeFlow.auxiliaryZones.has(cg.id),
+          depth + 1,
+          {
+            parentOwners: childOwners,
+            parentScopeFlow: scopeFlow,
+            targetAspect: childStageTargetAspect(
+              currentTargetAspect,
+              directGroups,
+              scopeFlow.zoneStage,
+              scopeFlow.auxiliaryZones,
+              descCounts,
+              cg.id,
+            ),
+          },
+        ),
       ),
-    ),
-    ...directNodes.map((dn) => makeNodeBlock(dn.id, docLoops)),
-  ];
+      ...directNodes.map((dn) => makeNodeBlock(dn.id, docLoops)),
+    ];
 
-  // Equalize widths of isomorphic sibling blocks (e.g. AZ-a and AZ-c) when their headers differ slightly.
-  const symMaxW = new Map<number, number>();
-  const symMinW = new Map<number, number>();
-  for (const b of rawBlocks) {
-    const sym = symmetryGroups.get(b.id);
-    if (sym === undefined) continue;
-    symMaxW.set(sym, Math.max(symMaxW.get(sym) ?? 0, b.width));
-    symMinW.set(sym, Math.min(symMinW.get(sym) ?? Number.POSITIVE_INFINITY, b.width));
-  }
-  const childBlocks = rawBlocks.map((b) => {
-    const sym = symmetryGroups.get(b.id);
-    if (sym === undefined) return b;
-    const maxW = symMaxW.get(sym) ?? b.width;
-    const minW = symMinW.get(sym) ?? b.width;
-    return maxW - minW <= 80 ? widenBlock(b, maxW) : b;
+    if (isUnequalTwinTemplateActive()) {
+      const mirrored = mirrorUnequalTwinBlocks(doc, rawBlocks, zoneId, computeFlipMetadata);
+      let nextSymId = Math.max(0, ...symmetryGroups.values()) + 1;
+      for (const [srcId, dstId] of mirrored) {
+        if (
+          (scopeFlow.zoneStage.get(srcId) ?? 0) === (scopeFlow.zoneStage.get(dstId) ?? 0) &&
+          scopeFlow.auxiliaryZones.has(srcId) === scopeFlow.auxiliaryZones.has(dstId)
+        ) {
+          const sym = symmetryGroups.get(srcId) ?? symmetryGroups.get(dstId) ?? nextSymId++;
+          symmetryGroups.set(srcId, sym);
+          symmetryGroups.set(dstId, sym);
+        }
+      }
+    }
+
+    // Equalize widths of isomorphic sibling blocks (e.g. AZ-a and AZ-c) when their headers differ slightly.
+    const symMaxW = new Map<number, number>();
+    const symMinW = new Map<number, number>();
+    for (const b of rawBlocks) {
+      const sym = symmetryGroups.get(b.id);
+      if (sym === undefined) continue;
+      symMaxW.set(sym, Math.max(symMaxW.get(sym) ?? 0, b.width));
+      symMinW.set(sym, Math.min(symMinW.get(sym) ?? Number.POSITIVE_INFINITY, b.width));
+    }
+    const childBlocks = rawBlocks.map((b) => {
+      const sym = symmetryGroups.get(b.id);
+      if (sym === undefined) return b;
+      const maxW = symMaxW.get(sym) ?? b.width;
+      const minW = symMinW.get(sym) ?? b.width;
+      return maxW - minW <= 80 ? widenBlock(b, maxW) : b;
+    });
+
+    const placedChildren = placeContainerChildren(
+      doc,
+      childBlocks,
+      childOwners,
+      scopeFlow,
+      fullFlow,
+      symmetryGroups,
+      isAuxiliary,
+      depth + 1,
+      NESTED_SPACING,
+      currentTargetAspect,
+    );
+    return wrapPlacedChildren(doc, zoneId, placedChildren);
   });
-
-  const placedChildren = placeContainerChildren(
-    doc,
-    childBlocks,
-    childOwners,
-    scopeFlow,
-    fullFlow,
-    symmetryGroups,
-    isAuxiliary,
-    depth + 1,
-    NESTED_SPACING,
-    currentTargetAspect,
-  );
-  return wrapPlacedChildren(doc, zoneId, placedChildren);
 }
 
 /**

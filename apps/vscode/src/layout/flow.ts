@@ -101,28 +101,40 @@ function addAdj(adj: Map<string, Set<string>>, from: string, to: string): void {
   set.add(to);
 }
 
-/** Returns whether `target` is reachable from `start` along directed adjacency `adj`. */
-export function canReach(
-  adj: ReadonlyMap<string, ReadonlySet<string>>,
+/** Finds a shortest directed path from `start` to `target` in `adj`, or `undefined` if unreachable. */
+export function findDirectedPath(
+  adj: ReadonlyMap<string, Iterable<string>>,
   start: string,
   target: string,
-): boolean {
-  if (start === target) return true;
+): string[] | undefined {
+  if (start === target) return [start];
+  const prev = new Map<string, string>();
   const visited = new Set<string>([start]);
   const queue = [start];
   for (let head = 0; head < queue.length; head++) {
     const cur = queue[head];
     if (cur === undefined) continue;
     for (const next of adj.get(cur) ?? []) {
-      if (next === target) return true;
-      if (!visited.has(next)) {
-        visited.add(next);
-        queue.push(next);
+      if (visited.has(next)) continue;
+      visited.add(next);
+      prev.set(next, cur);
+      if (next === target) {
+        const path: string[] = [target];
+        for (let p = prev.get(target); p !== undefined; p = prev.get(p)) path.push(p);
+        return path.reverse();
       }
+      queue.push(next);
     }
   }
-  return false;
+  return undefined;
 }
+
+/** Returns whether `target` is reachable from `start` along directed adjacency `adj`. */
+export const canReach = (
+  adj: ReadonlyMap<string, ReadonlySet<string>>,
+  start: string,
+  target: string,
+): boolean => findDirectedPath(adj, start, target) !== undefined;
 
 /** Connected non-self primary zone corridor and the intermediate stages permitted inside it. */
 export interface PrimaryCorridor {
@@ -690,11 +702,14 @@ function computeMacroZones(
     const prev = blockFirstPriStep.get(id);
     if (prev === undefined || fs < prev) blockFirstPriStep.set(id, fs);
   };
+  const bump = (m: Map<string, number>, k: string, d = 1) => m.set(k, (m.get(k) ?? 0) + d);
+  const bumpPair = (m: Map<string, number>, a: string, b: string, d = 1) => {
+    bump(m, a, d);
+    bump(m, b, d);
+  };
   const nonEgressPair = new Set<string>();
   const zoneNodeCount = new Map<string, number>(blockIds.map((id) => [id, 0]));
-  for (const owner of owners.values()) {
-    zoneNodeCount.set(owner, (zoneNodeCount.get(owner) ?? 0) + 1);
-  }
+  for (const owner of owners.values()) bump(zoneNodeCount, owner);
 
   // Decay late-step additions symmetrically on multi-step diagrams (weight = 1 when active steps <= 3)
   // so late cross-cutting links cannot flip earlier-established auxiliary roles or stages.
@@ -713,10 +728,10 @@ function computeMacroZones(
     const bv = owners.get(c.to);
     if (!bu || !bv) continue;
     if (bu === bv) {
-      intraTotal.set(bu, (intraTotal.get(bu) ?? 0) + 1);
+      bump(intraTotal, bu);
       if (c.role === 'primary') {
         const fs = pairFirstStep.get(flowPairKey(c.from, c.to)) ?? 0;
-        intraPrimary.set(bu, (intraPrimary.get(bu) ?? 0) + stepDecay(fs));
+        bump(intraPrimary, bu, stepDecay(fs));
         recordBlockFirstPri(bu, fs);
       }
       continue;
@@ -729,38 +744,28 @@ function computeMacroZones(
     const stepScore = 1 / (1 + 0.05 * fs);
     const w = stepDecay(fs);
     const dirKey = idPair(bu, bv);
-    if (c.role === 'primary') {
+    const markAuxNbrs = () => {
       nonEgressPair.add(flowPairKey(bu, bv));
       auxNeighbors.get(bu)?.add(bv);
       auxNeighbors.get(bv)?.add(bu);
-      primaryInter.set(dirKey, (primaryInter.get(dirKey) ?? 0) + 1);
-      directedVotes.set(dirKey, (directedVotes.get(dirKey) ?? 0) + 3 * stepScore);
+    };
+    if (c.role === 'primary') {
+      markAuxNbrs();
+      bump(primaryInter, dirKey);
+      bump(directedVotes, dirKey, 3 * stepScore);
       const zonePairKey = flowPairKey(bu, bv);
       pairMinPriStep.set(zonePairKey, Math.min(pairMinPriStep.get(zonePairKey) ?? fs, fs));
       recordBlockFirstPri(bu, fs);
       recordBlockFirstPri(bv, fs);
-      primaryDegree.set(bu, (primaryDegree.get(bu) ?? 0) + 1);
-      primaryDegree.set(bv, (primaryDegree.get(bv) ?? 0) + 1);
-      animateTouch.set(bu, (animateTouch.get(bu) ?? 0) + w);
-      animateTouch.set(bv, (animateTouch.get(bv) ?? 0) + w);
+      bumpPair(primaryDegree, bu, bv);
+      bumpPair(animateTouch, bu, bv, w);
     } else if (c.role === 'return') {
-      nonEgressPair.add(flowPairKey(bu, bv));
-      auxNeighbors.get(bu)?.add(bv);
-      auxNeighbors.get(bv)?.add(bu);
-      animateTouch.set(bu, (animateTouch.get(bu) ?? 0) + w);
-      animateTouch.set(bv, (animateTouch.get(bv) ?? 0) + w);
-    } else {
-      const isEgress = egressReturnPairs.has(pk);
-      if (!isEgress) {
-        nonEgressPair.add(flowPairKey(bu, bv));
-        auxNeighbors.get(bu)?.add(bv);
-        auxNeighbors.get(bv)?.add(bu);
-        if (c.direction !== 'bidirectional') {
-          directedVotes.set(dirKey, (directedVotes.get(dirKey) ?? 0) + 0.1 * stepScore);
-        }
-        staticDegree.set(bu, (staticDegree.get(bu) ?? 0) + w);
-        staticDegree.set(bv, (staticDegree.get(bv) ?? 0) + w);
-      }
+      markAuxNbrs();
+      bumpPair(animateTouch, bu, bv, w);
+    } else if (!egressReturnPairs.has(pk)) {
+      markAuxNbrs();
+      if (c.direction !== 'bidirectional') bump(directedVotes, dirKey, 0.1 * stepScore);
+      bumpPair(staticDegree, bu, bv, w);
     }
   }
 

@@ -1,5 +1,5 @@
 import type { Rect } from '../layout';
-import { CALLOUT_RADIUS, measureCalloutCard } from './calloutMeasure';
+import { CALLOUT_RADIUS, type MeasuredCalloutCard, measureCalloutCard } from './calloutMeasure';
 import { pointAt, railBox } from './geometry';
 import type { Packet } from './resolve';
 
@@ -34,19 +34,10 @@ export interface PacketCalloutCodeBox {
   height: number;
 }
 
-export interface PacketCalloutBox {
+export interface PacketCalloutBox extends Omit<MeasuredCalloutCard, 'height'> {
   cx: number;
-  halfW: number;
   boxTop: number;
   boxBottom: number;
-  padX: number;
-  label: string;
-  descLines: string[];
-  code?: PacketCalloutCodeBox;
-  /** Room before the heading for the stop number; the heading starts after it. */
-  numberRoom: number;
-  /** How far in the description and the code start. */
-  bodyIndent: number;
   /** The number shared with the packet's stop on its rail, such as `2` or `5a`. */
   number?: string;
 }

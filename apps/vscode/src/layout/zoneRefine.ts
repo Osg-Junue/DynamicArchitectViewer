@@ -545,6 +545,36 @@ export function refineZoneNodeOrder(
         const [id, r] = entry;
         pushToMap(groups, `${nodeParent.get(id) ?? ''}|${Math.round(r.x)}`, entry);
       }
+      const tryApplyYs = (
+        partIndices: readonly number[],
+        entries: ReadonlyArray<readonly [string, Rect, number, number]>,
+      ): boolean => {
+        const mark = collectTouched(partIndices);
+        if (touchedBuf.length === 0) return false;
+        const before = evalTouched(mark);
+        const saved = entries.map(([, r, idx]) => [r.y, nodeY[idx] ?? 0] as const);
+        for (const [id, r, idx, nextRY] of entries) {
+          r.y = nextRY;
+          nodeY[idx] = top + (p.flip ? flippedY(p.block, r, id) : nextRY) + STATION_CENTER;
+        }
+        syncTouchedSegs();
+        const after = evalTouched(mark);
+        const dScore = after.cross - before.cross + (after.broken - before.broken);
+        const dSpan = after.span - before.span;
+        if (dScore < -1e-6 || (Math.abs(dScore) <= 1e-6 && dSpan < -0.5)) {
+          changed = true;
+          anyChanged = true;
+          return true;
+        }
+        entries.forEach(([, r, idx], k) => {
+          const sv = saved[k] as readonly [number, number];
+          r.y = sv[0];
+          nodeY[idx] = sv[1];
+        });
+        syncTouchedSegs();
+        return false;
+      };
+
       for (const items of groups.values()) {
         if (items.length < 2) continue;
         const partitionIds = new Set(items.map(([id]) => id));
@@ -587,30 +617,10 @@ export function refineZoneNodeOrder(
         if (p.flip) slotYs.reverse();
         const sorted = [...keyed].sort((a, b) => a.target - b.target || a.cur - b.cur);
         if (!sorted.every((item, idx) => item.oldY === slotYs[idx])) {
-          const mark = collectTouched(partIndices);
-          if (touchedBuf.length > 0) {
-            const before = evalTouched(mark);
-            sorted.forEach((item, k) => {
-              const nextRY = slotYs[k] ?? item.oldY;
-              item.r.y = nextRY;
-              nodeY[item.idx] =
-                top + (p.flip ? flippedY(p.block, item.r, item.id) : nextRY) + STATION_CENTER;
-            });
-            syncTouchedSegs();
-            const after = evalTouched(mark);
-            const dScore = after.cross - before.cross + (after.broken - before.broken);
-            const dSpan = after.span - before.span;
-            if (dScore < -1e-6 || (Math.abs(dScore) <= 1e-6 && dSpan < -0.5)) {
-              changed = true;
-              anyChanged = true;
-            } else {
-              for (const item of keyed) {
-                item.r.y = item.oldY;
-                nodeY[item.idx] = item.cur;
-              }
-              syncTouchedSegs();
-            }
-          }
+          tryApplyYs(
+            partIndices,
+            sorted.map((item, k) => [item.id, item.r, item.idx, slotYs[k] ?? item.oldY] as const),
+          );
         }
 
         if (budget.verticalSwapPasses <= 0) continue;
@@ -626,33 +636,18 @@ export function refineZoneNodeOrder(
               const [idB, rB] = itemB;
               const idxA = idToIdx.get(idA) ?? 0;
               const idxB = idToIdx.get(idB) ?? 0;
-              const mark = collectTouched([idxA, idxB]);
-              if (touchedBuf.length === 0) continue;
-              const before = evalTouched(mark);
-              const prevRYA = rA.y;
-              const prevRYB = rB.y;
-              const prevNYA = nodeY[idxA] ?? 0;
-              const prevNYB = nodeY[idxB] ?? 0;
-              rA.y = prevRYB;
-              rB.y = prevRYA;
-              nodeY[idxA] = top + (p.flip ? flippedY(p.block, rA, idA) : prevRYB) + STATION_CENTER;
-              nodeY[idxB] = top + (p.flip ? flippedY(p.block, rB, idB) : prevRYA) + STATION_CENTER;
-              syncTouchedSegs();
-              const after = evalTouched(mark);
-              const dScore = after.cross - before.cross + (after.broken - before.broken);
-              const dSpan = after.span - before.span;
-              if (dScore < -1e-6 || (Math.abs(dScore) <= 1e-6 && dSpan < -0.5)) {
+              if (
+                tryApplyYs(
+                  [idxA, idxB],
+                  [
+                    [idA, rA, idxA, rB.y],
+                    [idB, rB, idxB, rA.y],
+                  ],
+                )
+              ) {
                 byScreenY[a] = [idB, rB];
                 byScreenY[b] = [idA, rA];
-                changed = true;
-                anyChanged = true;
                 swapped = true;
-              } else {
-                rA.y = prevRYA;
-                rB.y = prevRYB;
-                nodeY[idxA] = prevNYA;
-                nodeY[idxB] = prevNYB;
-                syncTouchedSegs();
               }
             }
           }
@@ -679,27 +674,11 @@ export function refineZoneNodeOrder(
           const xFrom = Math.round(rFrom.x);
           const xTo = Math.round(rTo.x);
           if (xFrom === xTo) continue;
-          if (xFrom < xTo) {
-            intraPairs.push({
-              parent: pFrom,
-              u: from,
-              v: to,
-              rU: rFrom,
-              rV: rTo,
-              xU: xFrom,
-              xV: xTo,
-            });
-          } else {
-            intraPairs.push({
-              parent: pFrom,
-              u: to,
-              v: from,
-              rU: rTo,
-              rV: rFrom,
-              xU: xTo,
-              xV: xFrom,
-            });
-          }
+          const [u, v, rU, rV, xU, xV] =
+            xFrom < xTo
+              ? [from, to, rFrom, rTo, xFrom, xTo]
+              : [to, from, rTo, rFrom, xTo, xFrom];
+          intraPairs.push({ parent: pFrom, u, v, rU, rV, xU, xV });
         }
         for (let pass = 0; pass < budget.coupledSwapPasses; pass++) {
           let coupledSwapped = false;
@@ -714,47 +693,18 @@ export function refineZoneNodeOrder(
               const idxV1 = idToIdx.get(pa.v) ?? 0;
               const idxU2 = idToIdx.get(pb.u) ?? 0;
               const idxV2 = idToIdx.get(pb.v) ?? 0;
-              const mark = collectTouched([idxU1, idxV1, idxU2, idxV2]);
-              if (touchedBuf.length === 0) continue;
-              const before = evalTouched(mark);
-              const prevU1 = pa.rU.y;
-              const prevU2 = pb.rU.y;
-              const prevV1 = pa.rV.y;
-              const prevV2 = pb.rV.y;
-              const nyU1 = nodeY[idxU1] ?? 0;
-              const nyU2 = nodeY[idxU2] ?? 0;
-              const nyV1 = nodeY[idxV1] ?? 0;
-              const nyV2 = nodeY[idxV2] ?? 0;
-              pa.rU.y = prevU2;
-              pb.rU.y = prevU1;
-              pa.rV.y = prevV2;
-              pb.rV.y = prevV1;
-              nodeY[idxU1] =
-                top + (p.flip ? flippedY(p.block, pa.rU, pa.u) : prevU2) + STATION_CENTER;
-              nodeY[idxU2] =
-                top + (p.flip ? flippedY(p.block, pb.rU, pb.u) : prevU1) + STATION_CENTER;
-              nodeY[idxV1] =
-                top + (p.flip ? flippedY(p.block, pa.rV, pa.v) : prevV2) + STATION_CENTER;
-              nodeY[idxV2] =
-                top + (p.flip ? flippedY(p.block, pb.rV, pb.v) : prevV1) + STATION_CENTER;
-              syncTouchedSegs();
-              const after = evalTouched(mark);
-              const dScore = after.cross - before.cross + (after.broken - before.broken);
-              const dSpan = after.span - before.span;
-              if (dScore < -1e-6 || (Math.abs(dScore) <= 1e-6 && dSpan < -0.5)) {
-                changed = true;
-                anyChanged = true;
+              if (
+                tryApplyYs(
+                  [idxU1, idxV1, idxU2, idxV2],
+                  [
+                    [pa.u, pa.rU, idxU1, pb.rU.y],
+                    [pb.u, pb.rU, idxU2, pa.rU.y],
+                    [pa.v, pa.rV, idxV1, pb.rV.y],
+                    [pb.v, pb.rV, idxV2, pa.rV.y],
+                  ],
+                )
+              ) {
                 coupledSwapped = true;
-              } else {
-                pa.rU.y = prevU1;
-                pb.rU.y = prevU2;
-                pa.rV.y = prevV1;
-                pb.rV.y = prevV2;
-                nodeY[idxU1] = nyU1;
-                nodeY[idxU2] = nyU2;
-                nodeY[idxV1] = nyV1;
-                nodeY[idxV2] = nyV2;
-                syncTouchedSegs();
               }
             }
           }
@@ -817,6 +767,16 @@ export function optimizeZoneFlips(
   };
   const units = groupUnits(targets);
 
+  const scoreOpts = {
+    mode: 'flip' as const,
+    ...(ctx.preserveFlowOverride !== undefined
+      ? { preserveFlowOverride: ctx.preserveFlowOverride }
+      : {}),
+    ...(entryMask ? { entryMask } : {}),
+  };
+  const evalScore = () =>
+    evaluateArrangementScore(ctx.doc, ctx.placed, ctx.links, ctx.flow, ctx.flowCtx, scoreOpts);
+
   const effectiveCap = Math.min(budgetCap, 20);
   if (
     flippability === 'flippable' &&
@@ -824,27 +784,13 @@ export function optimizeZoneFlips(
     units.length > 0 &&
     units.length <= effectiveCap
   ) {
-    const scoreOpts = {
-      mode: 'flip' as const,
-      ...(ctx.preserveFlowOverride !== undefined
-        ? { preserveFlowOverride: ctx.preserveFlowOverride }
-        : {}),
-      ...(entryMask ? { entryMask } : {}),
-    };
     let curMask = 0;
     units.forEach((unit, idx) => {
       if (unit[0]?.flip === 1) curMask |= 1 << idx;
     });
     refreshSegments(ctx.links);
     let bestMask = curMask;
-    let bestObj = evaluateArrangementScore(
-      ctx.doc,
-      ctx.placed,
-      ctx.links,
-      ctx.flow,
-      ctx.flowCtx,
-      scoreOpts,
-    );
+    let bestObj = evalScore();
     const startObj = bestObj;
     const totalMasks = 1 << units.length;
     for (let mask = 0; mask < totalMasks; mask++) {
@@ -854,14 +800,7 @@ export function optimizeZoneFlips(
         for (const p of unit) p.flip = nextFlip;
       });
       refreshSegments(ctx.links);
-      const obj = evaluateArrangementScore(
-        ctx.doc,
-        ctx.placed,
-        ctx.links,
-        ctx.flow,
-        ctx.flowCtx,
-        scoreOpts,
-      );
+      const obj = evalScore();
       if (obj < bestObj && obj < startObj - 1) {
         bestObj = obj;
         bestMask = mask;
@@ -882,37 +821,19 @@ export function optimizeZoneFlips(
   const greedyUnits = groupUnits(greedyTargets);
   if (greedyUnits.length === 0) return false;
 
-  const scoreOpts = {
-    mode: 'flip' as const,
-    ...(ctx.preserveFlowOverride !== undefined
-      ? { preserveFlowOverride: ctx.preserveFlowOverride }
-      : {}),
-    ...(entryMask ? { entryMask } : {}),
-  };
   refreshSegments(ctx.links);
-  let curScore = evaluateArrangementScore(
-    ctx.doc,
-    ctx.placed,
-    ctx.links,
-    ctx.flow,
-    ctx.flowCtx,
-    scoreOpts,
-  );
+  let curScore = evalScore();
   let anyFlipped = false;
   for (const unit of greedyUnits) {
     const prevFlips = unit.map((p) => p.flip);
     const nextFlip: 0 | 1 = prevFlips[0] === 0 ? 1 : 0;
     for (const p of unit) p.flip = nextFlip;
-    if (unit.length === 1 && unit[0]) refreshTouchingSegments(ctx.links, unit[0], undefined);
-    else refreshSegments(ctx.links);
-    const nextScore = evaluateArrangementScore(
-      ctx.doc,
-      ctx.placed,
-      ctx.links,
-      ctx.flow,
-      ctx.flowCtx,
-      scoreOpts,
-    );
+    const refreshUnit = () =>
+      unit.length === 1 && unit[0]
+        ? refreshTouchingSegments(ctx.links, unit[0], undefined)
+        : refreshSegments(ctx.links);
+    refreshUnit();
+    const nextScore = evalScore();
     if (nextScore < curScore - 1) {
       curScore = nextScore;
       anyFlipped = true;
@@ -920,11 +841,60 @@ export function optimizeZoneFlips(
       unit.forEach((p, idx) => {
         p.flip = prevFlips[idx] ?? 0;
       });
-      if (unit.length === 1 && unit[0]) refreshTouchingSegments(ctx.links, unit[0], undefined);
-      else refreshSegments(ctx.links);
+      refreshUnit();
     }
   }
   return anyFlipped;
+}
+
+function primaryYRange(
+  placed: readonly Placed[],
+  auxiliaryZones: ReadonlySet<string>,
+): readonly [number, number] | null {
+  let minY = Number.POSITIVE_INFINITY;
+  let maxBot = Number.NEGATIVE_INFINITY;
+  for (const p of placed) {
+    if (auxiliaryZones.has(p.block.id)) continue;
+    minY = Math.min(minY, p.y);
+    maxBot = Math.max(maxBot, p.y + p.block.height);
+  }
+  return Number.isFinite(minY) ? [minY, maxBot] : null;
+}
+
+export function captureAuxSides(
+  placed: readonly Placed[],
+  flowCtx: FlowContext,
+): Map<string, 'above' | 'below'> {
+  const auxSide = new Map<string, 'above' | 'below'>();
+  if (!flowCtx.preserveFlow || flowCtx.auxiliaryZones.size === 0) return auxSide;
+  const range = primaryYRange(placed, flowCtx.auxiliaryZones);
+  if (!range) return auxSide;
+  const [priMinY, priMaxBot] = range;
+  for (const p of placed) {
+    if (!flowCtx.auxiliaryZones.has(p.block.id)) continue;
+    if (p.y + p.block.height <= priMinY + 1e-6) auxSide.set(p.block.id, 'above');
+    else if (p.y >= priMaxBot - 1e-6) auxSide.set(p.block.id, 'below');
+  }
+  return auxSide;
+}
+
+export function preservesAuxBands(
+  placed: readonly Placed[],
+  flowCtx: FlowContext,
+  auxSide: ReadonlyMap<string, 'above' | 'below'>,
+): boolean {
+  if (auxSide.size === 0) return true;
+  const range = primaryYRange(placed, flowCtx.auxiliaryZones);
+  if (!range) return true;
+  const [priMinY, priMaxBot] = range;
+  for (const p of placed) {
+    const side = auxSide.get(p.block.id);
+    if (side === 'above' && p.y + p.block.height > priMinY - (VERTICAL_CLEARANCE + 24)) {
+      return false;
+    }
+    if (side === 'below' && p.y < priMaxBot + (VERTICAL_CLEARANCE + 24)) return false;
+  }
+  return true;
 }
 
 /**
@@ -944,42 +914,8 @@ export function polishZoneCoordinates(
   if (budget.polishPasses <= 0 || budget.polishSteps.length === 0 || placed.length === 0) {
     return false;
   }
-  const auxSide = new Map<string, 'above' | 'below'>();
-  if (preserveAuxBands && flowCtx.preserveFlow && flowCtx.auxiliaryZones.size > 0) {
-    let initPriMinY = Number.POSITIVE_INFINITY;
-    let initPriMaxBot = Number.NEGATIVE_INFINITY;
-    for (const p of placed) {
-      if (flowCtx.auxiliaryZones.has(p.block.id)) continue;
-      initPriMinY = Math.min(initPriMinY, p.y);
-      initPriMaxBot = Math.max(initPriMaxBot, p.y + p.block.height);
-    }
-    if (Number.isFinite(initPriMinY)) {
-      for (const p of placed) {
-        if (!flowCtx.auxiliaryZones.has(p.block.id)) continue;
-        if (p.y + p.block.height <= initPriMinY + 1e-6) auxSide.set(p.block.id, 'above');
-        else if (p.y >= initPriMaxBot - 1e-6) auxSide.set(p.block.id, 'below');
-      }
-    }
-  }
-  const preservesBands = (): boolean => {
-    if (auxSide.size === 0) return true;
-    let priMinY = Number.POSITIVE_INFINITY;
-    let priMaxBot = Number.NEGATIVE_INFINITY;
-    for (const q of placed) {
-      if (flowCtx.auxiliaryZones.has(q.block.id)) continue;
-      priMinY = Math.min(priMinY, q.y);
-      priMaxBot = Math.max(priMaxBot, q.y + q.block.height);
-    }
-    if (!Number.isFinite(priMinY)) return true;
-    for (const q of placed) {
-      const side = auxSide.get(q.block.id);
-      if (side === 'above' && q.y + q.block.height > priMinY - (VERTICAL_CLEARANCE + 24)) {
-        return false;
-      }
-      if (side === 'below' && q.y < priMaxBot + (VERTICAL_CLEARANCE + 24)) return false;
-    }
-    return true;
-  };
+  const auxSide = preserveAuxBands ? captureAuxSides(placed, flowCtx) : new Map<string, 'above' | 'below'>();
+  const preservesBands = (): boolean => preservesAuxBands(placed, flowCtx, auxSide);
   refreshSegments(links);
   const crossingEval = createFastCrossingEvaluator(placed, docLinks, flow);
   let curBackPri = countBackwardPrimary(links, flowCtx);

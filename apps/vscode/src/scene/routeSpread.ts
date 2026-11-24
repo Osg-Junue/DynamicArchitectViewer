@@ -80,11 +80,18 @@ export function cornersOf(paths: ReadonlyMap<string, number[]>, grid: Grid): Map
  */
 export function sides(paths: ReadonlyMap<string, number[]>, W: number): Map<string, number> {
   const heading = (p: number, q: number) => headingOf(p, q, W);
-  const on = new Map<string, Array<{ id: string; at: number }>>();
+  const intKey = (p: number, q: number): number =>
+    Math.min(p, q) * 2 + (Math.abs(p - q) === 1 ? 0 : 1);
+  const on = new Map<number, Array<{ id: string; at: number }>>();
   for (const [id, path] of paths) {
     for (let k = 0; k + 1 < path.length; k++) {
-      const key = stretchKey(path[k] as number, path[k + 1] as number);
-      on.set(key, [...(on.get(key) ?? []), { id, at: k }]);
+      const key = intKey(path[k] as number, path[k + 1] as number);
+      let list = on.get(key);
+      if (!list) {
+        list = [];
+        on.set(key, list);
+      }
+      list.push({ id, at: k });
     }
   }
   const rank = new Map([...paths.keys()].map((id, k) => [id, k]));
@@ -93,11 +100,16 @@ export function sides(paths: ReadonlyMap<string, number[]>, W: number): Map<stri
   const turn = (out: number | undefined, facing: number) =>
     out === undefined || out === facing ? 0 : out === (facing + 3) % 4 ? -1 : 1;
   for (const [a, pathA] of paths) {
+    const rankA = rank.get(a) ?? 0;
     for (let k = 0; k + 1 < pathA.length; k++) {
+      const ik = intKey(pathA[k] as number, pathA[k + 1] as number);
+      const list = on.get(ik);
+      if (!list || list.length <= 1) continue;
       const key = stretchKey(pathA[k] as number, pathA[k + 1] as number);
-      for (const other of on.get(key) ?? []) {
+      for (let oi = 0; oi < list.length; oi++) {
+        const other = list[oi] as { id: string; at: number };
         const b = other.id;
-        if ((rank.get(b) ?? 0) <= (rank.get(a) ?? 0) || result.has(`${a}|${b}|${key}`)) continue;
+        if ((rank.get(b) ?? 0) <= rankA || result.has(`${a}|${b}|${key}`)) continue;
         const pathB = paths.get(b) as number[];
         // b may run along the shared stretch the other way.
         const step = pathB[other.at] === pathA[k] ? 1 : -1;
@@ -177,21 +189,20 @@ function stretchesOf(found: ReadonlyMap<string, Found>): {
       const b = points[i + 1] as Point;
       const upright = a.x === b.x;
       const fixed = upright ? a.x : a.y;
-      const lean = (other: Point | undefined) =>
-        other ? Math.sign((upright ? other.x : other.y) - fixed) : 0;
-      const across = (other: Point | undefined) =>
-        other ? (upright ? other.x : other.y) : undefined;
+      const across = (other: Point | undefined) => (other ? (upright ? other.x : other.y) : undefined);
+      const lean = (other: Point | undefined) => (other ? Math.sign((upright ? other.x : other.y) - fixed) : 0);
       const fromA = across(points[i - 1]);
       const fromB = across(points[i + 2]);
-      const aFirst = (upright ? a.y : a.x) <= (upright ? b.y : b.x);
+      const aAlong = upright ? a.y : a.x;
+      const bAlong = upright ? b.y : b.x;
       const stretch: Stretch = {
         id,
         index: i,
-        lo: Math.min(upright ? a.y : a.x, upright ? b.y : b.x),
-        hi: Math.max(upright ? a.y : a.x, upright ? b.y : b.x),
+        lo: Math.min(aAlong, bAlong),
+        hi: Math.max(aAlong, bAlong),
         cover: cover[i] ?? [],
         lean: lean(points[i - 1]) + lean(points[i + 2]),
-        leaves: aFirst ? [fromA, fromB] : [fromB, fromA],
+        leaves: aAlong <= bAlong ? [fromA, fromB] : [fromB, fromA],
         port: i === 0 || i + 2 === points.length,
         atStart: i === 0,
         atEnd: i + 2 === points.length,
@@ -215,19 +226,15 @@ function hasCrowdedArrowheads(
   byId: ReadonlyMap<string, RouteEdge>,
 ): boolean {
   const counts = new Map<number, number>();
+  const bump = (nodeId: number): boolean => {
+    const next = (counts.get(nodeId) ?? 0) + 1;
+    counts.set(nodeId, next);
+    return next >= 2;
+  };
   for (const s of group) {
     const edge = byId.get(s.id);
     if (!edge) continue;
-    if (s.atEnd) {
-      const next = (counts.get(edge.to) ?? 0) + 1;
-      if (next >= 2) return true;
-      counts.set(edge.to, next);
-    }
-    if (s.atStart && edge.bothWays) {
-      const next = (counts.get(edge.from) ?? 0) + 1;
-      if (next >= 2) return true;
-      counts.set(edge.from, next);
-    }
+    if ((s.atEnd && bump(edge.to)) || (s.atStart && edge.bothWays && bump(edge.from))) return true;
   }
   return false;
 }
@@ -424,23 +431,17 @@ function spread(
     if (maxTrack === 0) return;
     const bias = loopBias(group, line.upright, line.fixed, nodes);
     const port = group.some((s) => s.port);
-    const bottomSpan =
-      port && !bias ? bottomPortSpan(group, line.upright, line.fixed, nodes) : undefined;
-    // Rails that meet a station stay inside its outline, however many they are: nearer to
-    // each other than `MIN_GAP` rather than beside the station. Below a node, rails cut across
-    // the wider label block, so fan-out groups have more room to separate arrowheads.
-    let room: number;
-    if (bias) {
-      room = Math.min(LOOP_SIDE_WIDTH_AT_MOST, Math.max(LOOP_SIDE_WIDTH, maxTrack * MIN_GAP));
-    } else if (bottomSpan !== undefined) {
-      const maxRoom = Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan);
-      const prefRoom = Math.min(BOTTOM_PORT_WIDTH, maxRoom);
-      room = Math.min(maxRoom, Math.max(prefRoom, maxTrack * MIN_GAP));
-    } else if (port) {
-      room = Math.min(PORT_WIDTH_AT_MOST, Math.max(PORT_WIDTH, maxTrack * MIN_GAP));
-    } else {
-      room = Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
-    }
+    const bottomSpan = port && !bias ? bottomPortSpan(group, line.upright, line.fixed, nodes) : undefined;
+    const room = bias
+      ? Math.min(LOOP_SIDE_WIDTH_AT_MOST, Math.max(LOOP_SIDE_WIDTH, maxTrack * MIN_GAP))
+      : bottomSpan !== undefined
+        ? (() => {
+            const maxRoom = Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan);
+            return Math.min(maxRoom, Math.max(Math.min(BOTTOM_PORT_WIDTH, maxRoom), maxTrack * MIN_GAP));
+          })()
+        : port
+          ? Math.min(PORT_WIDTH_AT_MOST, Math.max(PORT_WIDTH, maxTrack * MIN_GAP))
+          : Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
     const preferredGap =
       bottomSpan !== undefined
         ? BOTTOM_PORT_GAP
@@ -454,36 +455,25 @@ function spread(
       let maxOff = room;
       const gLo = Math.min(...group.map((s) => s.lo)) + 1;
       const gHi = Math.max(...group.map((s) => s.hi)) - 1;
-      // No rail is moved into the station or label area of a node beside the line.
+      const axisSpan = (r: { x: number; y: number; width: number; height: number }) =>
+        line.upright
+          ? ([r.y, r.y + r.height, r.x, r.x + r.width] as const)
+          : ([r.x, r.x + r.width, r.y, r.y + r.height] as const);
       for (const { area, labelArea, groupBorder } of nodes) {
         if (groupBorder) continue;
-        const boxes = labelArea ? [area, labelArea] : [area];
-        for (const { x, y, width, height } of boxes) {
-          if (line.upright) {
-            if (gHi <= y || gLo >= y + height) continue;
-            if (x + width <= line.fixed) minOff = Math.max(minOff, x + width + 1.5 - line.fixed);
-            else if (x >= line.fixed) maxOff = Math.min(maxOff, x - 1.5 - line.fixed);
-          } else {
-            if (gHi <= x || gLo >= x + width) continue;
-            if (y + height <= line.fixed) minOff = Math.max(minOff, y + height + 1.5 - line.fixed);
-            else if (y >= line.fixed) maxOff = Math.min(maxOff, y - 1.5 - line.fixed);
-          }
+        for (const box of labelArea ? [area, labelArea] : [area]) {
+          const [par0, par1, perp0, perp1] = axisSpan(box);
+          if (gHi <= par0 || gLo >= par1) continue;
+          if (perp1 <= line.fixed) minOff = Math.max(minOff, perp1 + 1.5 - line.fixed);
+          else if (perp0 >= line.fixed) maxOff = Math.min(maxOff, perp0 - 1.5 - line.fixed);
         }
       }
-      // Keep spread bundles clear of parallel zone borders.
       for (const { rect } of groups) {
-        if (line.upright) {
-          if (gHi <= rect.y || gLo >= rect.y + rect.height) continue;
-          for (const bx of [rect.x, rect.x + rect.width]) {
-            if (bx < line.fixed) minOff = Math.max(minOff, bx + BORDER_KEEP_OUT - line.fixed);
-            else if (bx > line.fixed) maxOff = Math.min(maxOff, bx - BORDER_KEEP_OUT - line.fixed);
-          }
-        } else {
-          if (gHi <= rect.x || gLo >= rect.x + rect.width) continue;
-          for (const by of [rect.y, rect.y + rect.height]) {
-            if (by < line.fixed) minOff = Math.max(minOff, by + BORDER_KEEP_OUT - line.fixed);
-            else if (by > line.fixed) maxOff = Math.min(maxOff, by - BORDER_KEEP_OUT - line.fixed);
-          }
+        const [par0, par1, perp0, perp1] = axisSpan(rect);
+        if (gHi <= par0 || gLo >= par1) continue;
+        for (const b of [perp0, perp1]) {
+          if (b < line.fixed) minOff = Math.max(minOff, b + BORDER_KEEP_OUT - line.fixed);
+          else if (b > line.fixed) maxOff = Math.min(maxOff, b - BORDER_KEEP_OUT - line.fixed);
         }
       }
       if (maxOff - minOff >= maxTrack * (TIGHT_GAP + 0.05)) {

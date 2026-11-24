@@ -23,6 +23,7 @@ import {
   selfLoopRoom,
   zoneMinWidth,
 } from './metrics';
+import { isUnequalTwinTemplateActive, mirrorUnequalTwinBlocks } from './twinAlign';
 
 /** With fewer top-level zones than this there is nothing to rearrange. */
 const MIN_ZONES = 2;
@@ -67,6 +68,139 @@ export type NestedBlockBuilder = (
   isAuxiliary: boolean,
   depth: number,
 ) => Block;
+
+interface ActiveBlockMemo {
+  readonly groupsWithLabeledIntraStatic: ReadonlySet<string>;
+  readonly docHasLabel: WeakMap<DavDocument, boolean>;
+  readonly docConns: WeakMap<DavDocument, readonly DavConnection[]>;
+  readonly docLoops: WeakMap<DavDocument, Map<string, number>>;
+  readonly docZoneOf: WeakMap<DavDocument, Map<string, string>>;
+  readonly single: Map<string, Block>;
+  readonly recursive: Map<string, Block>;
+}
+
+let activeBlockMemo: ActiveBlockMemo | undefined;
+
+export function cloneBlockShallow(b: Block): Block {
+  const nodes = new Map<string, Rect>();
+  for (const [k, r] of b.nodes) nodes.set(k, { ...r });
+  const groups = new Map<string, Rect>();
+  for (const [k, r] of b.groups) groups.set(k, { ...r });
+  const groupsFlipped = new Map<string, Rect>();
+  for (const [k, r] of b.groupsFlipped) groupsFlipped.set(k, { ...r });
+  return {
+    ...b,
+    nodes,
+    groups,
+    groupsFlipped,
+    reflectConst: new Map(b.reflectConst),
+  };
+}
+
+function memoDocHasStaticLabel(memo: ActiveBlockMemo, doc: DavDocument): boolean {
+  let has = memo.docHasLabel.get(doc);
+  if (has === undefined) {
+    has = doc.steps.some((s) => s.statics.some((st) => Boolean(st.label)));
+    memo.docHasLabel.set(doc, has);
+  }
+  return has;
+}
+
+export function getMemoizedDocConnections(doc: DavDocument): readonly DavConnection[] {
+  const memo = activeBlockMemo;
+  if (!memo) return synthesizedConnections(doc);
+  let cached = memo.docConns.get(doc);
+  if (!cached) {
+    cached = synthesizedConnections(doc);
+    memo.docConns.set(doc, cached);
+  }
+  return cached;
+}
+
+export function getMemoizedDocLoops(doc: DavDocument): Map<string, number> {
+  const memo = activeBlockMemo;
+  if (!memo) return selfLoopRoom(doc);
+  let cached = memo.docLoops.get(doc);
+  if (!cached) {
+    cached = selfLoopRoom(doc);
+    memo.docLoops.set(doc, cached);
+  }
+  return cached;
+}
+
+export function getMemoizedZoneOfGroups(doc: DavDocument): Map<string, string> {
+  const memo = activeBlockMemo;
+  if (!memo) return zoneOfGroups(doc.groups);
+  let cached = memo.docZoneOf.get(doc);
+  if (!cached) {
+    cached = zoneOfGroups(doc.groups);
+    memo.docZoneOf.set(doc, cached);
+  }
+  return cached;
+}
+
+export function getMemoizedRecursiveBlock(
+  doc: DavDocument,
+  zoneId: string,
+  baseKey: string,
+  compute: () => Block,
+): Block {
+  const memo = activeBlockMemo;
+  if (!memo) return compute();
+  const useLabeled =
+    memo.groupsWithLabeledIntraStatic.has(zoneId) && memoDocHasStaticLabel(memo, doc) ? 1 : 0;
+  const key = `${baseKey}\0${useLabeled}`;
+  let cached = memo.recursive.get(key);
+  if (!cached) {
+    cached = compute();
+    memo.recursive.set(key, cached);
+  }
+  return cloneBlockShallow(cached);
+}
+
+/**
+ * Activates a per-`computeLayout` block memoization scope shared across `searchZonePlacement`
+ * and `applyZonePlacement` (for both top-level leaf blocks and recursive nested sub-blocks).
+ * Groups containing a labeled intra-leaf static edge split their memo key by label presence so
+ * `withoutLabels(doc)` in `searchZones` never poisons label-widened blocks in `applyZonePlacement`.
+ */
+export function runWithLayoutBlockMemo<T>(doc: DavDocument, fn: () => T): T {
+  const groupsWithLabeledIntraStatic = new Set<string>();
+  const nodeParMap = new Map<string, string>();
+  for (const n of doc.nodes) {
+    if (n.parentId !== undefined) nodeParMap.set(n.id, n.parentId);
+  }
+  const groupParMap = new Map<string, string>();
+  for (const g of doc.groups) {
+    if (g.parentId !== undefined) groupParMap.set(g.id, g.parentId);
+  }
+  for (const s of doc.steps) {
+    for (const st of s.statics) {
+      if (!st.label) continue;
+      const pu = nodeParMap.get(st.from);
+      const pv = nodeParMap.get(st.to);
+      if (!pu || pu !== pv) continue;
+      for (let c: string | undefined = pu; c !== undefined; c = groupParMap.get(c)) {
+        groupsWithLabeledIntraStatic.add(c);
+      }
+    }
+  }
+  const prev = activeBlockMemo;
+  activeBlockMemo = {
+    groupsWithLabeledIntraStatic,
+    docHasLabel: new WeakMap(),
+    docConns: new WeakMap(),
+    docLoops: new WeakMap(),
+    docZoneOf: new WeakMap(),
+    single: new Map(),
+    recursive: new Map(),
+  };
+  try {
+    return fn();
+  } finally {
+    activeBlockMemo = prev;
+  }
+}
 
 /**
  * Lays a diagram out in columns. `rankOverrides` puts nodes in a later column than their
@@ -396,6 +530,35 @@ export function intraZoneFlow(
   };
 }
 
+export function emptyGroupBlock(
+  zoneId: string,
+  groupLabel: string,
+  hasIcon: boolean,
+  loopRoom = 0,
+  nodeLoopRoom: ReadonlyMap<string, number> = new Map(),
+): Block {
+  const pad = GROUP_PADDING;
+  const rawWidth = EMPTY_GROUP_CONTENT.width + pad * 2;
+  const width = Math.max(rawWidth, zoneMinWidth(groupLabel, hasIcon));
+  const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad + loopRoom;
+  const height = head + EMPTY_GROUP_CONTENT.height + pad;
+  const groupsMap = new Map<string, Rect>([[zoneId, { x: 0, y: 0, width, height }]]);
+  return {
+    id: zoneId,
+    width,
+    height,
+    head,
+    contentHeight: EMPTY_GROUP_CONTENT.height,
+    loopRoom,
+    nodeLoopRoom,
+    flippable: false,
+    nodes: new Map(),
+    groups: groupsMap,
+    groupsFlipped: new Map(groupsMap),
+    reflectConst: new Map(),
+  };
+}
+
 /** One top-level zone laid out on its own, as a piece the search moves about. */
 export function buildSingleZoneBlock(
   doc: DavDocument,
@@ -417,11 +580,22 @@ export function buildSingleZoneBlock(
   if (buildNested && nested.length > 0 && !rankOverrides) {
     return buildNested(doc, zoneId, columnLayout, docFlow, isAuxiliary, depth);
   }
+  const memo = activeBlockMemo;
+  const memoKey =
+    memo && !rankOverrides
+      ? `${zoneId}\0${nodes.length}\0${nested.length}\0${docFlow.connections.length}\0${memo.groupsWithLabeledIntraStatic.has(zoneId) && memoDocHasStaticLabel(memo, doc) ? 1 : 0}`
+      : undefined;
+  if (memo && memoKey !== undefined) {
+    const hit = memo.single.get(memoKey);
+    if (hit) return cloneBlockShallow(hit);
+  }
   const group = doc.groups.find((g) => g.id === zoneId);
   const groupLabel = group?.label ?? '';
   const hasIcon = Boolean(group?.icon);
   const ids = new Set(nodes.map((n) => n.id));
-  const connections = synthesizedConnections(doc).filter((e) => ids.has(e.from) && ids.has(e.to));
+  const connections = getMemoizedDocConnections(doc).filter(
+    (e) => ids.has(e.from) && ids.has(e.to),
+  );
   const loopSteps = doc.steps.map((s) => ({
     ...s,
     animations: s.animations.filter((a) => ids.has(a.from) && ids.has(a.to)),
@@ -429,33 +603,11 @@ export function buildSingleZoneBlock(
   }));
   const nodeLoopRoom = selfLoopRoom({ steps: loopSteps });
   const loopRoom = Math.max(0, ...nodeLoopRoom.values());
-  const frame = (width: number, height: number): [string, Rect] => [
-    zoneId,
-    { x: 0, y: 0, width, height },
-  ];
 
   // A zone with groups inside is laid out like any other, even without nodes: the column
   // layout gives empty groups their rectangles.
   if (nodes.length === 0 && nested.length === 0) {
-    const rawWidth = EMPTY_GROUP_CONTENT.width + pad * 2;
-    const width = Math.max(rawWidth, zoneMinWidth(groupLabel, hasIcon));
-    const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad + loopRoom;
-    const height = head + EMPTY_GROUP_CONTENT.height + pad;
-    const groupsMap = new Map([frame(width, height)]);
-    return {
-      id: zoneId,
-      width,
-      height,
-      head,
-      contentHeight: EMPTY_GROUP_CONTENT.height,
-      loopRoom,
-      nodeLoopRoom,
-      flippable: false,
-      nodes: new Map(),
-      groups: groupsMap,
-      groupsFlipped: new Map(groupsMap),
-      reflectConst: new Map(),
-    };
+    return emptyGroupBlock(zoneId, groupLabel, hasIcon, loopRoom, nodeLoopRoom);
   }
 
   const local = columnLayout(
@@ -471,25 +623,14 @@ export function buildSingleZoneBlock(
   const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad + loopRoom;
   const contentHeight = bounds.height;
   const height = head + contentHeight + pad;
-  const place = (r: Rect): Rect => ({
-    ...r,
-    x: r.x - bounds.x + padLeft,
-    y: r.y - bounds.y + head,
-  });
+  const place = (r: Rect): Rect => ({ ...r, x: r.x - bounds.x + padLeft, y: r.y - bounds.y + head });
   const nodesMap = new Map(Object.entries(local.nodes).map(([id, r]) => [id, place(r)]));
   const groupsMap = new Map<string, Rect>([
-    frame(width, height),
+    [zoneId, { x: 0, y: 0, width, height }],
     ...Object.entries(local.groups).map(([id, r]): [string, Rect] => [id, place(r)]),
   ]);
-  const { groupsFlipped, reflectConst } = computeFlipMetadata(
-    zoneId,
-    nodes,
-    nested,
-    loopRoom,
-    nodesMap,
-    groupsMap,
-  );
-  return {
+  const { groupsFlipped, reflectConst } = computeFlipMetadata(zoneId, nodes, nested, loopRoom, nodesMap, groupsMap);
+  const result: Block = {
     id: zoneId,
     width,
     height,
@@ -503,6 +644,11 @@ export function buildSingleZoneBlock(
     groupsFlipped,
     reflectConst,
   };
+  if (memo && memoKey !== undefined) {
+    memo.single.set(memoKey, result);
+    return cloneBlockShallow(result);
+  }
+  return result;
 }
 
 export function buildBlocks(
@@ -557,6 +703,9 @@ export function buildBlocks(
       groupsFlipped: new Map(),
       reflectConst: new Map(),
     });
+  }
+  if (isUnequalTwinTemplateActive()) {
+    mirrorUnequalTwinBlocks(doc, blocks, null, computeFlipMetadata);
   }
   return { blocks, owners };
 }
@@ -727,7 +876,7 @@ export interface AuxiliaryPlacementOptions {
   spacing?: ZoneSpacing;
 }
 
-function hasBlockClearance(
+export function isClear(
   a: Placed,
   placed: readonly Placed[],
   horizontalClearance = HORIZONTAL_CLEARANCE,
@@ -1109,14 +1258,15 @@ export function placeAuxiliaryBlocks(
       const nr = op.block.nodes.get(otherNodeId);
       const sx = op.x + (nr ? nr.x + nr.width / 2 : op.block.width / 2);
       const fs = flow.pairFirstStep.get(flowPairKey(c.from, c.to)) ?? 0;
+      const baseDecay = 1 + 0.08 * fs;
       const w =
         c.role === 'primary'
-          ? 3 / (1 + 0.08 * fs)
+          ? 3 / baseDecay
           : c.role === 'return'
-            ? 1 / (1 + 0.08 * fs)
+            ? 1 / baseDecay
             : decayStatic
               ? (flow.hasAnimate ? 0.06 : 0.5) / (1 + 0.35 * fs)
-              : 0.5 / (1 + 0.08 * fs);
+              : 0.5 / baseDecay;
       wx += sx * w;
       if (sideMode === 'rowFrac') {
         const relNodeFrac = nr
@@ -1220,7 +1370,7 @@ export function placeAuxiliaryBlocks(
       auxP.y = midPriY - totalStackH / 2;
       lastP.y = auxP.y + auxP.block.height + ROW_GAP;
       const placedWithRight = [...primaryPlaced, auxP];
-      if (!hasBlockClearance(auxP, placedWithRight) || !hasBlockClearance(lastP, placedWithRight)) {
+      if (!isClear(auxP, placedWithRight) || !isClear(lastP, placedWithRight)) {
         lastP.x = prevLastX;
         lastP.y = prevLastY;
         auxP.x = maxX + STAGE_GAP;
@@ -1239,47 +1389,26 @@ export function placeAuxiliaryBlocks(
       }
     }
     let curMaxX = maxX;
-    for (const p of primaryPlaced) {
-      bandMinY = Math.min(bandMinY, p.y);
-      bandMaxY = Math.max(bandMaxY, p.y + p.block.height);
-      curMaxX = Math.max(curMaxX, p.x + p.block.width);
-    }
-    for (const p of rightAux) {
-      bandMinY = Math.min(bandMinY, p.y);
-      bandMaxY = Math.max(bandMaxY, p.y + p.block.height);
-      curMaxX = Math.max(curMaxX, p.x + p.block.width);
+    for (const list of [primaryPlaced, rightAux]) {
+      for (const p of list) {
+        bandMinY = Math.min(bandMinY, p.y);
+        bandMaxY = Math.max(bandMaxY, p.y + p.block.height);
+        curMaxX = Math.max(curMaxX, p.x + p.block.width);
+      }
     }
     rowLimit = Math.max(curMaxX - minX, 1600) + 400;
   }
 
   if (bandAux.length > 0) {
-    const toBandEntries = (items: readonly Placed[]): AuxiliaryBandEntry[] =>
-      items.map((p) => {
-        const m = meta.get(p.block.id);
-        return {
-          placed: p,
-          cx: m?.cx ?? midX,
-          maxRight: m?.maxRight ?? Number.POSITIVE_INFINITY,
-        };
-      });
-    placeAuxiliaryBand(
-      toBandEntries(bandAux.filter((p) => meta.get(p.block.id)?.side === 'above')),
-      true,
-      startRefX,
-      bandMinY,
-      bandMaxY,
-      rowLimit,
-      spacing,
-    );
-    placeAuxiliaryBand(
-      toBandEntries(bandAux.filter((p) => meta.get(p.block.id)?.side !== 'above')),
-      false,
-      startRefX,
-      bandMinY,
-      bandMaxY,
-      rowLimit,
-      spacing,
-    );
+    for (const isAbove of [true, false]) {
+      const entries: AuxiliaryBandEntry[] = bandAux
+        .filter((p) => (meta.get(p.block.id)?.side === 'above') === isAbove)
+        .map((p) => {
+          const m = meta.get(p.block.id);
+          return { placed: p, cx: m?.cx ?? midX, maxRight: m?.maxRight ?? Number.POSITIVE_INFINITY };
+        });
+      placeAuxiliaryBand(entries, isAbove, startRefX, bandMinY, bandMaxY, rowLimit, spacing);
+    }
   }
 
   return ordered;

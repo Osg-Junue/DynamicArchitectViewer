@@ -3,7 +3,9 @@ import type { DavDocument } from '../model/types';
 import { topLevelGroups } from '../model/zones';
 import { applyBorderMounts } from './borderMount';
 import { computeColumnLayout, computeSingleGroupLayout } from './columns';
-import { analyzeFlow, flowPairKey } from './flow';
+import { alignExternalActors } from './externalActorAlign';
+import { analyzeFlow, findDirectedPath, flowPairKey } from './flow';
+import { alignLeafExternalPeers, flattenOrphanRowLeafGroups } from './leafPeerAlign';
 import type { Layout } from './metrics';
 import {
   buildRecursiveZoneBlock,
@@ -11,8 +13,26 @@ import {
   hasRecursiveNesting,
 } from './nestedZone';
 import { type BackEdge, computeRanks } from './ranks';
+import { selectBudgetedLayout } from './renderChoose';
+import {
+  getRailEvaluator,
+  getSelectionLogRecorder,
+  type RailEvaluator,
+  type RailMeasure,
+} from './routerHook';
 import { straightenNodes } from './straightenNodes';
-import { connectedSubdoc, intraZoneFlow } from './zoneBlocks';
+import {
+  alignNestedTwins,
+  alignSiblingTwins,
+  compactTwinSurroundings,
+  createFastRailEvaluator,
+  hasUnresolvedUnequalSubsetTwin,
+  layoutGeoKey,
+  runWithUnequalTwinTemplate,
+  selectBestUnequalTwinCandidate,
+  uniformizeTwinInternals,
+} from './twinAlign';
+import { connectedSubdoc, intraZoneFlow, runWithLayoutBlockMemo } from './zoneBlocks';
 import {
   applyZonePlacement,
   hasZonesToPlace,
@@ -36,7 +56,31 @@ export {
   WINDOW_SIZE,
 } from './metrics';
 export type { BackEdge } from './ranks';
+export {
+  type ContainerSelectionLog,
+  getRailEvaluator,
+  getSelectionLogRecorder,
+  type RailEvaluator,
+  type RailMeasure,
+  registerRailEvaluator,
+  type SelectionLogRecorder,
+  setSelectionLogRecorder,
+} from './routerHook';
 export type { ZonePlacement } from './zoned';
+
+let selectedLayoutCache: { key: string; evaluator: RailEvaluator; layout: Layout } | undefined;
+
+function layoutCacheKey(doc: DavDocument): string {
+  return JSON.stringify([
+    structureKey(doc),
+    doc.nodes.map((n) => [n.id, n.label, n.icon, n.sub ?? '']),
+    doc.groups.map((g) => [g.id, g.label, g.icon ?? '']),
+    doc.steps.map((s) => [
+      s.animations.map((a) => [a.from, a.to, a.style, a.direction]),
+      s.statics.map((st) => [st.from, st.to, st.style, st.direction, st.label ?? '']),
+    ]),
+  ]);
+}
 
 /**
  * Computes automatic positions and sizes for every node and group.
@@ -46,21 +90,135 @@ export type { ZonePlacement } from './zoned';
  *   additions cause 0.0-unit drift.
  * - Diagrams with `>= 2` top-level groups place zones via the unified deterministic macro
  *   stage+band skeleton (`searchZonePlacement` -> `applyZonePlacement`), then straighten nodes.
+ * - On multi-group diagrams when a scene rail evaluator is registered, runs the time-budgeted
+ *   Pareto no-regression container selector (`selectBudgetedLayout`) over real overview rails.
  */
 export function computeLayout(doc: DavDocument): Layout {
-  if (!hasZonesToPlace(doc)) {
-    const base = computeSingleGroupLayout(doc, (subDoc) =>
-      hasRecursiveNesting(subDoc)
-        ? computeSingleTopRecursiveLayout(subDoc, computeColumnLayout)
-        : computeColumnLayout(subDoc),
-    );
-    return applyBorderMounts(doc, base);
+  const evaluator = getRailEvaluator();
+  const recording = getSelectionLogRecorder() !== undefined;
+  const cacheKey = evaluator && doc.groups.length > 1 ? layoutCacheKey(doc) : undefined;
+  if (
+    !recording &&
+    cacheKey !== undefined &&
+    selectedLayoutCache?.key === cacheKey &&
+    selectedLayoutCache.evaluator === evaluator
+  ) {
+    return selectedLayoutCache.layout;
   }
-  const placement = zonePlacementOf(doc);
-  const placed = placement
-    ? applyZonePlacement(doc, placement, computeColumnLayout, buildRecursiveZoneBlock)
-    : computeColumnLayout(doc);
-  return applyBorderMounts(doc, straightenNodes(doc, placed));
+
+  const routeMemo = new Map<string, RailMeasure>();
+  const memoEval: RailEvaluator | undefined = evaluator
+    ? (d, layout) => {
+        if (d !== doc) return evaluator(d, layout);
+        const key = layoutGeoKey(layout);
+        const hit = routeMemo.get(key);
+        if (hit) return hit;
+        const m = evaluator(d, layout);
+        routeMemo.set(key, m);
+        return m;
+      }
+    : undefined;
+
+  const buildBase = (
+    bypassZonePlanCache: boolean,
+  ): { placed: Layout; straightened: Layout; headFinal: Layout } => {
+    if (!hasZonesToPlace(doc)) {
+      let capturedPlaced: Layout | undefined;
+      const base = computeSingleGroupLayout(doc, (subDoc) => {
+        const raw = hasRecursiveNesting(subDoc)
+          ? computeSingleTopRecursiveLayout(subDoc, computeColumnLayout)
+          : computeColumnLayout(subDoc);
+        const aligned = alignLeafExternalPeers(subDoc, raw);
+        capturedPlaced ??= aligned;
+        return aligned;
+      });
+      return {
+        placed: capturedPlaced ?? base,
+        straightened: base,
+        headFinal: alignSiblingTwins(doc, applyBorderMounts(doc, base)),
+      };
+    }
+    const rawPlaced = runWithLayoutBlockMemo(doc, () => {
+      const placement = bypassZonePlanCache
+        ? searchZones(withoutLabels(doc), buildRecursiveZoneBlock)
+        : zonePlacementOf(doc, buildRecursiveZoneBlock);
+      return placement
+        ? applyZonePlacement(doc, placement, computeColumnLayout, buildRecursiveZoneBlock)
+        : computeColumnLayout(doc);
+    });
+    const placed = alignLeafExternalPeers(doc, rawPlaced);
+    const straightened = straightenNodes(doc, placed);
+    const headFinal = alignSiblingTwins(doc, applyBorderMounts(doc, straightened));
+    return { placed, straightened, headFinal };
+  };
+
+  const b1 = buildBase(false);
+  let chosen: Layout;
+  if (!memoEval || doc.groups.length <= 1) {
+    chosen = alignExternalActors(doc, alignSiblingTwins(doc, b1.headFinal, true));
+  } else {
+    const finish = (candDoc: DavDocument, candBase: Layout): Layout =>
+      alignSiblingTwins(candDoc, applyBorderMounts(candDoc, straightenNodes(candDoc, candBase)));
+    const runPost = (start: Layout, ev: RailEvaluator, fastSelect: boolean): Layout =>
+      alignExternalActors(
+        doc,
+        flattenOrphanRowLeafGroups(
+          doc,
+          compactTwinSurroundings(
+            doc,
+            alignNestedTwins(doc, uniformizeTwinInternals(doc, start, ev), ev, fastSelect),
+            ev,
+          ),
+          ev,
+        ),
+      );
+    const postAlign = alignSiblingTwins(
+      doc,
+      selectBudgetedLayout(doc, b1.placed, b1.straightened, b1.headFinal, finish, memoEval),
+      true,
+    );
+
+    if (hasUnresolvedUnequalSubsetTwin(doc, postAlign)) {
+      const fastEval = createFastRailEvaluator(doc);
+      const [candTplDirect, candTplSelected] = runWithUnequalTwinTemplate(() => {
+        const b2 = buildBase(true);
+        const direct = alignExternalActors(
+          doc,
+          flattenOrphanRowLeafGroups(
+            doc,
+            compactTwinSurroundings(
+              doc,
+              alignNestedTwins(doc, b2.headFinal, fastEval, true),
+              fastEval,
+            ),
+            fastEval,
+          ),
+        );
+        const post2 = alignSiblingTwins(
+          doc,
+          selectBudgetedLayout(doc, b2.placed, b2.straightened, b2.headFinal, finish, fastEval),
+          true,
+        );
+        const selected = runPost(post2, fastEval, true);
+        return [direct, selected] as const;
+      });
+      const candP1 = runPost(postAlign, fastEval, false);
+      const base = alignExternalActors(doc, postAlign);
+      chosen = selectBestUnequalTwinCandidate(
+        doc,
+        base,
+        [candTplDirect, candTplSelected, candP1],
+        memoEval,
+        fastEval,
+      );
+    } else {
+      chosen = runPost(postAlign, memoEval, false);
+    }
+  }
+  if (cacheKey !== undefined && evaluator) {
+    selectedLayoutCache = { key: cacheKey, evaluator, layout: chosen };
+  }
+  return chosen;
 }
 
 /** Whether `computeLayout` places the zones of a diagram freely, rather than in shared columns. */
@@ -69,40 +227,14 @@ export function zonesPlacedFreely(doc: DavDocument): boolean {
 }
 
 /** Where the zones are placed freely, searched for first if need be; `undefined` in columns. */
-function zonePlacementOf(doc: DavDocument): ZonePlacement | undefined {
+function zonePlacementOf(
+  doc: DavDocument,
+  buildNested: typeof buildRecursiveZoneBlock = buildRecursiveZoneBlock,
+): ZonePlacement | undefined {
   if (!hasZonesToPlace(doc)) return undefined;
   const search = pendingZoneSearch(doc);
-  if (search) adoptZonePlan(search.key, searchZones(search.doc));
+  if (search) adoptZonePlan(search.key, searchZones(search.doc, buildNested));
   return zonePlan?.placement;
-}
-
-function findDirectedPath(
-  adj: ReadonlyMap<string, readonly string[]>,
-  start: string,
-  target: string,
-): string[] | undefined {
-  if (start === target) return [start];
-  const prev = new Map<string, string>();
-  const visited = new Set<string>([start]);
-  const queue = [start];
-  for (let head = 0; head < queue.length; head++) {
-    const cur = queue[head];
-    if (cur === undefined) continue;
-    for (const next of adj.get(cur) ?? []) {
-      if (!visited.has(next)) {
-        visited.add(next);
-        prev.set(next, cur);
-        if (next === target) {
-          const path: string[] = [target];
-          for (let p = prev.get(target); p !== undefined; p = prev.get(p)) path.push(p);
-          path.reverse();
-          return path;
-        }
-        queue.push(next);
-      }
-    }
-  }
-  return undefined;
 }
 
 function scopeBackEdges(
@@ -300,12 +432,18 @@ export function pendingZoneSearch(doc: DavDocument): ZoneSearch | undefined {
 }
 
 export function adoptZonePlan(key: string, placement: ZonePlacement | undefined): void {
+  if (placement === undefined || key === '' || zonePlan?.key !== key) {
+    selectedLayoutCache = undefined;
+  }
   zonePlan = { key, placement };
 }
 
 /** Places the connected top-level zones of a diagram with `>= 2` top-level groups. */
-export function searchZones(doc: DavDocument): ZonePlacement | undefined {
+export function searchZones(
+  doc: DavDocument,
+  buildNested: typeof buildRecursiveZoneBlock = buildRecursiveZoneBlock,
+): ZonePlacement | undefined {
   return hasZonesToPlace(doc)
-    ? searchZonePlacement(doc, computeColumnLayout, buildRecursiveZoneBlock)
+    ? searchZonePlacement(doc, computeColumnLayout, buildNested)
     : undefined;
 }

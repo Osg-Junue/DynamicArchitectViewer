@@ -109,19 +109,37 @@ interface Routed {
   loopNodes: Set<string>;
 }
 
+const nodeLabelWidthCache = new Map<string, number>();
+
+function wrapNodeLabelMetrics(node: ResolvedNode): { labelW: number; subW: number; wrapped: boolean } {
+  const labelLines = wrapText(node.label, NODE_LABEL_SIZE, node.rect.width, 2, 'bold');
+  let labelW = 0;
+  for (let i = 0; i < labelLines.length; i++) {
+    const w = textWidth(labelLines[i] as string, NODE_LABEL_SIZE, 'bold');
+    if (w > labelW) labelW = w;
+  }
+  return {
+    labelW,
+    subW: node.sub ? textWidth(node.sub, NODE_SUB_SIZE) : 0,
+    wrapped: labelLines.length > 1,
+  };
+}
+
 /**
  * The rectangle occupied by a node's label and sub-label below its station.
  */
 function nodeLabelRect(node: ResolvedNode, area = stationArea(node)): Rect {
   const station = stationRect(node.rect, node.icon);
   const bottom = station.y + station.height;
-  // A long name wraps up to 2 lines; measure the widest wrapped line rather than unwrapped length.
-  const labelLines = wrapText(node.label, NODE_LABEL_SIZE, node.rect.width, 2, 'bold');
-  const labelW = Math.max(0, ...labelLines.map((line) => textWidth(line, NODE_LABEL_SIZE, 'bold')));
-  const text = Math.min(
-    node.rect.width,
-    Math.max(area.width, labelW + 8, node.sub ? textWidth(node.sub, NODE_SUB_SIZE) + 8 : 0),
-  );
+  const cacheKey = `${node.label}\0${node.sub ?? ''}\0${node.rect.width}`;
+  let measured = nodeLabelWidthCache.get(cacheKey);
+  if (measured === undefined) {
+    const { labelW, subW } = wrapNodeLabelMetrics(node);
+    measured = Math.max(labelW + 8, subW > 0 ? subW + 8 : 0);
+    if (nodeLabelWidthCache.size > 4096) nodeLabelWidthCache.clear();
+    nodeLabelWidthCache.set(cacheKey, measured);
+  }
+  const text = Math.min(node.rect.width, Math.max(area.width, measured));
   return {
     x: station.x + station.width / 2 - text / 2,
     y: bottom,
@@ -137,11 +155,8 @@ function nodeLabelRect(node: ResolvedNode, area = stationArea(node)): Rect {
  */
 function nodeTextArea(node: ResolvedNode): Rect {
   const station = stationRect(node.rect, node.icon);
-  const labelLines = wrapText(node.label, NODE_LABEL_SIZE, node.rect.width, 2, 'bold');
-  const labelW = Math.max(0, ...labelLines.map((line) => textWidth(line, NODE_LABEL_SIZE, 'bold')));
-  const subW = node.sub ? textWidth(node.sub, NODE_SUB_SIZE) : 0;
+  const { labelW, subW, wrapped } = wrapNodeLabelMetrics(node);
   const width = Math.min(node.rect.width, Math.max(station.width, labelW + 8, subW + 8));
-  const wrapped = labelLines.length > 1;
   // Single-line labels render at baseline `rect.y + 94` (top ~`rect.y + 80`); wrapped labels
   // render at `rect.y + 86` (top ~`rect.y + 72`, flush with the station bottom).
   const top = wrapped
@@ -436,28 +451,18 @@ function placeLabels(
       isHorizontal: boolean,
       isVertical: boolean,
     ) => {
-      const box = {
-        x: left - 2,
-        y: spot.y - EDGE_LABEL_FONT_SIZE,
-        width: width + 4,
-        height: EDGE_LABEL_FONT_SIZE * 1.3,
-      };
+      const box = { x: left - 2, y: spot.y - EDGE_LABEL_FONT_SIZE, width: width + 4, height: EDGE_LABEL_FONT_SIZE * 1.3 };
       const foreignBox = expandRect(box, FOREIGN_RAIL_CLEARANCE);
       const boxRight = box.x + box.width;
       const boxBottom = box.y + box.height;
       const boxMidX = box.x + box.width / 2;
       const boxMidY = box.y + box.height / 2;
-      const spanX = span.p.x;
-      const spanY = span.p.y;
+      const { x: spanX, y: spanY } = span.p;
       const above = boxMidY < spanY;
       const leftSide = boxMidX < spanX;
       const ownGap = isHorizontal
-        ? above
-          ? Math.max(0, spanY - boxBottom)
-          : Math.max(0, box.y - spanY)
-        : leftSide
-          ? Math.max(0, spanX - boxRight)
-          : Math.max(0, box.x - spanX);
+        ? Math.max(0, above ? spanY - boxBottom : box.y - spanY)
+        : Math.max(0, leftSide ? spanX - boxRight : box.x - spanX);
       const yLo = Math.min(spanY, boxMidY);
       const yHi = Math.max(spanY, boxMidY);
       const xLo = Math.min(spanX, boxMidX);
@@ -467,51 +472,32 @@ function placeLabels(
       for (const o of solid) if (rectOverlaps(box, o)) cost += 300;
       for (const o of taken) if (rectOverlaps(box, o)) cost += 200;
       for (const st of stopRects) if (rectOverlaps(box, st)) cost += 60;
+      const checkParallelForeign = (
+        coord: number,
+        cLo: number,
+        cHi: number,
+        beforeSide: boolean,
+        boxLo: number,
+        boxHi: number,
+      ): void => {
+        if (coord > cLo + 0.5 && coord < cHi - 0.5) cost += INTERVENING_RAIL_PENALTY;
+        else if (beforeSide ? coord <= boxLo : coord >= boxHi) {
+          const otherGap = beforeSide ? boxLo - coord : coord - boxHi;
+          if (otherGap < ownGap) cost += CLOSER_FOREIGN_RAIL_PENALTY;
+          else if (otherGap <= ownGap + AMBIGUOUS_RAIL_MARGIN) cost += AMBIGUOUS_FOREIGN_RAIL_PENALTY;
+        }
+      };
       for (const s of strokes) {
-        const own = s.rail === edge.rail;
-        if (own) {
+        if (s.rail === edge.rail) {
           if (segmentIntersectsRect(s.a, s.b, box)) cost += 15;
           continue;
         }
-        if (segmentIntersectsRect(s.a, s.b, box)) {
-          cost += 120;
-        } else if (segmentIntersectsRect(s.a, s.b, foreignBox)) {
-          cost += 30;
-        }
-        // Prevent a label from jumping over a parallel foreign rail or sitting nearer to one
-        // than to its own rail, which causes visual misattribution in parallel corridors.
-        if (
-          isHorizontal &&
-          Math.abs(s.a.y - s.b.y) < 0.5 &&
-          Math.max(s.a.x, s.b.x) > box.x &&
-          Math.min(s.a.x, s.b.x) < boxRight
-        ) {
-          const sy = s.a.y;
-          if (sy > yLo + 0.5 && sy < yHi - 0.5) {
-            cost += INTERVENING_RAIL_PENALTY;
-          } else if (above ? sy <= box.y : sy >= boxBottom) {
-            const otherGap = above ? box.y - sy : sy - boxBottom;
-            if (otherGap < ownGap) cost += CLOSER_FOREIGN_RAIL_PENALTY;
-            else if (otherGap <= ownGap + AMBIGUOUS_RAIL_MARGIN) {
-              cost += AMBIGUOUS_FOREIGN_RAIL_PENALTY;
-            }
-          }
-        } else if (
-          isVertical &&
-          Math.abs(s.a.x - s.b.x) < 0.5 &&
-          Math.max(s.a.y, s.b.y) > box.y &&
-          Math.min(s.a.y, s.b.y) < boxBottom
-        ) {
-          const sx = s.a.x;
-          if (sx > xLo + 0.5 && sx < xHi - 0.5) {
-            cost += INTERVENING_RAIL_PENALTY;
-          } else if (leftSide ? sx <= box.x : sx >= boxRight) {
-            const otherGap = leftSide ? box.x - sx : sx - boxRight;
-            if (otherGap < ownGap) cost += CLOSER_FOREIGN_RAIL_PENALTY;
-            else if (otherGap <= ownGap + AMBIGUOUS_RAIL_MARGIN) {
-              cost += AMBIGUOUS_FOREIGN_RAIL_PENALTY;
-            }
-          }
+        if (segmentIntersectsRect(s.a, s.b, box)) cost += 120;
+        else if (segmentIntersectsRect(s.a, s.b, foreignBox)) cost += 30;
+        if (isHorizontal && Math.abs(s.a.y - s.b.y) < 0.5 && Math.max(s.a.x, s.b.x) > box.x && Math.min(s.a.x, s.b.x) < boxRight) {
+          checkParallelForeign(s.a.y, yLo, yHi, above, box.y, boxBottom);
+        } else if (isVertical && Math.abs(s.a.x - s.b.x) < 0.5 && Math.max(s.a.y, s.b.y) > box.y && Math.min(s.a.y, s.b.y) < boxBottom) {
+          checkParallelForeign(s.a.x, xLo, xHi, leftSide, box.x, boxRight);
         }
       }
       for (const b of groupBorders) {
@@ -533,167 +519,71 @@ function placeLabels(
         }));
       // Add slide candidates right beside crossing foreign rails and span ends so labels on tight
       // spans can clear orthogonal crossings without falling off the span.
-      if (isHorizontal) {
-        const spanY = span.p.y;
-        const xMin = Math.min(span.p.x, span.q.x);
-        const xMax = Math.max(span.p.x, span.q.x);
-        const halfW = width / 2;
+      if (isHorizontal || isVertical) {
+        const spanFixed = isHorizontal ? span.p.y : span.p.x;
+        const pMin = isHorizontal ? Math.min(span.p.x, span.q.x) : Math.min(span.p.y, span.q.y);
+        const pMax = isHorizontal ? Math.max(span.p.x, span.q.x) : Math.max(span.p.y, span.q.y);
+        const halfSpan = (isHorizontal ? width : height) / 2;
+        const orthLo = isHorizontal ? spanFixed - 36 : spanFixed - width - 24;
+        const orthHi = isHorizontal ? spanFixed + 36 : spanFixed + width + 24;
         const seen = new Set<number>();
-        const addX = (cx: number) => {
-          if (cx < xMin + 4 || cx > xMax - 4) return;
-          const key = Math.round(cx * 2);
+        const addPos = (c: number) => {
+          if (c < pMin + 4 || c > pMax - 4) return;
+          const key = Math.round(c * 2);
           if (seen.has(key)) return;
           seen.add(key);
-          candidates.push({ x: cx, y: spanY, extraCost: 0.5, isMid: false });
+          candidates.push(
+            isHorizontal
+              ? { x: c, y: spanFixed, extraCost: 0.5, isMid: false }
+              : { x: spanFixed, y: c, extraCost: 0.5, isMid: false },
+          );
         };
-        const crossXs: number[] = [];
-        for (const s of strokes) {
-          if (s.rail === edge.rail || Math.abs(s.a.x - s.b.x) >= 0.5) continue;
-          const sx = s.a.x;
-          if (sx <= xMin || sx >= xMax) continue;
-          if (Math.max(s.a.y, s.b.y) < spanY - 36 || Math.min(s.a.y, s.b.y) > spanY + 36) continue;
-          crossXs.push(sx);
-          addX(sx - CROSSING_SLIDE_GAP - halfW);
-          addX(sx + CROSSING_SLIDE_GAP + halfW);
-        }
-        for (const b of groupBorders) {
-          if (Math.abs(b.a.x - b.b.x) >= 0.5) continue;
-          const bx = b.a.x;
-          if (bx <= xMin || bx >= xMax) continue;
-          if (Math.max(b.a.y, b.b.y) < spanY - 36 || Math.min(b.a.y, b.b.y) > spanY + 36) continue;
-          crossXs.push(bx);
-          addX(bx - CROSSING_SLIDE_GAP - halfW);
-          addX(bx + CROSSING_SLIDE_GAP + halfW);
-        }
-        if (crossXs.length > 0) {
-          const cuts = [xMin, ...crossXs.sort((a, b) => a - b), xMax];
-          for (let i = 0; i + 1 < cuts.length; i++) {
-            addX(((cuts[i] as number) + (cuts[i + 1] as number)) / 2);
-          }
-        }
-        addX(xMin + halfW + CROSSING_SLIDE_GAP);
-        addX(xMax - halfW - CROSSING_SLIDE_GAP);
-      } else if (isVertical) {
-        const spanX = span.p.x;
-        const yMin = Math.min(span.p.y, span.q.y);
-        const yMax = Math.max(span.p.y, span.q.y);
-        const halfH = height / 2;
-        const seen = new Set<number>();
-        const addY = (cy: number) => {
-          if (cy < yMin + 4 || cy > yMax - 4) return;
-          const key = Math.round(cy * 2);
-          if (seen.has(key)) return;
-          seen.add(key);
-          candidates.push({ x: spanX, y: cy, extraCost: 0.5, isMid: false });
+        const crosses: number[] = [];
+        const scanCross = (a: Point, b: Point) => {
+          const parA = isHorizontal ? a.x : a.y;
+          const parB = isHorizontal ? b.x : b.y;
+          if (Math.abs(parA - parB) >= 0.5 || parA <= pMin || parA >= pMax) return;
+          const oA = isHorizontal ? a.y : a.x;
+          const oB = isHorizontal ? b.y : b.x;
+          if (Math.max(oA, oB) < orthLo || Math.min(oA, oB) > orthHi) return;
+          crosses.push(parA);
+          addPos(parA - CROSSING_SLIDE_GAP - halfSpan);
+          addPos(parA + CROSSING_SLIDE_GAP + halfSpan);
         };
-        const crossYs: number[] = [];
-        for (const s of strokes) {
-          if (s.rail === edge.rail || Math.abs(s.a.y - s.b.y) >= 0.5) continue;
-          const sy = s.a.y;
-          if (sy <= yMin || sy >= yMax) continue;
-          if (
-            Math.max(s.a.x, s.b.x) < spanX - width - 24 ||
-            Math.min(s.a.x, s.b.x) > spanX + width + 24
-          ) {
-            continue;
-          }
-          crossYs.push(sy);
-          addY(sy - CROSSING_SLIDE_GAP - halfH);
-          addY(sy + CROSSING_SLIDE_GAP + halfH);
-        }
-        for (const b of groupBorders) {
-          if (Math.abs(b.a.y - b.b.y) >= 0.5) continue;
-          const by = b.a.y;
-          if (by <= yMin || by >= yMax) continue;
-          if (
-            Math.max(b.a.x, b.b.x) < spanX - width - 24 ||
-            Math.min(b.a.x, b.b.x) > spanX + width + 24
-          ) {
-            continue;
-          }
-          crossYs.push(by);
-          addY(by - CROSSING_SLIDE_GAP - halfH);
-          addY(by + CROSSING_SLIDE_GAP + halfH);
-        }
-        if (crossYs.length > 0) {
-          const cuts = [yMin, ...crossYs.sort((a, b) => a - b), yMax];
+        for (const s of strokes) if (s.rail !== edge.rail) scanCross(s.a, s.b);
+        for (const b of groupBorders) scanCross(b.a, b.b);
+        if (crosses.length > 0) {
+          const cuts = [pMin, ...crosses.sort((a, b) => a - b), pMax];
           for (let i = 0; i + 1 < cuts.length; i++) {
-            addY(((cuts[i] as number) + (cuts[i + 1] as number)) / 2);
+            addPos(((cuts[i] as number) + (cuts[i + 1] as number)) / 2);
           }
         }
-        addY(yMin + halfH + CROSSING_SLIDE_GAP);
-        addY(yMax - halfH - CROSSING_SLIDE_GAP);
+        addPos(pMin + halfSpan + CROSSING_SLIDE_GAP);
+        addPos(pMax - halfSpan - CROSSING_SLIDE_GAP);
       }
 
+      const trySpot = (spot: EdgeLabelSpot, boxLeft: number, fitCost: number) =>
+        consider(spot, boxLeft, fitCost, span, isHorizontal, isVertical);
       for (const { x, y, extraCost, isMid } of candidates) {
         for (const gap of [LABEL_GAP, LABEL_GAP + 6, LABEL_GAP + 12]) {
           const fitCost =
             span.fitCost + extraCost + (gap === LABEL_GAP ? 0 : gap === LABEL_GAP + 6 ? 1 : 2);
           if (level) {
-            consider(
-              { x, y: y - gap, anchor: 'middle' },
-              x - width / 2,
-              fitCost,
-              span,
-              isHorizontal,
-              isVertical,
-            );
-            consider(
-              { x, y: y + gap + height * 0.8, anchor: 'middle' },
-              x - width / 2,
-              fitCost,
-              span,
-              isHorizontal,
-              isVertical,
-            );
+            trySpot({ x, y: y - gap, anchor: 'middle' }, x - width / 2, fitCost);
+            trySpot({ x, y: y + gap + height * 0.8, anchor: 'middle' }, x - width / 2, fitCost);
           } else {
             const base = y + height * 0.3;
-            consider(
-              { x: x + gap, y: base, anchor: 'start' },
-              x + gap,
-              fitCost,
-              span,
-              isHorizontal,
-              isVertical,
-            );
-            consider(
-              { x: x - gap, y: base, anchor: 'end' },
-              x - gap - width,
-              fitCost,
-              span,
-              isHorizontal,
-              isVertical,
-            );
+            trySpot({ x: x + gap, y: base, anchor: 'start' }, x + gap, fitCost);
+            trySpot({ x: x - gap, y: base, anchor: 'end' }, x - gap - width, fitCost);
           }
         }
         if (level) {
-          consider(
-            { x, y: y - LABEL_CLEAR_STATION, anchor: 'middle' },
-            x - width / 2,
-            span.fitCost + extraCost + 8,
-            span,
-            isHorizontal,
-            isVertical,
-          );
+          trySpot({ x, y: y - LABEL_CLEAR_STATION, anchor: 'middle' }, x - width / 2, span.fitCost + extraCost + 8);
         }
         if (level && isMid && stopRects.length > 0) {
           const stopCost = Math.max(span.fitCost, 2);
-          consider(
-            { x, y: y - LABEL_ABOVE_STOP, anchor: 'middle' },
-            x - width / 2,
-            stopCost,
-            span,
-            isHorizontal,
-            isVertical,
-          );
-          consider(
-            { x, y: y + LABEL_BELOW_STOP, anchor: 'middle' },
-            x - width / 2,
-            stopCost,
-            span,
-            isHorizontal,
-            isVertical,
-          );
+          trySpot({ x, y: y - LABEL_ABOVE_STOP, anchor: 'middle' }, x - width / 2, stopCost);
+          trySpot({ x, y: y + LABEL_BELOW_STOP, anchor: 'middle' }, x - width / 2, stopCost);
         }
         if (best?.cost === 0) break;
       }
@@ -712,14 +602,47 @@ function placeLabels(
  */
 let lastFound: { key: string; found: Map<string, RoutedRail> } | undefined;
 
+function rectStr(r: Rect | undefined): string {
+  return r ? `${r.x},${r.y},${r.width},${r.height}` : '';
+}
+
+function buildRoutesKey(
+  nodes: Parameters<typeof routeEdges>[0],
+  groups: Parameters<typeof routeEdges>[1],
+  walls: Parameters<typeof routeEdges>[2],
+  edges: Parameters<typeof routeEdges>[3],
+): string {
+  return [
+    `N${nodes.length}`,
+    ...nodes.map(
+      (n) =>
+        `${rectStr(n.station)}|${rectStr(n.area)}|${rectStr(n.labelArea)}|${n.hasLoop ? 1 : 0}|${rectStr(n.badge)}|${rectStr(n.groupBorder)}|${n.mountedAxis ?? ''}`,
+    ),
+    `G${groups.length}`,
+    ...groups.map((g) => `${rectStr(g.rect)}:${g.depth}`),
+    `W${walls.length}`,
+    ...walls.map(rectStr),
+    `E${edges.length}`,
+    ...edges.map(
+      (e) =>
+        `${e.id}:${e.from}>${e.to}:${e.contained ? 1 : 0}:${e.bothWays ? 1 : 0}${[...e.home].map((z) => `,${z}`).join('')}`,
+    ),
+  ].join(';');
+}
+
 function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRail> {
   const [nodes, groups, walls, edges] = args;
-  const key = JSON.stringify([nodes, groups, walls, edges.map((e) => [e, [...e.home]])]);
+  const key = buildRoutesKey(nodes, groups, walls, edges);
   if (lastFound?.key !== key) lastFound = { key, found: routeEdges(...args) };
   return lastFound.found;
 }
 
-function routeDiagram(doc: DavDocument, layout: Layout, nodes: readonly ResolvedNode[]): Routed {
+function routeDiagram(
+  doc: DavDocument,
+  layout: Layout,
+  nodes: readonly ResolvedNode[],
+  connections: ReturnType<typeof synthesizedConnections>,
+): Routed {
   const endpointIndex = new Map(nodes.map((n, i) => [n.id, i]));
   const groups = doc.groups.flatMap((g) => {
     const rect = layout.groups[g.id];
@@ -729,7 +652,6 @@ function routeDiagram(doc: DavDocument, layout: Layout, nodes: readonly Resolved
   const groupRectById = new Map(groups.map((g) => [g.id, g.rect]));
   const groupParent = parentMap(doc.groups);
   const nodeParent = parentMap(doc.nodes);
-  const connections = synthesizedConnections(doc);
 
   // Append synthetic border-endpoint RouteNodes for any groups referenced as `static` endpoints.
   const endpointGroups: Array<{ id: string; rect: Rect }> = [];
@@ -881,11 +803,13 @@ function routeDiagram(doc: DavDocument, layout: Layout, nodes: readonly Resolved
       }
     }
   }
-  const groupBorders = groups.flatMap(({ rect: r }) => {
-    const tl = { x: r.x, y: r.y };
-    const tr = { x: r.x + r.width, y: r.y };
-    const br = { x: r.x + r.width, y: r.y + r.height };
-    const bl = { x: r.x, y: r.y + r.height };
+  const groupBorders = groups.flatMap(({ rect: { x, y, width, height } }) => {
+    const [tl, tr, br, bl] = [
+      { x, y },
+      { x: x + width, y },
+      { x: x + width, y: y + height },
+      { x, y: y + height },
+    ];
     return [
       { a: tl, b: tr },
       { a: tr, b: br },
@@ -903,24 +827,65 @@ function routeDiagram(doc: DavDocument, layout: Layout, nodes: readonly Resolved
 
 let lastRouted: { key: string; routed: Routed } | undefined;
 
-function routedFor(doc: DavDocument, layout: Layout, nodes: readonly ResolvedNode[]): Routed {
-  const key = JSON.stringify([
-    nodes.map((n) => [
-      n.id,
-      n.icon,
-      n.label,
-      n.sub ?? '',
-      n.rect.x,
-      n.rect.y,
-      n.rect.width,
-      n.rect.height,
-    ]),
-    doc.nodes.map((n) => [n.parentId ?? null, n.mount ?? null]),
-    doc.groups.map((g) => [g.id, g.parentId ?? null, g.label, layout.groups[g.id] ?? null]),
-    synthesizedConnections(doc).map((c) => [c.from, c.to, c.direction]),
-    doc.steps.map((s) => s.statics.map((st) => [st.from, st.to, st.label ?? null])),
-  ]);
-  if (lastRouted?.key !== key) lastRouted = { key, routed: routeDiagram(doc, layout, nodes) };
+/** Snapshot of the 1-slot route caches so a selected winner can be pinned back in O(1). */
+export interface RouteCacheSnapshot {
+  routed: { key: string; routed: Routed } | undefined;
+  found: { key: string; found: Map<string, RoutedRail> } | undefined;
+}
+
+/** Captures the current 1-slot route cache references. */
+export function snapshotRouteCaches(): RouteCacheSnapshot {
+  return { routed: lastRouted, found: lastFound };
+}
+
+/** Restores the 1-slot route caches to a previously captured snapshot. */
+export function restoreRouteCaches(snapshot: RouteCacheSnapshot): void {
+  lastRouted = snapshot.routed;
+  lastFound = snapshot.found;
+}
+
+function routedFor(
+  doc: DavDocument,
+  layout: Layout,
+  nodes: readonly ResolvedNode[],
+  conns?: ReturnType<typeof synthesizedConnections>,
+): Routed {
+  const connections = conns ?? synthesizedConnections(doc);
+  const parts: string[] = [];
+  parts.push(`N${nodes.length}`);
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i] as ResolvedNode;
+    parts.push(
+      `${n.id}\x1f${n.icon}\x1f${n.label}\x1f${n.sub ?? ''}\x1f${n.rect.x},${n.rect.y},${n.rect.width},${n.rect.height}`,
+    );
+  }
+  parts.push(`D${doc.nodes.length}`);
+  for (let i = 0; i < doc.nodes.length; i++) {
+    const dn = doc.nodes[i] as DavDocument['nodes'][number];
+    parts.push(`${dn.parentId ?? ''}\x1f${dn.mount ?? ''}`);
+  }
+  parts.push(`G${doc.groups.length}`);
+  for (let i = 0; i < doc.groups.length; i++) {
+    const g = doc.groups[i] as DavDocument['groups'][number];
+    parts.push(`${g.id}\x1f${g.parentId ?? ''}\x1f${g.label}\x1f${rectStr(layout.groups[g.id])}`);
+  }
+  parts.push(`C${connections.length}`);
+  for (let i = 0; i < connections.length; i++) {
+    const c = connections[i] as (typeof connections)[number];
+    parts.push(`${c.from}\x1f${c.to}\x1f${c.direction}`);
+  }
+  parts.push(`S${doc.steps.length}`);
+  for (let i = 0; i < doc.steps.length; i++) {
+    const stList = (doc.steps[i] as DavDocument['steps'][number]).statics;
+    for (let j = 0; j < stList.length; j++) {
+      const st = stList[j] as (typeof stList)[number];
+      parts.push(`${i}:${st.from}\x1f${st.to}\x1f${st.label ?? ''}`);
+    }
+  }
+  const key = parts.join('\x1e');
+  if (lastRouted?.key !== key) {
+    lastRouted = { key, routed: routeDiagram(doc, layout, nodes, connections) };
+  }
   return lastRouted.routed;
 }
 
@@ -935,8 +900,13 @@ function routedFor(doc: DavDocument, layout: Layout, nodes: readonly ResolvedNod
 export class RailRouter {
   readonly #routed: Routed;
 
-  constructor(doc: DavDocument, layout: Layout, nodes: readonly ResolvedNode[]) {
-    this.#routed = routedFor(doc, layout, nodes);
+  constructor(
+    doc: DavDocument,
+    layout: Layout,
+    nodes: readonly ResolvedNode[],
+    connections?: ReturnType<typeof synthesizedConnections>,
+  ) {
+    this.#routed = routedFor(doc, layout, nodes, connections);
   }
 
   /** The routed rail from `from` to `to`, oriented in the caller's direction. */

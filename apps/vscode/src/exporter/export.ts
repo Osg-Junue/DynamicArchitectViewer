@@ -1,3 +1,4 @@
+import '../scene/registerLayoutEvaluator';
 import { parse } from '../dsl';
 import { computeLayout, type Layout } from '../layout';
 import { escapeJsonForHtml } from '../model/text';
