@@ -303,6 +303,7 @@ export function structureKey(doc: DavDocument): string {
       g.like !== undefined ? [g.id, g.parentId ?? '', g.like] : [g.id, g.parentId ?? ''],
     ),
     selfLoops,
+    ...(doc.steps.some((s) => s.secondary) ? [doc.steps.map((s) => (s.secondary ? 1 : 0))] : []),
     flowStructureSnapshot(doc, connections),
     ...(connDoc === doc ? [] : [flowStructureSnapshot(connDoc)]),
   ]);
@@ -337,7 +338,7 @@ export function connectedSubdoc(doc: DavDocument): DavDocument {
   const keptIds = new Set([...keptNodes, ...groups.map((g) => g.id)]);
   const steps = doc.steps.map((s) => ({
     ...s,
-    animations: s.animations.filter((a) => keptNodes.has(a.from) && keptNodes.has(a.to)),
+    animations: s.animations.filter((a) => keptIds.has(a.from) && keptIds.has(a.to)),
     statics: s.statics.filter((st) => keptIds.has(st.from) && keptIds.has(st.to)),
   }));
   return { ...doc, groups, nodes, steps };
@@ -481,13 +482,31 @@ export function intraZoneFlow(
 
   const forwardEdges: Array<readonly [string, string]> = [];
   if (primaryConns.length === 0) {
+    const localAdj = docFlow.useTwoStage ? new Map<string, Set<string>>() : undefined;
+    const addLocal = (u: string, v: string) => {
+      if (!localAdj) return;
+      let s = localAdj.get(u);
+      if (!s) {
+        s = new Set();
+        localAdj.set(u, s);
+      }
+      s.add(v);
+    };
     for (const c of staticConns) {
       const k = pairKey(c.from, c.to);
-      if (docFlow.egressReturnPairs?.has(k)) continue;
-      if (bidirStatic.has(k) && (extBias.get(c.from) ?? 0) > (extBias.get(c.to) ?? 0)) {
-        forwardEdges.push([c.to, c.from]);
-      } else {
-        forwardEdges.push([c.from, c.to]);
+      if (
+        docFlow.egressReturnPairs?.has(k) &&
+        (!docFlow.useTwoStage || docFlow.primaryBackboneAdj?.has(c.to))
+      ) {
+        continue;
+      }
+      const [u, v] =
+        bidirStatic.has(k) && (extBias.get(c.from) ?? 0) > (extBias.get(c.to) ?? 0)
+          ? [c.to, c.from]
+          : [c.from, c.to];
+      if (!localAdj || !canReach(localAdj, v, u)) {
+        addLocal(u, v);
+        forwardEdges.push([u, v]);
       }
     }
   } else {

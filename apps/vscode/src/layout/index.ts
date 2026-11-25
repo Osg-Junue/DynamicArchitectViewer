@@ -5,7 +5,7 @@ import { applyBorderMounts } from './borderMount';
 import { optimizeExternalBoundaryGroups, reshapeSharedFoundations } from './boundaryOptimize';
 import { computeColumnLayout, computeSingleGroupLayout } from './columns';
 import { alignExternalActors, polishBoundaryAlignment } from './externalActorAlign';
-import { analyzeFlow, findDirectedPath, flowPairKey } from './flow';
+import { analyzeFlow, findDirectedPath, flowPairKey, primaryStepsOf } from './flow';
 import { alignLeafExternalPeers, flattenOrphanRowLeafGroups } from './leafPeerAlign';
 import {
   enforceLikeGroups,
@@ -90,6 +90,7 @@ function layoutCacheKey(doc: DavDocument): string {
     doc.nodes.map((n) => [n.id, n.label, n.icon, n.sub ?? '']),
     doc.groups.map((g) => [g.id, g.label, g.icon ?? '', g.like ?? '']),
     doc.steps.map((s) => [
+      s.secondary ? 1 : 0,
       s.animations.map((a) => [a.from, a.to, a.style, a.direction]),
       s.statics.map((st) => [st.from, st.to, st.style, st.direction, st.label ?? '']),
     ]),
@@ -447,7 +448,7 @@ export function backEdgesOf(doc: DavDocument): BackEdge[] {
   const ids = doc.nodes.map((n) => n.id);
   const connections = synthesizedConnections(doc);
   const rawForwardDirs: Array<readonly [string, string]> = [];
-  for (const step of doc.steps) {
+  for (const step of primaryStepsOf(doc)) {
     for (const a of step.animations) {
       if (a.direction === 'forward' && a.from !== a.to) rawForwardDirs.push([a.from, a.to]);
     }

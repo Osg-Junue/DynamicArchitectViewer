@@ -114,10 +114,13 @@ export function wholeDiagramFrame(layout: Layout, view: ResolvedView): Frame {
   };
 }
 
-/** The rectangles of the nodes some packets move between. */
+/** The rectangles of the nodes or groups some packets move between. */
 function spotsOf(layout: Layout, packets: readonly Packet[]): Rect[] {
   return packets
-    .flatMap((p) => [layout.nodes[p.from], layout.nodes[p.to]])
+    .flatMap((p) => [
+      layout.nodes[p.from] ?? layout.groups[p.from],
+      layout.nodes[p.to] ?? layout.groups[p.to],
+    ])
     .filter((r) => r !== undefined);
 }
 

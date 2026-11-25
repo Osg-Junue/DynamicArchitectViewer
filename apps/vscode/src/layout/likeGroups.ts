@@ -1117,6 +1117,7 @@ export function getLikeTemplateBlocks(
     return {
       index: sIdx,
       title: st.title,
+      ...(st.secondary ? { secondary: true } : {}),
       description: '',
       focus: [],
       states: [],

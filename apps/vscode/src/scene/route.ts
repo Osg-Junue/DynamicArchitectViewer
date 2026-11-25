@@ -52,6 +52,8 @@ export interface RouteEdge {
   contained?: boolean;
   /** The rail has an arrowhead at its start too. */
   bothWays?: boolean;
+  /** Visual rail style used for same-style trunk bundling; omit to keep all rails separate. */
+  style?: 'solid' | 'dashed';
 }
 
 export interface RoutedRail {
@@ -62,6 +64,15 @@ export interface RoutedRail {
 }
 
 const MAX_REROUTE_PASSES = 2;
+
+function isTrunkCompat(a: RouteEdge, b: RouteEdge): boolean {
+  if (!a.style || a.style !== b.style) return false;
+  if (Boolean(a.bothWays) !== Boolean(b.bothWays)) return false;
+  if ((a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from)) return false;
+  return a.bothWays
+    ? a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to
+    : a.from === b.from || a.to === b.to;
+}
 
 function pathTurns(path: readonly number[]): number {
   let turns = 0;
@@ -119,6 +130,7 @@ function evaluatePaths(
         const otherBack = (((entry >> 2) & 3) + 2) & 3;
         const otherOn = entry & 3;
         if (nd === otherBack || nd === otherOn) continue;
+        if ((back === otherBack || back === otherOn) && isTrunkCompat(h, v)) continue;
         const crossed =
           back !== otherBack && back !== otherOn
             ? straightNd && otherOn === ((otherBack + 2) & 3)
@@ -154,6 +166,10 @@ export function routeEdges(
     nodes,
     edges.map((e) => [e.from, e.to] as const),
     groups.length,
+    edges.map((e) => ({
+      ...(e.style ? { style: e.style } : {}),
+      ...(e.bothWays ? { bothWays: true } : {}),
+    })),
   );
   const span = (e: RouteEdge): number => {
     const a = stationCenter(nodes[e.from] as RouteNode);
@@ -255,8 +271,9 @@ export function routeEdges(
         const crosses = current.crossingsByEdge[idx] ?? 0;
         return { edge, idx, turns, crosses };
       })
-      .filter(({ edge, turns, crosses }) =>
-        paths.has(edge.id) && (isLastPass ? crosses > 0 : turns >= 3 || crosses > 0),
+      .filter(
+        ({ edge, turns, crosses }) =>
+          paths.has(edge.id) && (isLastPass ? crosses > 0 : turns >= 3 || crosses > 0),
       )
       .sort((a, b) => {
         const pa = (a.turns >= 3 ? 1000 : 0) + a.crosses * 300 + a.turns * 40 + span(a.edge);
@@ -336,8 +353,342 @@ export function routeEdges(
       current = nextEval;
       if (!isLastPass && !crossDropped) break;
     } else {
+      for (let i = 0; i < nEdges; i++) {
+        const e = edges[i] as RouteEdge;
+        const curP = paths.get(e.id);
+        const snapP = snapshot.get(e.id);
+        if (curP !== snapP) {
+          if (curP) {
+            unoccupy(grid, curP, i);
+            search.removePorts(e, curP, i);
+          }
+          if (snapP) {
+            occupy(grid, snapP, i);
+            search.recordPorts(e, snapP, i);
+          }
+        }
+      }
       paths = snapshot;
       break;
+    }
+  }
+
+  // Layer 2: bounded single-pass trunk consolidation for edges belonging to a hub-style star
+  // of size >= 2 whose Pass-0 order ran before longer siblings laid down their shared trunk.
+  const trunkSibs: number[][] = Array.from({ length: nEdges }, () => []);
+  for (let i = 0; i < nEdges; i++) {
+    const ei = edges[i] as RouteEdge;
+    if (!ei.style) continue;
+    for (let j = i + 1; j < nEdges; j++) {
+      if (isTrunkCompat(ei, edges[j] as RouteEdge)) {
+        trunkSibs[i]?.push(j);
+        trunkSibs[j]?.push(i);
+      }
+    }
+  }
+
+  const measurePathTrunk = (
+    edge: RouteEdge,
+    edgeIdx: number,
+    path: readonly number[],
+  ): { sharedLen: number; unsharedLen: number; unrelCross: number; sharedCross: number } => {
+    const { xs, ys, vertexRoutes, level, upright } = grid;
+    let sharedLen = 0;
+    let unsharedLen = 0;
+    let unrelCross = 0;
+    let sharedCross = 0;
+    for (let k = 0; k + 1 < path.length; k++) {
+      const p = path[k] as number;
+      const q = path[k + 1] as number;
+      const isLevel = Math.abs(p - q) === 1;
+      const stretch = Math.min(p, q);
+      const len = isLevel
+        ? Math.abs((xs[q % W] as number) - (xs[p % W] as number))
+        : Math.abs((ys[(q / W) | 0] as number) - (ys[(p / W) | 0] as number));
+      const rList = (isLevel ? level : upright).routes[stretch];
+      let shared = false;
+      if (rList) {
+        for (let m = 0; m < rList.length; m++) {
+          const oi = rList[m] as number;
+          if (oi !== edgeIdx && isTrunkCompat(edge, edges[oi] as RouteEdge)) {
+            shared = true;
+            break;
+          }
+        }
+      }
+      if (shared) sharedLen += len;
+      else unsharedLen += len;
+      if (k > 0) {
+        const vList = vertexRoutes[p];
+        if (vList) {
+          const d = headingOf(path[k - 1] as number, p, W);
+          const nd = headingOf(p, q, W);
+          const back = (d + 2) & 3;
+          const straightNd = nd === d;
+          for (let m = 0; m < vList.length; m++) {
+            const entry = vList[m] as number;
+            const vi = entry >> 4;
+            if (vi === edgeIdx) continue;
+            const v = edges[vi] as RouteEdge;
+            if (
+              (edge.from === v.from && edge.to === v.to) ||
+              (edge.from === v.to && edge.to === v.from)
+            ) {
+              continue;
+            }
+            const otherBack = (((entry >> 2) & 3) + 2) & 3;
+            const otherOn = entry & 3;
+            if (nd === otherBack || nd === otherOn) continue;
+            if ((back === otherBack || back === otherOn) && isTrunkCompat(edge, v)) continue;
+            const crossed =
+              back !== otherBack && back !== otherOn
+                ? straightNd && otherOn === ((otherBack + 2) & 3)
+                : pathCrossesAt(vertexRoutes, entry, path, k, W, d, nd);
+            if (crossed) {
+              const shares =
+                edge.from === v.from ||
+                edge.from === v.to ||
+                edge.to === v.from ||
+                edge.to === v.to;
+              if (shares) sharedCross++;
+              else unrelCross++;
+            }
+          }
+        }
+      }
+    }
+    return { sharedLen, unsharedLen, unrelCross, sharedCross };
+  };
+
+  interface PathSpanInfo {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    /** Maximal horizontal stretches of length >= 16: [y, xLo, xHi]. */
+    hSegs: Array<readonly [number, number, number]>;
+    /** Maximal vertical stretches of length >= 16: [x, yLo, yHi]. */
+    vSegs: Array<readonly [number, number, number]>;
+  }
+
+  const MIN_TRUNK_SEG = 16;
+  const CORRIDOR_MARGIN = 140;
+
+  const computePathSpan = (path: readonly number[]): PathSpanInfo => {
+    const { xs, ys } = grid;
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    const hSegs: Array<readonly [number, number, number]> = [];
+    const vSegs: Array<readonly [number, number, number]> = [];
+
+    let runAxis: 0 | 1 | -1 = -1;
+    let runFixed = 0;
+    let runLo = 0;
+    let runHi = 0;
+    const flushRun = (): void => {
+      if (runAxis === 0 && runHi - runLo >= MIN_TRUNK_SEG) hSegs.push([runFixed, runLo, runHi]);
+      else if (runAxis === 1 && runHi - runLo >= MIN_TRUNK_SEG)
+        vSegs.push([runFixed, runLo, runHi]);
+      runAxis = -1;
+    };
+
+    let prevX = 0;
+    let prevY = 0;
+    for (let k = 0; k < path.length; k++) {
+      const p = path[k] as number;
+      const x = xs[p % W] as number;
+      const y = ys[(p / W) | 0] as number;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (k > 0) {
+        const axis: 0 | 1 = y === prevY ? 0 : 1;
+        const fixed = axis === 0 ? y : x;
+        const a = axis === 0 ? prevX : prevY;
+        const b = axis === 0 ? x : y;
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        if (runAxis === axis && runFixed === fixed && lo <= runHi + 1e-6 && hi >= runLo - 1e-6) {
+          if (lo < runLo) runLo = lo;
+          if (hi > runHi) runHi = hi;
+        } else {
+          flushRun();
+          runAxis = axis;
+          runFixed = fixed;
+          runLo = lo;
+          runHi = hi;
+        }
+      }
+      prevX = x;
+      prevY = y;
+    }
+    flushRun();
+    return { minX, maxX, minY, maxY, hSegs, vSegs };
+  };
+
+  const hasUncoveredSpan = (
+    fixed: number,
+    oLo: number,
+    oHi: number,
+    ownSegs: readonly (readonly [number, number, number])[],
+  ): boolean => {
+    let rem = oHi - oLo;
+    if (rem < MIN_TRUNK_SEG) return false;
+    for (let m = 0; m < ownSegs.length; m++) {
+      const seg = ownSegs[m] as readonly [number, number, number];
+      if (seg[0] !== fixed) continue;
+      const cLo = Math.max(oLo, seg[1]);
+      const cHi = Math.min(oHi, seg[2]);
+      if (cHi > cLo) {
+        rem -= cHi - cLo;
+        if (rem < MIN_TRUNK_SEG) return false;
+      }
+    }
+    return rem >= MIN_TRUNK_SEG;
+  };
+
+  const spanInfo: Array<PathSpanInfo | undefined> = new Array(nEdges);
+  const starCands: Array<{ edge: RouteEdge; idx: number }> = [];
+  for (let i = 0; i < nEdges; i++) {
+    const e = edges[i] as RouteEdge;
+    if ((trunkSibs[i]?.length ?? 0) > 0) {
+      const p = paths.get(e.id);
+      if (p) {
+        spanInfo[i] = computePathSpan(p);
+        starCands.push({ edge: e, idx: i });
+      }
+    }
+  }
+
+  const hasNearbyUnsharedTrunk = (idx: number, info: PathSpanInfo): boolean => {
+    const sibs = trunkSibs[idx];
+    if (!sibs) return false;
+    const xLo = info.minX - CORRIDOR_MARGIN;
+    const xHi = info.maxX + CORRIDOR_MARGIN;
+    const yLo = info.minY - CORRIDOR_MARGIN;
+    const yHi = info.maxY + CORRIDOR_MARGIN;
+    for (let s = 0; s < sibs.length; s++) {
+      const sib = spanInfo[sibs[s] as number];
+      if (!sib) continue;
+      if (sib.maxX < xLo || sib.minX > xHi || sib.maxY < yLo || sib.minY > yHi) continue;
+      for (let m = 0; m < sib.hSegs.length; m++) {
+        const [sy, sx0, sx1] = sib.hSegs[m] as readonly [number, number, number];
+        if (sy < yLo || sy > yHi) continue;
+        const oLo = Math.max(info.minX, sx0);
+        const oHi = Math.min(info.maxX, sx1);
+        if (hasUncoveredSpan(sy, oLo, oHi, info.hSegs)) return true;
+      }
+      for (let m = 0; m < sib.vSegs.length; m++) {
+        const [sx, sy0, sy1] = sib.vSegs[m] as readonly [number, number, number];
+        if (sx < xLo || sx > xHi) continue;
+        const oLo = Math.max(info.minY, sy0);
+        const oHi = Math.min(info.maxY, sy1);
+        if (hasUncoveredSpan(sx, oLo, oHi, info.vSegs)) return true;
+      }
+    }
+    return false;
+  };
+
+  const findLo = (arr: readonly number[], v: number): number => {
+    let lo = 0;
+    let hi = arr.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((arr[mid] as number) < v) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && (arr[lo] as number) > v ? lo - 1 : lo;
+  };
+  const findHi = (arr: readonly number[], v: number): number => {
+    let lo = 0;
+    let hi = arr.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((arr[mid] as number) > v) hi = mid - 1;
+      else lo = mid;
+    }
+    return lo + 1 < arr.length && (arr[lo] as number) < v ? lo + 1 : lo;
+  };
+
+  const CONSOLIDATE_TRUNK_MULT = 0.62;
+  if (starCands.length > 0) {
+    starCands.sort((a, b) => span(a.edge) - span(b.edge) || a.idx - b.idx);
+    for (const { edge, idx } of starCands) {
+      const oldPath = paths.get(edge.id);
+      const oldInfo = spanInfo[idx];
+      if (!oldPath || !oldInfo) continue;
+      const before = measurePathTrunk(edge, idx, oldPath);
+      const beforeLen = before.sharedLen + before.unsharedLen;
+      if (before.unsharedLen < Math.max(24, beforeLen * 0.12)) continue;
+      const oldTurns = pathTurns(oldPath);
+      if (oldTurns === 0 && before.unrelCross === 0 && before.sharedCross === 0) continue;
+      if (!hasNearbyUnsharedTrunk(idx, oldInfo)) continue;
+      const hasAnyCross = before.unrelCross > 0 || before.sharedCross > 0;
+      const searchMaxTurns = hasAnyCross ? Math.max(oldTurns, 3) : oldTurns;
+      const fromSt = (nodes[edge.from] as RouteNode).station;
+      const toSt = (nodes[edge.to] as RouteNode).station;
+      const searchBox: readonly [number, number, number, number] = [
+        findLo(grid.xs, Math.min(oldInfo.minX - CORRIDOR_MARGIN, fromSt.x, toSt.x)),
+        findHi(
+          grid.xs,
+          Math.max(oldInfo.maxX + CORRIDOR_MARGIN, fromSt.x + fromSt.width, toSt.x + toSt.width),
+        ),
+        findLo(grid.ys, Math.min(oldInfo.minY - CORRIDOR_MARGIN, fromSt.y, toSt.y)),
+        findHi(
+          grid.ys,
+          Math.max(oldInfo.maxY + CORRIDOR_MARGIN, fromSt.y + fromSt.height, toSt.y + toSt.height),
+        ),
+      ];
+
+      unoccupy(grid, oldPath, idx);
+      search.removePorts(edge, oldPath, idx);
+
+      const res = search.reroute(
+        edge,
+        oldPath,
+        lastCost[idx] as number,
+        false,
+        undefined,
+        0,
+        0,
+        0,
+        true,
+        CONSOLIDATE_TRUNK_MULT,
+        searchMaxTurns,
+        searchBox,
+      );
+      let chosen = oldPath;
+      if (!res.skipped && res.path) {
+        const nextTurns = pathTurns(res.path);
+        const after = measurePathTrunk(edge, idx, res.path);
+        const afterLen = after.sharedLen + after.unsharedLen;
+        const improvedTrunk = after.sharedLen > before.sharedLen + 1;
+        const improvedCross =
+          after.unrelCross < before.unrelCross ||
+          (after.unrelCross === before.unrelCross && after.sharedCross < before.sharedCross);
+        const maxTurns =
+          improvedCross &&
+          after.sharedLen > before.sharedLen + 100 &&
+          after.sharedLen >= afterLen * 0.45
+            ? Math.max(oldTurns, 3)
+            : oldTurns;
+        if (
+          (improvedTrunk || improvedCross) &&
+          after.unrelCross <= before.unrelCross &&
+          after.sharedCross <= before.sharedCross &&
+          nextTurns <= maxTurns &&
+          afterLen <= beforeLen * 1.25 + 100
+        ) {
+          chosen = res.path;
+        }
+      }
+      occupy(grid, chosen, idx);
+      search.recordPorts(edge, chosen, idx);
+      paths.set(edge.id, chosen);
+      if (chosen !== oldPath) spanInfo[idx] = computePathSpan(chosen);
     }
   }
 

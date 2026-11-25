@@ -75,12 +75,14 @@ function loopAreas(
   loopNodes: ReadonlySet<string>,
   nodes: readonly ResolvedNode[],
   nodeIndex: ReadonlyMap<string, number>,
+  groupRectById: ReadonlyMap<string, Rect>,
 ): Rect[] {
   const areas: Rect[] = [];
   for (const id of loopNodes) {
     const node = nodes[nodeIndex.get(id) ?? -1];
-    if (!node) continue;
-    const station = stationRect(node.rect, node.icon);
+    const groupRect = node ? undefined : groupRectById.get(id);
+    const station = node ? stationRect(node.rect, node.icon) : groupRect;
+    if (!station) continue;
     const curve = selfLoop(station, 0);
     const points = Array.from({ length: 25 }, (_, i) => pointAt(curve, i / 24));
     const xs = points.map((p) => p.x);
@@ -88,8 +90,26 @@ function loopAreas(
     // Never over the lines through the middle of the station, which its own rails arrive on.
     const x = Math.max(Math.min(...xs) - LOOP_CLEARANCE, station.x + station.width / 2 + 1);
     const y = Math.min(...ys) - LOOP_CLEARANCE;
+    const right = Math.max(...xs) + LOOP_CLEARANCE;
     const bottom = Math.min(Math.max(...ys) + LOOP_CLEARANCE, station.y + station.height / 2 - 1);
-    areas.push({ x, y, width: Math.max(...xs) + LOOP_CLEARANCE - x, height: bottom - y });
+    if (groupRect) {
+      // Keep group self-loop clearance strictly outside the group interior so child nodes and
+      // intra-group rails remain unblocked.
+      const gRight = groupRect.x + groupRect.width;
+      if (groupRect.y > y && right > x) {
+        areas.push({ x, y, width: right - x, height: groupRect.y - y });
+      }
+      if (right > gRight && bottom > groupRect.y) {
+        areas.push({
+          x: gRight,
+          y: groupRect.y,
+          width: right - gRight,
+          height: bottom - groupRect.y,
+        });
+      }
+    } else {
+      areas.push({ x, y, width: right - x, height: bottom - y });
+    }
   }
   return areas;
 }
@@ -106,12 +126,17 @@ interface Routed {
   rails: Map<string, StoredRail>;
   solidWalls: Rect[];
   groupBorders: Array<{ a: Point; b: Point }>;
+  groupRects: Map<string, Rect>;
   loopNodes: Set<string>;
 }
 
 const nodeLabelWidthCache = new Map<string, number>();
 
-function wrapNodeLabelMetrics(node: ResolvedNode): { labelW: number; subW: number; wrapped: boolean } {
+function wrapNodeLabelMetrics(node: ResolvedNode): {
+  labelW: number;
+  subW: number;
+  wrapped: boolean;
+} {
   const labelLines = wrapText(node.label, NODE_LABEL_SIZE, node.rect.width, 2, 'bold');
   let labelW = 0;
   for (let i = 0; i < labelLines.length; i++) {
@@ -451,7 +476,12 @@ function placeLabels(
       isHorizontal: boolean,
       isVertical: boolean,
     ) => {
-      const box = { x: left - 2, y: spot.y - EDGE_LABEL_FONT_SIZE, width: width + 4, height: EDGE_LABEL_FONT_SIZE * 1.3 };
+      const box = {
+        x: left - 2,
+        y: spot.y - EDGE_LABEL_FONT_SIZE,
+        width: width + 4,
+        height: EDGE_LABEL_FONT_SIZE * 1.3,
+      };
       const foreignBox = expandRect(box, FOREIGN_RAIL_CLEARANCE);
       const boxRight = box.x + box.width;
       const boxBottom = box.y + box.height;
@@ -484,7 +514,8 @@ function placeLabels(
         else if (beforeSide ? coord <= boxLo : coord >= boxHi) {
           const otherGap = beforeSide ? boxLo - coord : coord - boxHi;
           if (otherGap < ownGap) cost += CLOSER_FOREIGN_RAIL_PENALTY;
-          else if (otherGap <= ownGap + AMBIGUOUS_RAIL_MARGIN) cost += AMBIGUOUS_FOREIGN_RAIL_PENALTY;
+          else if (otherGap <= ownGap + AMBIGUOUS_RAIL_MARGIN)
+            cost += AMBIGUOUS_FOREIGN_RAIL_PENALTY;
         }
       };
       for (const s of strokes) {
@@ -494,9 +525,19 @@ function placeLabels(
         }
         if (segmentIntersectsRect(s.a, s.b, box)) cost += 120;
         else if (segmentIntersectsRect(s.a, s.b, foreignBox)) cost += 30;
-        if (isHorizontal && Math.abs(s.a.y - s.b.y) < 0.5 && Math.max(s.a.x, s.b.x) > box.x && Math.min(s.a.x, s.b.x) < boxRight) {
+        if (
+          isHorizontal &&
+          Math.abs(s.a.y - s.b.y) < 0.5 &&
+          Math.max(s.a.x, s.b.x) > box.x &&
+          Math.min(s.a.x, s.b.x) < boxRight
+        ) {
           checkParallelForeign(s.a.y, yLo, yHi, above, box.y, boxBottom);
-        } else if (isVertical && Math.abs(s.a.x - s.b.x) < 0.5 && Math.max(s.a.y, s.b.y) > box.y && Math.min(s.a.y, s.b.y) < boxBottom) {
+        } else if (
+          isVertical &&
+          Math.abs(s.a.x - s.b.x) < 0.5 &&
+          Math.max(s.a.y, s.b.y) > box.y &&
+          Math.min(s.a.y, s.b.y) < boxBottom
+        ) {
           checkParallelForeign(s.a.x, xLo, xHi, leftSide, box.x, boxRight);
         }
       }
@@ -578,7 +619,11 @@ function placeLabels(
           }
         }
         if (level) {
-          trySpot({ x, y: y - LABEL_CLEAR_STATION, anchor: 'middle' }, x - width / 2, span.fitCost + extraCost + 8);
+          trySpot(
+            { x, y: y - LABEL_CLEAR_STATION, anchor: 'middle' },
+            x - width / 2,
+            span.fitCost + extraCost + 8,
+          );
         }
         if (level && isMid && stopRects.length > 0) {
           const stopCost = Math.max(span.fitCost, 2);
@@ -625,7 +670,7 @@ function buildRoutesKey(
     `E${edges.length}`,
     ...edges.map(
       (e) =>
-        `${e.id}:${e.from}>${e.to}:${e.contained ? 1 : 0}:${e.bothWays ? 1 : 0}${[...e.home].map((z) => `,${z}`).join('')}`,
+        `${e.id}:${e.from}>${e.to}:${e.contained ? 1 : 0}:${e.bothWays ? 1 : 0}:${e.style ?? ''}${[...e.home].map((z) => `,${z}`).join('')}`,
     ),
   ].join(';');
 }
@@ -702,6 +747,7 @@ function routeDiagram(
       home,
       contained: lca !== undefined,
       bothWays: conn.direction === 'bidirectional',
+      style: conn.style,
     });
     entries.set(unorderedPairKey(conn.from, conn.to), { conn, id });
   });
@@ -709,12 +755,13 @@ function routeDiagram(
   const names = zoneNameAreas(doc, layout);
   const areas = nodes.map(stationArea);
   const loopNodes = selfLoopNodeIds(doc);
-  const loopRoom = loopAreas(loopNodes, nodes, endpointIndex);
+  const loopRoom = loopAreas(loopNodes, nodes, endpointIndex, groupRectById);
   // Reserve space above self-loops when any step attaches a static label to that loop.
   const loopLabels: Rect[] = [];
   for (const id of loopNodes) {
     const node = nodes[endpointIndex.get(id) ?? -1];
-    if (!node) continue;
+    const station = node ? stationRect(node.rect, node.icon) : groupRectById.get(id);
+    if (!station) continue;
     let longest: string | undefined;
     for (const step of doc.steps) {
       for (const s of step.statics) {
@@ -724,7 +771,7 @@ function routeDiagram(
       }
     }
     if (longest) {
-      loopLabels.push(edgeLabelArea(longest, loopLabelSpot(stationRect(node.rect, node.icon))));
+      loopLabels.push(edgeLabelArea(longest, loopLabelSpot(station)));
     }
   }
 
@@ -761,6 +808,7 @@ function routeDiagram(
       area: g.rect,
       badge: g.rect,
       groupBorder: g.rect,
+      ...(loopNodes.has(g.id) ? { hasLoop: true } : {}),
     })),
   ];
 
@@ -821,6 +869,7 @@ function routeDiagram(
     rails,
     solidWalls: [...nodes.flatMap(nodeBody), ...names, ...loopLabels, ...loopRoom],
     groupBorders,
+    groupRects: groupRectById,
     loopNodes,
   };
 }
@@ -872,7 +921,7 @@ function routedFor(
   parts.push(`C${connections.length}`);
   for (let i = 0; i < connections.length; i++) {
     const c = connections[i] as (typeof connections)[number];
-    parts.push(`${c.from}\x1f${c.to}\x1f${c.direction}`);
+    parts.push(`${c.from}\x1f${c.to}\x1f${c.direction}\x1f${c.style}`);
   }
   parts.push(`S${doc.steps.length}`);
   for (let i = 0; i < doc.steps.length; i++) {
@@ -934,7 +983,10 @@ export class RailRouter {
       if (e.from === e.to) {
         if (e.label) {
           const node = nodeById.get(e.from);
-          if (node) e.labelAt = loopLabelSpot(stationRect(node.rect, node.icon));
+          const station = node
+            ? stationRect(node.rect, node.icon)
+            : this.#routed.groupRects.get(e.from);
+          if (station) e.labelAt = loopLabelSpot(station);
         }
         return undefined;
       }

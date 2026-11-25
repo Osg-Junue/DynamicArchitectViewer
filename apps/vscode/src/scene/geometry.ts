@@ -63,10 +63,13 @@ function onOutline(station: Rect, center: Point, unit: Point, sign: number): Poi
 const ROUTE_CORNER = 9;
 
 /** A part of a route as it is drawn: a straight line, or the curve round a corner (`via`). */
-interface Piece {
-  from: Point;
-  via?: Point;
-  to: Point;
+export interface RoutePiece {
+  readonly from: Point;
+  readonly via?: Point;
+  readonly to: Point;
+}
+
+interface Piece extends RoutePiece {
   length: number;
   /** For a corner: its length up to each of `CORNER_SEGMENTS` evenly spaced parameters. */
   marks?: number[];
@@ -151,6 +154,11 @@ function piecesOf(route: Route): Piece[] {
   }
   piecesOfRoute.set(route, pieces);
   return pieces;
+}
+
+/** The drawn straight stretches and rounded corner arcs of an orthogonal route. */
+export function routePieces(route: Route): readonly RoutePiece[] {
+  return piecesOf(route);
 }
 
 export function reverse<T extends Rail>(rail: T): T;

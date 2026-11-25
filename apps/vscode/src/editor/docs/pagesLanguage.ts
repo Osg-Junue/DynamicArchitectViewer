@@ -161,8 +161,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
           ),
           t('ラベルを省略するとIDが表示されます。', 'Without a label, the ID is shown.'),
           t(
-            'グループは `static` の端点になれます（ゾーン全体のログなど）。`animate` の端点にはなれません（`reference-kind-mismatch`）。',
-            'A group can be an end of a `static`, such as the logs of a whole zone, but not of an `animate` (`reference-kind-mismatch`).',
+            'グループは `animate` や `static` の端点になれます（ゾーン全体の送受信やログなど）。',
+            'A group can be an end of an `animate` or `static`, such as traffic or logs for a whole zone.',
           ),
         ]),
       ];
@@ -256,8 +256,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
         ]),
         list([
           t(
-            '`static` の端点はノードかグループです。`animate` の端点はノードだけです。',
-            'The ends of a `static` are nodes or groups; those of an `animate` are nodes.',
+            '`animate` と `static` の端点はどちらもノードかグループです。',
+            'The ends of both `animate` and `static` are nodes or groups.',
           ),
           t(
             'ラベルの前の `:` は必須です。ラベルはそのステップでだけ描かれ、概観には出ません。',
@@ -304,6 +304,7 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
     render(ctx) {
       const { t } = ctx;
       return [
+        syntax('step "Title" [secondary]? { ... }'),
         live(ctx, STEPS_DSL, { matrix: true }),
         table(
           [t('文', 'Statement'), t('書式', 'Form'), t('範囲', 'Scope'), t('効果', 'Effect')],
@@ -355,6 +356,10 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
           t(
             '`animate` のないステップは動きません。全再生では保持時間だけ表示して次へ進みます。',
             'A step with no `animate` has no motion. Under Play all, it holds for the hold time, then advances.',
+          ),
+          t(
+            '障害切替や復旧などの副次シナリオには `step "障害切替" [secondary] { ... }` を付けられます。通常ステップの流れを優先して配置し、副次ステップだけの要素も主系統の近くに収まります（再生順や見た目は変わりません）。',
+            'Add `[secondary]` on failover, rollback, or recovery scenes (`step "Failover" [secondary] { ... }`). Primary steps establish the left-to-right flow first so reverse or fallback edges do not distort the layout; playback order and rendering stay unchanged.',
           ),
         ]),
       ];
@@ -461,14 +466,14 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
     group: 'language',
     title: ['animate', 'animate'],
     lead: [
-      '2つのノード間にパケットを走らせます。記述順に「フェーズ」へまとめられ、1フェーズずつ再生されます。',
-      'Runs a packet between two nodes. Statements form phases in order, and phases play one at a time.',
+      '2つの端点（ノードまたはグループ）間にパケットを走らせます。記述順に「フェーズ」へまとめられ、1フェーズずつ再生されます。',
+      'Runs a packet between two endpoints (nodes or groups). Statements form phases in order, and phases play one at a time.',
     ],
     render(ctx) {
       const { t } = ctx;
       return [
         syntax(
-          'animate <from> (--> | <->) <to> (: "label")? [attributes]? { (desc "…" | code …)* }?',
+          'animate <from> (--> | ..> | <-> | <.>) <to> (: "label")? [attributes]? { (desc "…" | code …)* }?',
         ),
         attrTable(t, [
           [
@@ -524,8 +529,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
         h2(t('片道と往復', 'One way and round trip')),
         p(
           t(
-            '`-->` は片道、`<->` は往復です。往復は向こうで少し止まってから戻るので、片道のおよそ2倍の時間がかかります。点線の矢印は使えません（`invalid-animate-arrow`）。',
-            '`-->` goes one way and `<->` goes there and back. A round trip rests a moment at the far end before it comes back, so it takes about twice as long as one way. Dashed arrows are rejected (`invalid-animate-arrow`).',
+            '`-->` / `..>` は片道、`<->` / `<.>` は往復です。往復は向こうで少し止まってから戻るので、片道のおよそ2倍の時間がかかります。',
+            '`-->` and `..>` go one way; `<->` and `<.>` go there and back. A round trip rests a moment at the far end before it comes back, so it takes about twice as long as one way.',
           ),
         ),
         live(ctx, ROUND_TRIP_DSL, { phases: true }),
@@ -563,8 +568,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
         live(ctx, NO_EDGE_DSL, { phases: true }),
         note(
           t(
-            '端点はノードのみです。線種はパケットの動きに影響しません。',
-            'Endpoints must be nodes. The line style does not affect packet motion.',
+            '端点はノードかグループです。線種はパケットの動きに影響しません。',
+            'Endpoints may be nodes or groups. The line style does not affect packet motion.',
           ),
         ),
       ];

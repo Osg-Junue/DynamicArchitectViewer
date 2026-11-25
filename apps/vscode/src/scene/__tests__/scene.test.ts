@@ -96,7 +96,7 @@ describe('resolveView', () => {
     expect(edge(2, 'db->client')).toBeUndefined();
   });
 
-  it('preserves unanimous explicit edge colors in overview while keeping mixed step colors neutral', () => {
+  it('renders all overview edges in neutral color while preserving active step flow and static colors', () => {
     const colorDsl = `
 node a
 node b
@@ -114,13 +114,81 @@ step "Failure" {
 }
 `;
     const colorDoc = parse(colorDsl).document;
-    const overview = resolveView(colorDoc, computeLayout(colorDoc), null);
+    const layout = computeLayout(colorDoc);
+    const overview = resolveView(colorDoc, layout, null);
     const byId = new Map(overview.edges.map((e) => [e.id, e]));
-    // Mixed default + red across steps stays neutral in overview.
+    // Overview / still rails are always neutral; style alone (`solid` vs `dashed`) distinguishes them.
     expect(byId.get('a->b')?.color).toBe('var(--dav-edge)');
-    // Unanimous explicit colors across every occurrence are preserved in overview.
-    expect(byId.get('a->c')?.color).toBe('purple');
-    expect(byId.get('b->d')?.color).toBe('blue');
+    expect(byId.get('a->c')?.color).toBe('var(--dav-edge)');
+    expect(byId.get('b->d')?.color).toBe('var(--dav-edge)');
+
+    // Step playback retains active animate flow colors and step-specific static colors.
+    const step0 = resolveView(colorDoc, layout, 0);
+    const stepById = new Map(step0.edges.map((e) => [e.id, e]));
+    expect(stepById.get('a->c')?.flowColor).toBe('purple');
+    expect(stepById.get('b->d')?.color).toBe('blue');
+    expect(step0.phases.flat().find((p) => p.to === 'c')?.color).toBe('purple');
+  });
+
+  it('resolves animate packets with group endpoints (node->group, group->node, nested group->group)', () => {
+    const groupAnimDsl = `
+node user "User" [icon: user]
+group vpc "Cloud VPC" [color: blue] {
+  group app "App Tier" {
+    node api "API" [icon: api]
+  }
+}
+group ops "Observability" [color: gray] {
+  node logs "Logs" [icon: monitor]
+}
+step "Ingress and telemetry" {
+  animate user --> vpc : "HTTPS" [color: green]
+  animate app ..> ops : "Metrics" [color: purple]
+  animate ops --> user : "Alert" [color: red]
+}
+`;
+    const parsed = parse(groupAnimDsl);
+    expect(parsed.diagnostics).toEqual([]);
+    const layout = computeLayout(parsed.document);
+    const step0 = resolveView(parsed.document, layout, 0);
+
+    expect(step0.phases).toHaveLength(3);
+    const [p1, p2, p3] = step0.phases.map((ph) => ph[0]);
+    expect(p1).toMatchObject({
+      from: 'user',
+      to: 'vpc',
+      fromLabel: 'User',
+      toLabel: 'Cloud VPC',
+      toZone: 'vpc',
+      color: 'green',
+      edgeId: 'user->vpc',
+    });
+    expect(p1?.fromZone).toBeUndefined();
+    // Nested subgroup `app` resolves `fromZone` to its top-level ancestor `vpc`.
+    expect(p2).toMatchObject({
+      from: 'app',
+      to: 'ops',
+      fromLabel: 'App Tier',
+      toLabel: 'Observability',
+      fromZone: 'vpc',
+      toZone: 'ops',
+      color: 'purple',
+      edgeId: 'app->ops',
+    });
+    expect(p3).toMatchObject({
+      from: 'ops',
+      to: 'user',
+      fromLabel: 'Observability',
+      toLabel: 'User',
+      fromZone: 'ops',
+      color: 'red',
+      edgeId: 'ops->user',
+    });
+    // Every group-endpoint packet gets a valid routed path and non-crashing callout placement.
+    for (const pkt of [p1, p2, p3]) {
+      expect(pkt?.path && 'points' in pkt.path && pkt.path.points.length).toBeGreaterThanOrEqual(2);
+      expect(pkt?.calloutAt).toBeDefined();
+    }
   });
 
   it('does not carry focus or animations to later steps', () => {
@@ -780,5 +848,167 @@ describe('self-loop room', () => {
     const inner = layout.groups.i as Rect;
     const node = layout.nodes.c as Rect;
     expect(node.y - (inner.y + inner.height)).toBeGreaterThanOrEqual(58);
+  });
+});
+
+describe('bundled trunk deduplication in buildScene', () => {
+  it('deduplicates overlapping dashed trunk segments and coincident arrowheads into crisp non-overlapping paths', () => {
+    const dsl = `
+node a "A"
+node b "B"
+node c "C"
+node log "Audit Log"
+step "Fan-in" {
+  static a ..> log
+  static b ..> log
+  static c ..> log
+}
+`;
+    const doc = parse(dsl).document;
+    // Place a, b, c along a top row and `log` down-right so all 3 dashed rails converge along
+    // one shared horizontal trunk into the left side of `log`.
+    const layout = {
+      nodes: {
+        a: { x: 40, y: 40, width: 176, height: 112 },
+        b: { x: 260, y: 40, width: 176, height: 112 },
+        c: { x: 480, y: 40, width: 176, height: 112 },
+        log: { x: 740, y: 260, width: 176, height: 112 },
+      },
+      groups: {},
+    };
+    const view = resolveView(doc, layout, null);
+    const scene = buildScene(view);
+    const edgeLayer = scene.children.find(
+      (ch) => typeof ch !== 'string' && ch.attrs.class === 'dav-layer-edges',
+    );
+    expect(edgeLayer).toBeDefined();
+    if (!edgeLayer || typeof edgeLayer === 'string') return;
+
+    const trunks = findAll(edgeLayer, (e) => String(e.attrs.class).includes('dav-edge-trunk'));
+    expect(trunks.length).toBeGreaterThanOrEqual(1);
+
+    const dashedPaths = findAll(
+      edgeLayer,
+      (e) => e.attrs.class === 'dav-rail' && e.attrs['stroke-dasharray'] === '1 9',
+    );
+    expect(dashedPaths.length).toBeGreaterThan(0);
+    for (const p of dashedPaths) {
+      expect(p.attrs.stroke).toBe('var(--dav-edge)');
+    }
+    // Merged dashed fan-in trunk shares a single arrowhead on the bundled corridor.
+    const trunkDashedArrows = trunks
+      .flatMap((t) =>
+        findAll(t, (e) => e.attrs.class === 'dav-rail' && e.attrs['stroke-dasharray'] === '1 9'),
+      )
+      .filter((p) => p.attrs['marker-end'] || p.attrs['marker-start']);
+    expect(trunkDashedArrows).toHaveLength(1);
+
+    // Zero collinear overlapping straight segments (> 0.25 px) remain across all dashed paths.
+    const segs: Array<[number, number, number, number]> = [];
+    for (const p of dashedPaths) {
+      const tokens = String(p.attrs.d).match(/[MLQ]|-?\d+(?:\.\d+)?/g) ?? [];
+      let i = 0;
+      let cx = 0;
+      let cy = 0;
+      while (i < tokens.length) {
+        const cmd = tokens[i++];
+        if (cmd === 'M') {
+          cx = Number(tokens[i++]);
+          cy = Number(tokens[i++]);
+        } else if (cmd === 'L') {
+          const nx = Number(tokens[i++]);
+          const ny = Number(tokens[i++]);
+          if (Math.hypot(nx - cx, ny - cy) > 0.2) segs.push([cx, cy, nx, ny]);
+          cx = nx;
+          cy = ny;
+        } else if (cmd === 'Q') {
+          i += 2;
+          cx = Number(tokens[i++]);
+          cy = Number(tokens[i++]);
+        }
+      }
+    }
+    for (let i = 0; i < segs.length; i++) {
+      const [ax0, ay0, ax1, ay1] = segs[i] as [number, number, number, number];
+      for (let j = i + 1; j < segs.length; j++) {
+        const [bx0, by0, bx1, by1] = segs[j] as [number, number, number, number];
+        if (
+          Math.abs(ay0 - ay1) <= 0.15 &&
+          Math.abs(by0 - by1) <= 0.15 &&
+          Math.abs(ay0 - by0) <= 0.15
+        ) {
+          const ov =
+            Math.min(Math.max(ax0, ax1), Math.max(bx0, bx1)) -
+            Math.max(Math.min(ax0, ax1), Math.min(bx0, bx1));
+          expect(ov).toBeLessThanOrEqual(0.25);
+        }
+        if (
+          Math.abs(ax0 - ax1) <= 0.15 &&
+          Math.abs(bx0 - bx1) <= 0.15 &&
+          Math.abs(ax0 - bx0) <= 0.15
+        ) {
+          const ov =
+            Math.min(Math.max(ay0, ay1), Math.max(by0, by1)) -
+            Math.max(Math.min(ay0, ay1), Math.min(by0, by1));
+          expect(ov).toBeLessThanOrEqual(0.25);
+        }
+      }
+    }
+  });
+
+  it('places labels and self-loop rails for labeled group self-loops without blocking internal rails', () => {
+    const dsl = [
+      'dav 2',
+      'title "Group Self-Loop Labels"',
+      'group g "Workers" {',
+      '  node a "Worker A"',
+      '  node b "Worker B"',
+      '}',
+      'node ext "Client"',
+      'step "Retry loop" {',
+      '  animate ext --> g : "Submit"',
+      '  animate a --> b : "Handoff"',
+      '  animate g --> g : "Retry"',
+      '}',
+      'step "Static retry" {',
+      '  static g --> g : "Static Retry"',
+      '}',
+    ].join('\n');
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    const groupRect = layout.groups.g;
+    expect(groupRect).toBeDefined();
+
+    // Animated step with showLabels: true (still export) gets defined labelAt and Bezier self-loop.
+    const animStep = resolveView(doc, layout, 0, { showLabels: true });
+    const animLoop = animStep.edges.find((e) => e.from === 'g' && e.to === 'g');
+    expect(animLoop).toBeDefined();
+    expect(animLoop?.label).toBe('Retry');
+    expect(animLoop?.labelAt).toBeDefined();
+    expect(Number.isFinite(animLoop?.labelAt?.x)).toBe(true);
+    expect(Number.isFinite(animLoop?.labelAt?.y)).toBe(true);
+    expect(animLoop && 'p0' in animLoop.path).toBe(true);
+
+    // Packet rides the group self-loop curve cleanly.
+    const loopPacket = animStep.phases.flat().find((p) => p.from === 'g' && p.to === 'g');
+    expect(loopPacket).toBeDefined();
+    expect(loopPacket && 'p0' in loopPacket.path).toBe(true);
+
+    // Overview with showLabels: true also labels the group self-loop.
+    const overview = resolveView(doc, layout, null, { showLabels: true });
+    const overviewLoop = overview.edges.find((e) => e.from === 'g' && e.to === 'g');
+    expect(overviewLoop?.label).toBe('Retry');
+    expect(overviewLoop?.labelAt).toBeDefined();
+
+    // Static group self-loop gets labelAt even without showLabels.
+    const staticStep = resolveView(doc, layout, 1);
+    const staticLoop = staticStep.edges.find((e) => e.from === 'g' && e.to === 'g');
+    expect(staticLoop?.label).toBe('Static Retry');
+    expect(staticLoop?.labelAt).toBeDefined();
+    expect(staticLoop && 'p0' in staticLoop.path).toBe(true);
+
+    // Internal edge inside `g` routes cleanly as a polyline (not blocked by group loop clearance).
+    const internal = animStep.edges.find((e) => e.from === 'a' && e.to === 'b');
+    expect(internal && 'points' in internal.path).toBe(true);
   });
 });

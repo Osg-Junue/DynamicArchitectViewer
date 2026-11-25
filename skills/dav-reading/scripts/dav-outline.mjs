@@ -79,6 +79,7 @@ var _ = {
 		border: "border",
 		like: "group"
 	},
+	step: { secondary: "flag" },
 	state: {
 		badge: "string",
 		visible: "bool",
@@ -266,25 +267,25 @@ var N = class e {
 		return this.type.name ? (/\W/.test(this.type.name) && !this.type.isError ? JSON.stringify(this.type.name) : this.type.name) + (t.length ? "(" + t + ")" : "") : t;
 	}
 	cursor(e = 0) {
-		return new B(this.topNode, e);
+		return new z(this.topNode, e);
 	}
 	cursorAt(e, t = 0, n = 0) {
-		let r = new B(j.get(this) || this.topNode);
+		let r = new z(j.get(this) || this.topNode);
 		return r.moveTo(e, t), j.set(this, r._tree), r;
 	}
 	get topNode() {
-		return new L(this, 0, 0, null);
+		return new I(this, 0, 0, null);
 	}
 	resolve(e, t = 0) {
-		let n = I(j.get(this) || this.topNode, e, t, !1);
+		let n = F(j.get(this) || this.topNode, e, t, !1);
 		return j.set(this, n), n;
 	}
 	resolveInner(e, t = 0) {
-		let n = I(ee.get(this) || this.topNode, e, t, !0);
+		let n = F(ee.get(this) || this.topNode, e, t, !0);
 		return ee.set(this, n), n;
 	}
 	resolveStack(e, t = 0) {
-		return se(this, e, t);
+		return ce(this, e, t);
 	}
 	iterate(e) {
 		let { enter: t, leave: n, from: r = 0, to: i = this.length } = e, a = e.mode || 0, o = (a & M.IncludeAnonymous) > 0;
@@ -309,10 +310,10 @@ var N = class e {
 		return e;
 	}
 	balance(t = {}) {
-		return this.children.length <= 8 ? this : U(k.none, this.children, this.positions, 0, this.children.length, 0, this.length, (t, n, r) => new e(this.type, t, n, r, this.propValues), t.makeTree || ((t, n, r) => new e(k.none, t, n, r)));
+		return this.children.length <= 8 ? this : H(k.none, this.children, this.positions, 0, this.children.length, 0, this.length, (t, n, r) => new e(this.type, t, n, r, this.propValues), t.makeTree || ((t, n, r) => new e(k.none, t, n, r)));
 	}
 	static build(e) {
-		return ce(e);
+		return le(e);
 	}
 };
 N.empty = new N(k.none, [], [], 0);
@@ -362,7 +363,7 @@ var te = class e {
 	}
 	findChild(e, t, n, r, i) {
 		let { buffer: a } = this, o = -1;
-		for (let s = e; s != t && !(F(i, r, a[s + 1], a[s + 2]) && (o = s, n > 0)); s = a[s + 3]);
+		for (let s = e; s != t && !(ne(i, r, a[s + 1], a[s + 2]) && (o = s, n > 0)); s = a[s + 3]);
 		return o;
 	}
 	slice(t, n, r) {
@@ -375,7 +376,7 @@ var te = class e {
 		return new e(a, o, this.set);
 	}
 };
-function F(e, t, n, r) {
+function ne(e, t, n, r) {
 	switch (e) {
 		case -2: return n < t;
 		case -1: return r >= t && n < t;
@@ -385,39 +386,39 @@ function F(e, t, n, r) {
 		case 4: return !0;
 	}
 }
-function I(e, t, n, r) {
+function F(e, t, n, r) {
 	for (; e.from == e.to || (n < 1 ? e.from >= t : e.from > t) || (n > -1 ? e.to <= t : e.to < t);) {
-		let t = !r && e instanceof L && e.index < 0 ? null : e.parent;
+		let t = !r && e instanceof I && e.index < 0 ? null : e.parent;
 		if (!t) return e;
 		e = t;
 	}
 	let i = r ? 0 : M.IgnoreOverlays;
-	if (r) for (let r = e, a = r.parent; a; r = a, a = r.parent) r instanceof L && r.index < 0 && a.enter(t, n, i)?.from != r.from && (e = a);
+	if (r) for (let r = e, a = r.parent; a; r = a, a = r.parent) r instanceof I && r.index < 0 && a.enter(t, n, i)?.from != r.from && (e = a);
 	for (;;) {
 		let r = e.enter(t, n, i);
 		if (!r) return e;
 		e = r;
 	}
 }
-var ne = class {
+var re = class {
 	cursor(e = 0) {
-		return new B(this, e);
+		return new z(this, e);
 	}
 	getChild(e, t = null, n = null) {
-		let r = re(this, e, t, n);
+		let r = ie(this, e, t, n);
 		return r.length ? r[0] : null;
 	}
 	getChildren(e, t = null, n = null) {
-		return re(this, e, t, n);
+		return ie(this, e, t, n);
 	}
 	resolve(e, t = 0) {
-		return I(this, e, t, !1);
+		return F(this, e, t, !1);
 	}
 	resolveInner(e, t = 0) {
-		return I(this, e, t, !0);
+		return F(this, e, t, !0);
 	}
 	matchContext(e) {
-		return R(this.parent, e);
+		return L(this.parent, e);
 	}
 	enterUnfinishedNodesBefore(e) {
 		let t = this.childBefore(e), n = this;
@@ -434,7 +435,7 @@ var ne = class {
 	get next() {
 		return this.parent;
 	}
-}, L = class e extends ne {
+}, I = class e extends re {
 	constructor(e, t, n, r) {
 		super(), this._tree = e, this.from = t, this.index = n, this._parent = r;
 	}
@@ -451,12 +452,12 @@ var ne = class {
 		for (let o = this;;) {
 			for (let { children: s, positions: c } = o._tree, l = n > 0 ? s.length : -1; t != l; t += n) {
 				let l = s[t], u = c[t] + o.from, d;
-				if (a & M.EnterBracketed && l instanceof N && (d = D.get(l)) && !d.overlay && d.bracketed && r >= u && r <= u + l.length || F(i, r, u, u + l.length)) {
+				if (a & M.EnterBracketed && l instanceof N && (d = D.get(l)) && !d.overlay && d.bracketed && r >= u && r <= u + l.length || ne(i, r, u, u + l.length)) {
 					if (l instanceof P) {
 						if (a & M.ExcludeBuffers) continue;
 						let e = l.findChild(0, l.buffer.length, n, r - u, i);
-						if (e > -1) return new z(new ie(o, l, t, u), null, e);
-					} else if (a & M.IncludeAnonymous || !l.type.isAnonymous || V(l)) {
+						if (e > -1) return new R(new ae(o, l, t, u), null, e);
+					} else if (a & M.IncludeAnonymous || !l.type.isAnonymous || B(l)) {
 						let s;
 						if (!(a & M.IgnoreMounts) && (s = D.get(l)) && !s.overlay) return new e(s.tree, u, t, o);
 						let c = new e(l, u, t, o);
@@ -514,7 +515,7 @@ var ne = class {
 		return this._tree.toString();
 	}
 };
-function re(e, t, n, r) {
+function ie(e, t, n, r) {
 	let i = e.cursor(), a = [];
 	if (!i.firstChild()) return a;
 	if (n != null) {
@@ -525,7 +526,7 @@ function re(e, t, n, r) {
 		if (i.type.is(t) && a.push(i.node), !i.nextSibling()) return r == null ? a : [];
 	}
 }
-function R(e, t, n = t.length - 1) {
+function L(e, t, n = t.length - 1) {
 	for (let r = e; n >= 0; r = r.parent) {
 		if (!r) return !1;
 		if (!r.type.isAnonymous) {
@@ -535,11 +536,11 @@ function R(e, t, n = t.length - 1) {
 	}
 	return !0;
 }
-var ie = class {
+var ae = class {
 	constructor(e, t, n, r) {
 		this.parent = e, this.buffer = t, this.index = n, this.start = r;
 	}
-}, z = class e extends ne {
+}, R = class e extends re {
 	get name() {
 		return this.type.name;
 	}
@@ -605,44 +606,44 @@ var ie = class {
 		return this.context.buffer.childString(this.index);
 	}
 };
-function ae(e) {
+function oe(e) {
 	if (!e.length) return null;
 	let t = 0, n = e[0];
 	for (let r = 1; r < e.length; r++) {
 		let i = e[r];
 		(i.from > n.from || i.to < n.to) && (n = i, t = r);
 	}
-	let r = n instanceof L && n.index < 0 ? null : n.parent, i = e.slice();
-	return r ? i[t] = r : i.splice(t, 1), new oe(i, n);
+	let r = n instanceof I && n.index < 0 ? null : n.parent, i = e.slice();
+	return r ? i[t] = r : i.splice(t, 1), new se(i, n);
 }
-var oe = class {
+var se = class {
 	constructor(e, t) {
 		this.heads = e, this.node = t;
 	}
 	get next() {
-		return ae(this.heads);
+		return oe(this.heads);
 	}
 };
-function se(e, t, n) {
+function ce(e, t, n) {
 	let r = e.resolveInner(t, n), i = null;
-	for (let e = r instanceof L ? r : r.context.parent; e; e = e.parent) if (e.index < 0) {
+	for (let e = r instanceof I ? r : r.context.parent; e; e = e.parent) if (e.index < 0) {
 		let a = e.parent;
 		(i ||= [r]).push(a.resolve(t, n)), e = a;
 	} else {
 		let a = D.get(e.tree);
 		if (a && a.overlay && a.overlay[0].from <= t && a.overlay[a.overlay.length - 1].to >= t) {
-			let o = new L(a.tree, a.overlay[0].from + e.from, -1, e);
-			(i ||= [r]).push(I(o, t, n, !1));
+			let o = new I(a.tree, a.overlay[0].from + e.from, -1, e);
+			(i ||= [r]).push(F(o, t, n, !1));
 		}
 	}
-	return i ? ae(i) : r;
+	return i ? oe(i) : r;
 }
-var B = class {
+var z = class {
 	get name() {
 		return this.type.name;
 	}
 	constructor(e, t = 0) {
-		if (this.buffer = null, this.stack = [], this.index = 0, this.bufferNode = null, this.mode = t & ~M.EnterBracketed, e instanceof L) this.yieldNode(e);
+		if (this.buffer = null, this.stack = [], this.index = 0, this.bufferNode = null, this.mode = t & ~M.EnterBracketed, e instanceof I) this.yieldNode(e);
 		else {
 			this._tree = e.context.parent, this.buffer = e.context;
 			for (let t = e._parent; t; t = t._parent) this.stack.unshift(t.index);
@@ -658,7 +659,7 @@ var B = class {
 		return this.type = t || r.set.types[r.buffer[e]], this.from = n + r.buffer[e + 1], this.to = n + r.buffer[e + 2], !0;
 	}
 	yield(e) {
-		return e ? e instanceof L ? (this.buffer = null, this.yieldNode(e)) : (this.buffer = e.context, this.yieldBuf(e.index, e.type)) : !1;
+		return e ? e instanceof I ? (this.buffer = null, this.yieldNode(e)) : (this.buffer = e.context, this.yieldBuf(e.index, e.type)) : !1;
 	}
 	toString() {
 		return this.buffer ? this.buffer.buffer.childString(this.index) : this._tree.toString();
@@ -717,7 +718,7 @@ var B = class {
 		} else ({index: t, _parent: n} = this._tree);
 		for (; n; {index: t, _parent: n} = n) if (t > -1) for (let r = t + e, i = e < 0 ? -1 : n._tree.children.length; r != i; r += e) {
 			let e = n._tree.children[r];
-			if (this.mode & M.IncludeAnonymous || e instanceof P || !e.type.isAnonymous || V(e)) return !1;
+			if (this.mode & M.IncludeAnonymous || e instanceof P || !e.type.isAnonymous || B(e)) return !1;
 		}
 		return !0;
 	}
@@ -750,8 +751,8 @@ var B = class {
 			}
 			r = this.stack[--i];
 		}
-		for (let e = n; e < this.stack.length; e++) t = new z(this.buffer, t, this.stack[e]);
-		return this.bufferNode = new z(this.buffer, t, this.index);
+		for (let e = n; e < this.stack.length; e++) t = new R(this.buffer, t, this.stack[e]);
+		return this.bufferNode = new R(this.buffer, t, this.index);
 	}
 	get tree() {
 		return this.buffer ? null : this._tree._tree;
@@ -774,10 +775,10 @@ var B = class {
 		}
 	}
 	matchContext(e) {
-		if (!this.buffer) return R(this.node.parent, e);
+		if (!this.buffer) return L(this.node.parent, e);
 		let { buffer: t } = this.buffer, { types: n } = t.set;
 		for (let r = e.length - 1, i = this.stack.length - 1; r >= 0; i--) {
-			if (i < 0) return R(this._tree, e, r);
+			if (i < 0) return L(this._tree, e, r);
 			let a = n[t.buffer[this.stack[i]]];
 			if (!a.isAnonymous) {
 				if (e[r] && e[r] != a.name) return !1;
@@ -787,10 +788,10 @@ var B = class {
 		return !0;
 	}
 };
-function V(e) {
-	return e.children.some((e) => e instanceof P || !e.type.isAnonymous || V(e));
+function B(e) {
+	return e.children.some((e) => e instanceof P || !e.type.isAnonymous || B(e));
 }
-function ce(e) {
+function le(e) {
 	let { buffer: t, nodeSet: n, maxBufferLength: r = C, reused: i = [], minRepeatType: a = n.types.length } = e, o = Array.isArray(t) ? new te(t, t.length) : t, s = n.types, c = 0, l = 0;
 	function u(e, t, _, v, y, b) {
 		let { id: x, start: S, end: C, size: w } = o, T = l, E = c;
@@ -822,7 +823,7 @@ function ce(e) {
 			for (; o.pos > e;) c >= 0 && o.id == c && o.size >= 0 ? (o.end <= g - r && (p(t, s, S, h, o.end, g, c, _, E), h = t.length, g = o.end, _ = l), o.next()) : b > 2500 ? d(S, e, t, s) : (c >= 0 && o.size == -1 && i[o.id].type == n.types[c] && (h < t.length && p(t, s, S, h, o.end, g, c, _, E), h = t.length + 1, g = o.start, _ = l), u(S, e, t, s, c, b + 1));
 			if (c >= 0 && h > 0 && h < t.length && p(t, s, S, h, S, g, c, _, E), t.reverse(), s.reverse(), c > -1 && h > 0) {
 				let e = f(D, E);
-				O = U(D, t, s, 0, t.length, 0, C - S, e, e);
+				O = H(D, t, s, 0, t.length, 0, C - S, e, e);
 			} else O = m(D, t, s, C - S, T - C, E);
 		}
 		_.push(O), v.push(A);
@@ -910,10 +911,10 @@ function ce(e) {
 	let y = e.length ?? (_.length ? v[0] + _[0].length : 0);
 	return new N(s[e.topID], _.reverse(), v.reverse(), y);
 }
-var le = /* @__PURE__ */ new WeakMap();
-function H(e, t) {
+var ue = /* @__PURE__ */ new WeakMap();
+function V(e, t) {
 	if (!e.isAnonymous || t instanceof P || t.type != e) return 1;
-	let n = le.get(t);
+	let n = ue.get(t);
 	if (n == null) {
 		n = 1;
 		for (let r of t.children) {
@@ -921,21 +922,21 @@ function H(e, t) {
 				n = 1;
 				break;
 			}
-			n += H(e, r);
+			n += V(e, r);
 		}
-		le.set(t, n);
+		ue.set(t, n);
 	}
 	return n;
 }
-function U(e, t, n, r, i, a, o, s, c) {
+function H(e, t, n, r, i, a, o, s, c) {
 	let l = 0;
-	for (let n = r; n < i; n++) l += H(e, t[n]);
+	for (let n = r; n < i; n++) l += V(e, t[n]);
 	let u = Math.ceil(l * 1.5 / 8), d = [], f = [];
 	function p(t, n, r, i, o) {
 		for (let s = r; s < i;) {
-			let r = s, l = n[s], m = H(e, t[s]);
+			let r = s, l = n[s], m = V(e, t[s]);
 			for (s++; s < i; s++) {
-				let n = H(e, t[s]);
+				let n = V(e, t[s]);
 				if (m + n >= u) break;
 				m += n;
 			}
@@ -948,16 +949,16 @@ function U(e, t, n, r, i, a, o, s, c) {
 				d.push(t[r]);
 			} else {
 				let i = n[s - 1] + t[s - 1].length - l;
-				d.push(U(e, t, n, r, s, l, i, null, c));
+				d.push(H(e, t, n, r, s, l, i, null, c));
 			}
 			f.push(l + o - a);
 		}
 	}
 	return p(t, n, r, i, 0), (s || c)(d, f, o);
 }
-var ue = class {
+var de = class {
 	startParse(e, t, n) {
-		return typeof e == "string" && (e = new de(e)), n = n ? n.length ? n.map((e) => new T(e.from, e.to)) : [new T(0, 0)] : [new T(0, e.length)], this.createParse(e, t || [], n);
+		return typeof e == "string" && (e = new fe(e)), n = n ? n.length ? n.map((e) => new T(e.from, e.to)) : [new T(0, 0)] : [new T(0, e.length)], this.createParse(e, t || [], n);
 	}
 	parse(e, t, n) {
 		let r = this.startParse(e, t, n);
@@ -966,7 +967,7 @@ var ue = class {
 			if (e) return e;
 		}
 	}
-}, de = class {
+}, fe = class {
 	constructor(e) {
 		this.string = e;
 	}
@@ -985,7 +986,7 @@ var ue = class {
 };
 new E({ perNode: !0 });
 // ../../node_modules/@lezer/lr/dist/index.js
-var fe = class e {
+var pe = class e {
 	constructor(e, t, n, r, i, a, o, s, c, l = 0, u) {
 		this.p = e, this.stack = t, this.state = n, this.reducePos = r, this.pos = i, this.score = a, this.buffer = o, this.bufferBase = s, this.curContext = c, this.lookAhead = l, this.parent = u;
 	}
@@ -994,7 +995,7 @@ var fe = class e {
 	}
 	static start(t, n, r = 0) {
 		let i = t.parser.context;
-		return new e(t, [], n, r, r, 0, [], 0, i ? new pe(i, i.start) : null, 0, null);
+		return new e(t, [], n, r, r, 0, [], 0, i ? new me(i, i.start) : null, 0, null);
 	}
 	get context() {
 		return this.curContext ? this.curContext.context : null;
@@ -1081,7 +1082,7 @@ var fe = class e {
 		n && this.storeNode(e, this.pos, t, 4), this.storeNode(0, this.pos, t, n ? 8 : 4), this.pos = this.reducePos = t, this.score -= 190;
 	}
 	canShift(e) {
-		for (let t = new me(this);;) {
+		for (let t = new he(this);;) {
 			let n = this.p.parser.stateSlot(t.state, 4) || this.p.parser.hasAction(t.state, e);
 			if (n == 0) return !1;
 			if (!(n & 65536)) return !0;
@@ -1184,7 +1185,7 @@ var fe = class e {
 	}
 	updateContext(e) {
 		if (e != this.curContext.context) {
-			let t = new pe(this.curContext.tracker, e);
+			let t = new me(this.curContext.tracker, e);
 			t.hash != this.curContext.hash && this.emitContext(), this.curContext = t;
 		}
 	}
@@ -1194,11 +1195,11 @@ var fe = class e {
 	close() {
 		this.curContext && this.curContext.tracker.strict && this.emitContext(), this.lookAhead > 0 && this.emitLookAhead();
 	}
-}, pe = class {
+}, me = class {
 	constructor(e, t) {
 		this.tracker = e, this.context = t, this.hash = e.strict ? e.hash(t) : 0;
 	}
-}, me = class {
+}, he = class {
 	constructor(e) {
 		this.start = e, this.state = e.state, this.stack = e.stack, this.base = this.stack.length;
 	}
@@ -1208,7 +1209,7 @@ var fe = class e {
 		let r = this.start.p.parser.getGoto(this.stack[this.base - 3], t, !0);
 		this.state = r;
 	}
-}, he = class e {
+}, ge = class e {
 	constructor(e, t, n) {
 		this.stack = e, this.pos = t, this.index = n, this.buffer = e.buffer, this.index == 0 && this.maybeNext();
 	}
@@ -1238,7 +1239,7 @@ var fe = class e {
 		return new e(this.stack, this.pos, this.index);
 	}
 };
-function W(e, t = Uint16Array) {
+function U(e, t = Uint16Array) {
 	if (typeof e != "string") return e;
 	let n = null;
 	for (let r = 0, i = 0; r < e.length;) {
@@ -1258,13 +1259,13 @@ function W(e, t = Uint16Array) {
 	}
 	return n;
 }
-var G = class {
+var W = class {
 	constructor() {
 		this.start = -1, this.value = -1, this.end = -1, this.extended = -1, this.lookAhead = 0, this.mask = 0, this.context = 0;
 	}
-}, ge = new G(), _e = class {
+}, _e = new W(), ve = class {
 	constructor(e, t) {
-		this.input = e, this.ranges = t, this.chunk = "", this.chunkOff = 0, this.chunk2 = "", this.chunk2Pos = 0, this.next = -1, this.token = ge, this.rangeIndex = 0, this.pos = this.chunkPos = t[0].from, this.range = t[0], this.end = t[t.length - 1].to, this.readNext();
+		this.input = e, this.ranges = t, this.chunk = "", this.chunkOff = 0, this.chunk2 = "", this.chunk2Pos = 0, this.next = -1, this.token = _e, this.rangeIndex = 0, this.pos = this.chunkPos = t[0].from, this.range = t[0], this.end = t[t.length - 1].to, this.readNext();
 	}
 	resolveOffset(e, t) {
 		let n = this.range, r = this.rangeIndex, i = this.pos + e;
@@ -1332,7 +1333,7 @@ var G = class {
 		return this.pos = this.chunkPos = this.end, this.range = this.ranges[this.rangeIndex = this.ranges.length - 1], this.chunk = "", this.next = -1;
 	}
 	reset(e, t) {
-		if (t ? (this.token = t, t.start = e, t.lookAhead = e + 1, t.value = t.extended = -1) : this.token = ge, this.pos != e) {
+		if (t ? (this.token = t, t.start = e, t.lookAhead = e + 1, t.value = t.extended = -1) : this.token = _e, this.pos != e) {
 			if (this.pos = e, e == this.end) return this.setDone(), this;
 			for (; e < this.range.from;) this.range = this.ranges[--this.rangeIndex];
 			for (; e >= this.range.to;) this.range = this.ranges[++this.rangeIndex];
@@ -1351,25 +1352,25 @@ var G = class {
 		}
 		return n;
 	}
-}, K = class {
+}, G = class {
 	constructor(e, t) {
 		this.data = e, this.id = t;
 	}
 	token(e, t) {
 		let { parser: n } = t.p;
-		ye(this.data, e, t, this.id, n.data, n.tokenPrecTable);
+		be(this.data, e, t, this.id, n.data, n.tokenPrecTable);
 	}
 };
-K.prototype.contextual = K.prototype.fallback = K.prototype.extend = !1;
-var ve = class {
+G.prototype.contextual = G.prototype.fallback = G.prototype.extend = !1;
+var ye = class {
 	constructor(e, t, n) {
-		this.precTable = t, this.elseToken = n, this.data = typeof e == "string" ? W(e) : e;
+		this.precTable = t, this.elseToken = n, this.data = typeof e == "string" ? U(e) : e;
 	}
 	token(e, t) {
 		let n = e.pos, r = 0;
 		for (;;) {
 			let n = e.next < 0, i = e.resolveOffset(1, 1);
-			if (ye(this.data, e, t, 0, this.data, this.precTable), e.token.value > -1) break;
+			if (be(this.data, e, t, 0, this.data, this.precTable), e.token.value > -1) break;
 			if (this.elseToken == null) return;
 			if (n || r++, i == null) break;
 			e.reset(i, e.token);
@@ -1377,14 +1378,14 @@ var ve = class {
 		r && (e.reset(n, e.token), e.acceptToken(this.elseToken, r));
 	}
 };
-ve.prototype.contextual = K.prototype.fallback = K.prototype.extend = !1;
-function ye(e, t, n, r, i, a) {
+ye.prototype.contextual = G.prototype.fallback = G.prototype.extend = !1;
+function be(e, t, n, r, i, a) {
 	let o = 0, s = 1 << r, { dialect: c } = n.p.parser;
 	scan: for (; (s & e[o]) != 0;) {
 		let n = e[o + 1];
 		for (let r = o + 3; r < n; r += 2) if ((e[r + 1] & s) > 0) {
 			let n = e[r];
-			if (c.allows(n) && (t.token.value == -1 || t.token.value == n || xe(n, t.token.value, i, a))) {
+			if (c.allows(n) && (t.token.value == -1 || t.token.value == n || Se(n, t.token.value, i, a))) {
 				t.acceptToken(n);
 				break;
 			}
@@ -1406,16 +1407,16 @@ function ye(e, t, n, r, i, a) {
 		break;
 	}
 }
-function be(e, t, n) {
+function xe(e, t, n) {
 	for (let r = t, i; (i = e[r]) != 65535; r++) if (i == n) return r - t;
 	return -1;
 }
-function xe(e, t, n, r) {
-	let i = be(n, r, t);
-	return i < 0 || be(n, r, e) < i;
+function Se(e, t, n, r) {
+	let i = xe(n, r, t);
+	return i < 0 || xe(n, r, e) < i;
 }
-var q = typeof process < "u" && process.env && /\bparse\b/.test(process.env.LOG), Se = null;
-function Ce(e, t, n) {
+var K = typeof process < "u" && process.env && /\bparse\b/.test(process.env.LOG), Ce = null;
+function we(e, t, n) {
 	let r = e.cursor(M.IncludeAnonymous);
 	for (r.moveTo(t);;) if (!(n < 0 ? r.childBefore(t) : r.childAfter(t))) for (;;) {
 		if ((n < 0 ? r.to < t : r.from > t) && !r.type.isError) return n < 0 ? Math.max(0, Math.min(r.to - 1, t - 25)) : Math.min(e.length, Math.max(r.from + 1, t + 25));
@@ -1423,14 +1424,14 @@ function Ce(e, t, n) {
 		if (!r.parent()) return n < 0 ? 0 : e.length;
 	}
 }
-var we = class {
+var Te = class {
 	constructor(e, t) {
 		this.fragments = e, this.minRepeat = t, this.i = 0, this.fragment = null, this.safeFrom = -1, this.safeTo = -1, this.trees = [], this.start = [], this.index = [], this.lastRepeat = null, this.lastRepeatPos = -1, this.nextFragment();
 	}
 	nextFragment() {
 		let e = this.fragment = this.i == this.fragments.length ? null : this.fragments[this.i++];
 		if (e) {
-			for (this.safeFrom = e.openStart ? Ce(e.tree, e.from + e.offset, 1) - e.offset : e.from, this.safeTo = e.openEnd ? Ce(e.tree, e.to + e.offset, -1) - e.offset : e.to; this.trees.length;) this.trees.pop(), this.start.pop(), this.index.pop();
+			for (this.safeFrom = e.openStart ? we(e.tree, e.from + e.offset, 1) - e.offset : e.from, this.safeTo = e.openEnd ? we(e.tree, e.to + e.offset, -1) - e.offset : e.to; this.trees.length;) this.trees.pop(), this.start.pop(), this.index.pop();
 			this.trees.push(e.tree), this.start.push(-e.offset), this.index.push(0), this.nextStart = this.safeFrom;
 		} else this.nextStart = 1e9;
 	}
@@ -1459,9 +1460,9 @@ var we = class {
 			} else this.index[t]++, this.nextStart = a + i.length;
 		}
 	}
-}, Te = class {
+}, Ee = class {
 	constructor(e, t) {
-		this.stream = t, this.tokens = [], this.mainToken = null, this.actions = [], this.tokens = e.tokenizers.map((e) => new G());
+		this.stream = t, this.tokens = [], this.mainToken = null, this.actions = [], this.tokens = e.tokenizers.map((e) => new W());
 	}
 	getActions(e) {
 		let t = 0, n = null, { parser: r } = e.p, { tokenizers: i } = r, a = r.stateSlot(e.state, 3), o = e.curContext ? e.curContext.hash : 0, s = 0;
@@ -1474,11 +1475,11 @@ var we = class {
 			}
 		}
 		for (; this.actions.length > t;) this.actions.pop();
-		return s && e.setLookAhead(s), !n && e.pos == this.stream.end && (n = new G(), n.value = e.p.parser.eofTerm, n.start = n.end = e.pos, t = this.addActions(e, n.value, n.end, t)), this.mainToken = n, this.actions;
+		return s && e.setLookAhead(s), !n && e.pos == this.stream.end && (n = new W(), n.value = e.p.parser.eofTerm, n.start = n.end = e.pos, t = this.addActions(e, n.value, n.end, t)), this.mainToken = n, this.actions;
 	}
 	getMainToken(e) {
 		if (this.mainToken) return this.mainToken;
-		let t = new G(), { pos: n, p: r } = e;
+		let t = new W(), { pos: n, p: r } = e;
 		return t.start = n, t.end = Math.min(n + 1, r.stream.end), t.value = n == r.stream.end ? r.parser.eofTerm : 0, t;
 	}
 	updateCachedToken(e, t, n) {
@@ -1502,21 +1503,21 @@ var we = class {
 		let { state: i } = e, { parser: a } = e.p, { data: o } = a;
 		for (let e = 0; e < 2; e++) for (let s = a.stateSlot(i, e ? 2 : 1);; s += 3) {
 			if (o[s] == 65535) {
-				if (o[s + 1] == 1) s = J(o, s + 2);
+				if (o[s + 1] == 1) s = q(o, s + 2);
 				else {
-					r == 0 && o[s + 1] == 2 && (r = this.putAction(J(o, s + 2), t, n, r));
+					r == 0 && o[s + 1] == 2 && (r = this.putAction(q(o, s + 2), t, n, r));
 					break;
 				}
 			}
-			o[s] == t && (r = this.putAction(J(o, s + 1), t, n, r));
+			o[s] == t && (r = this.putAction(q(o, s + 1), t, n, r));
 		}
 		return r;
 	}
-}, Ee = class {
+}, De = class {
 	constructor(e, t, n, r) {
-		this.parser = e, this.input = t, this.ranges = r, this.recovering = 0, this.nextStackID = 9812, this.minStackPos = 0, this.reused = [], this.stoppedAt = null, this.lastBigReductionStart = -1, this.lastBigReductionSize = 0, this.bigReductionCount = 0, this.stream = new _e(t, r), this.tokens = new Te(e, this.stream), this.topTerm = e.top[1];
+		this.parser = e, this.input = t, this.ranges = r, this.recovering = 0, this.nextStackID = 9812, this.minStackPos = 0, this.reused = [], this.stoppedAt = null, this.lastBigReductionStart = -1, this.lastBigReductionSize = 0, this.bigReductionCount = 0, this.stream = new ve(t, r), this.tokens = new Ee(e, this.stream), this.topTerm = e.top[1];
 		let { from: i } = r[0];
-		this.stacks = [fe.start(this, e.top[0], i)], this.fragments = n.length && this.stream.end - i > e.bufferLength * 4 ? new we(n, e.minRepeatTerm) : null;
+		this.stacks = [pe.start(this, e.top[0], i)], this.fragments = n.length && this.stream.end - i > e.bufferLength * 4 ? new Te(n, e.minRepeatTerm) : null;
 	}
 	get parsedPos() {
 		return this.minStackPos;
@@ -1542,14 +1543,14 @@ var we = class {
 			}
 		}
 		if (!n.length) {
-			let e = r && Ae(r);
-			if (e) return q && console.log("Finish with " + this.stackID(e)), this.stackToTree(e);
-			if (this.parser.strict) throw q && r && console.log("Stuck with token " + (this.tokens.mainToken ? this.parser.getName(this.tokens.mainToken.value) : "none")), SyntaxError("No parse at " + t);
+			let e = r && je(r);
+			if (e) return K && console.log("Finish with " + this.stackID(e)), this.stackToTree(e);
+			if (this.parser.strict) throw K && r && console.log("Stuck with token " + (this.tokens.mainToken ? this.parser.getName(this.tokens.mainToken.value) : "none")), SyntaxError("No parse at " + t);
 			this.recovering ||= 5;
 		}
 		if (this.recovering && r) {
 			let e = this.stoppedAt != null && r[0].pos > this.stoppedAt ? r[0] : this.runRecovery(r, i, n);
-			if (e) return q && console.log("Force-finish " + this.stackID(e)), this.stackToTree(e.forceAll());
+			if (e) return K && console.log("Force-finish " + this.stackID(e)), this.stackToTree(e.forceAll());
 		}
 		if (this.recovering) {
 			let e = this.recovering == 1 ? 1 : this.recovering * 3;
@@ -1593,19 +1594,19 @@ var we = class {
 		return null;
 	}
 	advanceStack(e, t, n) {
-		let r = e.pos, { parser: i } = this, a = q ? this.stackID(e) + " -> " : "";
+		let r = e.pos, { parser: i } = this, a = K ? this.stackID(e) + " -> " : "";
 		if (this.stoppedAt != null && r > this.stoppedAt) return e.forceReduce() ? e : null;
 		if (this.fragments) {
 			let t = e.reducePos < r && e.buffer.length && e.buffer[e.buffer.length - 2] <= e.reducePos && this.fragments.lastRepeatPos == e.reducePos && this.tryReuse(e, e.reducePos, this.fragments.lastRepeat, !0) || this.tryReuse(e, r, this.fragments.nodeAt(r), !1);
-			if (t) return q && console.log(a + this.stackID(e) + ` (via reuse of ${i.getName(t.type.id)})`), !0;
+			if (t) return K && console.log(a + this.stackID(e) + ` (via reuse of ${i.getName(t.type.id)})`), !0;
 		}
 		let o = i.stateSlot(e.state, 4);
-		if (o > 0) return e.reduce(o), q && console.log(a + this.stackID(e) + ` (via always-reduce ${i.getName(o & 65535)})`), !0;
+		if (o > 0) return e.reduce(o), K && console.log(a + this.stackID(e) + ` (via always-reduce ${i.getName(o & 65535)})`), !0;
 		if (e.stack.length >= 8400) for (; e.stack.length > 6e3 && e.forceReduce(););
 		let s = this.tokens.getActions(e);
 		for (let o = 0; o < s.length;) {
 			let c = s[o++], l = s[o++], u = s[o++], d = o == s.length || !n, f = d ? e : e.split(), p = this.tokens.mainToken;
-			if (f.apply(c, l, p ? p.start : f.pos, u), q && console.log(a + this.stackID(f) + ` (via ${c & 65536 ? `reduce of ${i.getName(c & 65535)}` : "shift"} for ${i.getName(l)} @ ${r}${f == e ? "" : ", split"})`), d) return !0;
+			if (f.apply(c, l, p ? p.start : f.pos, u), K && console.log(a + this.stackID(f) + ` (via ${c & 65536 ? `reduce of ${i.getName(c & 65535)}` : "shift"} for ${i.getName(l)} @ ${r}${f == e ? "" : ", split"})`), d) return !0;
 			f.pos > r ? t.push(f) : n.push(f);
 		}
 		return !1;
@@ -1614,24 +1615,24 @@ var we = class {
 		let n = e.pos;
 		for (;;) {
 			if (!this.advanceStack(e, null, null)) return !1;
-			if (e.pos > n) return De(e, t), !0;
+			if (e.pos > n) return Oe(e, t), !0;
 		}
 	}
 	runRecovery(e, t, n) {
 		let r = null, i = !1;
 		for (let a = 0; a < e.length; a++) {
-			let o = e[a], s = t[a << 1], c = t[(a << 1) + 1], l = q ? this.stackID(o) + " -> " : "";
-			if (o.deadEnd && (i || (i = !0, o.restart(), q && console.log(l + this.stackID(o) + " (restarted)"), this.advanceFully(o, n)))) continue;
+			let o = e[a], s = t[a << 1], c = t[(a << 1) + 1], l = K ? this.stackID(o) + " -> " : "";
+			if (o.deadEnd && (i || (i = !0, o.restart(), K && console.log(l + this.stackID(o) + " (restarted)"), this.advanceFully(o, n)))) continue;
 			let u = o.split(), d = l;
-			for (let e = 0; e < 10 && u.forceReduce() && (q && console.log(d + this.stackID(u) + " (via force-reduce)"), !this.advanceFully(u, n)); e++) q && (d = this.stackID(u) + " -> ");
-			for (let e of o.recoverByInsert(s)) q && console.log(l + this.stackID(e) + " (via recover-insert)"), this.advanceFully(e, n);
-			this.stream.end > o.pos ? (c == o.pos && (c++, s = 0), o.recoverByDelete(s, c), q && console.log(l + this.stackID(o) + ` (via recover-delete ${this.parser.getName(s)})`), De(o, n)) : (!r || r.score < u.score) && (r = u);
+			for (let e = 0; e < 10 && u.forceReduce() && (K && console.log(d + this.stackID(u) + " (via force-reduce)"), !this.advanceFully(u, n)); e++) K && (d = this.stackID(u) + " -> ");
+			for (let e of o.recoverByInsert(s)) K && console.log(l + this.stackID(e) + " (via recover-insert)"), this.advanceFully(e, n);
+			this.stream.end > o.pos ? (c == o.pos && (c++, s = 0), o.recoverByDelete(s, c), K && console.log(l + this.stackID(o) + ` (via recover-delete ${this.parser.getName(s)})`), Oe(o, n)) : (!r || r.score < u.score) && (r = u);
 		}
 		return r;
 	}
 	stackToTree(e) {
 		return e.close(), N.build({
-			buffer: he.create(e),
+			buffer: ge.create(e),
 			nodeSet: this.parser.nodeSet,
 			topID: this.topTerm,
 			maxBufferLength: this.parser.bufferLength,
@@ -1642,11 +1643,11 @@ var we = class {
 		});
 	}
 	stackID(e) {
-		let t = (Se ||= /* @__PURE__ */ new WeakMap()).get(e);
-		return t || Se.set(e, t = String.fromCodePoint(this.nextStackID++)), t + e;
+		let t = (Ce ||= /* @__PURE__ */ new WeakMap()).get(e);
+		return t || Ce.set(e, t = String.fromCodePoint(this.nextStackID++)), t + e;
 	}
 };
-function De(e, t) {
+function Oe(e, t) {
 	for (let n = 0; n < t.length; n++) {
 		let r = t[n];
 		if (r.pos == e.pos && r.sameState(e)) {
@@ -1656,14 +1657,14 @@ function De(e, t) {
 	}
 	t.push(e);
 }
-var Oe = class {
+var ke = class {
 	constructor(e, t, n) {
 		this.source = e, this.flags = t, this.disabled = n;
 	}
 	allows(e) {
 		return !this.disabled || this.disabled[e] == 0;
 	}
-}, ke = class e extends ue {
+}, Ae = class e extends de {
 	constructor(e) {
 		if (super(), this.wrappers = [], e.version != 14) throw RangeError(`Parser version (${e.version}) doesn't match runtime version (14)`);
 		let t = e.nodeNames.split(" ");
@@ -1695,13 +1696,13 @@ var Oe = class {
 			error: i == 0,
 			skipped: e.skippedNodes && e.skippedNodes.indexOf(i) > -1
 		}))), e.propSources && (this.nodeSet = this.nodeSet.extend(...e.propSources)), this.strict = !1, this.bufferLength = C;
-		let a = W(e.tokenData);
+		let a = U(e.tokenData);
 		this.context = e.context, this.specializerSpecs = e.specialized || [], this.specialized = new Uint16Array(this.specializerSpecs.length);
 		for (let e = 0; e < this.specializerSpecs.length; e++) this.specialized[e] = this.specializerSpecs[e].term;
-		this.specializers = this.specializerSpecs.map(je), this.states = W(e.states, Uint32Array), this.data = W(e.stateData), this.goto = W(e.goto), this.maxTerm = e.maxTerm, this.tokenizers = e.tokenizers.map((e) => typeof e == "number" ? new K(a, e) : e), this.topRules = e.topRules, this.dialects = e.dialects || {}, this.dynamicPrecedences = e.dynamicPrecedences || null, this.tokenPrecTable = e.tokenPrec, this.termNames = e.termNames || null, this.maxNode = this.nodeSet.types.length - 1, this.dialect = this.parseDialect(), this.top = this.topRules[Object.keys(this.topRules)[0]];
+		this.specializers = this.specializerSpecs.map(Me), this.states = U(e.states, Uint32Array), this.data = U(e.stateData), this.goto = U(e.goto), this.maxTerm = e.maxTerm, this.tokenizers = e.tokenizers.map((e) => typeof e == "number" ? new G(a, e) : e), this.topRules = e.topRules, this.dialects = e.dialects || {}, this.dynamicPrecedences = e.dynamicPrecedences || null, this.tokenPrecTable = e.tokenPrec, this.termNames = e.termNames || null, this.maxNode = this.nodeSet.types.length - 1, this.dialect = this.parseDialect(), this.top = this.topRules[Object.keys(this.topRules)[0]];
 	}
 	createParse(e, t, n) {
-		let r = new Ee(this, e, t, n);
+		let r = new De(this, e, t, n);
 		for (let i of this.wrappers) r = i(r, e, t, n);
 		return r;
 	}
@@ -1719,11 +1720,11 @@ var Oe = class {
 		let n = this.data;
 		for (let r = 0; r < 2; r++) for (let i = this.stateSlot(e, r ? 2 : 1), a;; i += 3) {
 			if ((a = n[i]) == 65535) {
-				if (n[i + 1] == 1) a = n[i = J(n, i + 2)];
-				else if (n[i + 1] == 2) return J(n, i + 2);
+				if (n[i + 1] == 1) a = n[i = q(n, i + 2)];
+				else if (n[i + 1] == 2) return q(n, i + 2);
 				else break;
 			}
-			if (a == t || a == 0) return J(n, i + 1);
+			if (a == t || a == 0) return q(n, i + 1);
 		}
 		return 0;
 	}
@@ -1740,10 +1741,10 @@ var Oe = class {
 		let n = this.stateSlot(e, 4), r = n ? t(n) : void 0;
 		for (let n = this.stateSlot(e, 1); r == null; n += 3) {
 			if (this.data[n] == 65535) {
-				if (this.data[n + 1] == 1) n = J(this.data, n + 2);
+				if (this.data[n + 1] == 1) n = q(this.data, n + 2);
 				else break;
 			}
-			r = t(J(this.data, n + 1));
+			r = t(q(this.data, n + 1));
 		}
 		return r;
 	}
@@ -1751,7 +1752,7 @@ var Oe = class {
 		let t = [];
 		for (let n = this.stateSlot(e, 1);; n += 3) {
 			if (this.data[n] == 65535) {
-				if (this.data[n + 1] == 1) n = J(this.data, n + 2);
+				if (this.data[n + 1] == 1) n = q(this.data, n + 2);
 				else break;
 			}
 			if (!(this.data[n + 2] & 1)) {
@@ -1775,7 +1776,7 @@ var Oe = class {
 			let i = t.specializers.find((t) => t.from == e.external);
 			if (!i) return e;
 			let a = Object.assign(Object.assign({}, e), { external: i.to });
-			return n.specializers[r] = je(a), a;
+			return n.specializers[r] = Me(a), a;
 		})), t.contextTracker && (n.context = t.contextTracker), t.dialect && (n.dialect = this.parseDialect(t.dialect)), t.strict != null && (n.strict = t.strict), t.wrap && (n.wrappers = n.wrappers.concat(t.wrap)), t.bufferLength != null && (n.bufferLength = t.bufferLength), n;
 	}
 	hasWrappers() {
@@ -1802,16 +1803,16 @@ var Oe = class {
 		}
 		let r = null;
 		for (let e = 0; e < t.length; e++) if (!n[e]) for (let n = this.dialects[t[e]], i; (i = this.data[n++]) != 65535;) (r ||= new Uint8Array(this.maxTerm + 1))[i] = 1;
-		return new Oe(e, n, r);
+		return new ke(e, n, r);
 	}
 	static deserialize(t) {
 		return new e(t);
 	}
 };
-function J(e, t) {
+function q(e, t) {
 	return e[t] | e[t + 1] << 16;
 }
-function Ae(e) {
+function je(e) {
 	let t = null;
 	for (let n of e) {
 		let e = n.p.stoppedAt;
@@ -1819,7 +1820,7 @@ function Ae(e) {
 	}
 	return t;
 }
-function je(e) {
+function Me(e) {
 	if (e.external) {
 		let t = +!!e.extend;
 		return (n, r) => e.external(n, r) << 1 | t;
@@ -1827,7 +1828,7 @@ function je(e) {
 	return e.get;
 }
 // src/dsl/grammar/dav.grammar
-var Me = {
+var Ne = {
 	__proto__: null,
 	title: 10,
 	group: 16,
@@ -1841,11 +1842,11 @@ var Me = {
 	animate: 74,
 	code: 85,
 	static: 92
-}, Ne = ke.deserialize({
+}, Pe = Ae.deserialize({
 	version: 14,
-	states: "-zQYQPOOOOQO'#Df'#DfOOQO'#D]'#D]QYQPOOOhQPO'#C_OmQPO'#CvOrQPO'#CcOwQPO'#CxOOQO-E7Z-E7ZOOQO,58y,58yO|QPO,59bO!hQPO,58}O!sQPO,59dOOQO'#Ce'#CeO!xQPO'#ChOOQO1G.|1G.|O#TQPO1G.|O#lQPO'#CuOOQO1G.i1G.iO!nQPO1G.iO!kQPO1G.iO$YQPO'#CzOOQO1G/O1G/OOOQO'#Cj'#CjO$aQPO'#CiOOQO,59S,59SO$fQPO,59SOOQO7+$h7+$hOOQO'#D_'#D_O$nQPO,59aOOQO,59a,59aOOQO7+$T7+$TO!nQPO7+$TOOQO'#Dh'#DhOOQO'#D`'#D`O$yQPO,59fOOQO,59f,59fO%QQPO'#C{O%VQPO'#C|O%[QPO'#DOO%aQPO'#DQO%fQPO'#DZO%kQPO,59TO&PQPO1G.nO&[QPO1G.nOOQO1G.n1G.nOOQO-E7]-E7]OOQO1G.{1G.{OOQO<<Go<<GoOOQO-E7^-E7^OOQO1G/Q1G/QOOQO,59g,59gO&dQPO,59hO&{QPO,59jO'QQPO,59lO'VQPO,59uOOQO'#Dg'#DgOOQO1G.o1G.oOOQO'#Co'#CoOOQO,59x,59xOOQO7+$Y7+$YO'[QPO7+$YOOQO-E7[-E7[O'gQPO'#DaO'lQPO1G/SOOQO1G/U1G/UO(TQPO1G/WO(YQPO1G/aOOQO<<Gt<<GtP(_QPO'#D^OOQO,59{,59{OOQO-E7_-E7_O(gQPO7+$rO)UQPO7+${O)pQPO'#DTO)uQPO'#DUOOQO<<H^<<H^O*QQPO<<H^O*iQPO<<H^OOQO<<Hg<<HgO*pQPO<<HgOOQO,59o,59oOOQO'#Db'#DbO+XQPO,59pOOQO,59p,59pO+dQPO'#DVOOQOAN=xAN=xO+oQPOAN=xOOQOAN>RAN>ROOQO-E7`-E7`OOQO1G/[1G/[OOQO'#DX'#DXO,WQPO,59qOOQO,59q,59qO,fQPO,59qOOQOG23dG23dOOQO1G/]1G/]O,nQPO1G/]OOQO7+$w7+$w",
-	stateData: ",|~O!XOSPOS~OTSOWUOkTOmVO~OUXO~OSYO~OSZO~OU[O~OU]OZ^OTjaWjakjamja!Vjagja~OU]OZ^OhaO~OheO~OSgOYiO_gO~OZ^OTjiWjikjimji!Vjigji~OWUOgnOkTO~O_uOqvOswOuxO!OyO~OgtO~P#wO`zO~OY}Of{O~OWUOg!POkTO~Og!SO~P#wOU!TO~OS!UO~OS!VO~OS!WO~OS!XO~OS!YOU!YOa!YOb!YOd![Oe![O~OSgOY!^O_gO~OY!^Of!_O~Of!aO_pagpaqpaspaupa!Opa~OZ^O~Ov!dO~Ov!eO~OSgOY!fO_gO~OS!hO~Of!aO_pigpiqpispiupi!Opi~OS!jO~OS!kO~OSgO_gO~OZ^O`!lOh!mO_tqgtqqtqstqutq!Otq~OZ^O`!lO_}qg}qq}qs}qu}q!O}q~OU!sO~O_uOg!vOz!wO~Oh!mO_tygtyqtystyuty!Oty~OZ^O~P*QOZ^O_}yg}yq}ys}yu}y!O}y~O_uOg!|Oz!wO~OS!}OU#OO|#PO~Oh!mO_t!Rgt!Rqt!Rst!Rut!R!Ot!R~O|#SO_yagyazya~OU#TO|#SO~O|#UO_yigyizyi~O",
-	goto: "%m!]PPP!^PPP!bP!jPP!p#]#ePPPP#kPPPPP#n!bP!^P#x#{$TP$TP$TPP$X$_$PP$iP$TP$l$r$x%O%U%[PPP%b%f%iTPORSPORTlamQ`YRdZQ_YQcZQk`QpdQ!c!VQ!o!jQ!q!kQ!y!pR!z!rQj^V!]{!_!gXh^{!_!gR!YzQbZSocdR!QpRf[SqesT!t!m!uTqesQ!p!jR!r!kQ!n!jS!x!o!pR#R!yR#Q!wQRORWRQ|jR!`|QmaR!OmQseR!RsQ!b!UR!i!bQ!u!mR!{!uTQORR!ZzTres",
+	states: ".WQYQPOOOOQO'#Df'#DfOOQO'#D]'#D]QYQPOOOhQPO'#C_OmQPO'#CvOrQPO'#CcOwQPO'#CxOOQO-E7Z-E7ZOOQO,58y,58yO|QPO,59bO!hQPO,58}O!sQPO,59dOOQO'#Ce'#CeO!{QPO'#ChOOQO1G.|1G.|O#WQPO1G.|O#oQPO'#CuOOQO1G.i1G.iO!nQPO1G.iO!kQPO1G.iO$]QPO'#CzOOQO1G/O1G/OO!vQPO1G/OOOQO'#Cj'#CjO$dQPO'#CiOOQO,59S,59SO$oQPO,59SOOQO7+$h7+$hOOQO'#D_'#D_O$wQPO,59aOOQO,59a,59aOOQO7+$T7+$TO!nQPO7+$TOOQO'#Dh'#DhOOQO'#D`'#D`O%SQPO,59fOOQO,59f,59fO%ZQPO'#C{O%`QPO'#C|O%eQPO'#DOO%jQPO'#DQO%oQPO'#DZOOQO7+$j7+$jO%tQPO,59TO&YQPO1G.nO&eQPO1G.nOOQO1G.n1G.nOOQO-E7]-E7]OOQO1G.{1G.{OOQO<<Go<<GoOOQO-E7^-E7^OOQO1G/Q1G/QOOQO,59g,59gO&mQPO,59hO'UQPO,59jO'ZQPO,59lO'`QPO,59uOOQO'#Dg'#DgOOQO1G.o1G.oOOQO'#Co'#CoOOQO,59x,59xOOQO7+$Y7+$YO'eQPO7+$YOOQO-E7[-E7[O'pQPO'#DaO'uQPO1G/SOOQO1G/U1G/UO(^QPO1G/WO(cQPO1G/aOOQO<<Gt<<GtP(hQPO'#D^OOQO,59{,59{OOQO-E7_-E7_O(pQPO7+$rO)_QPO7+${O)yQPO'#DTO*OQPO'#DUOOQO<<H^<<H^O*ZQPO<<H^O*rQPO<<H^OOQO<<Hg<<HgO*yQPO<<HgOOQO,59o,59oOOQO'#Db'#DbO+bQPO,59pOOQO,59p,59pO+mQPO'#DVOOQOAN=xAN=xO+xQPOAN=xOOQOAN>RAN>ROOQO-E7`-E7`OOQO1G/[1G/[OOQO'#DX'#DXO,aQPO,59qOOQO,59q,59qO,oQPO,59qOOQOG23dG23dOOQO1G/]1G/]O,wQPO1G/]OOQO7+$w7+$w",
+	stateData: "-V~O!XOSPOS~OTSOWUOkTOmVO~OUXO~OSYO~OSZO~OU[O~OU]OZ^OTjaWjakjamja!Vjagja~OU]OZ^OhaO~OZ^OheO~OShOYjO_hO~OZ^OTjiWjikjimji!Vjigji~OWUOgoOkTO~O_vOqwOsxOuyO!OzO~OguO~P#zO`|OY]Xf]X~OY!POf}O~OWUOg!ROkTO~Og!UO~P#zOU!VO~OS!WO~OS!XO~OS!YO~OS!ZO~OS![OU![Oa![Ob![Od!^Oe!^O~OShOY!`O_hO~OY!`Of!aO~Of!cO_pagpaqpaspaupa!Opa~OZ^O~Ov!fO~Ov!gO~OShOY!hO_hO~OS!jO~Of!cO_pigpiqpispiupi!Opi~OS!lO~OS!mO~OShO_hO~OZ^O`!nOh!oO_tqgtqqtqstqutq!Otq~OZ^O`!nO_}qg}qq}qs}qu}q!O}q~OU!uO~O_vOg!xOz!yO~Oh!oO_tygtyqtystyuty!Oty~OZ^O~P*ZOZ^O_}yg}yq}ys}yu}y!O}y~O_vOg#OOz!yO~OS#POU#QO|#RO~Oh!oO_t!Rgt!Rqt!Rst!Rut!R!Ot!R~O|#UO_yagyazya~OU#VO|#UO~O|#WO_yigyizyi~O",
+	goto: "%s!]PPP!^PPP!bP!jPP!p#`#hPPPP#nPPPPP#q!bP!^P#{$R$ZP$ZP$ZPP$_$e$VP$oP$ZP$r$x%O%U%[%bPPP%h%l%oTPORSPORTmanQ`YRdZQ_YQcZQg[Ql`QqdQ!e!XQ!q!lQ!s!mQ!{!rR!|!tQk^V!_}!a!iXi^}!a!iR![|QbZSpcdR!SqQf[R{gSretT!v!o!wTretQ!r!lR!t!mQ!p!lS!z!q!rR#T!{R#S!yQRORWRQ!OkR!b!OQnaR!QnQteR!TtQ!d!WR!k!dQ!w!oR!}!wTQORR!]|Tset",
 	nodeNames: "⚠ LineComment Document Title Identifier title String Group group Label ] [ Attributes Attribute AttrName desc : Number Color Boolean true false , } { GroupBody Node node Step step StepBody Desc Focus focus State state Animate animate Arrow EdgeLabel AnimateBody Code code CodeLang CodeFence Static static",
 	maxTerm: 58,
 	nodeProps: [[
@@ -1868,32 +1869,32 @@ var Me = {
 	topRules: { Document: [0, 2] },
 	specialized: [{
 		term: 4,
-		get: (e) => Me[e] || -1
+		get: (e) => Ne[e] || -1
 	}],
 	tokenPrec: 0
-}), Pe = /* @__PURE__ */ new Set([
+}), Fe = /* @__PURE__ */ new Set([
 	"String",
 	"Number",
 	"Color",
 	"Identifier",
 	"Boolean"
 ]);
-function Fe(e) {
-	return Ne.parse(e);
+function Ie(e) {
+	return Pe.parse(e);
 }
-function Y(e) {
+function J(e) {
 	let t = [];
 	for (let n = e.firstChild; n; n = n.nextSibling) t.push(n);
 	return t;
 }
-function Ie(e) {
-	for (let t = e.firstChild; t; t = t.nextSibling) if (Pe.has(t.name)) return t;
+function Le(e) {
+	for (let t = e.firstChild; t; t = t.nextSibling) if (Fe.has(t.name)) return t;
 	return null;
 }
-function X(e, t) {
+function Y(e, t) {
 	return e.slice(t.from, t.to);
 }
-function Le(e) {
+function Re(e) {
 	let t = [], n = e.length >= 2 && e.endsWith("\""), r = e.slice(1, n ? -1 : void 0), i = "";
 	for (let e = 0; e < r.length; e++) {
 		let n = r[e];
@@ -1927,14 +1928,15 @@ function Le(e) {
 		invalid: t
 	};
 }
-function Re(e) {
+function ze(e) {
 	let t = e.startsWith("```"), n = e.length >= (t ? 6 : 3) && e.endsWith("```");
 	return a(e.slice(t ? 3 : 0, n ? -3 : void 0));
 }
 // src/dsl/attributes.ts
-var ze = {
+var X = {
 	string: "\"...\"",
 	bool: "true | false",
+	flag: "flag (no value)",
 	color: c.join(" | "),
 	stateColor: [...c, u].join(" | "),
 	icon: o.join(" | "),
@@ -1943,7 +1945,7 @@ var ze = {
 	group: "group id"
 };
 function Be(e, t, n) {
-	let { value: r, invalid: i } = Le(X(e, t));
+	let { value: r, invalid: i } = Re(Y(e, t));
 	for (let e of i) {
 		let r = t.from + e.offset;
 		n("invalid-escape", "error", {
@@ -1958,20 +1960,41 @@ function Ve(e, t, n, r) {
 	if (t) {
 		let a = _[n], o = /* @__PURE__ */ new Set();
 		for (let s of t.getChildren("Attribute")) {
-			let t = s.getChild("AttrName"), c = Ie(s);
-			if (!t || !c) continue;
-			let l = X(e, t), u = Object.hasOwn(a, l) ? a[l] : void 0;
-			if (!u) {
+			let t = s.getChild("AttrName");
+			if (!t) continue;
+			let c = Le(s), l = s.getChild(":") !== null, u = Y(e, t), d = Object.hasOwn(a, u) ? a[u] : void 0;
+			if (!d) {
 				r("unknown-attribute", "warning", t, {
-					name: l,
+					name: u,
 					owner: n
 				});
 				continue;
 			}
-			o.has(l) && r("duplicate-attribute", "warning", t, { name: l }), o.add(l);
-			let d = He(e, l, u, c, r);
-			d !== void 0 && i.set(l, {
-				value: d,
+			if (o.has(u) && r("duplicate-attribute", "warning", t, { name: u }), o.add(u), d === "flag") {
+				if (c) {
+					r("invalid-attribute-value", "error", c, {
+						name: u,
+						expected: X.flag
+					});
+					continue;
+				}
+				if (l) continue;
+				i.set(u, {
+					value: !0,
+					node: t
+				});
+				continue;
+			}
+			if (!c) {
+				l || r("invalid-attribute-value", "error", t, {
+					name: u,
+					expected: X[d]
+				});
+				continue;
+			}
+			let f = He(e, u, d, c, r);
+			f !== void 0 && i.set(u, {
+				value: f,
 				node: c
 			});
 		}
@@ -1983,15 +2006,16 @@ function Ve(e, t, n, r) {
 	};
 }
 function He(e, t, n, r, i) {
-	let a = X(e, r), o = () => {
+	let a = Y(e, r), o = () => {
 		i("invalid-attribute-value", "error", r, {
 			name: t,
-			expected: ze[n]
+			expected: X[n]
 		});
 	};
 	switch (n) {
 		case "string": return r.name === "String" ? Be(e, r, i) : o();
 		case "bool": return r.name === "Boolean" ? a === "true" : o();
+		case "flag": return o();
 		case "color":
 		case "stateColor": return r.name !== "Identifier" && r.name !== "Color" ? o() : Ue(a, r, n === "stateColor", i);
 		case "icon": return r.name === "Identifier" ? We(a, r, i) : o();
@@ -2099,9 +2123,9 @@ var Xe = class {
 		this.text = e;
 	}
 	run() {
-		let e = Fe(this.text).topNode;
+		let e = Ie(this.text).topNode;
 		this.collectSyntaxErrors(e);
-		for (let t of Y(e)) switch (t.name) {
+		for (let t of J(e)) switch (t.name) {
 			case "Title":
 				this.readTitle(t);
 				break;
@@ -2138,7 +2162,7 @@ var Xe = class {
 				});
 				continue;
 			}
-			let e = n.to > n.from ? X(this.text, n) : /^\S+/.exec(this.text.slice(n.from))?.[0] ?? "", r = (e) => (e.length > 24 ? `${e.slice(0, 24)}…` : e).split("\n")[0] ?? "", a = n.node.prevSibling, o = n.node.parent?.name === "Code" && !n.node.parent.getChild("CodeFence") && a?.name === "String" && e.startsWith("\"") && !this.text.slice(a.to, n.from).includes("\n") ? X(this.text, a) : void 0;
+			let e = n.to > n.from ? Y(this.text, n) : /^\S+/.exec(this.text.slice(n.from))?.[0] ?? "", r = (e) => (e.length > 24 ? `${e.slice(0, 24)}…` : e).split("\n")[0] ?? "", a = n.node.prevSibling, o = n.node.parent?.name === "Code" && !n.node.parent.getChild("CodeFence") && a?.name === "String" && e.startsWith("\"") && !this.text.slice(a.to, n.from).includes("\n") ? Y(this.text, a) : void 0;
 			this.report("syntax-error", "error", {
 				from: n.from,
 				to: Math.max(n.to, n.from + e.length)
@@ -2156,7 +2180,7 @@ var Xe = class {
 	readGroup(e, t) {
 		let n = e.getChild("Identifier");
 		if (!n) return;
-		let r = X(this.text, n), i = this.readAttributes(e.getChild("Attributes"), "group"), a = {
+		let r = Y(this.text, n), i = this.readAttributes(e.getChild("Attributes"), "group"), a = {
 			id: r,
 			label: this.readChildString(e, "Label") ?? r
 		};
@@ -2188,12 +2212,12 @@ var Xe = class {
 		let d = e.getChild("GroupBody");
 		if (!d) return;
 		let f = u ? r : t;
-		for (let e of Y(d)) e.name === "Group" ? this.readGroup(e, f) : e.name === "Node" && this.readNode(e, f);
+		for (let e of J(d)) e.name === "Group" ? this.readGroup(e, f) : e.name === "Node" && this.readNode(e, f);
 	}
 	readNode(e, t) {
 		let n = e.getChild("Identifier");
 		if (!n) return;
-		let r = X(this.text, n), i = this.readAttributes(e.getChild("Attributes"), "node"), a = {
+		let r = Y(this.text, n), i = this.readAttributes(e.getChild("Attributes"), "node"), a = {
 			id: r,
 			label: this.readChildString(e, "Label") ?? r,
 			icon: i.value("icon") ?? "server",
@@ -2219,43 +2243,44 @@ var Xe = class {
 		}) && this.doc.nodes.push(a);
 	}
 	readStep(e) {
-		let t = {
+		let t = this.readAttributes(e.getChild("Attributes"), "step"), n = {
 			index: this.doc.steps.length,
 			title: this.readChildString(e) ?? "",
+			...t.value("secondary") ? { secondary: !0 } : {},
 			description: "",
 			focus: [],
 			states: [],
 			animations: [],
 			statics: []
-		}, n = e.getChild("StepBody");
-		for (let e of n ? Y(n) : []) switch (e.name) {
+		}, r = e.getChild("StepBody");
+		for (let e of r ? J(r) : []) switch (e.name) {
 			case "Focus":
-				for (let n of e.getChildren("Identifier")) {
-					let e = X(this.text, n);
-					t.focus.push(e), this.references.push({
+				for (let t of e.getChildren("Identifier")) {
+					let e = Y(this.text, t);
+					n.focus.push(e), this.references.push({
 						id: e,
-						range: Z(n),
+						range: Z(t),
 						allowed: ["node", "group"]
 					});
 				}
 				break;
 			case "State":
-				this.readState(e, t);
+				this.readState(e, n);
 				break;
 			case "Animate":
-				this.readAnimate(e, t);
+				this.readAnimate(e, n);
 				break;
-			case "Static": this.readStatic(e, t);
+			case "Static": this.readStatic(e, n);
 		}
-		t.description = this.readDescList(n).join("\n"), this.stepRanges.push({
+		n.description = this.readDescList(r).join("\n"), this.stepRanges.push({
 			from: e.from,
 			to: e.to
-		}), this.doc.steps.push(t);
+		}), this.doc.steps.push(n);
 	}
 	readState(e, t) {
 		let n = e.getChild("Identifier");
 		if (!n) return;
-		let r = X(this.text, n), i = e.getChild("Attributes"), a = this.readAttributes(i, "state");
+		let r = Y(this.text, n), i = e.getChild("Attributes"), a = this.readAttributes(i, "state");
 		i && i.getChildren("Attribute").length === 0 && this.report("empty-state", "warning", e);
 		let o = { target: r }, s = a.value("visible");
 		s !== void 0 && (o.visible = s);
@@ -2274,12 +2299,12 @@ var Xe = class {
 	readConnection(e, t) {
 		let [n, r] = e.getChildren("Identifier"), i = e.getChild("Arrow");
 		if (!n || !r || !i) return;
-		let a = X(this.text, n), o = X(this.text, r), s = X(this.text, i), c = b[s] ?? Ge;
+		let a = Y(this.text, n), o = Y(this.text, r), s = Y(this.text, i), c = b[s] ?? Ge;
 		a === o && c.direction === "bidirectional" && this.report("invalid-self-arrow", "error", i, {
 			arrow: s,
 			suggestion: c.style === "dashed" ? "..>" : "-->"
 		});
-		let l = t === "static" ? ["node", "group"] : ["node"];
+		let l = ["node", "group"];
 		this.references.push({
 			id: a,
 			range: Z(n),
@@ -2331,7 +2356,7 @@ var Xe = class {
 		let u = e.getChild("AnimateBody");
 		c.push(...this.readDescList(u)), c.length > 0 && (a.description = c.join("\n"));
 		let d = !1, f, p = i.get("code");
-		if (p !== void 0 && (d = !0, r(p.value) || (f = { body: p.value })), u) for (let e of Y(u)) {
+		if (p !== void 0 && (d = !0, r(p.value) || (f = { body: p.value })), u) for (let e of J(u)) {
 			if (e.name !== "Code") continue;
 			d && this.report("duplicate-code", "warning", e), d = !0;
 			let t = this.readCode(e);
@@ -2341,9 +2366,9 @@ var Xe = class {
 	}
 	readCode(e) {
 		let t = e.getChild("CodeLang"), n = e.getChild("String"), i = e.getChild("CodeFence"), a, o;
-		if (i ? (n && (a = this.readString(n)), o = Re(X(this.text, i))) : n && (o = this.readString(n)), o === void 0 || r(o)) return;
+		if (i ? (n && (a = this.readString(n)), o = ze(Y(this.text, i))) : n && (o = this.readString(n)), o === void 0 || r(o)) return;
 		let s = { body: o };
-		return t && (s.lang = X(this.text, t)), a !== void 0 && (s.title = a), s;
+		return t && (s.lang = Y(this.text, t)), a !== void 0 && (s.title = a), s;
 	}
 	readString(e) {
 		return Be(this.text, e, this.reportFn);
@@ -2355,7 +2380,7 @@ var Xe = class {
 	readDescList(e) {
 		if (!e) return [];
 		let t = [];
-		for (let n of Y(e)) if (n.name === "Desc") {
+		for (let n of J(e)) if (n.name === "Desc") {
 			let e = this.readChildString(n);
 			e !== void 0 && t.push(e);
 		}
@@ -2453,6 +2478,7 @@ var Qe = {
 	ja: {
 		node: "ノード",
 		group: "グループ",
+		step: "step",
 		state: "state",
 		animate: "animate",
 		static: "static"
@@ -2460,6 +2486,7 @@ var Qe = {
 	en: {
 		node: "a node",
 		group: "a group",
+		step: "a step",
 		state: "a state",
 		animate: "an animate",
 		static: "a static"
@@ -2586,6 +2613,7 @@ function ht(e) {
 		}), i = {
 			number: t,
 			title: e.title,
+			...e.secondary ? { secondary: !0 } : {},
 			focus: e.focus,
 			changes: n,
 			statics: r,
@@ -2618,7 +2646,7 @@ function ht(e) {
 	};
 }
 function gt(e, t, n) {
-	let r = new Map(t.nodes.map((e) => [e.id, e.label])), i = (e) => r.has(e) ? `${r.get(e)} (${e})` : e, a = (e) => e.from === e.to ? `${i(e.from)} ↻ (on itself)` : `${i(e.from)} ${e.roundTrip ? "⇄" : "→"} ${i(e.to)}`, o = [], { counts: s } = n;
+	let r = new Map([...t.nodes.map((e) => [e.id, e.label]), ...t.groups.filter((e) => e.label.length > 0).map((e) => [e.id, e.label])]), i = (e) => r.has(e) ? `${r.get(e)} (${e})` : e, a = (e) => e.from === e.to ? `${i(e.from)} ↻ (on itself)` : `${i(e.from)} ${e.roundTrip ? "⇄" : "→"} ${i(e.to)}`, o = [], { counts: s } = n;
 	o.push(`# ${n.title || "(no title)"}`), o.push(""), o.push(`${e}: ${s.nodes} nodes, ${s.zones} zones, ${s.edges} edges, ${s.steps} steps`);
 	let c = (e) => e === void 0 ? "" : e === 0 ? "; hidden, and no step shows it" : `; hidden until step ${e}`, l = (e, t) => `${t}- ${e.label} (${e.id}): ${e.icon}${e.sub ? `; ${e.sub}` : ""}${e.badge ? `; badge "${e.badge}"` : ""}${e.color ? `; ${e.color}` : ""}${c(e.shownFromStep)}`, u = (e, t) => {
 		o.push(`${t}- Zone "${e.label}" (${e.id})${e.color ? ` [${e.color}]` : ""}`);
@@ -2639,7 +2667,7 @@ function gt(e, t, n) {
 	if (o.push(""), d("Entry points (nothing points at them)", n.entryPoints), d("End points (they point at nothing)", n.endPoints), d("Not connected to anything", n.unconnected), n.steps.length > 0) {
 		o.push("", "## Steps", ""), o.push("Packets are listed in the order they travel. Packets with the same number and a letter (2a, 2b) travel at the same time.");
 		for (let e of n.steps) {
-			o.push("", `### Step ${e.number}: ${e.title}`, ""), e.desc && o.push(e.desc.replace(/\n/g, " "), ""), e.focus.length > 0 && o.push(`Focus: ${e.focus.map(i).join(", ")}`);
+			o.push("", `### Step ${e.number}: ${e.title}${e.secondary ? " [secondary]" : ""}`, ""), e.desc && o.push(e.desc.replace(/\n/g, " "), ""), e.focus.length > 0 && o.push(`Focus: ${e.focus.map(i).join(", ")}`);
 			for (let t of e.changes) o.push(`State in this step: ${t}`);
 			for (let t of e.statics) {
 				let e = t.color ? ` [${t.color}]` : "";

@@ -142,6 +142,15 @@ const ATTRIBUTE_KEYS: readonly LocalizedItem[] = [
     insertText: 'code: ""',
     detail: ['アニメーションのコード片', 'Animation code snippet'],
   },
+  {
+    label: 'secondary',
+    kind: 'property',
+    insertText: 'secondary',
+    detail: [
+      '副次シナリオ（主ステップの流れを優先して配置）',
+      'Secondary scenario (primary steps establish layout flow first)',
+    ],
+  },
 ];
 
 const COLOR_DETAIL = ['テーマに合わせて変わる色', 'Color (adapts to the theme)'] as const;
@@ -165,6 +174,7 @@ const CONNECTION_STMT_RE = new RegExp(`${ARROW_PATTERN}|^\\s*(?:animate|static)\
 const STATEMENT_OWNER: Readonly<Record<string, AttrOwner>> = {
   node: 'node',
   group: 'group',
+  step: 'step',
   state: 'state',
   animate: 'animate',
   static: 'static',
@@ -172,7 +182,7 @@ const STATEMENT_OWNER: Readonly<Record<string, AttrOwner>> = {
 
 /** The statement kind owning an attribute block, from the line text before its `[`. */
 function attributeOwner(statementHead: string): AttrOwner | null {
-  const keyword = /^\s*(node|group|state|animate|static)\b/.exec(statementHead)?.[1];
+  const keyword = /^\s*(node|group|step|state|animate|static)\b/.exec(statementHead)?.[1];
   return keyword ? (STATEMENT_OWNER[keyword] ?? null) : null;
 }
 
@@ -307,8 +317,7 @@ export function computeCompletions(
   if (/^\s*state\s+\w*$/.test(code)) return { from, to: pos, items: [...nodes, ...groups] };
   if (/^\s*state\b/.test(code)) return null;
   if (AFTER_ARROW_RE.test(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {
-    const isStatic = /^\s*static\b/.test(code);
-    return { from, to: pos, items: isStatic ? [...nodes, ...groups] : nodes };
+    return { from, to: pos, items: [...nodes, ...groups] };
   }
   if (CONNECTION_STMT_RE.test(code)) return null;
 

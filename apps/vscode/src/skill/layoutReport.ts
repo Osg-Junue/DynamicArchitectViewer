@@ -1,10 +1,21 @@
 import '../scene/registerLayoutEvaluator';
 import { type BackEdge, backEdgesOf, computeLayout, type Rect, zonesPlacedFreely } from '../layout';
+import { primaryStepsOf } from '../layout/flow';
+import type { LikeClass, TemplateGroupSlot } from '../layout/likeGroups';
 import { linksOf, properlyCross, type Segment, segmentsOf, shareStation } from '../layout/links';
 import { enclosingRect } from '../layout/metrics';
+import { classifyAllZoneRoles } from '../layout/zoneRoles';
 import { synthesizedConnections } from '../model/connections';
 import type { DavConnection, DavDocument } from '../model/types';
-import { ancestorIds, idPair, parentMap, topLevelGroups, zoneOfNodes } from '../model/zones';
+import {
+  ancestorIds,
+  idPair,
+  parentMap,
+  topLevelGroups,
+  zoneOfGroups,
+  zoneOfNodes,
+} from '../model/zones';
+import { likeAlignmentLabel, orderedLikeClasses } from './layoutMap';
 import { arrowOf } from './outline';
 import type { Hint } from './review';
 
@@ -54,6 +65,7 @@ export function crossingsByZone(
   pairs: readonly CrossingPair[],
 ): Array<{ zones: string; count: number }> {
   const zoneOf = zoneOfNodes(doc);
+  const zoneOfGroup = zoneOfGroups(doc.groups);
   const zones = topLevelGroups(doc.groups);
   // Zones are named in the order of the file, and nodes outside every zone after them.
   const order = new Map<string, number>([
@@ -65,9 +77,8 @@ export function crossingsByZone(
   const name = (piece: string): string => called.get(piece) ?? piece;
   /** What a connection joins: `"A"` inside zone A, `"A"–"B"` between two. */
   const kindOf = (s: Segment) => {
-    const [a = '', b = ''] = [zoneOf.get(s.from) ?? s.from, zoneOf.get(s.to) ?? s.to].sort(
-      (p, q) => rank(p) - rank(q),
-    );
+    const owner = (id: string) => zoneOf.get(id) ?? zoneOfGroup.get(id) ?? id;
+    const [a = '', b = ''] = [owner(s.from), owner(s.to)].sort((p, q) => rank(p) - rank(q));
     return {
       key: idPair(a, b),
       rank: [rank(a), rank(b)] as const,
@@ -116,6 +127,22 @@ function backEdgeNote(
   return `${edge.from} ${arrow} ${edge.to} points back, so it does not count for the columns: it closes the loop ${edge.loop.join(' → ')}. The layout came into the loop at ${cameIn}, and set it out from left to right in that order: ${edge.from} stands at its far end, in column ${columnOf(edge.from)}, with ${edge.to} in column ${columnOf(edge.to)}.`;
 }
 
+function countLikeSlots(cls: LikeClass): { nodes: number; empty: number; subgroups: number } {
+  let nodes = 0;
+  let empty = 0;
+  let subgroups = 0;
+  const visit = (slot: TemplateGroupSlot, isRoot: boolean): void => {
+    if (!isRoot) subgroups++;
+    for (const ns of slot.nodeSlots) {
+      nodes++;
+      if (ns.memberNodes.size < cls.members.length) empty++;
+    }
+    for (const child of slot.childGroupSlots) visit(child, false);
+  };
+  visit(cls.mapping.rootSlot, true);
+  return { nodes, empty, subgroups };
+}
+
 export function layoutReport(doc: DavDocument): LayoutReport {
   if (doc.nodes.length === 0) return { summary: [], notes: [] };
   const layout = computeLayout(doc);
@@ -160,6 +187,43 @@ export function layoutReport(doc: DavDocument): LayoutReport {
     summary.push(
       `layout: zones ${free ? 'placed freely' : 'in shared columns'}, as columns x rows of nodes: ${zones.map(({ g, rects }) => `"${g.label || g.id}" ${grid(rects)}`).join(', ')}`,
     );
+    const allRoles = classifyAllZoneRoles(doc);
+    const roleEntries: string[] = [];
+    const pushScopeRoles = (scopeId: string | null) => {
+      const scopeRoles = allRoles.get(scopeId);
+      if (!scopeRoles) return;
+      for (const [id, info] of scopeRoles.blocks) {
+        if (info.role !== 'pipeline') roleEntries.push(`${id} [${info.role}]`);
+      }
+    };
+    pushScopeRoles(null);
+    for (const g of doc.groups) pushScopeRoles(g.id);
+    if (roleEntries.length > 0) {
+      summary.push(`layout: zone roles: ${roleEntries.join(', ')}`);
+    }
+  }
+  const secondarySteps = doc.steps.filter((s) => s.secondary).map((s) => s.index + 1);
+  if (secondarySteps.length > 0) {
+    const twoStage = primaryStepsOf(doc) !== doc.steps;
+    summary.push(
+      twoStage
+        ? `layout: secondary steps: ${secondarySteps.join(', ')} (primary steps set flow backbone)`
+        : `layout: secondary steps: ${secondarySteps.join(', ')} (all active steps secondary; fallback to normal flow)`,
+    );
+  }
+  const likeClasses = orderedLikeClasses(doc);
+  if (likeClasses.length > 0) {
+    const parts = likeClasses.map((cls) => {
+      const stats = countLikeSlots(cls);
+      const align = likeAlignmentLabel(cls, layout);
+      const sub =
+        stats.subgroups > 0
+          ? ` across ${stats.subgroups} ${stats.subgroups === 1 ? 'subgroup' : 'subgroups'}`
+          : '';
+      const empty = stats.empty > 0 ? ` (${stats.empty} empty)` : '';
+      return `(${cls.members.join(', ')}): ${stats.nodes} ${stats.nodes === 1 ? 'slot' : 'slots'}${sub}${empty}, ${align}`;
+    });
+    summary.push(`layout: like ${parts.join('; ')}`);
   }
   if (zones.length > 0 && crossings > 0) {
     const kinds = crossingsByZone(doc, crossingPairs);

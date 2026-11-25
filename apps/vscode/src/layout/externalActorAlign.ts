@@ -1,6 +1,6 @@
 import type { DavDocument, DavGroup } from '../model/types';
 import { topLevelGroups } from '../model/zones';
-import { analyzeFlow, countCorridorIntrusions, primaryCorridors } from './flow';
+import { analyzeFlow, countCorridorIntrusions, primaryCorridors, primaryStepsOf } from './flow';
 import { areGroupMembersAligned, getLayoutTreeIndex, shiftSubtree } from './layoutGeom';
 import { crossingsOf, linksOf, segmentsOf } from './links';
 import {
@@ -73,10 +73,11 @@ export function alignExternalActors(doc: DavDocument, layout: Layout): Layout {
   const inPeersOf = new Map<string, Set<string>>();
   const directedOneWay = new Set<string>();
   const bidirectionalPairs = new Set<string>();
-  const addEdge = (from: string, to: string, bidir: boolean): void => {
+  const primarySteps = primaryStepsOf(doc);
+  const hasTwoStage = primarySteps !== doc.steps;
+  const primaryTouch = hasTwoStage ? new Set<string>() : undefined;
+  const recordDir = (from: string, to: string, bidir: boolean): void => {
     if (from === to) return;
-    addToMapSet(peersOf, from, to);
-    addToMapSet(peersOf, to, from);
     addToMapSet(inPeersOf, to, from);
     if (bidir) {
       addToMapSet(inPeersOf, from, to);
@@ -86,8 +87,42 @@ export function alignExternalActors(doc: DavDocument, layout: Layout): Layout {
     }
   };
   for (const s of doc.steps) {
-    for (const a of s.animations) addEdge(a.from, a.to, a.direction === 'bidirectional');
-    for (const st of s.statics) addEdge(st.from, st.to, st.direction === 'bidirectional');
+    const isPriStep = !hasTwoStage || !s.secondary;
+    for (const a of s.animations) {
+      if (a.from === a.to) continue;
+      addToMapSet(peersOf, a.from, a.to);
+      addToMapSet(peersOf, a.to, a.from);
+      if (isPriStep) {
+        primaryTouch?.add(a.from);
+        primaryTouch?.add(a.to);
+        recordDir(a.from, a.to, a.direction === 'bidirectional');
+      }
+    }
+    for (const st of s.statics) {
+      if (st.from === st.to) continue;
+      addToMapSet(peersOf, st.from, st.to);
+      addToMapSet(peersOf, st.to, st.from);
+      if (isPriStep) {
+        primaryTouch?.add(st.from);
+        primaryTouch?.add(st.to);
+        recordDir(st.from, st.to, st.direction === 'bidirectional');
+      }
+    }
+  }
+  if (hasTwoStage && primaryTouch) {
+    for (const s of doc.steps) {
+      if (!s.secondary) continue;
+      for (const a of s.animations) {
+        if (!primaryTouch.has(a.from) || !primaryTouch.has(a.to)) {
+          recordDir(a.from, a.to, a.direction === 'bidirectional');
+        }
+      }
+      for (const st of s.statics) {
+        if (!primaryTouch.has(st.from) || !primaryTouch.has(st.to)) {
+          recordDir(st.from, st.to, st.direction === 'bidirectional');
+        }
+      }
+    }
   }
 
   const hasOneWayOutgoingOther = (nodeId: string, excludeId: string): boolean => {
@@ -335,8 +370,8 @@ export function polishBoundaryAlignment(
       const za = owners.get(c.from) ?? c.from;
       const zb = owners.get(c.to) ?? c.to;
       if (za === zb) continue;
-      const ra = lay.nodes[c.from];
-      const rb = lay.nodes[c.to];
+      const ra = lay.nodes[c.from] ?? lay.groups[c.from];
+      const rb = lay.nodes[c.to] ?? lay.groups[c.to];
       if (ra && rb && rb.x + rb.width / 2 <= ra.x + ra.width / 2) rev++;
     }
     return rev;
@@ -359,7 +394,7 @@ export function polishBoundaryAlignment(
       if (!dst || dst.parentId !== undefined || dst.mount === 'border') continue;
       const srcTop = owners.get(c.from);
       if (!srcTop || !idx.groupById.has(srcTop)) continue;
-      const rSrc = cur.nodes[c.from];
+      const rSrc = cur.nodes[c.from] ?? cur.groups[c.from];
       const rDst = cur.nodes[c.to];
       if (!rSrc || !rDst || rDst.x + rDst.width / 2 > rSrc.x + rSrc.width / 2) continue;
       const list = revSourcesByFree.get(c.to) ?? [];

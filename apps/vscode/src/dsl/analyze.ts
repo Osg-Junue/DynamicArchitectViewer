@@ -351,9 +351,11 @@ class Analyzer {
   }
 
   private readStep(node: SyntaxNode): void {
+    const attrs = this.readAttributes(node.getChild('Attributes'), 'step');
     const step: DavStep = {
       index: this.doc.steps.length,
       title: this.readChildString(node) ?? '',
+      ...(attrs.value('secondary') ? { secondary: true } : {}),
       description: '',
       focus: [],
       states: [],
@@ -434,7 +436,7 @@ class Analyzer {
       });
     }
 
-    const allowed: ReadonlyArray<ElementKind> = owner === 'static' ? ['node', 'group'] : ['node'];
+    const allowed: ReadonlyArray<ElementKind> = ['node', 'group'];
     this.references.push(
       { id: from, range: rangeOf(fromNode), allowed },
       { id: to, range: rangeOf(toNode), allowed },

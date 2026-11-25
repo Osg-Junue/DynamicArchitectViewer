@@ -76,7 +76,7 @@ Nodes and groups share one namespace, and each identifier can be declared once. 
 
 | What refers | What it may name |
 | :--- | :--- |
-| Each end of an `animate` | A node |
+| Each end of an `animate` | A node or a group |
 | Each end of a `static` | A node or a group |
 | Each name in `focus` | A node or a group |
 | The target of `state` | A node or a group |
@@ -92,6 +92,7 @@ Each attribute has a type:
 | :--- | :--- |
 | string | A string: `"..."` |
 | boolean | `true` or `false` |
+| flag | A bare attribute name without `: value` (e.g. `[secondary]`) |
 | color | A color name, in any case: `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`, `gray`. In `state` only, also `none`. A color is drawn in a shade that suits the light or dark theme |
 | icon | An icon name, in any case. See [`node`](#node) |
 | border | `solid` or `dashed`, in any case |
@@ -164,7 +165,7 @@ step "Write the order and replicate" {
   static db_pri ..> db_sby : "Sync Replication"
 }
 
-step "Primary database fails over" {
+step "Primary database fails over" [secondary] {
   desc "The primary fails, so the standby is promoted and traffic moves to it."
   focus api, db_pri, db_sby
   state db_pri [badge: "DOWN", color: red]
@@ -176,6 +177,10 @@ step "Primary database fails over" {
 The steps play in the order they are written, numbered from 1. The viewer opens on step 1 without playing it: its first phase repeats until the steps are played.
 
 A step's string is its title. Its `desc` statements are its description, joined with line breaks when there are several. The viewer's playback bar shows two lines of it, and the whole text on hover; an exported picture shows two lines, the lines after the second running on at the end of it.
+
+| Attribute | Type | Default | Effect |
+| :--- | :--- | :--- | :--- |
+| `secondary` | flag | absent | Marks a secondary scenario (e.g. failover, rollback, or recovery) for layout. Non-secondary steps establish the diagram's primary left-to-right flow and macro zone stages first; connections that appear only in `[secondary]` steps do not distort primary ranks or zone order, while secondary-only nodes and groups anchor near their primary neighbors. If every step with connections is `[secondary]`, layout falls back to normal ordering. Playback order and step rendering are unchanged |
 
 **Every statement inside a `step` applies to that step only.** `desc`, `focus`, `state`, `animate`, and `static` do not carry over to later steps.
 
@@ -195,7 +200,7 @@ A step's string is its title. Its `desc` statements are its description, joined 
 
 #### What a step shows
 
-A step emphasizes the nodes and groups named in its `focus`, the targets of its `state` statements (except `visible: false`), both nodes of each `animate`, and both endpoints of each `static`.
+A step emphasizes the nodes and groups named in its `focus`, the targets of its `state` statements (except `visible: false`), and both endpoints of each `animate` and `static`.
 
 - **When a step emphasizes anything, the rest is dimmed.** A node is dimmed unless it, or a group around it, is emphasized. A group is dimmed unless it, a group around it, or something inside it is emphasized.
 - **A node is shown** when it is visible (as declared or overridden by `state` in this step), and also when an `animate` or `static` in this step uses it as an endpoint.
@@ -207,10 +212,10 @@ A step emphasizes the nodes and groups named in its `focus`, the targets of its 
 
 | Arrow | Line | Packet behavior |
 | :--- | :--- | :--- |
-| `-->` | Solid | Goes from the first node to the second |
-| `..>` | Dashed | Goes from the first node to the second |
-| `<->` | Solid | Goes to the second node, rests there a moment, and comes back: about twice as long as a one-way packet on the same way |
-| `<.>` | Dashed | Goes to the second node, rests there a moment, and comes back: about twice as long as a one-way packet on the same way |
+| `-->` | Solid | Goes from the first endpoint to the second |
+| `..>` | Dashed | Goes from the first endpoint to the second |
+| `<->` | Solid | Goes to the second endpoint, rests there a moment, and comes back: about twice as long as a one-way packet on the same way |
+| `<.>` | Dashed | Goes to the second endpoint, rests there a moment, and comes back: about twice as long as a one-way packet on the same way |
 
 | Attribute | Type | Default | Effect |
 | :--- | :--- | :--- | :--- |
@@ -222,7 +227,7 @@ A step emphasizes the nodes and groups named in its `focus`, the targets of its 
 
 - **The label** after `:` names what the packet carries, and is shown with it.
 - **The rail** follows the layout's routed path between the two endpoints; in the step, its line takes the arrow style (`-->`/`<->` solid, `..>`/`<.>` dashed) of the `animate`.
-- **On a self-loop,** `animate a --> a` and `animate a ..> a` go round the loop at the upper right of the node once. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
+- **On a self-loop,** `animate a --> a` and `animate a ..> a` go round the loop at the upper right of the endpoint once. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
 - **Phases.** The `animate` statements of a step play one after another, each in a phase of its own. `parallel: true` puts an `animate` in the phase of the one before it, so that they leave together; on the first `animate` of a step it has no effect. A packet takes longer the longer its way on screen is and the more packets share its phase, and a phase lasts until its last packet arrives, with a short pause after it. A packet, its callout and the color it gives its line last for its phase; when packets of one phase run on the same pair, the line takes the color of the first. When a step has more than one phase, each packet is numbered by its phase, with a letter for each of several in one phase: `1`, `2a`, `2b`. The number shows on its callout and at a stop halfway along its way.
 - **Still pictures.** Where nothing moves, in a still export of a step or in the viewer with motion stopped, no packet and no callout is drawn: the lines the step's packets run on are lit, each in the color of the first packet on it. In a stopped viewer, picking a node shows, stopped on their way and with their callouts, the packets of a phase in which it sends a packet, or, if it sends none, in which it receives one: the first such phase, or, while one of them is shown after a pick, however it was picked, the next one, and after the last one the still picture again. A reader who asks for reduced motion gets a viewer that is always stopped.
 - **Its description** is the `desc` attribute followed by the `desc` statements of its body, joined with line breaks. In a description, the whitespace at the start and the end of each line is dropped, so it cannot be indented, and whitespace in a row shows as one space, though the viewer's playback bar counts only spaces and tabs as whitespace here; a packet's callout, and a step's description in an exported picture, leave out empty lines. A packet's callout shows up to four lines; the lines after the fourth run on at the end of it. A packet with no label, `desc` or `code` has no callout.
@@ -300,7 +305,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `duplicate-title` | Warning | `title` appears more than once. The last one is used |
 | `duplicate-id` | Error | An identifier (`node` or `group`) is declared more than once. A node or a group declared later is left out |
 | `undefined-reference` | Error | `focus`, `state`, `animate`, or `static` names an identifier that is not declared |
-| `reference-kind-mismatch` | Error | A name is of the wrong kind, such as a group as an end of an `animate` |
+| `reference-kind-mismatch` | Error | A name is of the wrong kind, such as a node as a group's `like` target |
 | `unknown-attribute` | Warning | The statement does not take the attribute. It is ignored |
 | `duplicate-attribute` | Warning | An attribute that the statement takes appears twice in one block. The last one that is not ignored is used |
 | `duplicate-code` | Warning | An `animate` has more than one `code`. The last one that is not empty is used |

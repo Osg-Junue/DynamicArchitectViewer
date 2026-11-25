@@ -508,4 +508,43 @@ step "Settle" {
     // Zero drift: groups without `icon` keep identical layout.
     expect(computeLayout(narrowBase)).toEqual(baseLayout);
   });
+
+  it('exports animate group endpoints cleanly across still, still-step, and animated SVG modes', () => {
+    const dsl = `
+title "Group Endpoint Animation"
+node client "Client" [icon: user]
+group vpc "Production VPC" [color: blue] {
+  node app "Service" [icon: container]
+}
+group ops "Ops Platform" [color: gray] {
+  node logs "Logs" [icon: monitor]
+}
+step "Traffic and telemetry" {
+  animate client --> vpc : "HTTPS" [color: green]
+  animate vpc ..> ops : "Flow Logs" [color: purple]
+}
+`;
+    const parsed = parse(dsl);
+    expect(parsed.diagnostics).toEqual([]);
+
+    const still = exportSvg(parsed.document, { animate: false });
+    expect(still).toContain('class="dav-rail"');
+    expect(still).not.toContain('class="dav-flow"');
+
+    const stepStill = exportSvg(parsed.document, { step: 0, animate: false, labels: true });
+    expect(stepStill).toContain('class="dav-flow"');
+    expect(stepStill).toContain('stroke="var(--dav-c-green)"');
+    expect(stepStill).toContain('stroke="var(--dav-c-purple)"');
+    expect(stepStill).toContain('HTTPS');
+    expect(stepStill).toContain('Flow Logs');
+
+    const animFollow = exportSvg(parsed.document, { camera: 'follow' });
+    const animWhole = exportSvg(parsed.document, { camera: 'whole' });
+    for (const svg of [animFollow, animWhole]) {
+      expect(svg).toContain('<animateTransform');
+      expect(svg).toContain('class="dav-packet-dot"');
+      expect(svg).toContain('Production VPC');
+      expect(svg).toContain('Ops Platform');
+    }
+  });
 });

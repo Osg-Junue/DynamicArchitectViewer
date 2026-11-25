@@ -30,11 +30,18 @@ const node = (x: number, y: number): RouteNode => ({
   area: { x: x * 100 - 22, y: y * 100 - 22, width: 44, height: 44 },
   badge: { x: x * 100 - 22, y: y * 100 - 50, width: 44, height: 20 },
 });
-const edge = (id: string, from: number, to: number): RouteEdge => ({
+const edge = (
+  id: string,
+  from: number,
+  to: number,
+  opts?: { style?: 'solid' | 'dashed'; bothWays?: boolean },
+): RouteEdge => ({
   id,
   from,
   to,
   home: new Set(),
+  ...(opts?.style ? { style: opts.style } : {}),
+  ...(opts?.bothWays ? { bothWays: true } : {}),
 });
 
 describe('rails that share a line', () => {
@@ -84,5 +91,110 @@ describe('rails on two lines close together', () => {
     const levelAt = (id: string) => rails.get(id)?.points[1]?.y as number;
     expect(levelAt('b')).toBeLessThan(levelAt('a'));
     expect(levelAt('a') - levelAt('b')).toBeGreaterThanOrEqual(7 - 0.01);
+  });
+
+  it('keeps a collapsed trunk together as one atomic unit when separating nearby grid lines', () => {
+    // Two dashed fan-in rails share `to: 2` on row 3 (`y = 300`), while an unrelated solid rail
+    // runs on the nearby row `y = 300.7`. `separate` must shift the collapsed trunk atomically so
+    // the two trunk members stay at identical y and remain >= 7px from the unrelated rail.
+    const nodes = [node(1, 0), node(3, 0), node(9, 3), node(0, 4), node(9, 4)];
+    const edges = [
+      edge('d1', 0, 2, { style: 'dashed' }),
+      edge('d2', 1, 2, { style: 'dashed' }),
+      edge('u', 3, 4, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['d1', run([1, 0], [1, 3], [9, 3])],
+      ['d2', run([3, 0], [3, 3], [9, 3])],
+      ['u', run([0, 4], [9, 4])],
+    ]);
+    const rails = apart(cornersOf(paths, near), sides(paths, W), edges, nodes);
+    const yD1 = rails.get('d1')?.points[1]?.y as number;
+    const yD2 = rails.get('d2')?.points[1]?.y as number;
+    const yU = rails.get('u')?.points[0]?.y as number;
+    expect(Math.abs(yD1 - yD2)).toBeLessThan(0.001);
+    expect(Math.abs(yU - yD1)).toBeGreaterThanOrEqual(7 - 0.01);
+  });
+});
+
+describe('shared-endpoint same-style trunk bundling', () => {
+  it('merges same-style fan-out and fan-in rails onto one trunk while keeping solid and dashed separate', () => {
+    // Hub 0 fans out solid to 1 & 2, and dashed to 3 & 4 along row 3 (`y = 300`).
+    const nodes = [node(0, 3), node(3, 0), node(5, 0), node(7, 0), node(9, 0)];
+    const edges = [
+      edge('s1', 0, 1, { style: 'solid' }),
+      edge('s2', 0, 2, { style: 'solid' }),
+      edge('d1', 0, 3, { style: 'dashed' }),
+      edge('d2', 0, 4, { style: 'dashed' }),
+    ];
+    const paths = new Map([
+      ['s1', run([0, 3], [3, 3], [3, 0])],
+      ['s2', run([0, 3], [5, 3], [5, 0])],
+      ['d1', run([0, 3], [7, 3], [7, 0])],
+      ['d2', run([0, 3], [9, 3], [9, 0])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const yOf = (id: string) => rails.get(id)?.points[0]?.y as number;
+
+    // Solid trunk merges; dashed trunk merges; solid NEVER merges onto dashed.
+    expect(Math.abs(yOf('s1') - yOf('s2'))).toBeLessThan(0.001);
+    expect(Math.abs(yOf('d1') - yOf('d2'))).toBeLessThan(0.001);
+    expect(Math.abs(yOf('s1') - yOf('d1'))).toBeGreaterThanOrEqual(7 - 0.01);
+    // Bundled trunk stretches are marked `shared: true` so labels avoid the shared trunk.
+    expect(rails.get('s1')?.shared[0]).toBe(true);
+    expect(rails.get('d1')?.shared[0]).toBe(true);
+  });
+
+  it('never merges unrelated rails or transitively links disjoint endpoints across a shared middle edge', () => {
+    // `a -> c` (0->2) and `a -> d` (0->3) share `from: 0`; `b -> c` (1->2) shares `to: 2` with `a -> c`,
+    // while `b -> c` and `a -> d` share NO endpoint and must NEVER be placed on the same trunk.
+    const nodes = [node(0, 3), node(1, 0), node(7, 3), node(9, 0), node(0, 6), node(9, 6)];
+    const edges = [
+      edge('ac', 0, 2, { style: 'dashed' }),
+      edge('ad', 0, 3, { style: 'dashed' }),
+      edge('bc', 1, 2, { style: 'dashed' }),
+      edge('xy', 4, 5, { style: 'dashed' }),
+    ];
+    const paths = new Map([
+      ['ac', run([0, 3], [7, 3])],
+      ['ad', run([0, 3], [9, 3], [9, 0])],
+      ['bc', run([1, 0], [1, 3], [7, 3])],
+      ['xy', run([0, 6], [0, 3], [9, 3], [9, 6])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const trunkY = (id: string) => {
+      const pts = rails.get(id)?.points ?? [];
+      return pts.find((_, i) => i + 1 < pts.length && pts[i]?.y === pts[i + 1]?.y)?.y as number;
+    };
+
+    // Unrelated `xy` never merges with any other edge.
+    for (const other of ['ac', 'ad', 'bc']) {
+      expect(Math.abs(trunkY('xy') - trunkY(other))).toBeGreaterThanOrEqual(3.5);
+    }
+    // `ad` and `bc` share NO endpoint, so they must stay on distinct tracks (no transitive merge!).
+    expect(Math.abs(trunkY('ad') - trunkY('bc'))).toBeGreaterThanOrEqual(3.5);
+  });
+
+  it('does not merge two hub branches across an intervening rail that sits between their turn directions', () => {
+    // Hub 0 at (5, 3) sends `left` down then left and `right` down then right, while `mid`
+    // comes straight up column 5 from (5, 9) into hub 0. Merging `left` and `right` would force
+    // one to cross `mid`, so `mid` stays between them (`xLeft < xMid < xRight`).
+    const nodes = [node(5, 3), node(1, 5), node(9, 5), node(5, 9)];
+    const edges = [
+      edge('left', 0, 1, { style: 'solid' }),
+      edge('right', 0, 2, { style: 'solid' }),
+      edge('mid', 3, 0, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['left', run([5, 3], [5, 5], [1, 5])],
+      ['right', run([5, 3], [5, 5], [9, 5])],
+      ['mid', run([5, 9], [5, 3])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const xLeft = rails.get('left')?.points[0]?.x as number;
+    const xRight = rails.get('right')?.points[0]?.x as number;
+    const xMid = rails.get('mid')?.points[0]?.x as number;
+    expect(xLeft).toBeLessThan(xMid);
+    expect(xMid).toBeLessThan(xRight);
   });
 });

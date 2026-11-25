@@ -1,6 +1,5 @@
 import type { Layout, Rect } from '../layout';
 import {
-  connectionColors,
   connectionIdMap,
   connectionLabels,
   stepConnections,
@@ -18,7 +17,7 @@ import {
   type IconName,
   type LineStyle,
 } from '../model/types';
-import { ancestorIds, parentMap, zoneOfNodes } from '../model/zones';
+import { ancestorIds, parentMap, zoneOfGroups, zoneOfNodes } from '../model/zones';
 import { placePhaseCallouts } from './calloutPlace';
 import { expandRect, type Point, type Rail } from './geometry';
 import { THEME_COLOR } from './paint';
@@ -27,6 +26,7 @@ import {
   type EdgeLabelSpot,
   edgeLabelArea,
   nodeBody,
+  type RailEndpoint,
   RailRouter,
   stopPlacements,
   zoneNameArea,
@@ -259,31 +259,46 @@ function resolveGroups(ctx: StepContext, nodes: readonly ResolvedNode[]): Resolv
 function createPhasePackets(
   ctx: StepContext,
   nodeById: ReadonlyMap<string, ResolvedNode>,
+  groupById: ReadonlyMap<string, ResolvedGroup>,
   rails: RailRouter,
   canonicalIds: ReadonlyMap<string, string>,
 ): Packet[][] {
-  const zoneOf = zoneOfNodes(ctx.doc);
+  const zoneOfNode = zoneOfNodes(ctx.doc);
+  const zoneOfGroup = zoneOfGroups(ctx.doc.groups);
+  const endpointOf = (
+    id: string,
+  ): { endpoint: RailEndpoint; label: string; zone: string | undefined } | undefined => {
+    const n = nodeById.get(id);
+    if (n) return { endpoint: n, label: n.label, zone: zoneOfNode.get(id) };
+    const g = groupById.get(id);
+    if (g) {
+      return {
+        endpoint: { id: g.id, rect: g.rect },
+        label: g.label,
+        zone: zoneOfGroup.get(id) ?? g.id,
+      };
+    }
+    return undefined;
+  };
   const phases: Packet[][] = [];
   for (const a of ctx.step?.animations ?? []) {
-    const fromNode = nodeById.get(a.from);
-    const toNode = nodeById.get(a.to);
-    if (!fromNode || !toNode) continue;
+    const fromEnd = endpointOf(a.from);
+    const toEnd = endpointOf(a.to);
+    if (!fromEnd || !toEnd) continue;
 
     const edgeId = canonicalIds.get(unorderedPairKey(a.from, a.to));
     const packet: Packet = {
       from: a.from,
       to: a.to,
-      fromLabel: fromNode.label,
-      toLabel: toNode.label,
+      fromLabel: fromEnd.label,
+      toLabel: toEnd.label,
       color: a.color ?? DEFAULT_FLOW_COLOR,
-      path: rails.railOf(fromNode, toNode),
+      path: rails.railOf(fromEnd.endpoint, toEnd.endpoint),
       roundTrip: a.direction === 'bidirectional',
       durationMs: PHASE_MS,
     };
-    const fromZone = zoneOf.get(a.from);
-    const toZone = zoneOf.get(a.to);
-    if (fromZone !== undefined) packet.fromZone = fromZone;
-    if (toZone !== undefined) packet.toZone = toZone;
+    if (fromEnd.zone !== undefined) packet.fromZone = fromEnd.zone;
+    if (toEnd.zone !== undefined) packet.toZone = toEnd.zone;
     if (edgeId !== undefined) packet.edgeId = edgeId;
     if (a.label !== undefined) packet.label = a.label;
     if (a.description !== undefined) packet.description = a.description;
@@ -307,10 +322,11 @@ interface ResolvedPhases {
 function resolvePhases(
   ctx: StepContext,
   nodeById: ReadonlyMap<string, ResolvedNode>,
+  groupById: ReadonlyMap<string, ResolvedGroup>,
   rails: RailRouter,
   canonicalIds: ReadonlyMap<string, string>,
 ): ResolvedPhases {
-  const phases = createPhasePackets(ctx, nodeById, rails, canonicalIds);
+  const phases = createPhasePackets(ctx, nodeById, groupById, rails, canonicalIds);
   if (phases.length > 1) {
     phases.forEach((phase, index) => {
       phase.forEach((packet, i) => {
@@ -348,7 +364,6 @@ function resolveEdges(
     return undefined;
   };
   const overviewLabels = showLabels && !ctx.step ? connectionLabels(ctx.doc) : undefined;
-  const overviewColors = !ctx.step ? connectionColors(ctx.doc) : undefined;
 
   const pushEdge = (
     spec: Pick<ResolvedEdge, 'id' | 'from' | 'to' | 'style' | 'direction'>,
@@ -380,7 +395,7 @@ function resolveEdges(
   for (const conn of overview) {
     const pk = unorderedPairKey(conn.from, conn.to);
     if (!stepPairs.has(pk)) {
-      pushEdge(conn, overviewColors?.get(pk) ?? DEFAULT_EDGE_COLOR, undefined, overviewLabels?.get(pk), true);
+      pushEdge(conn, DEFAULT_EDGE_COLOR, undefined, overviewLabels?.get(pk), true);
     }
   }
 
@@ -444,7 +459,13 @@ export function resolveView(
   const rails = railsOf(doc, layout, nodes);
   const overview = synthesizedConnections(doc);
   const canonicalIds = connectionIdMap(overview);
-  const { phases, phaseDurations, activeEdges } = resolvePhases(ctx, nodeById, rails, canonicalIds);
+  const { phases, phaseDurations, activeEdges } = resolvePhases(
+    ctx,
+    nodeById,
+    groupById,
+    rails,
+    canonicalIds,
+  );
 
   const visibleNodes = nodes.filter((n) => n.visible);
   const stopPoints = stopPlacements(phases).map((s) => s.at);

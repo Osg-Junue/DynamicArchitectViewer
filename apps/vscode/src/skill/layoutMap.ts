@@ -1,9 +1,18 @@
 import '../scene/registerLayoutEvaluator';
-import { computeLayout, type Rect } from '../layout';
+import { computeLayout, type Layout, type Rect } from '../layout';
+import { areGroupMembersAligned } from '../layout/layoutGeom';
+import {
+  hasLikeGroups,
+  type LikeClass,
+  resolveLikeClasses,
+  type TemplateGroupSlot,
+} from '../layout/likeGroups';
 import { segmentsOf } from '../layout/links';
+import { DEFAULT_RULE_CONFIG } from '../layout/selectionRule';
+import { classifyAllZoneRoles } from '../layout/zoneRoles';
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument, DavGroup, DavNode } from '../model/types';
-import { ancestorIds, parentMap, topLevelGroups, zoneOfNodes } from '../model/zones';
+import { ancestorIds, parentMap, topLevelGroups, zoneOfGroups, zoneOfNodes } from '../model/zones';
 import { arrowOf } from './outline';
 
 /**
@@ -48,6 +57,8 @@ function places(values: readonly number[]): number[] {
 }
 
 interface Piece {
+  /** Element ID (`group.id` or `node.id`). */
+  id: string;
   /** As a line about it starts. */
   title: string;
   /** As other lines call it. */
@@ -216,6 +227,70 @@ function gridOf(
   };
 }
 
+/** Returns `like` classes ordered by earliest member declaration order in `doc.groups`. */
+export function orderedLikeClasses(doc: DavDocument): readonly LikeClass[] {
+  if (!hasLikeGroups(doc)) return [];
+  const classes = resolveLikeClasses(doc);
+  if (classes.length <= 1) return classes;
+  const order = new Map(doc.groups.map((g, i) => [g.id, i]));
+  const earliest = (cls: LikeClass): number =>
+    Math.min(...cls.members.map((id) => order.get(id) ?? Number.MAX_SAFE_INTEGER));
+  return [...classes].sort((a, b) => earliest(a) - earliest(b));
+}
+
+/** Human-readable alignment status of a `like` class in the computed layout. */
+export function likeAlignmentLabel(cls: LikeClass, layout: Layout): string {
+  if (!cls.isParallelSiblings) return 'template';
+  const tol = DEFAULT_RULE_CONFIG.twinAlignTolPx;
+  if (!areGroupMembersAligned(layout, cls.members, tol)) return 'unaligned';
+  const rects = cls.members
+    .map((id) => layout.groups[id])
+    .filter((r): r is Rect => r !== undefined);
+  const r0 = rects[0];
+  if (
+    r0 &&
+    rects.every((r) => Math.abs(r.y - r0.y) <= tol && Math.abs(r.height - r0.height) <= tol)
+  ) {
+    return 'aligned row';
+  }
+  return 'aligned column';
+}
+
+function formatLikeMappingLines(doc: DavDocument, layout: Layout): string[] {
+  const classes = orderedLikeClasses(doc);
+  if (classes.length === 0) return [];
+  const out: string[] = [];
+  const formatNodeSlots = (cls: LikeClass, slot: TemplateGroupSlot): string =>
+    slot.nodeSlots
+      .map((ns) => cls.members.map((m) => ns.memberNodes.get(m) ?? '(empty)').join(' = '))
+      .join(', ');
+  const emitChildren = (cls: LikeClass, slot: TemplateGroupSlot, depth: number): void => {
+    const indent = '  '.repeat(depth);
+    for (const child of slot.childGroupSlots) {
+      const groupPair = cls.members.map((m) => child.memberGroups.get(m) ?? '(empty)').join(' = ');
+      const nodes = formatNodeSlots(cls, child);
+      const hasKids = child.childGroupSlots.length > 0;
+      out.push(
+        nodes
+          ? `${indent}subgroup (${groupPair}): ${nodes}`
+          : hasKids
+            ? `${indent}subgroup (${groupPair}):`
+            : `${indent}subgroup (${groupPair}): (empty)`,
+      );
+      emitChildren(cls, child, depth + 1);
+    }
+  };
+  for (const cls of classes) {
+    const align = likeAlignmentLabel(cls, layout);
+    const rootNodes = formatNodeSlots(cls, cls.mapping.rootSlot);
+    const hasKids = cls.mapping.rootSlot.childGroupSlots.length > 0;
+    const header = `like (${cls.members.join(', ')}) [${align}]`;
+    out.push(rootNodes ? `${header}: ${rootNodes}` : hasKids ? `${header}:` : `${header}: (empty)`);
+    emitChildren(cls, cls.mapping.rootSlot, 1);
+  }
+  return out;
+}
+
 /** The lines of the map, without the name of the file. Empty for a diagram without nodes. */
 export function layoutMap(doc: DavDocument): string[] {
   if (doc.nodes.length === 0) return [];
@@ -236,6 +311,8 @@ export function layoutMap(doc: DavDocument): string[] {
     lines.push(
       `${plural(whole.xs.length, 'column')} x ${plural(whole.ys.length, 'row')} in all, numbered from the left and from the top across the whole diagram`,
     );
+    const allRoles = classifyAllZoneRoles(doc);
+    const rootRoles = allRoles.get(null);
     const parents = parentMap(doc.groups);
     const within = (zone: string) =>
       doc.nodes.filter((n) => ancestorIds(parents, n.parentId).includes(zone));
@@ -247,7 +324,16 @@ export function layoutMap(doc: DavDocument): string[] {
         const grid = nodes.length > 0 ? gridOf(nodes, layout.nodes, whole) : undefined;
         const title = `zone ${called(zone)} (${zone.id})`;
         return [
-          { title, name: called(zone), rect, zone, grid, xs: grid?.xs ?? [], ys: grid?.ys ?? [] },
+          {
+            id: zone.id,
+            title,
+            name: called(zone),
+            rect,
+            zone,
+            grid,
+            xs: grid?.xs ?? [],
+            ys: grid?.ys ?? [],
+          },
         ];
       }),
       ...doc.nodes
@@ -257,15 +343,17 @@ export function layoutMap(doc: DavDocument): string[] {
           if (!rect) return [];
           const [x, y] = [Math.round(rect.x), Math.round(rect.y)];
           const title = `node ${n.id}, outside every zone, column ${whole.xs.indexOf(x) + 1}, row ${whole.ys.indexOf(y) + 1}`;
-          return [{ title, name: n.id, rect, xs: [x], ys: [y] }];
+          return [{ id: n.id, title, name: n.id, rect, xs: [x], ys: [y] }];
         }),
     ].sort((a, b) => a.rect.x - b.rect.x || a.rect.y - b.rect.y);
 
     // The pieces first, from left to right: the whole picture, before what is inside each zone.
     for (const piece of pieces) {
       const where = beside(piece, pieces);
+      const role = rootRoles?.blocks.get(piece.id)?.role;
+      const roleTag = role && role !== 'pipeline' ? ` [${role}]` : '';
       lines.push(
-        `${piece.title}${piece.grid ? `, ${piece.grid.size}` : ''}${where ? `: ${where}` : ''}`,
+        `${piece.title}${piece.grid ? `, ${piece.grid.size}` : ''}${roleTag}${where ? `: ${where}` : ''}`,
       );
     }
     for (const piece of pieces) {
@@ -288,12 +376,26 @@ export function layoutMap(doc: DavDocument): string[] {
         );
       }
     }
+    // Nested scopes with inferred non-pipeline roles (e.g. nested shared-twin-bridge or external).
+    for (const g of doc.groups) {
+      const scopeRoles = allRoles.get(g.id);
+      if (!scopeRoles) continue;
+      const notable: string[] = [];
+      for (const [id, info] of scopeRoles.blocks) {
+        if (info.role !== 'pipeline') notable.push(`${id} [${info.role}]`);
+      }
+      if (notable.length > 0) {
+        lines.push(`roles inside ${called(g)} (${g.id}): ${notable.join(', ')}`);
+      }
+    }
   }
 
-  // Each connection, by where its second node lies from its first, on a straight line.
+  // Each connection, by where its second endpoint lies from its first, on a straight line.
   const zoneOf = zoneOfNodes(doc);
-  const zoneCalled = (node: string) => {
-    const zone = doc.groups.find((g) => g.id === zoneOf.get(node));
+  const zoneOfGroup = zoneOfGroups(doc.groups);
+  const zoneCalled = (id: string) => {
+    const zid = zoneOf.get(id) ?? zoneOfGroup.get(id);
+    const zone = zid !== undefined ? doc.groups.find((g) => g.id === zid) : undefined;
     return zone ? called(zone) : undefined;
   };
   for (const edge of synthesizedConnections(doc)) {
@@ -319,5 +421,6 @@ export function layoutMap(doc: DavDocument): string[] {
             : `, out of ${from}`;
     lines.push(`${edge.from} ${arrowOf(edge)} ${edge.to}: ${direction}${crossing}`);
   }
+  lines.push(...formatLikeMappingLines(doc, layout));
   return lines;
 }

@@ -1,7 +1,28 @@
 import { synthesizedConnections } from '../model/connections';
-import type { DavConnection, DavDocument, Direction } from '../model/types';
+import type { DavConnection, DavDocument, DavGroup, DavStep, Direction } from '../model/types';
 import { idPair, topLevelGroups, zoneOfGroups, zoneOfNodes } from '../model/zones';
 import type { Rect } from './metrics';
+
+/**
+ * Returns non-secondary steps when the document has at least one `[secondary]` step AND at least
+ * one non-secondary step with a valid inter-element connection; otherwise returns all `doc.steps`.
+ */
+export function primaryStepsOf(doc: Pick<DavDocument, 'steps'>): readonly DavStep[] {
+  let hasSecondary = false;
+  let hasPrimaryConn = false;
+  for (const s of doc.steps) {
+    if (s.secondary) {
+      hasSecondary = true;
+    } else if (
+      !hasPrimaryConn &&
+      (s.animations.some((a) => a.from !== a.to) || s.statics.some((st) => st.from !== st.to))
+    ) {
+      hasPrimaryConn = true;
+    }
+  }
+  if (!hasSecondary || !hasPrimaryConn) return doc.steps;
+  return doc.steps.filter((s) => !s.secondary);
+}
 
 /** Behavioral role of a connection for flow-driven layout and quality scoring. */
 export type TransitionRole = 'primary' | 'return' | 'static';
@@ -40,6 +61,64 @@ export interface FlowAnalysis {
   egressAnchors?: ReadonlyMap<string, string>;
   /** Undirected adjacency of `primary` edges, used to keep lateral `static` links from distorting primary ranks. */
   primaryBackboneAdj?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** True when 2-stage `[secondary]` flow separation is active (at least one primary step has connections). */
+  useTwoStage?: boolean;
+  /** Unordered `flowPairKey`s appearing only in `[secondary]` steps when Stage 1 had only `static` edges. */
+  secondaryOnlyPairs?: ReadonlySet<string>;
+  /** Same-parent sibling `like` equivalence classes (`groupId -> members`), built directly from `doc.groups`. */
+  likePeerMap?: ReadonlyMap<string, readonly string[]>;
+}
+
+/** Builds same-parent sibling `like` equivalence classes directly from `doc.groups` (zero circular imports). */
+function buildLikeSiblingPeerMap(
+  groups: readonly DavGroup[],
+): Map<string, readonly string[]> | undefined {
+  if (!groups.some((g) => g.like !== undefined)) return undefined;
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const isAnc = (anc: string, desc: string): boolean => {
+    for (let p = byId.get(desc)?.parentId; p !== undefined; p = byId.get(p)?.parentId) {
+      if (p === anc) return true;
+    }
+    return false;
+  };
+  const uf = new Map<string, string>();
+  const find = (x: string): string => {
+    let r = x;
+    while (uf.get(r) !== undefined && uf.get(r) !== r) r = uf.get(r) as string;
+    let c = x;
+    while (c !== r) {
+      const n = uf.get(c) as string;
+      uf.set(c, r);
+      c = n;
+    }
+    return r;
+  };
+  for (const g of groups) {
+    if (g.like === undefined) continue;
+    const t = byId.get(g.like);
+    if (!t || t.id === g.id || t.parentId !== g.parentId) continue;
+    if (isAnc(g.id, t.id) || isAnc(t.id, g.id)) continue;
+    if (!uf.has(g.id)) uf.set(g.id, g.id);
+    if (!uf.has(t.id)) uf.set(t.id, t.id);
+    const ra = find(g.id);
+    const rb = find(t.id);
+    if (ra !== rb) uf.set(rb, ra);
+  }
+  if (uf.size === 0) return undefined;
+  const buckets = new Map<string, string[]>();
+  for (const g of groups) {
+    if (!uf.has(g.id)) continue;
+    const r = find(g.id);
+    const list = buckets.get(r);
+    if (list) list.push(g.id);
+    else buckets.set(r, [g.id]);
+  }
+  const out = new Map<string, readonly string[]>();
+  for (const members of buckets.values()) {
+    if (members.length < 2) continue;
+    for (const m of members) out.set(m, members);
+  }
+  return out.size > 0 ? out : undefined;
 }
 
 export const flowPairKey = (a: string, b: string): string => (a < b ? idPair(a, b) : idPair(b, a));
@@ -326,16 +405,26 @@ export function analyzeFlow(
     }
   };
 
+  const hasValidStepConn = (step: DavStep): boolean =>
+    step.statics.some((s) => s.from !== s.to && connByPair.has(flowPairKey(s.from, s.to))) ||
+    step.animations.some((a) => a.from !== a.to && connByPair.has(flowPairKey(a.from, a.to)));
+  const hasSecondaryStep = doc.steps.some((s) => Boolean(s.secondary));
+  const nonSecondarySteps = hasSecondaryStep ? doc.steps.filter((s) => !s.secondary) : doc.steps;
+  const useTwoStage = hasSecondaryStep && nonSecondarySteps.some(hasValidStepConn);
+  const stage1Steps = useTwoStage ? nonSecondarySteps : doc.steps;
+  const stage1Pairs = useTwoStage ? new Set<string>() : undefined;
+
   let activeStepCount = 0;
-  for (const step of doc.steps) {
-    const hasStepConn =
-      step.statics.some((s) => s.from !== s.to && connByPair.has(flowPairKey(s.from, s.to))) ||
-      step.animations.some((a) => a.from !== a.to && connByPair.has(flowPairKey(a.from, a.to)));
-    if (!hasStepConn) continue;
+  for (const step of stage1Steps) {
+    if (!hasValidStepConn(step)) continue;
     const stepIdx = activeStepCount++;
     const stepStaticSources: string[] = [];
     for (const s of step.statics) {
       recordStep(s.from, s.to, stepIdx);
+      if (stage1Pairs && s.from !== s.to && known.has(s.from) && known.has(s.to)) {
+        const pk = flowPairKey(s.from, s.to);
+        if (connByPair.has(pk)) stage1Pairs.add(pk);
+      }
       if (s.from === s.to || s.direction !== 'forward') continue;
       if (!known.has(s.from) || !known.has(s.to)) continue;
       if (!connByPair.has(flowPairKey(s.from, s.to))) continue;
@@ -353,6 +442,7 @@ export function analyzeFlow(
       const key = flowPairKey(a.from, a.to);
       if (!connByPair.has(key)) continue;
       recordStep(a.from, a.to, stepIdx);
+      if (stage1Pairs) stage1Pairs.add(key);
       hasAnimate = true;
       if (byPair.has(key)) continue;
 
@@ -412,7 +502,18 @@ export function analyzeFlow(
     }
   }
 
-  // Classify remaining static-only connections and append safe forward edges for ranking.
+  // Record secondary-only connections strictly after all Stage-1 steps without altering activeStepCount.
+  if (useTwoStage) {
+    let secStepIdx = activeStepCount;
+    for (const step of doc.steps) {
+      if (!step.secondary || !hasValidStepConn(step)) continue;
+      for (const s of step.statics) recordStep(s.from, s.to, secStepIdx);
+      for (const a of step.animations) recordStep(a.from, a.to, secStepIdx);
+      secStepIdx++;
+    }
+  }
+
+  // Classify remaining static-only (and Stage-2 secondary-only) connections and append safe forward edges.
   const staticConnections: ClassifiedConnection[] = [];
   for (const [key, conn] of connByPair) {
     if (byPair.has(key)) continue;
@@ -426,19 +527,17 @@ export function analyzeFlow(
     staticConnections.push(classified);
   }
 
-  const { egressReturnPairs, egressAnchors, primaryBackboneAdj } = hasAnimate
-    ? analyzeStaticChains(primaryEdges, staticConnections)
-    : {
-        egressReturnPairs: new Set<string>(),
-        egressAnchors: new Map<string, string>(),
-        primaryBackboneAdj: new Map<string, Set<string>>(),
-      };
-
+  let egressReturnPairs: Set<string>;
+  let egressAnchors: Map<string, string>;
+  let primaryBackboneAdj: Map<string, Set<string>>;
   const forwardEdges: Array<readonly [string, string]> = [...primaryEdges];
-  if (!hasAnimate) {
-    // Purely static diagrams/subgraphs preserve all edges so computeRanks handles cycle breaking naturally.
-    for (const c of staticConnections) forwardEdges.push([c.from, c.to]);
-  } else {
+  let secondaryOnlyPairs: Set<string> | undefined;
+
+  if (hasAnimate) {
+    ({ egressReturnPairs, egressAnchors, primaryBackboneAdj } = analyzeStaticChains(
+      primaryEdges,
+      staticConnections,
+    ));
     for (const c of staticConnections) {
       // Rule S1: lateral `static` links between nodes already connected in the primary backbone
       // (e.g. primary/replica AZ replication) must not distort primary horizontal ranks.
@@ -458,14 +557,68 @@ export function analyzeFlow(
       if (zu !== undefined && zv !== undefined && zu !== zv && canReach(zoneAdj, zv, zu)) {
         continue;
       }
-      // Rule S3: pure static sinks (e.g. lambda ..> cloudwatch) remain forward-ranked.
+      // Rule S3: pure static/secondary sinks and anchors remain forward-ranked.
       addAdj(nodeAdj, c.from, c.to);
       forwardEdges.push([c.from, c.to]);
     }
+  } else if (useTwoStage && stage1Pairs) {
+    // Stage 1 had only `static` edges, while Stage 2 has `[secondary]` edges:
+    // Stage-1 edges form the primary backbone, and Stage-2 edges follow Rules S1/S2/S3.
+    const stage1Statics: ClassifiedConnection[] = [];
+    const secondaryStatics: ClassifiedConnection[] = [];
+    secondaryOnlyPairs = new Set<string>();
+    for (const c of staticConnections) {
+      const pk = flowPairKey(c.from, c.to);
+      if (stage1Pairs.has(pk)) stage1Statics.push(c);
+      else {
+        secondaryStatics.push(c);
+        secondaryOnlyPairs.add(pk);
+      }
+    }
+    const stage1Edges: Array<readonly [string, string]> = [];
+    for (const c of stage1Statics) {
+      stage1Edges.push([c.from, c.to]);
+      forwardEdges.push([c.from, c.to]);
+      if (!canReach(nodeAdj, c.to, c.from)) addAdj(nodeAdj, c.from, c.to);
+      const zu = owners.get(c.from);
+      const zv = owners.get(c.to);
+      if (zu !== undefined && zv !== undefined && zu !== zv && !canReach(zoneAdj, zv, zu)) {
+        addAdj(zoneAdj, zu, zv);
+      }
+    }
+    ({ egressReturnPairs, egressAnchors, primaryBackboneAdj } = analyzeStaticChains(
+      stage1Edges,
+      secondaryStatics,
+    ));
+    for (const c of secondaryStatics) {
+      if (
+        primaryBackboneAdj.has(c.from) &&
+        primaryBackboneAdj.has(c.to) &&
+        canReach(primaryBackboneAdj, c.from, c.to)
+      ) {
+        continue;
+      }
+      if (egressReturnPairs.has(flowPairKey(c.from, c.to))) continue;
+      if (canReach(nodeAdj, c.to, c.from)) continue;
+      const zu = owners.get(c.from);
+      const zv = owners.get(c.to);
+      if (zu !== undefined && zv !== undefined && zu !== zv && canReach(zoneAdj, zv, zu)) {
+        continue;
+      }
+      addAdj(nodeAdj, c.from, c.to);
+      forwardEdges.push([c.from, c.to]);
+    }
+  } else {
+    egressReturnPairs = new Set<string>();
+    egressAnchors = new Map<string, string>();
+    primaryBackboneAdj = new Map<string, Set<string>>();
+    // Purely static diagrams/subgraphs preserve all edges so computeRanks handles cycle breaking naturally.
+    for (const c of staticConnections) forwardEdges.push([c.from, c.to]);
   }
 
   const allClassified = [...byPair.values()];
   const topIds = new Set(topLevelGroups(doc.groups).map((g) => g.id));
+  const likePeerMap = useTwoStage ? buildLikeSiblingPeerMap(doc.groups) : undefined;
   const { zoneStage, auxiliaryZones, primaryZonePairs } = computeMacroZones(
     topIds,
     allClassified,
@@ -476,6 +629,10 @@ export function analyzeFlow(
     pairFirstStep,
     activeStepCount,
     egressReturnPairs,
+    useTwoStage,
+    secondaryOnlyPairs,
+    pairFirstOrder,
+    likePeerMap,
   );
 
   return {
@@ -492,6 +649,9 @@ export function analyzeFlow(
     egressReturnPairs,
     egressAnchors,
     primaryBackboneAdj,
+    ...(useTwoStage ? { useTwoStage: true } : {}),
+    ...(secondaryOnlyPairs ? { secondaryOnlyPairs } : {}),
+    ...(likePeerMap ? { likePeerMap } : {}),
   };
 }
 
@@ -656,6 +816,10 @@ export function analyzeScopeFlow(
     fullFlow.pairFirstStep,
     fullFlow.activeStepCount,
     egressReturnPairs,
+    Boolean(fullFlow.useTwoStage),
+    fullFlow.secondaryOnlyPairs,
+    fullFlow.pairFirstOrder,
+    fullFlow.likePeerMap,
   );
 
   return {
@@ -672,6 +836,9 @@ export function analyzeScopeFlow(
     egressReturnPairs,
     ...(fullFlow.egressAnchors ? { egressAnchors: fullFlow.egressAnchors } : {}),
     ...(fullFlow.primaryBackboneAdj ? { primaryBackboneAdj: fullFlow.primaryBackboneAdj } : {}),
+    ...(fullFlow.useTwoStage ? { useTwoStage: true } : {}),
+    ...(fullFlow.secondaryOnlyPairs ? { secondaryOnlyPairs: fullFlow.secondaryOnlyPairs } : {}),
+    ...(fullFlow.likePeerMap ? { likePeerMap: fullFlow.likePeerMap } : {}),
   };
 }
 
@@ -685,6 +852,10 @@ function computeMacroZones(
   pairFirstStep: ReadonlyMap<string, number>,
   activeStepCount: number,
   egressReturnPairs: ReadonlySet<string>,
+  useTwoStage = false,
+  secondaryOnlyPairs?: ReadonlySet<string>,
+  pairFirstOrder?: ReadonlyMap<string, number>,
+  likePeerMap?: ReadonlyMap<string, readonly string[]>,
 ): {
   zoneStage: Map<string, number>;
   auxiliaryZones: Set<string>;
@@ -693,6 +864,7 @@ function computeMacroZones(
   const topIds = groupIds;
   const primaryInter = new Map<string, number>();
   const primaryDegree = new Map<string, number>(blockIds.map((id) => [id, 0]));
+  const primaryNbrs = new Map<string, Set<string>>(blockIds.map((id) => [id, new Set()]));
   const neighbors = new Map<string, Set<string>>(blockIds.map((id) => [id, new Set()]));
   const auxNeighbors = new Map<string, Set<string>>(blockIds.map((id) => [id, new Set()]));
   const directedVotes = new Map<string, number>();
@@ -722,6 +894,15 @@ function computeMacroZones(
   const staticDegree = new Map<string, number>(blockIds.map((id) => [id, 0]));
   const intraTotal = new Map<string, number>(blockIds.map((id) => [id, 0]));
   const intraPrimary = new Map<string, number>(blockIds.map((id) => [id, 0]));
+  const deferredEgress: Array<{
+    c: ClassifiedConnection;
+    bu: string;
+    bv: string;
+    pk: string;
+    fs: number;
+    stepScore: number;
+    w: number;
+  }> = [];
 
   for (const c of classified) {
     const bu = owners.get(c.from);
@@ -749,15 +930,24 @@ function computeMacroZones(
       auxNeighbors.get(bu)?.add(bv);
       auxNeighbors.get(bv)?.add(bu);
     };
-    if (c.role === 'primary') {
+    const isPrimaryLikeStatic =
+      !hasAnimate &&
+      secondaryOnlyPairs !== undefined &&
+      c.role === 'static' &&
+      !secondaryOnlyPairs.has(pk);
+    if (c.role === 'primary' || isPrimaryLikeStatic) {
       markAuxNbrs();
       bump(primaryInter, dirKey);
-      bump(directedVotes, dirKey, 3 * stepScore);
+      if (c.direction !== 'bidirectional' || c.role === 'primary') {
+        bump(directedVotes, dirKey, 3 * stepScore);
+      }
       const zonePairKey = flowPairKey(bu, bv);
       pairMinPriStep.set(zonePairKey, Math.min(pairMinPriStep.get(zonePairKey) ?? fs, fs));
       recordBlockFirstPri(bu, fs);
       recordBlockFirstPri(bv, fs);
       bumpPair(primaryDegree, bu, bv);
+      primaryNbrs.get(bu)?.add(bv);
+      primaryNbrs.get(bv)?.add(bu);
       bumpPair(animateTouch, bu, bv, w);
     } else if (c.role === 'return') {
       markAuxNbrs();
@@ -766,24 +956,83 @@ function computeMacroZones(
       markAuxNbrs();
       if (c.direction !== 'bidirectional') bump(directedVotes, dirKey, 0.1 * stepScore);
       bumpPair(staticDegree, bu, bv, w);
+    } else if (useTwoStage) {
+      deferredEgress.push({ c, bu, bv, pk, fs, stepScore, w });
     }
   }
 
+  // In 2-stage mode, allow forward staging votes into secondary-only blocks even when the
+  // secondary path eventually loops back to an upstream primary block (e.g. stg -> prod -> feedback -> dev),
+  // while still skipping closing return edges into primary blocks and intra-secondary back-loops.
+  const closesReturnToPrimary = new Set<string>();
+  if (useTwoStage && deferredEgress.length > 0) {
+    const secondaryChronAdj = new Map<string, Set<string>>();
+    for (const [u, vs] of chronZoneAdj) {
+      secondaryChronAdj.set(u, new Set(vs));
+    }
+    deferredEgress.sort((a, b) => {
+      const oa = pairFirstOrder?.get(a.pk) ?? 0;
+      const ob = pairFirstOrder?.get(b.pk) ?? 0;
+      return a.fs - b.fs || oa - ob || compareId(a.bu, b.bu) || compareId(a.bv, b.bv);
+    });
+    for (const { c, bu, bv, stepScore, w } of deferredEgress) {
+      if ((primaryDegree.get(bv) ?? 0) > 0) {
+        if ((primaryDegree.get(bu) ?? 0) === 0) {
+          closesReturnToPrimary.add(bu);
+          auxNeighbors.get(bu)?.add(bv);
+          bump(staticDegree, bu, w);
+        }
+        continue;
+      }
+      if (canReach(secondaryChronAdj, bv, bu)) continue;
+      addAdj(secondaryChronAdj, bu, bv);
+      nonEgressPair.add(flowPairKey(bu, bv));
+      auxNeighbors.get(bu)?.add(bv);
+      auxNeighbors.get(bv)?.add(bu);
+      if (c.direction !== 'bidirectional') bump(directedVotes, idPair(bu, bv), 0.1 * stepScore);
+      bumpPair(staticDegree, bu, bv, w);
+    }
+  }
+
+  const hasStage1Backbone = hasAnimate || secondaryOnlyPairs !== undefined;
   // Auxiliary cross-cutting zones: zones with no primary inter-zone connections (e.g. static-only
   // monitoring or feedback/return loops), multi-node shared utility bags with zero intra-zone edges
   // (`isSharedBag && stat > anim`), or overwhelmingly static telemetry hubs (`stat > anim * 2`).
   const auxiliaryZones = new Set<string>();
-  if (hasAnimate) {
+  if (hasStage1Backbone) {
     for (const id of topIds) {
       const priInter = primaryDegree.get(id) ?? 0;
       const intraPri = intraPrimary.get(id) ?? 0;
       const anim = animateTouch.get(id) ?? 0;
       const stat = staticDegree.get(id) ?? 0;
-      const distinctNbrs = auxNeighbors.get(id)?.size ?? 0;
+      const auxNbrSet = auxNeighbors.get(id);
+      const distinctNbrs = auxNbrSet?.size ?? 0;
       const isSharedBag = (zoneNodeCount.get(id) ?? 0) >= 2 && (intraTotal.get(id) ?? 0) === 0;
       const staticHeavy = isSharedBag ? stat > anim : stat > (anim + intraPri) * 2;
-      if ((priInter === 0 && distinctNbrs >= 2) || (staticHeavy && distinctNbrs >= 3)) {
+      // In 2-stage mode, a secondary-only zone attached to `<= 1` primary-backbone block is a
+      // secondary pipeline hop (e.g. `prod` after `stg` or `zrun` in `zsre -> zrun -> z3`), not
+      // a cross-cutting auxiliary hub, unless it closes a return loop to an upstream primary block.
+      let priAuxNbrs = distinctNbrs;
+      if (useTwoStage && priInter === 0 && !closesReturnToPrimary.has(id) && auxNbrSet) {
+        priAuxNbrs = 0;
+        for (const nbr of auxNbrSet) {
+          if ((primaryDegree.get(nbr) ?? 0) > 0) priAuxNbrs++;
+        }
+      }
+      const zeroPriAux = priInter === 0 && priAuxNbrs >= 2;
+      if (zeroPriAux || (staticHeavy && distinctNbrs >= 3)) {
         auxiliaryZones.add(id);
+      }
+    }
+    // Never demote an explicit `like` peer into `auxiliaryZones` when a sibling in its `like`
+    // class is non-auxiliary (e.g. standby `osaka [like: tokyo]` when failover is `[secondary]`).
+    if (useTwoStage && likePeerMap && auxiliaryZones.size > 0) {
+      for (const id of [...auxiliaryZones]) {
+        const peers = likePeerMap.get(id);
+        if (!peers) continue;
+        if (peers.some((p) => p !== id && groupIds.has(p) && !auxiliaryZones.has(p))) {
+          auxiliaryZones.delete(id);
+        }
       }
     }
     if (auxiliaryZones.size > 0) {
@@ -800,7 +1049,13 @@ function computeMacroZones(
   // already primary-connected backbone must not push sibling stages downstream.
   const primaryComponentAdj = new Map<string, Set<string>>(blockIds.map((id) => [id, new Set()]));
   for (const c of classified) {
-    if (c.role !== 'primary') continue;
+    const isPri =
+      c.role === 'primary' ||
+      (!hasAnimate &&
+        secondaryOnlyPairs !== undefined &&
+        c.role === 'static' &&
+        !secondaryOnlyPairs.has(flowPairKey(c.from, c.to)));
+    if (!isPri) continue;
     const bu = owners.get(c.from);
     const bv = owners.get(c.to);
     if (!bu || !bv || bu === bv || auxiliaryZones.has(bu) || auxiliaryZones.has(bv)) continue;
@@ -827,7 +1082,7 @@ function computeMacroZones(
       const priRev = primaryInter.get(idPair(bv, bu)) ?? 0;
       const hasPri = priFwd + priRev > 0;
       if (
-        hasAnimate &&
+        hasStage1Backbone &&
         !auxA &&
         !auxB &&
         !hasPri &&
@@ -930,6 +1185,66 @@ function computeMacroZones(
       const next = (indeg.get(v) ?? 0) - 1;
       indeg.set(v, next);
       if (next === 0) queue.push(v);
+    }
+  }
+
+  // In 2-stage mode, relax multi-hop secondary-only source chains (e.g. sre -> runbook -> primary_db)
+  // iteratively so every hop sits directly adjacent to its downstream primary target, and sync
+  // standby explicit `like` peers to their active peer's macro stage.
+  if (useTwoStage) {
+    const reachableFromPrimary = new Set<string>();
+    const pQueue = primaryIds.filter((id) => (primaryDegree.get(id) ?? 0) > 0);
+    for (const id of pQueue) reachableFromPrimary.add(id);
+    for (let head = 0; head < pQueue.length; head++) {
+      const u = pQueue[head];
+      if (u === undefined) continue;
+      for (const v of dag.get(u) ?? []) {
+        if (!auxiliaryZones.has(v) && !reachableFromPrimary.has(v)) {
+          reachableFromPrimary.add(v);
+          pQueue.push(v);
+        }
+      }
+    }
+    const sourceChainIds = primaryIds.filter((id) => !reachableFromPrimary.has(id));
+    for (let round = 0; round < sourceChainIds.length; round++) {
+      let changed = false;
+      for (const id of sourceChainIds) {
+        const targets = (dag.get(id) ?? []).filter((v) => !auxiliaryZones.has(v));
+        if (targets.length === 0) continue;
+        const minTarget = Math.min(...targets.map((v) => zoneStage.get(v) ?? 0));
+        const desired = minTarget - 1;
+        if (desired > (zoneStage.get(id) ?? 0)) {
+          zoneStage.set(id, desired);
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+
+    if (likePeerMap) {
+      for (const id of primaryIds) {
+        const peers = likePeerMap.get(id);
+        if (!peers) continue;
+        const priDeg = primaryDegree.get(id) ?? 0;
+        const intraPri = intraPrimary.get(id) ?? 0;
+        const pNbrs = primaryNbrs.get(id);
+        const onlyPeerPrimary =
+          intraPri === 0 &&
+          pNbrs !== undefined &&
+          pNbrs.size > 0 &&
+          [...pNbrs].every((nbr) => peers.includes(nbr));
+        if (priDeg !== 0 && !onlyPeerPrimary) continue;
+        const activePeers = peers.filter(
+          (p) =>
+            p !== id &&
+            groupIds.has(p) &&
+            !auxiliaryZones.has(p) &&
+            ((primaryDegree.get(p) ?? 0) > 0 || (intraPrimary.get(p) ?? 0) > 0),
+        );
+        if (activePeers.length > 0) {
+          zoneStage.set(id, Math.min(...activePeers.map((p) => zoneStage.get(p) ?? 0)));
+        }
+      }
     }
   }
 

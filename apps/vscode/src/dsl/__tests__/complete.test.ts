@@ -52,21 +52,22 @@ describe('computeCompletions', () => {
     expect(res?.items.map((i) => i.label)).toContain('yellow');
   });
 
-  it('completes attribute keys inside brackets', () => {
-    const text = `${dsl}node x [`;
-    const res = computeCompletions(text, text.length, true);
-    expect(res?.items.map((i) => i.label)).toEqual(
-      expect.arrayContaining(['icon', 'badge', 'color']),
-    );
-  });
-
   const labelsAt = (text: string) =>
     computeCompletions(text, text.length, true)?.items.map((i) => i.label);
+
+  it('completes attribute keys inside brackets', () => {
+    expect(labelsAt(`${dsl}node x [`)).toEqual(expect.arrayContaining(['icon', 'badge', 'color']));
+    const stepText = `${dsl}step "Failover" [`;
+    const stepAttrs = computeCompletions(stepText, stepText.length, true);
+    expect(stepAttrs?.items.map((i) => i.label)).toEqual(['secondary']);
+    expect(stepAttrs?.items[0]?.insertText).toBe('secondary');
+  });
 
   it('offers only the elements each statement accepts', () => {
     expect(labelsAt(`${dsl}step "s" {\n  static `)).toEqual(['api', 'db', 'vpc']);
     expect(labelsAt(`${dsl}step "s" {\n  static api ..> `)).toEqual(['api', 'db', 'vpc']);
-    expect(labelsAt(`${dsl}step "s" {\n  animate `)).toEqual(['api', 'db']);
+    expect(labelsAt(`${dsl}step "s" {\n  animate `)).toEqual(['api', 'db', 'vpc']);
+    expect(labelsAt(`${dsl}step "s" {\n  animate api --> `)).toEqual(['api', 'db', 'vpc']);
     expect(labelsAt(`${dsl}step "s" {\n  focus `)).toEqual(['api', 'db', 'vpc']);
     expect(labelsAt(`${dsl}step "s" {\n  state `)).toEqual(['api', 'db', 'vpc']);
   });

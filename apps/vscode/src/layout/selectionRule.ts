@@ -1,4 +1,5 @@
 import type { DavDocument, DavGroup, DavNode } from '../model/types';
+import { primaryStepsOf } from './flow';
 import { bboxSize, isOneWaySerialPair } from './layoutGeom';
 import {
   bottomOf,
@@ -546,10 +547,11 @@ function extractMainFlowUncached(doc: DavDocument): MainFlowResult {
     wrapEligibleBlockEdges: new Set(),
   });
 
+  const flowSteps = primaryStepsOf(doc);
   const allAnims: Array<{ si: number; sti: number; from: string; to: string; dashed: boolean }> =
     [];
   const collectStepLinks = (useStatics: boolean) => {
-    for (const st of doc.steps) {
+    for (const st of flowSteps) {
       const list = useStatics ? st.statics : st.animations;
       for (let sti = 0; sti < list.length; sti++) {
         const c = list[sti];
@@ -578,7 +580,7 @@ function extractMainFlowUncached(doc: DavDocument): MainFlowResult {
 
   const staticIn = new Set<string>();
   const solidInSteps = new Map<string, number[]>();
-  for (const st of doc.steps) {
+  for (const st of flowSteps) {
     if (!fromStaticsOnly) {
       for (const c of st.statics) {
         if (isNodeLink(c.from, c.to) && c.direction !== 'bidirectional') staticIn.add(c.to);
@@ -754,7 +756,7 @@ function extractMainFlowUncached(doc: DavDocument): MainFlowResult {
   }
 
   const solidBlockAdj = new Map<string | null, Map<string, Set<string>>>();
-  for (const st of doc.steps) {
+  for (const st of flowSteps) {
     for (const list of [st.animations, st.statics]) {
       for (const c of list) {
         if (c.style !== 'solid' || c.direction === 'bidirectional' || !isNodeLink(c.from, c.to)) {

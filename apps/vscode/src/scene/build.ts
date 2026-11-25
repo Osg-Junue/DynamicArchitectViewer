@@ -1,7 +1,7 @@
 import { type Rect, stationRect } from '../layout';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../model/text';
 import { BUBBLE_HEADROOM, boundsOf } from './bounds';
-import { type Point, svgPath } from './geometry';
+import { type Point, type Route, round, routePieces, svgPath } from './geometry';
 import type { IconShapes } from './icons';
 import { buildPacket, iconGlyph, stopTextFill } from './packet';
 import { activeLabelFill, paint, THEME_COLOR } from './paint';
@@ -49,7 +49,7 @@ export function buildScene(view: ResolvedView, icons: IconShapes): VElement {
         .sort((a, b) => a.depth - b.depth)
         .map((g) => groupElement(g, mountedMasks)),
     ),
-    h('g', { class: 'dav-layer-edges' }, ...view.edges.map(edgeElement)),
+    h('g', { class: 'dav-layer-edges' }, ...edgeLayerElements(view.edges)),
     h('g', { class: 'dav-layer-flows' }, ...view.edges.map(flowElement)),
     h(
       'g',
@@ -194,7 +194,15 @@ function gappedGroupBorderPath(rect: Rect, mountedMasks: readonly Rect[]): strin
   };
 
   emitSide(x + r, x + w - r, gaps[0], false, (t) => [t, y], [x + w - r, y], [x + w, y + r]);
-  emitSide(y + r, y + h - r, gaps[1], false, (t) => [x + w, t], [x + w, y + h - r], [x + w - r, y + h]);
+  emitSide(
+    y + r,
+    y + h - r,
+    gaps[1],
+    false,
+    (t) => [x + w, t],
+    [x + w, y + h - r],
+    [x + w - r, y + h],
+  );
   emitSide(x + r, x + w - r, gaps[2], true, (t) => [t, y + h], [x + r, y + h], [x, y + h - r]);
   emitSide(y + r, y + h - r, gaps[3], true, (t) => [x, t], [x, y + r], [x + r, y]);
 
@@ -260,7 +268,11 @@ function groupLabelElement(g: ResolvedGroup, icons: IconShapes): VElement {
         g.icon,
         { x: x + ZONE_LABEL.inset + ZONE_LABEL.iconSize / 2, y: y + ZONE_LABEL.baseline - 5.5 },
         ZONE_LABEL.iconSize,
-        { stroke: g.color ? paint(g.color) : THEME_COLOR.fg, 'stroke-width': 2.1, class: 'dav-group-icon' },
+        {
+          stroke: g.color ? paint(g.color) : THEME_COLOR.fg,
+          'stroke-width': 2.1,
+          class: 'dav-group-icon',
+        },
       )
     : null;
   return h(
@@ -269,7 +281,13 @@ function groupLabelElement(g: ResolvedGroup, icons: IconShapes): VElement {
     iconEl,
     h(
       'text',
-      { x: labelX, y: y + ZONE_LABEL.baseline, class: 'dav-group-label', 'font-size': ZONE_LABEL.size, fill: THEME_COLOR.fg },
+      {
+        x: labelX,
+        y: y + ZONE_LABEL.baseline,
+        class: 'dav-group-label',
+        'font-size': ZONE_LABEL.size,
+        fill: THEME_COLOR.fg,
+      },
       ...content,
     ),
   );
@@ -296,6 +314,442 @@ function edgeElement(e: ResolvedEdge): VElement {
       class: 'dav-rail',
     }),
   );
+}
+
+type AxisDir = readonly [dx: number, dy: number];
+const sameDir = (a: AxisDir, b: AxisDir): boolean => a[0] === b[0] && a[1] === b[1];
+const revDir = (d: AxisDir): AxisDir => [d[0] === 0 ? 0 : -d[0], d[1] === 0 ? 0 : -d[1]];
+const ptKey = (p: Point): string => `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`;
+const fmtPt = (p: Point): string => `${round(p.x)} ${round(p.y)}`;
+
+interface StraightSeg {
+  axis: 'h' | 'v';
+  fixedKey: number;
+  lo: number;
+  hi: number;
+  edgeIdx: number;
+}
+
+interface CornerArc {
+  from: Point;
+  via: Point;
+  to: Point;
+}
+
+interface ArrowTip {
+  tip: Point;
+  tipKey: string;
+  dir: AxisDir;
+}
+
+interface DrawPrim {
+  p0: Point;
+  via?: Point;
+  p1: Point;
+  k0: string;
+  k1: string;
+  out0: AxisDir;
+  in1: AxisDir;
+}
+
+interface DrawnChain {
+  d: string;
+  startKey: string;
+  startOutDir: AxisDir;
+  endKey: string;
+  endInDir: AxisDir;
+  markerStart?: string;
+  markerEnd?: string;
+}
+
+interface OrthogonalEdgeInfo {
+  edgeIdx: number;
+  edge: ResolvedEdge;
+  straights: StraightSeg[];
+  corners: CornerArc[];
+  arrows: ArrowTip[];
+}
+
+function extractOrthogonalEdge(edgeIdx: number, edge: ResolvedEdge): OrthogonalEdgeInfo | null {
+  if (!('points' in edge.path) || edge.path.points.length < 2) return null;
+  const route = edge.path as Route;
+  const pieces = routePieces(route);
+  const straights: StraightSeg[] = [];
+  const corners: CornerArc[] = [];
+  for (const piece of pieces) {
+    if (piece.via) {
+      corners.push({ from: piece.from, via: piece.via, to: piece.to });
+      continue;
+    }
+    const dx = piece.to.x - piece.from.x;
+    const dy = piece.to.y - piece.from.y;
+    if (Math.hypot(dx, dy) <= 0.05) continue;
+    if (Math.abs(dy) <= 0.05) {
+      straights.push({
+        axis: 'h',
+        fixedKey: Math.round(piece.from.y * 10),
+        lo: Math.min(piece.from.x, piece.to.x),
+        hi: Math.max(piece.from.x, piece.to.x),
+        edgeIdx,
+      });
+    } else if (Math.abs(dx) <= 0.05) {
+      straights.push({
+        axis: 'v',
+        fixedKey: Math.round(piece.from.x * 10),
+        lo: Math.min(piece.from.y, piece.to.y),
+        hi: Math.max(piece.from.y, piece.to.y),
+        edgeIdx,
+      });
+    } else {
+      return null;
+    }
+  }
+  const arrows: ArrowTip[] = [];
+  const pts = route.points;
+  for (let i = pts.length - 1; i >= 1; i--) {
+    const end = pts[i] as Point;
+    const prev = pts[i - 1] as Point;
+    if (Math.hypot(end.x - prev.x, end.y - prev.y) > 0.05) {
+      arrows.push({
+        tip: end,
+        tipKey: ptKey(end),
+        dir: [Math.sign(end.x - prev.x), Math.sign(end.y - prev.y)],
+      });
+      break;
+    }
+  }
+  if (edge.direction === 'bidirectional') {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const start = pts[i] as Point;
+      const next = pts[i + 1] as Point;
+      if (Math.hypot(start.x - next.x, start.y - next.y) > 0.05) {
+        arrows.push({
+          tip: start,
+          tipKey: ptKey(start),
+          dir: [Math.sign(start.x - next.x), Math.sign(start.y - next.y)],
+        });
+        break;
+      }
+    }
+  }
+  return { edgeIdx, edge, straights, corners, arrows };
+}
+
+/**
+ * Renders a connected component of overlapping same-`(style, color)` rails with collinear trunk
+ * segments, shared rounded corners, and coincident arrowheads deduplicated so dashed/dotted
+ * trunks (`stroke-dasharray: 1 9`) stay evenly spaced with zero double-ink overlap.
+ */
+function mergedTrunkElement(infos: readonly OrthogonalEdgeInfo[]): VElement {
+  const first = infos[0] as OrthogonalEdgeInfo;
+  const style = first.edge.style;
+  const color = first.edge.color;
+
+  const byLine = new Map<
+    string,
+    { axis: 'h' | 'v'; fixedKey: number; segs: Array<[number, number]> }
+  >();
+  for (const info of infos) {
+    for (const s of info.straights) {
+      const key = `${s.axis}:${s.fixedKey}`;
+      let entry = byLine.get(key);
+      if (!entry) {
+        entry = { axis: s.axis, fixedKey: s.fixedKey, segs: [] };
+        byLine.set(key, entry);
+      }
+      entry.segs.push([s.lo, s.hi]);
+    }
+  }
+
+  const prims: DrawPrim[] = [];
+  for (const { axis, fixedKey, segs } of byLine.values()) {
+    segs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged: Array<[number, number]> = [];
+    for (const [lo, hi] of segs) {
+      const prev = merged[merged.length - 1];
+      if (prev && lo <= prev[1] + 0.15) {
+        prev[1] = Math.max(prev[1], hi);
+      } else {
+        merged.push([lo, hi]);
+      }
+    }
+    const fixed = fixedKey / 10;
+    for (const [lo, hi] of merged) {
+      if (hi - lo <= 0.05) continue;
+      const p0: Point = axis === 'h' ? { x: round(lo), y: fixed } : { x: fixed, y: round(lo) };
+      const p1: Point = axis === 'h' ? { x: round(hi), y: fixed } : { x: fixed, y: round(hi) };
+      const dir: AxisDir = axis === 'h' ? [1, 0] : [0, 1];
+      prims.push({ p0, p1, k0: ptKey(p0), k1: ptKey(p1), out0: dir, in1: dir });
+    }
+  }
+
+  const seenCorners = new Set<string>();
+  for (const info of infos) {
+    for (const c of info.corners) {
+      const ka = ptKey(c.from);
+      const kv = ptKey(c.via);
+      const kb = ptKey(c.to);
+      const canon = ka <= kb ? `${ka}|${kv}|${kb}` : `${kb}|${kv}|${ka}`;
+      if (seenCorners.has(canon)) continue;
+      seenCorners.add(canon);
+      const out0: AxisDir = [Math.sign(c.via.x - c.from.x), Math.sign(c.via.y - c.from.y)];
+      const in1: AxisDir = [Math.sign(c.to.x - c.via.x), Math.sign(c.to.y - c.via.y)];
+      prims.push({ p0: c.from, via: c.via, p1: c.to, k0: ka, k1: kb, out0, in1 });
+    }
+  }
+
+  const adj = new Map<string, number[]>();
+  const addAdj = (k: string, idx: number) => {
+    let list = adj.get(k);
+    if (!list) {
+      list = [];
+      adj.set(k, list);
+    }
+    list.push(idx);
+  };
+  prims.forEach((p, i) => {
+    addAdj(p.k0, i);
+    addAdj(p.k1, i);
+  });
+
+  const orient = (idx: number, fromStart: boolean) => {
+    const p = prims[idx] as DrawPrim;
+    if (fromStart) {
+      return {
+        p0: p.p0,
+        via: p.via,
+        p1: p.p1,
+        k0: p.k0,
+        k1: p.k1,
+        out0: p.out0,
+        in1: p.in1,
+      };
+    }
+    return {
+      p0: p.p1,
+      via: p.via,
+      p1: p.p0,
+      k0: p.k1,
+      k1: p.k0,
+      out0: revDir(p.in1),
+      in1: revDir(p.out0),
+    };
+  };
+
+  const matchAt = (
+    curIdx: number,
+    endKey: string,
+    inDir: AxisDir,
+    used?: Uint8Array,
+  ): { idx: number; fromStart: boolean } | undefined => {
+    const list = adj.get(endKey);
+    if (list?.length !== 2) return undefined;
+    const other = list[0] === curIdx ? (list[1] as number) : (list[0] as number);
+    if (other === curIdx || used?.[other]) return undefined;
+    const op = prims[other] as DrawPrim;
+    const fromStart = op.k0 === endKey;
+    const o = orient(other, fromStart);
+    return sameDir(inDir, o.out0) ? { idx: other, fromStart } : undefined;
+  };
+
+  const used = new Uint8Array(prims.length);
+  const chains: DrawnChain[] = [];
+  const walk = (startIdx: number, fromStart: boolean) => {
+    const firstSeg = orient(startIdx, fromStart);
+    used[startIdx] = 1;
+    const cmds = [`M ${fmtPt(firstSeg.p0)}`];
+    cmds.push(
+      firstSeg.via ? `Q ${fmtPt(firstSeg.via)} ${fmtPt(firstSeg.p1)}` : `L ${fmtPt(firstSeg.p1)}`,
+    );
+    let curIdx = startIdx;
+    let curEndKey = firstSeg.k1;
+    let curInDir = firstSeg.in1;
+    for (;;) {
+      const nxt = matchAt(curIdx, curEndKey, curInDir, used);
+      if (!nxt) break;
+      used[nxt.idx] = 1;
+      const seg = orient(nxt.idx, nxt.fromStart);
+      cmds.push(seg.via ? `Q ${fmtPt(seg.via)} ${fmtPt(seg.p1)}` : `L ${fmtPt(seg.p1)}`);
+      curIdx = nxt.idx;
+      curEndKey = seg.k1;
+      curInDir = seg.in1;
+    }
+    chains.push({
+      d: cmds.join(' '),
+      startKey: firstSeg.k0,
+      startOutDir: firstSeg.out0,
+      endKey: curEndKey,
+      endInDir: curInDir,
+    });
+  };
+
+  // Pass 1: open chains starting from any endpoint that does not smoothly continue at degree 2.
+  for (let i = 0; i < prims.length; i++) {
+    if (used[i]) continue;
+    const p = prims[i] as DrawPrim;
+    if (!matchAt(i, p.k0, revDir(p.out0))) {
+      walk(i, true);
+    } else if (!matchAt(i, p.k1, p.in1)) {
+      walk(i, false);
+    }
+  }
+  // Pass 2: any closed cycles.
+  for (let i = 0; i < prims.length; i++) {
+    if (!used[i]) walk(i, true);
+  }
+
+  // Deduplicate arrowheads and attach to matching chain endpoints.
+  const seenArrows = new Set<string>();
+  const stubPaths: VElement[] = [];
+  const stroke = paint(color);
+  const dash = style === 'dashed' ? '1 9' : undefined;
+  for (const info of infos) {
+    for (const a of info.arrows) {
+      const aKey = `${a.tipKey}|${a.dir[0]},${a.dir[1]}`;
+      if (seenArrows.has(aKey)) continue;
+      seenArrows.add(aKey);
+      const endMatch = chains.find(
+        (c) => !c.markerEnd && c.endKey === a.tipKey && sameDir(c.endInDir, a.dir),
+      );
+      if (endMatch) {
+        endMatch.markerEnd = ARROW;
+        continue;
+      }
+      const startMatch = chains.find(
+        (c) => !c.markerStart && c.startKey === a.tipKey && sameDir(c.startOutDir, revDir(a.dir)),
+      );
+      if (startMatch) {
+        startMatch.markerStart = ARROW;
+        continue;
+      }
+      const tail: Point = { x: a.tip.x - a.dir[0] * 0.1, y: a.tip.y - a.dir[1] * 0.1 };
+      stubPaths.push(
+        h('path', {
+          d: `M ${fmtPt(tail)} L ${fmtPt(a.tip)}`,
+          fill: 'none',
+          stroke,
+          'stroke-linecap': 'round',
+          'marker-end': ARROW,
+          class: 'dav-rail',
+        }),
+      );
+    }
+  }
+
+  return h(
+    'g',
+    { class: 'dav-edge dav-edge-trunk', 'data-ids': infos.map((i) => i.edge.id).join(',') },
+    ...chains.map((c) =>
+      h('path', {
+        d: c.d,
+        fill: 'none',
+        stroke,
+        'stroke-dasharray': dash,
+        'stroke-linecap': 'round',
+        'marker-end': c.markerEnd,
+        'marker-start': c.markerStart,
+        class: 'dav-rail',
+      }),
+    ),
+    ...stubPaths,
+  );
+}
+
+/**
+ * Builds the `dav-layer-edges` elements: unmerged edges emit individually as `<g class="dav-edge">`,
+ * while edges of identical `(style, color)` that overlap collinearly along a shared trunk are
+ * deduplicated per connected component so dashed/solid trunks render crisply once.
+ */
+function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
+  const buckets = new Map<string, OrthogonalEdgeInfo[]>();
+  const orthByIdx = new Map<number, OrthogonalEdgeInfo>();
+  edges.forEach((e, idx) => {
+    const info = extractOrthogonalEdge(idx, e);
+    if (!info) return;
+    orthByIdx.set(idx, info);
+    const key = `${e.style}\0${e.color}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(info);
+  });
+
+  // Union-find edges within each `(style, color)` bucket that overlap collinearly by > 0.1 px.
+  const parent = edges.map((_, i) => i);
+  const find = (i: number): number => {
+    let r = i;
+    while (parent[r] !== r) r = parent[r] as number;
+    parent[i] = r;
+    return r;
+  };
+  const unite = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) {
+      if (ra < rb) parent[rb] = ra;
+      else parent[ra] = rb;
+    }
+  };
+
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const byLine = new Map<string, StraightSeg[]>();
+    for (const info of list) {
+      for (const s of info.straights) {
+        const key = `${s.axis}:${s.fixedKey}`;
+        let segs = byLine.get(key);
+        if (!segs) {
+          segs = [];
+          byLine.set(key, segs);
+        }
+        segs.push(s);
+      }
+    }
+    for (const segs of byLine.values()) {
+      if (segs.length < 2) continue;
+      segs.sort((a, b) => a.lo - b.lo || a.hi - b.hi);
+      for (let i = 0; i < segs.length; i++) {
+        const a = segs[i] as StraightSeg;
+        for (let j = i + 1; j < segs.length; j++) {
+          const b = segs[j] as StraightSeg;
+          if (b.lo >= a.hi - 0.1) break;
+          if (a.edgeIdx !== b.edgeIdx) unite(a.edgeIdx, b.edgeIdx);
+        }
+      }
+    }
+  }
+
+  const comps = new Map<number, OrthogonalEdgeInfo[]>();
+  for (const [idx, info] of orthByIdx) {
+    const r = find(idx);
+    let comp = comps.get(r);
+    if (!comp) {
+      comp = [];
+      comps.set(r, comp);
+    }
+    comp.push(info);
+  }
+
+  const emitted = new Set<number>();
+  const out: VElement[] = [];
+  edges.forEach((e, idx) => {
+    if (!orthByIdx.has(idx)) {
+      out.push(edgeElement(e));
+      return;
+    }
+    const r = find(idx);
+    const comp = comps.get(r);
+    if (!comp || comp.length < 2) {
+      out.push(edgeElement(e));
+      return;
+    }
+    if (emitted.has(r)) return;
+    emitted.add(r);
+    out.push(mergedTrunkElement(comp));
+  });
+  return out;
 }
 
 /**
@@ -417,7 +871,12 @@ function nodeElement(n: ResolvedNode, icons: IconShapes): VElement {
 
   const { cx, labelLines, labelY, subY } = nodeLabelMetrics(n);
   const cy = station.y + station.height / 2;
-  const shape = { fill: THEME_COLOR.nodeBg, stroke: strokeColor, 'stroke-width': 3.5, class: 'dav-station' };
+  const shape = {
+    fill: THEME_COLOR.nodeBg,
+    stroke: strokeColor,
+    'stroke-width': 3.5,
+    class: 'dav-station',
+  };
   const labelContent = wrappedTspans(
     labelLines,
     cx,
@@ -430,22 +889,49 @@ function nodeElement(n: ResolvedNode, icons: IconShapes): VElement {
     { class: dimClass('dav-node', n.dimmed), 'data-id': n.id },
     h('title', {}, n.sub ? `${n.label}\n${n.sub}` : n.label),
     isWindow
-      ? h('rect', { x: station.x, y: station.y, width: station.width, height: station.height, rx: 6, ...shape })
+      ? h('rect', {
+          x: station.x,
+          y: station.y,
+          width: station.width,
+          height: station.height,
+          rx: 6,
+          ...shape,
+        })
       : h('circle', { cx, cy, r: station.width / 2, ...shape }),
     isWindow ? windowBar(station, strokeColor) : null,
-    iconGlyph(icons, n.icon, { x: cx, y: isWindow ? cy + WINDOW_BAR / 2 : cy }, isWindow ? WINDOW_ICON_SIZE : ICON_SIZE, {
-      stroke: strokeColor,
-      'stroke-width': 2,
-    }),
+    iconGlyph(
+      icons,
+      n.icon,
+      { x: cx, y: isWindow ? cy + WINDOW_BAR / 2 : cy },
+      isWindow ? WINDOW_ICON_SIZE : ICON_SIZE,
+      {
+        stroke: strokeColor,
+        'stroke-width': 2,
+      },
+    ),
     h(
       'text',
-      { x: cx, y: labelY, 'text-anchor': 'middle', class: 'dav-node-label', 'font-size': NODE_LABEL_SIZE, fill: THEME_COLOR.fg },
+      {
+        x: cx,
+        y: labelY,
+        'text-anchor': 'middle',
+        class: 'dav-node-label',
+        'font-size': NODE_LABEL_SIZE,
+        fill: THEME_COLOR.fg,
+      },
       ...labelContent,
     ),
     n.sub
       ? h(
           'text',
-          { x: cx, y: subY, 'text-anchor': 'middle', class: 'dav-node-sub', 'font-size': NODE_SUB_SIZE, fill: THEME_COLOR.fg },
+          {
+            x: cx,
+            y: subY,
+            'text-anchor': 'middle',
+            class: 'dav-node-sub',
+            'font-size': NODE_SUB_SIZE,
+            fill: THEME_COLOR.fg,
+          },
           fitText(n.sub, NODE_SUB_SIZE, width),
         )
       : null,
@@ -458,8 +944,19 @@ function windowBar(station: Rect, stroke: string): VElement {
   return h(
     'g',
     {},
-    h('path', { d: `M ${station.x} ${lineY} H ${station.x + station.width}`, stroke, 'stroke-width': 1.75 }),
-    ...[0, 1].map((i) => h('circle', { cx: station.x + 7 + i * 5, cy: station.y + WINDOW_BAR / 2 + 0.5, r: 1.4, fill: stroke })),
+    h('path', {
+      d: `M ${station.x} ${lineY} H ${station.x + station.width}`,
+      stroke,
+      'stroke-width': 1.75,
+    }),
+    ...[0, 1].map((i) =>
+      h('circle', {
+        cx: station.x + 7 + i * 5,
+        cy: station.y + WINDOW_BAR / 2 + 0.5,
+        r: 1.4,
+        fill: stroke,
+      }),
+    ),
   );
 }
 
@@ -471,6 +968,10 @@ function badge(cx: number, stationTop: number, text: string, color: string): VEl
     'g',
     { class: 'dav-badge' },
     h('rect', { x: cx - width / 2, y, width, height: 20, rx: 10, fill: color }),
-    h('text', { x: cx, y: y + 14, 'text-anchor': 'middle', 'font-size': BADGE_SIZE, fill: THEME_COLOR.bg }, label),
+    h(
+      'text',
+      { x: cx, y: y + 14, 'text-anchor': 'middle', 'font-size': BADGE_SIZE, fill: THEME_COLOR.bg },
+      label,
+    ),
   );
 }

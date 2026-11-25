@@ -13,17 +13,19 @@ import {
 export type AttrType =
   | 'string'
   | 'bool'
+  | 'flag'
   | 'color'
   | 'stateColor'
   | 'icon'
   | 'border'
   | 'mount'
   | 'group';
-export type AttrOwner = 'node' | 'group' | 'state' | 'animate' | 'static';
+export type AttrOwner = 'node' | 'group' | 'step' | 'state' | 'animate' | 'static';
 
 export interface AttrValueByType {
   string: string;
   bool: boolean;
+  flag: boolean;
   color: ColorName;
   stateColor: ColorName | typeof COLOR_RESET;
   icon: IconName;
@@ -46,6 +48,9 @@ const SCHEMA = {
     color: 'color',
     border: 'border',
     like: 'group',
+  },
+  step: {
+    secondary: 'flag',
   },
   state: {
     badge: 'string',

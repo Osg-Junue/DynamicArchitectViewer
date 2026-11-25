@@ -298,7 +298,7 @@ GroupChild    ::= GroupDecl | NodeDecl
 
 NodeDecl      ::= "node" Identifier String? AttrBlock?
 
-StepDecl      ::= "step" String "{" StepStmt* "}"
+StepDecl      ::= "step" String AttrBlock? "{" StepStmt* "}"
 StepStmt      ::= DescStmt | FocusStmt | StateStmt | AnimateStmt | StaticStmt
 DescStmt      ::= "desc" String
 FocusStmt     ::= "focus" Identifier ("," Identifier)*
@@ -312,7 +312,7 @@ CodeStmt      ::= "code" CodeLang? (String CodeFence | CodeFence | String)
 CodeLang      ::= Identifier
 
 AttrBlock     ::= "[" (Attr ("," Attr)* ","?)? "]"
-Attr          ::= (Identifier | "desc") ":" Value
+Attr          ::= (Identifier | "desc") (":" Value)?
 Value         ::= String | Number | Color | Identifier | Boolean`;
 
 /** A minimal document that triggers each diagnostic; the message shown is the real one. */
@@ -323,7 +323,7 @@ export const DIAGNOSTIC_EXAMPLES: Record<DiagnosticCode, string> = {
   'duplicate-title': 'title "A"\ntitle "B"\nstep "S" {}',
   'duplicate-id': 'node a\nnode a\nstep "S" {}',
   'undefined-reference': 'node a\nstep "S" {\n  animate a --> b\n}',
-  'reference-kind-mismatch': 'group g { node a }\nstep "S" {\n  animate a --> g\n}',
+  'reference-kind-mismatch': 'node n\ngroup g [like: n] { node a }\nstep "S" {}',
   'unknown-attribute': 'node a [size: "L"]\nstep "S" {}',
   'duplicate-attribute': 'node a [sub: "x", sub: "y"]\nstep "S" {}',
   'invalid-attribute-value': 'node a [visible: "yes"]\nstep "S" {}',

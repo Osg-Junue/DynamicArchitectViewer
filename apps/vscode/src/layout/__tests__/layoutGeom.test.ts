@@ -448,4 +448,72 @@ step "s1" {
     const flushed = polishBoundaryAlignment(flushDoc, flushLayout);
     expect(flushed.groups.spoke2?.x).toBe(184);
   });
+
+  it('lays out animate group endpoints cleanly across single-group, multi-group, nested, and self-loop cases', () => {
+    const singleGroupDoc = parseDoc(`
+node ext "External"
+node orphan "Orphan"
+group vpc "VPC" {
+  node api "API"
+  node db "DB"
+}
+node sink "Sink"
+step "Flow" {
+  animate ext --> vpc : "Ingress"
+  animate api --> db : "Query"
+  animate vpc --> sink : "Audit"
+}
+`);
+    const singleLay = computeLayout(singleGroupDoc);
+    expect(singleLay.nodes.ext && singleLay.groups.vpc && singleLay.nodes.sink).toBeDefined();
+    expect((singleLay.nodes.ext?.x ?? 9999) + (singleLay.nodes.ext?.width ?? 0)).toBeLessThan(
+      singleLay.groups.vpc?.x ?? 0,
+    );
+    expect((singleLay.groups.vpc?.x ?? 9999) + (singleLay.groups.vpc?.width ?? 0)).toBeLessThan(
+      singleLay.nodes.sink?.x ?? 0,
+    );
+    expect(
+      rectOverlaps(
+        singleLay.nodes.ext as NonNullable<typeof singleLay.nodes.ext>,
+        singleLay.groups.vpc as NonNullable<typeof singleLay.groups.vpc>,
+      ),
+    ).toBe(false);
+    expect(
+      rectOverlaps(
+        singleLay.nodes.orphan as NonNullable<typeof singleLay.nodes.orphan>,
+        singleLay.groups.vpc as NonNullable<typeof singleLay.groups.vpc>,
+      ),
+    ).toBe(false);
+
+    const multiGroupDoc = parseDoc(`
+node client "Client"
+node orphan "Orphan"
+group app "App" {
+  node web "Web"
+  group worker "Worker" {
+    node job "Job"
+  }
+}
+group store "Store" {
+  node db "DB"
+}
+step "Flow" {
+  animate client --> app : "Request"
+  animate web --> worker : "Dispatch"
+  animate app --> store : "Persist"
+  animate store --> store : "Compact"
+}
+`);
+    const multiLay = computeLayout(multiGroupDoc);
+    const rClient = multiLay.nodes.client;
+    const rApp = multiLay.groups.app;
+    const rStore = multiLay.groups.store;
+    const rWorker = multiLay.groups.worker;
+    expect(rClient && rApp && rStore && rWorker).toBeDefined();
+    expect((rClient?.x ?? 9999) + (rClient?.width ?? 0)).toBeLessThan(rApp?.x ?? 0);
+    expect((rApp?.x ?? 9999) + (rApp?.width ?? 0)).toBeLessThan(rStore?.x ?? 0);
+    expect(
+      rectOverlaps(rApp as NonNullable<typeof rApp>, rStore as NonNullable<typeof rStore>),
+    ).toBe(false);
+  });
 });

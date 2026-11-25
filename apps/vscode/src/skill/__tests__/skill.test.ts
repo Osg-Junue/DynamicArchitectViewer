@@ -782,6 +782,145 @@ step "S" {
         expect(mapped?.slice(1), id).toEqual(counted?.slice(1));
       }
     });
+
+    it('reports inferred zone roles and like auto-mapping (including empty slots and subgroups)', () => {
+      const likeDsl = `title "Multi-Region"
+group global "Global" {
+  node dns "DNS" [icon: dns]
+}
+group tokyo "Tokyo" {
+  node t_lb "ALB" [icon: lb]
+  node t_app "App" [icon: server]
+  node t_cache "Cache" [icon: cache]
+  group t_data "Data" {
+    node t_db "DB" [icon: database]
+  }
+}
+group osaka "Osaka" [like: tokyo] {
+  node o_lb "ALB" [icon: lb]
+  node o_app "App" [icon: server]
+  group o_data "Data" {
+    node o_db "DB" [icon: database]
+  }
+}
+group shared "Shared" {
+  node s3 "S3" [icon: storage]
+  node kms "KMS" [icon: key]
+}
+step "Serve" {
+  desc "Traffic enters both regions and reads shared services."
+  animate dns --> t_lb : "Route" [desc: "Route to Tokyo"] {
+    code text "tokyo"
+  }
+  animate dns --> o_lb : "Failover" [desc: "Route to Osaka"]
+  animate t_lb --> t_app : "Forward" [desc: "Forward in Tokyo"]
+  animate t_app --> t_cache : "Read" [desc: "Read cache"]
+  animate t_app --> t_db : "Query" [desc: "Query Tokyo DB"]
+  animate o_lb --> o_app : "Forward" [desc: "Forward in Osaka"]
+  animate o_app --> o_db : "Query" [desc: "Query Osaka DB"]
+  static t_app ..> s3 : "Assets"
+  static o_app ..> s3 : "Assets"
+  static t_db ..> kms : "Keys"
+  static o_db ..> kms : "Keys"
+}
+`;
+      const file = fileWith(likeDsl);
+      const { status, stdout } = check('--detail', '--map', file);
+      expect(status).toBe(0);
+      expect(stdout).toContain('layout: zone roles:');
+      expect(stdout).toContain('global [external-in]');
+      expect(stdout).toContain('shared [shared-twin-bridge]');
+      expect(stdout).toMatch(
+        /layout: like \(tokyo, osaka\): 4 slots across 1 subgroup \(1 empty\), aligned (row|column)/,
+      );
+      expect(stdout).toContain('zone "Global" (global), 1 column x 1 row [external-in]');
+      expect(stdout).toContain('zone "Shared" (shared),');
+      expect(stdout).toContain('[shared-twin-bridge]');
+      expect(stdout).toMatch(
+        /map: like \(tokyo, osaka\) \[aligned (row|column)\]: t_lb = o_lb, t_app = o_app, t_cache = \(empty\)/,
+      );
+      expect(stdout).toContain('map:   subgroup (t_data = o_data): t_db = o_db');
+    });
+
+    it('supports animate group endpoints in --map, --detail, and dav-outline', () => {
+      const groupAnimDsl = `title "Group Animate"
+node client "Client"
+group app "App Tier" {
+  node web "Web"
+}
+group store "Store Tier" {
+  node db "DB"
+}
+step "Traffic" {
+  desc "Client sends to App Tier and App Tier writes to Store Tier."
+  animate client --> app : "HTTPS" [desc: "Ingress request"] {
+    code text "GET /"
+  }
+  animate app --> store : "Write" [desc: "Persist state"]
+}
+`;
+      const file = fileWith(groupAnimDsl);
+      const checked = check('--detail', '--map', file);
+      expect(checked.status).toBe(0);
+      expect(checked.stdout).toMatch(/map: client --> app: .*, into "App Tier"/);
+      expect(checked.stdout).toMatch(/map: app --> store: .*, from "App Tier" into "Store Tier"/);
+
+      const outlined = run(OUTLINER, file);
+      expect(outlined.status).toBe(0);
+      expect(outlined.stdout).toContain('1. Client (client) → App Tier (app) : "HTTPS"');
+      expect(outlined.stdout).toContain('2. App Tier (app) → Store Tier (store) : "Write"');
+    });
+
+    it('reports step [secondary] in dav-check --detail and dav-outline', () => {
+      const secDsl = `title "Failover"
+node a "A"
+node b "B"
+node c "C"
+step "Normal" {
+  desc "Normal forward flow."
+  animate a --> b : "Req" [desc: "Send to B"] {
+    code text "ok"
+  }
+  animate b --> c : "Write" [desc: "Write to C"]
+}
+step "Rollback" [secondary] {
+  desc "Reverse rollback path."
+  animate c --> a : "Rollback" [desc: "Notify A"]
+}
+`;
+      const file = fileWith(secDsl);
+      const checked = check('--detail', file);
+      expect(checked.status).toBe(0);
+      expect(checked.stdout).toContain(
+        'layout: secondary steps: 2 (primary steps set flow backbone)',
+      );
+
+      const outlined = run(OUTLINER, file);
+      expect(outlined.status).toBe(0);
+      expect(outlined.stdout).toContain('### Step 1: Normal');
+      expect(outlined.stdout).not.toContain('### Step 1: Normal [secondary]');
+      expect(outlined.stdout).toContain('### Step 2: Rollback [secondary]');
+
+      const jsonOut = run(OUTLINER, '--json', file);
+      expect(jsonOut.status).toBe(0);
+      const parsed = JSON.parse(jsonOut.stdout);
+      expect(parsed.steps[0].secondary).toBeUndefined();
+      expect(parsed.steps[1].secondary).toBe(true);
+
+      const allSecFile = fileWith(`title "All Secondary"
+node a "A"
+node b "B"
+step "Only" [secondary] {
+  desc "Only step."
+  animate a --> b : "Go" [desc: "Go to B"]
+}
+`);
+      const allSecChecked = check('--detail', allSecFile);
+      expect(allSecChecked.status).toBe(0);
+      expect(allSecChecked.stdout).toContain(
+        'layout: secondary steps: 1 (all active steps secondary; fallback to normal flow)',
+      );
+    });
   });
 });
 

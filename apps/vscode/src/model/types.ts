@@ -195,6 +195,8 @@ export interface DavStep {
   /** Zero-based position in the document. */
   index: number;
   title: string;
+  /** Marks a secondary scenario (e.g. failover/recovery) so primary steps establish layout flow first. */
+  secondary?: boolean;
   /** `desc` statements joined with newlines. */
   description: string;
   focus: string[];

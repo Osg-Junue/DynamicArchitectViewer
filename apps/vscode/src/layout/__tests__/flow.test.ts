@@ -4,9 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { zoneOfNodes } from '../../model/zones';
 import { computeColumnLayout } from '../columns';
-import { analyzeFlow, flowPairKey, primaryCorridors } from '../flow';
+import { analyzeFlow, analyzeScopeFlow, flowPairKey, primaryCorridors } from '../flow';
 import { adoptZonePlan, computeLayout, pendingZoneSearch, zonesPlacedFreely } from '../index';
+import { areGroupMembersAligned } from '../layoutGeom';
 import { type Rect, rectContains, rectOverlaps, STATION_CENTER } from '../metrics';
+import { DEFAULT_RULE_CONFIG } from '../selectionRule';
 import { straightenNodes } from '../straightenNodes';
 import {
   applyZonePlacement,
@@ -26,6 +28,7 @@ import {
   wrapStageColumns,
   type ZonePlacement,
 } from '../zoneBlocks';
+import { classifyZoneRoles } from '../zoneRoles';
 
 const centerX = (r: { x: number; width: number }) => r.x + r.width / 2;
 
@@ -1415,5 +1418,298 @@ step "S3" {
     expect(
       rectOverlaps({ ...bandEntryA, ...bandEntryA.block }, { ...bandEntryB, ...bandEntryB.block }),
     ).toBe(false);
+  });
+
+  it('uses 2-stage flow for step [secondary]: primary sets backbone while secondary-only items stay anchored', () => {
+    // 1. Even when a [secondary] reverse-failover step appears BEFORE the primary step,
+    // primary steps establish left-to-right node ranks and macro zone stages.
+    const reversedFirstDsl = `
+group edge "Edge" { node lb "LB" }
+group app "App" { node api "API" }
+group db "Database" { node primary_db "Primary DB" }
+group dr "DR Backup" { node backup_db "Backup DB" }
+
+step "Failover Restore" [secondary] {
+  animate primary_db --> api : "Error"
+  animate api --> lb : "Drain"
+  animate backup_db --> primary_db : "Restore"
+}
+step "Normal Request" {
+  animate lb --> api : "Route"
+  animate api --> primary_db : "Write"
+}
+`;
+    const doc = parse(reversedFirstDsl).document;
+    const flow = analyzeFlow(doc);
+
+    expect(flow.byPair.get(flowPairKey('lb', 'api'))).toMatchObject({
+      from: 'lb',
+      to: 'api',
+      role: 'primary',
+    });
+    expect(flow.byPair.get(flowPairKey('api', 'primary_db'))).toMatchObject({
+      from: 'api',
+      to: 'primary_db',
+      role: 'primary',
+    });
+    expect(flow.byPair.get(flowPairKey('backup_db', 'primary_db'))?.role).toBe('static');
+    expect(flow.zoneStage.get('edge')).toBeLessThan(flow.zoneStage.get('app') ?? -1);
+    expect(flow.zoneStage.get('app')).toBeLessThan(flow.zoneStage.get('db') ?? -1);
+    // Secondary-only restore source `dr` is pulled adjacent to Stage-2 `db` (stage 1, not stranded at stage 0).
+    expect(flow.zoneStage.get('dr')).toBe((flow.zoneStage.get('db') ?? 0) - 1);
+
+    const lay = computeLayout(doc);
+    expect(centerX(rectOf(lay.groups, 'edge'))).toBeLessThan(centerX(rectOf(lay.groups, 'app')));
+    expect(centerX(rectOf(lay.groups, 'app'))).toBeLessThan(centerX(rectOf(lay.groups, 'db')));
+    expect(rectOverlaps(rectOf(lay.groups, 'dr'), rectOf(lay.groups, 'db'))).toBe(false);
+
+    // 2. Toggle [secondary] off on the same reverse-first diagram: layout MUST invalidate cache
+    // and reflect the reverse step now acting as Step 1 primary!
+    const withoutSecondary = parse(reversedFirstDsl.replace(' [secondary]', '')).document;
+    const flowNoSec = analyzeFlow(withoutSecondary);
+    expect(flowNoSec.zoneStage.get('db')).toBeLessThan(flowNoSec.zoneStage.get('edge') ?? -1);
+    const layNoSec = computeLayout(withoutSecondary);
+    expect(centerX(rectOf(layNoSec.groups, 'db'))).toBeLessThan(
+      centerX(rectOf(layNoSec.groups, 'edge')),
+    );
+    // Re-running with [secondary] returns the primary-first ordering cleanly (no stale cache).
+    const layAgain = computeLayout(doc);
+    expect(centerX(rectOf(layAgain.groups, 'edge'))).toBeLessThan(
+      centerX(rectOf(layAgain.groups, 'db')),
+    );
+
+    // 3. Ungrouped linear pipeline: reverse failover + secondary-only node stays anchored near target.
+    const linearDsl = `
+node a "A"
+node b "B"
+node c "C"
+node recovery "Recovery"
+step "Failback" [secondary] {
+  animate c --> a : "Rollback"
+  animate recovery --> c : "Restore"
+}
+step "Normal" {
+  animate a --> b : "Step 1"
+  animate b --> c : "Step 2"
+}
+`;
+    const linLay = computeLayout(parse(linearDsl).document);
+    expect(centerX(rectOf(linLay.nodes, 'a'))).toBeLessThan(centerX(rectOf(linLay.nodes, 'b')));
+    expect(centerX(rectOf(linLay.nodes, 'b'))).toBeLessThan(centerX(rectOf(linLay.nodes, 'c')));
+    // `recovery` is pulled beside `b` (col 1, adjacent to `c` at col 2) instead of col 0.
+    expect(rectOf(linLay.nodes, 'recovery').x).toBe(rectOf(linLay.nodes, 'b').x);
+
+    // 4. All-secondary diagram falls back gracefully to normal single-stage layout.
+    const allSecDsl = `
+node x "X"
+node y "Y"
+node z "Z"
+step "Only Secondary" [secondary] {
+  animate x --> y : "1"
+  animate y --> z : "2"
+}
+`;
+    const allSecDoc = parse(allSecDsl).document;
+    const allSecFlow = analyzeFlow(allSecDoc);
+    expect(allSecFlow.byPair.get(flowPairKey('x', 'y'))?.role).toBe('primary');
+    const allSecLay = computeLayout(allSecDoc);
+    expect(centerX(rectOf(allSecLay.nodes, 'x'))).toBeLessThan(
+      centerX(rectOf(allSecLay.nodes, 'y')),
+    );
+    expect(centerX(rectOf(allSecLay.nodes, 'y'))).toBeLessThan(
+      centerX(rectOf(allSecLay.nodes, 'z')),
+    );
+
+    // 5. Static-only primary step + animated [secondary] failover protects primary static backbone.
+    const staticPrimaryDsl = `
+node s1 "S1"
+node s2 "S2"
+node s3 "S3"
+step "Topology" {
+  static s1 --> s2 : "Link 1"
+  static s2 --> s3 : "Link 2"
+}
+step "Reverse Alert" [secondary] {
+  animate s3 --> s1 : "Rollback"
+}
+`;
+    const spLay = computeLayout(parse(staticPrimaryDsl).document);
+    expect(centerX(rectOf(spLay.nodes, 's1'))).toBeLessThan(centerX(rectOf(spLay.nodes, 's2')));
+    expect(centerX(rectOf(spLay.nodes, 's2'))).toBeLessThan(centerX(rectOf(spLay.nodes, 's3')));
+  });
+
+  it('preserves secondary-only zone L->R shapes, like standby sync, nested scope flow, and multi-hop source pulls (Fixes 1–4)', () => {
+    const fixtureDir = resolve(__dirname, '../../scene/__tests__/fixtures');
+    const markStep = (src: string, targetStep: number) => {
+      let idx = 0;
+      return src.replace(/^(\s*step\s+"[^"]+")(\s*\{)/gm, (m, head, brace) => {
+        idx++;
+        return idx === targetStep ? `${head} [secondary]${brace}` : m;
+      });
+    };
+    const distinctCols = (lay: ReturnType<typeof computeLayout>, ids: readonly string[]) =>
+      new Set(ids.map((id) => Math.round(rectOf(lay.nodes, id).x))).size;
+
+    // Fix 1A: 08-iot-edge-cloud Step 3 [secondary] keeps `fleet` horizontal (not collapsed 1x5).
+    const iotSec = parse(
+      markStep(readFileSync(resolve(fixtureDir, '08-iot-edge-cloud.dav'), 'utf8'), 3),
+    ).document;
+    const iotLay = computeLayout(iotSec);
+    expect(
+      distinctCols(iotLay, ['alarm', 'operator', 'fleetmgr', 'ota', 'erp']),
+    ).toBeGreaterThanOrEqual(3);
+    expect(centerX(rectOf(iotLay.groups, 'analytics'))).toBeLessThan(
+      centerX(rectOf(iotLay.groups, 'fleet')),
+    );
+
+    // Fix 1B: 04-event-bus Step 3 [secondary] keeps `ops` 3x1 (not collapsed 1x3).
+    const busSec = parse(
+      markStep(readFileSync(resolve(fixtureDir, '04-event-bus.dav'), 'utf8'), 3),
+    ).document;
+    const busLay = computeLayout(busSec);
+    expect(distinctCols(busLay, ['o_lag', 'o_alert', 'o_oncall'])).toBe(3);
+
+    // Fix 1C: 06-cicd-feedback Step 3 [secondary] keeps `prod` & `feedback` horizontal and stages `prod` downstream of `stg`.
+    const cicdSec = parse(
+      markStep(readFileSync(resolve(fixtureDir, '06-cicd-feedback.dav'), 'utf8'), 3),
+    ).document;
+    const cicdFlow = analyzeFlow(cicdSec);
+    expect(cicdFlow.zoneStage.get('prod')).toBeGreaterThan(cicdFlow.zoneStage.get('stg') ?? -1);
+    expect(cicdFlow.auxiliaryZones.has('feedback')).toBe(true);
+    const cicdLay = computeLayout(cicdSec);
+    expect(
+      distinctCols(cicdLay, ['argo', 'canary', 'prod_k8s', 'rollback']),
+    ).toBeGreaterThanOrEqual(3);
+    expect(distinctCols(cicdLay, ['metrics', 'alert', 'issue', 'post'])).toBe(4);
+
+    // Fix 2: 05-multi-region (`like: tokyo`) Step 2 [secondary] keeps `osaka` non-aux & stage-synced with `tokyo`,
+    // `global` stays `external-in`, `shared` is sole `shared-twin-bridge`, and `tokyo`/`osaka` stay aligned.
+    const multiRaw = readFileSync(resolve(fixtureDir, '05-multi-region.dav'), 'utf8').replace(
+      'group osaka "大阪リージョン (副)" [color: green]',
+      'group osaka "大阪リージョン (副)" [color: green, like: tokyo]',
+    );
+    const multiSec = parse(markStep(multiRaw, 2)).document;
+    const multiFlow = analyzeFlow(multiSec);
+    expect(multiFlow.auxiliaryZones.has('osaka')).toBe(false);
+    expect(multiFlow.zoneStage.get('osaka')).toBe(multiFlow.zoneStage.get('tokyo'));
+    const multiRoles = classifyZoneRoles(multiSec, null);
+    expect(multiRoles.blocks.get('global')?.role).toBe('external-in');
+    expect(multiRoles.blocks.get('shared')?.role).toBe('shared-twin-bridge');
+    expect(multiRoles.blocks.get('dr')?.role).not.toBe('shared-twin-bridge');
+    const multiLay = computeLayout(multiSec);
+    expect(
+      areGroupMembersAligned(multiLay, ['tokyo', 'osaka'], DEFAULT_RULE_CONFIG.twinAlignTolPx),
+    ).toBe(true);
+
+    // Fix 3: Nested scope (`analyzeScopeFlow`) forwards `useTwoStage` & `likePeerMap` so standby `like` peer stays synced.
+    const nestedLikeSec = parse(`
+group cloud "Cloud" {
+  group edge "Edge" { node lb "LB" }
+  group pri "Primary" {
+    node p_app "App"
+    node p_db "DB"
+  }
+  group sby "Standby" [like: pri] {
+    node s_app "App"
+    node s_db "DB"
+  }
+  group ops "Ops" { node mon "Mon"; node log "Log" }
+}
+step "Normal" {
+  animate lb --> p_app
+  animate p_app --> p_db
+  static p_db ..> s_db
+  static lb ..> s_app
+  static p_app ..> mon
+  static s_app ..> mon
+  static p_db ..> log
+  static s_db ..> log
+}
+step "Failover" [secondary] {
+  animate lb --> s_app
+  animate s_app --> s_db
+}
+`).document;
+    const nFullFlow = analyzeFlow(nestedLikeSec);
+    expect(nFullFlow.useTwoStage).toBe(true);
+    const nOwners = new Map<string, string>([
+      ['lb', 'edge'],
+      ['p_app', 'pri'],
+      ['p_db', 'pri'],
+      ['s_app', 'sby'],
+      ['s_db', 'sby'],
+      ['mon', 'ops'],
+      ['log', 'ops'],
+    ]);
+    const nScopeFlow = analyzeScopeFlow(
+      new Set(['edge', 'pri', 'sby', 'ops']),
+      ['edge', 'pri', 'sby', 'ops'],
+      nOwners,
+      nFullFlow,
+    );
+    expect(nScopeFlow.useTwoStage).toBe(true);
+    expect(nScopeFlow.auxiliaryZones.has('sby')).toBe(false);
+    expect(nScopeFlow.zoneStage.get('sby')).toBe(nScopeFlow.zoneStage.get('pri'));
+
+    // Fix 4: Multi-hop secondary-only source chain pulls BOTH hops adjacent to Stage-3 primary target,
+    // and all-secondary fallback matches non-secondary bit-for-bit.
+    const multiHopNodes = parse(`
+node n0 "N0"
+node n1 "N1"
+node n2 "N2"
+node n3 "N3"
+node sre "SRE"
+node runbook "Runbook"
+step "Primary" {
+  animate n0 --> n1
+  animate n1 --> n2
+  animate n2 --> n3
+}
+step "Restore" [secondary] {
+  animate sre --> runbook
+  animate runbook --> n3
+}
+`).document;
+    const mhNodeLay = computeLayout(multiHopNodes);
+    expect(rectOf(mhNodeLay.nodes, 'sre').x).toBe(rectOf(mhNodeLay.nodes, 'n1').x);
+    expect(rectOf(mhNodeLay.nodes, 'runbook').x).toBe(rectOf(mhNodeLay.nodes, 'n2').x);
+
+    const multiHopZones = parse(`
+group z0 "Z0" { node a0 "A0" }
+group z1 "Z1" { node a1 "A1" }
+group z2 "Z2" { node a2 "A2" }
+group z3 "Z3" { node a3 "A3" }
+group zsre "SRE" { node u0 "U0" }
+group zrun "Runbook" { node u1 "U1" }
+step "Primary" {
+  animate a0 --> a1
+  animate a1 --> a2
+  animate a2 --> a3
+}
+step "Restore" [secondary] {
+  animate u0 --> u1
+  animate u1 --> a3
+}
+`).document;
+    const mhZoneFlow = analyzeFlow(multiHopZones);
+    expect(mhZoneFlow.zoneStage.get('z3')).toBe(3);
+    expect(mhZoneFlow.zoneStage.get('zrun')).toBe(2);
+    expect(mhZoneFlow.zoneStage.get('zsre')).toBe(1);
+
+    const allSecBase = `
+node a "A"
+node b "B"
+node c "C"
+node aux "Aux"
+step "Only" {
+  animate a --> b
+  animate b --> c
+  static aux --> c
+}
+`;
+    const allSecFlagged = allSecBase.replace('step "Only" {', 'step "Only" [secondary] {');
+    expect(computeLayout(parse(allSecFlagged).document)).toEqual(
+      computeLayout(parse(allSecBase).document),
+    );
   });
 });

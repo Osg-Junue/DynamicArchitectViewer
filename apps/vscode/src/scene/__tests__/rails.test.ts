@@ -213,6 +213,71 @@ describe('finding routes', () => {
     );
     expect(crossings).toEqual([]);
   });
+
+  it('converges same-hub same-style fan-in rails onto one shared trunk', () => {
+    const nodes = [node(100, 100), node(300, 100), node(500, 100), node(800, 340)];
+    const edges: RouteEdge[] = [
+      { ...edge('a', 0, 3), style: 'dashed', bothWays: false },
+      { ...edge('b', 1, 3), style: 'dashed', bothWays: false },
+      { ...edge('c', 2, 3), style: 'dashed', bothWays: false },
+    ];
+    const found = routeEdges(nodes, [], [], edges);
+    const routes = edges.map((e) => found.get(e.id)?.points ?? []);
+    const lastSegs = routes.map((pts) => [pts[pts.length - 2], pts[pts.length - 1]] as const);
+
+    // All three dashed rails enter the target on the exact same horizontal trunk line.
+    const y0 = lastSegs[0]?.[1]?.y ?? Number.NaN;
+    for (const [p, q] of lastSegs) {
+      expect(p?.y).toBeCloseTo(q?.y ?? Number.NaN, 2);
+      expect(q?.y).toBeCloseTo(y0, 2);
+    }
+
+    // Zero strict crossings between the bundled rails.
+    const side = (p: Point, q: Point, r: Point) =>
+      (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const rails = routes.map(stretches);
+    const crossings = rails.flatMap((a, i) =>
+      rails
+        .slice(i + 1)
+        .flatMap((b) =>
+          a.flatMap(([p, q]) =>
+            b.filter(
+              ([r, s]) => side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0,
+            ),
+          ),
+        ),
+    );
+    expect(crossings).toEqual([]);
+  });
+
+  it('keeps solid and dashed fan-in trunks separate even when sharing a hub', () => {
+    const nodes = [node(100, 100), node(280, 100), node(460, 100), node(640, 100), node(900, 340)];
+    const edges: RouteEdge[] = [
+      { ...edge('s1', 0, 4), style: 'solid', bothWays: false },
+      { ...edge('s2', 1, 4), style: 'solid', bothWays: false },
+      { ...edge('d1', 2, 4), style: 'dashed', bothWays: false },
+      { ...edge('d2', 3, 4), style: 'dashed', bothWays: false },
+    ];
+    const found = routeEdges(nodes, [], [], edges);
+    const endOf = (id: string) => {
+      const pts = found.get(id)?.points ?? [];
+      return pts[pts.length - 1];
+    };
+    const s1 = endOf('s1');
+    const s2 = endOf('s2');
+    const d1 = endOf('d1');
+    const d2 = endOf('d2');
+
+    // Solid siblings share a trunk port; dashed siblings share a trunk port.
+    expect(s1?.x).toBeCloseTo(s2?.x ?? Number.NaN, 2);
+    expect(s1?.y).toBeCloseTo(s2?.y ?? Number.NaN, 2);
+    expect(d1?.x).toBeCloseTo(d2?.x ?? Number.NaN, 2);
+    expect(d1?.y).toBeCloseTo(d2?.y ?? Number.NaN, 2);
+
+    // Solid and dashed trunks never share the same collinear segment/port.
+    const dist = Math.hypot((s1?.x ?? 0) - (d1?.x ?? 0), (s1?.y ?? 0) - (d1?.y ?? 0));
+    expect(dist).toBeGreaterThanOrEqual(3.5);
+  });
 });
 
 describe('a line beside another', () => {
@@ -238,6 +303,69 @@ describe('a line beside another', () => {
     const path = search.find(edges[0] as RouteEdge) ?? [];
     const ys = new Set(path.map((p) => grid.ys[(p / grid.W) | 0]));
     expect([...ys]).toEqual([300]);
+  });
+
+  it('attracts a trunk-compatible sibling onto an occupied corridor while keeping other styles off it', () => {
+    // Node 0 at (240, 100), Node 1 at (100, 300), Node 2 at (900, 300).
+    // Edge 1 (1 -> 2) already runs straight along y = 300.
+    // Edge 0 (0 -> 2) has two equal-length 1-bend L-paths:
+    //   upper: right along y = 100, then down into Node 2
+    //   lower: down at x = 240, then right along y = 300 (sharing edge 1's trunk)
+    const nodes = [node(240, 100), node(100, 300), node(900, 300)];
+    const edges = [edge('e0', 0, 2), edge('e1', 1, 2)];
+    const grid = buildGrid(nodes, [], [], edges);
+    const row300 = grid.yIndex.get(300) as number;
+    const trunkCells: number[] = [];
+    grid.xs.forEach((x, ix) => {
+      if (x >= 100 && x <= 900) trunkCells.push(row300 * grid.W + ix);
+    });
+    occupy(grid, trunkCells, 1);
+
+    const sameStyle = new RouteSearch(
+      grid,
+      nodes,
+      edges.map((e) => [e.from, e.to] as const),
+      undefined,
+      [
+        { style: 'dashed', bothWays: false },
+        { style: 'dashed', bothWays: false },
+      ],
+    );
+    sameStyle.recordPorts(edges[1] as RouteEdge, trunkCells, 1);
+    const merged =
+      sameStyle.find(
+        { ...(edges[0] as RouteEdge), style: 'dashed', bothWays: false },
+        undefined,
+        0,
+        0,
+        0,
+        0.62,
+      ) ?? [];
+    const mergedOn300 = merged.filter((p) => grid.ys[(p / grid.W) | 0] === 300).length;
+    expect(mergedOn300).toBeGreaterThanOrEqual(3);
+
+    const diffStyle = new RouteSearch(
+      grid,
+      nodes,
+      edges.map((e) => [e.from, e.to] as const),
+      undefined,
+      [
+        { style: 'solid', bothWays: false },
+        { style: 'dashed', bothWays: false },
+      ],
+    );
+    diffStyle.recordPorts(edges[1] as RouteEdge, trunkCells, 1);
+    const separate =
+      diffStyle.find(
+        { ...(edges[0] as RouteEdge), style: 'solid', bothWays: false },
+        undefined,
+        0,
+        0,
+        0,
+        0.62,
+      ) ?? [];
+    const separateOn100 = separate.filter((p) => grid.ys[(p / grid.W) | 0] === 100).length;
+    expect(separateOn100).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -369,16 +497,32 @@ describe('the rails of a diagram', () => {
   });
 
   it.each(LARGE_DIAGRAMS)('%s: no rail is drawn on another one', (_, dsl) => {
-    // Lines of the grid stood nearer to each other than rails are set apart, and each line
-    // spread its rails on its own: two rails ran half a unit apart for hundreds of units, as
-    // one thick line. A station that many rails meet on one side still sets them nearer than
-    // the 7 they keep elsewhere, but never so near that they touch.
+    // Unrelated or different-style rails must stay cleanly separated (`>= RAIL_WIDTH + 0.5`).
+    // Same-style, same-directionality rails that share a hub may collapse onto an exact shared
+    // trunk (`apart < 0.01`, deduplicated in `buildScene`), never smudged in `(0.01, 3.5)`.
     const rails = viewOf(dsl).edges.flatMap((e) =>
-      'points' in e.path ? [{ id: e.id, parts: stretches(e.path.points) }] : [],
+      'points' in e.path
+        ? [
+            {
+              id: e.id,
+              from: e.from,
+              to: e.to,
+              style: e.style,
+              direction: e.direction,
+              parts: stretches(e.path.points),
+            },
+          ]
+        : [],
     );
     const span = (a: number, b: number) => [Math.min(a, b), Math.max(a, b)] as const;
     for (const [i, a] of rails.entries()) {
       for (const b of rails.slice(i + 1)) {
+        const canBundle =
+          a.style === b.style &&
+          a.direction === b.direction &&
+          (a.direction === 'bidirectional'
+            ? a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to
+            : a.from === b.from || a.to === b.to);
         for (const [p, q] of a.parts) {
           for (const [r, s] of b.parts) {
             const upright = p.x === q.x;
@@ -387,6 +531,7 @@ describe('the rails of a diagram', () => {
             const [from, to] = upright ? span(r.y, s.y) : span(r.x, s.x);
             if (Math.min(hi, to) - Math.max(lo, from) < 20) continue;
             const apart = Math.abs(upright ? p.x - r.x : p.y - r.y);
+            if (canBundle && apart < 0.01) continue;
             expect(apart, `${a.id} beside ${b.id}`).toBeGreaterThanOrEqual(RAIL_WIDTH + 0.5);
           }
         }

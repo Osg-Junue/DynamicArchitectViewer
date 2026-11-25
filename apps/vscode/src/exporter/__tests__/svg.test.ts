@@ -699,6 +699,25 @@ describe('planCamera', () => {
       }
     }
   });
+
+  it('keeps all overview still rails neutral (solid/dashed only) while preserving animated flow colors', () => {
+    const dsl = sampleDsl('enterprise-zero-trust-10anim');
+    const still = exportSvg(dsl, { animate: false });
+    const railAttrs = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
+    expect(railAttrs.length).toBeGreaterThan(0);
+    for (const rail of railAttrs) {
+      expect(rail.stroke).toBe('var(--dav-edge)');
+    }
+
+    // Animated SVG still renders colored active flow overlays and packets.
+    const animated = exportSvg(dsl);
+    const flowStrokes = new Set(
+      attrs(animated, 'path')
+        .filter((a) => a.class === 'dav-flow')
+        .map((a) => a.stroke),
+    );
+    expect([...flowStrokes].some((s) => s && s !== 'var(--dav-edge)')).toBe(true);
+  });
 });
 
 describe('toXml', () => {

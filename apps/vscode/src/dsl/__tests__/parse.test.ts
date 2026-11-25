@@ -193,9 +193,10 @@ describe('parse: diagnostics', () => {
       ['invalid-self-arrow'],
     ],
     ['undefined state target', 'step "s" { state x [visible: true] }', ['undefined-reference']],
+    ['animate to group allowed', 'node a\ngroup g {}\nstep "s" { animate a --> g }', []],
     [
-      'animate to group',
-      'node a\ngroup g {}\nstep "s" { animate a --> g }',
+      'like targeting node',
+      'node a\ngroup g [like: a] {}\nstep "s" {}',
       ['reference-kind-mismatch'],
     ],
     ['unknown attribute', 'node a [shape: box]\nstep "s" {}', ['unknown-attribute']],
@@ -313,8 +314,8 @@ describe('parse: diagnostics', () => {
   });
 
   it('localizes kind names', () => {
-    const [d] = parse('node a\ngroup g {}\nstep "s" { animate a --> g }').diagnostics;
-    expect(d && formatDiagnostic(d, 'ja')).toBe('"g" はグループです（ノードを指定してください）');
+    const [d] = parse('node a\ngroup g [like: a] {}\nstep "s" {}').diagnostics;
+    expect(d && formatDiagnostic(d, 'ja')).toBe('"a" はノードです（グループを指定してください）');
   });
 
   it('keeps valid content around errors', () => {
@@ -520,5 +521,31 @@ step "Run" {
     expect(document.steps[0]?.animations[1]?.to).toBe('code');
     expect(document.steps[0]?.animations[1]?.code).toEqual({ lang: 'code', body: 'pong' });
     expect(document.steps[0]?.animations[2]?.code).toEqual({ lang: 'dav', body: 'node api' });
+  });
+
+  it('parses step [secondary] flag and validates flag vs valued attributes', () => {
+    const ok = parse(
+      'node a\nnode b\nstep "Primary" {\n  animate a --> b\n}\nstep "Failover" [secondary] {\n  animate b --> a\n}\n',
+    );
+    expect(ok.diagnostics).toEqual([]);
+    expect(ok.document.steps[0]?.secondary).toBeUndefined();
+    expect(ok.document.steps[1]?.secondary).toBe(true);
+
+    const valuedFlag = parse('node a\nstep "S" [secondary: true] {}\n');
+    expect(valuedFlag.diagnostics.map((d) => d.code)).toEqual(['invalid-attribute-value']);
+    expect(valuedFlag.document.steps[0]?.secondary).toBeUndefined();
+
+    const missingValue = parse('node a [icon]\nstep "S" {}\n');
+    expect(missingValue.diagnostics.map((d) => d.code)).toEqual(['invalid-attribute-value']);
+
+    const unknownStepAttr = parse('node a\nstep "S" [color: red] {}\n');
+    expect(unknownStepAttr.diagnostics.map((d) => d.code)).toEqual(['unknown-attribute']);
+    expect(
+      unknownStepAttr.diagnostics[0] && formatDiagnostic(unknownStepAttr.diagnostics[0], 'en'),
+    ).toBe('Attribute "color" is not allowed on a step');
+
+    const dupFlag = parse('node a\nstep "S" [secondary, secondary] {}\n');
+    expect(dupFlag.diagnostics.map((d) => d.code)).toEqual(['duplicate-attribute']);
+    expect(dupFlag.document.steps[0]?.secondary).toBe(true);
   });
 });

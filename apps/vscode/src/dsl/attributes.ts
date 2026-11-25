@@ -45,6 +45,7 @@ export interface ParsedAttrs<O extends AttrOwner> {
 const EXPECTED_BY_TYPE: Record<AttrType, string> = {
   string: '"..."',
   bool: 'true | false',
+  flag: 'flag (no value)',
   color: COLOR_NAMES.join(' | '),
   stateColor: [...COLOR_NAMES, COLOR_RESET].join(' | '),
   icon: ICON_NAMES.join(' | '),
@@ -86,8 +87,9 @@ export function readAttributes<O extends AttrOwner>(
 
     for (const attr of node.getChildren('Attribute')) {
       const nameNode = attr.getChild('AttrName');
+      if (!nameNode) continue;
       const valueNode = attributeValueNode(attr);
-      if (!nameNode || !valueNode) continue;
+      const hasColon = attr.getChild(':') !== null;
       const name = sliceOf(text, nameNode);
 
       const type = Object.hasOwn(schema, name) ? schema[name] : undefined;
@@ -99,6 +101,28 @@ export function readAttributes<O extends AttrOwner>(
         report('duplicate-attribute', 'warning', nameNode, { name });
       }
       seen.add(name);
+
+      if (type === 'flag') {
+        if (valueNode) {
+          report('invalid-attribute-value', 'error', valueNode, {
+            name,
+            expected: EXPECTED_BY_TYPE.flag,
+          });
+          continue;
+        }
+        if (hasColon) continue;
+        entries.set(name, { value: true, node: nameNode });
+        continue;
+      }
+      if (!valueNode) {
+        if (!hasColon) {
+          report('invalid-attribute-value', 'error', nameNode, {
+            name,
+            expected: EXPECTED_BY_TYPE[type],
+          });
+        }
+        continue;
+      }
 
       const value = convertValue(text, name, type, valueNode, report);
       if (value !== undefined) entries.set(name, { value, node: valueNode });
@@ -134,6 +158,8 @@ function convertValue(
       return node.name === 'String' ? readStringLiteral(text, node, report) : invalid();
     case 'bool':
       return node.name === 'Boolean' ? raw === 'true' : invalid();
+    case 'flag':
+      return invalid();
     case 'color':
     case 'stateColor':
       if (node.name !== 'Identifier' && node.name !== 'Color') return invalid();
