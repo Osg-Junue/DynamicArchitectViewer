@@ -270,19 +270,6 @@ step "S" {
     });
   });
 
-  it('formats step [secondary] flags canonically and idempotently', () => {
-    const messy =
-      'node a\nnode b\nstep   "Primary"  {\n  animate a --> b\n}\nstep  "Failover"  [ secondary , ]  {\n  animate b --> a\n}\nstep "Empty" [secondary] {\n}\n';
-    const expected =
-      'node a\nnode b\nstep "Primary" {\n  animate a --> b\n}\nstep "Failover" [secondary] {\n  animate b --> a\n}\nstep "Empty" [secondary] {}\n';
-    const once = format(messy);
-    expect(once).toBe(expected);
-    expect(format(once)).toBe(once);
-    expect(parse(once).document).toEqual(parse(messy).document);
-    expect(parse(once).document.steps[1]?.secondary).toBe(true);
-    expect(parse(once).document.steps[2]?.secondary).toBe(true);
-  });
-
   it.each(SAMPLE_TEMPLATES.map((s) => [s.id, s.dsl] as const))(
     '%s: is idempotent and preserves semantics',
     (_, dsl) => {

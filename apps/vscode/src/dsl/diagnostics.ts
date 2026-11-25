@@ -86,22 +86,18 @@ const KIND_LABELS: Record<Locale, Record<string, string>> = {
   ja: {
     node: 'ノード',
     group: 'グループ',
-    step: 'step',
     state: 'state',
     animate: 'animate',
     static: 'static',
-    'flag (no value)': 'フラグ（値なし）',
     'group id': 'グループID',
   },
   // With their article, which depends on the word: "a node", "an animate".
   en: {
     node: 'a node',
     group: 'a group',
-    step: 'a step',
     state: 'a state',
     animate: 'an animate',
     static: 'a static',
-    'flag (no value)': 'flag (no value)',
     'group id': 'group id',
   },
 };

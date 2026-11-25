@@ -50,7 +50,6 @@ interface StaticOutline {
 interface StepOutline {
   number: number;
   title: string;
-  secondary?: boolean;
   desc?: string;
   focus: string[];
   /** State overrides active during this step only (v2 steps are self-contained). */
@@ -212,7 +211,6 @@ function outlineOf(doc: DavDocument): Outline {
     const out: StepOutline = {
       number,
       title: step.title,
-      ...(step.secondary ? { secondary: true } : {}),
       focus: step.focus,
       changes,
       statics,
@@ -315,11 +313,7 @@ function render(file: string, doc: DavDocument, outline: Outline): string {
       'Packets are listed in the order they travel. Packets with the same number and a letter (2a, 2b) travel at the same time.',
     );
     for (const step of outline.steps) {
-      lines.push(
-        '',
-        `### Step ${step.number}: ${step.title}${step.secondary ? ' [secondary]' : ''}`,
-        '',
-      );
+      lines.push('', `### Step ${step.number}: ${step.title}`, '');
       if (step.desc) lines.push(step.desc.replace(/\n/g, ' '), '');
       if (step.focus.length > 0) lines.push(`Focus: ${step.focus.map(named).join(', ')}`);
       for (const change of step.changes) lines.push(`State in this step: ${change}`);

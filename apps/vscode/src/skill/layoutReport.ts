@@ -1,6 +1,5 @@
 import '../scene/registerLayoutEvaluator';
 import { type BackEdge, backEdgesOf, computeLayout, type Rect, zonesPlacedFreely } from '../layout';
-import { primaryStepsOf } from '../layout/flow';
 import type { LikeClass, TemplateGroupSlot } from '../layout/likeGroups';
 import { linksOf, properlyCross, type Segment, segmentsOf, shareStation } from '../layout/links';
 import { enclosingRect } from '../layout/metrics';
@@ -201,15 +200,6 @@ export function layoutReport(doc: DavDocument): LayoutReport {
     if (roleEntries.length > 0) {
       summary.push(`layout: zone roles: ${roleEntries.join(', ')}`);
     }
-  }
-  const secondarySteps = doc.steps.filter((s) => s.secondary).map((s) => s.index + 1);
-  if (secondarySteps.length > 0) {
-    const twoStage = primaryStepsOf(doc) !== doc.steps;
-    summary.push(
-      twoStage
-        ? `layout: secondary steps: ${secondarySteps.join(', ')} (primary steps set flow backbone)`
-        : `layout: secondary steps: ${secondarySteps.join(', ')} (all active steps secondary; fallback to normal flow)`,
-    );
   }
   const likeClasses = orderedLikeClasses(doc);
   if (likeClasses.length > 0) {

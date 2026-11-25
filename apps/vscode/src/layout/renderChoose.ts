@@ -508,19 +508,14 @@ class BudgetedDiagramContext {
     };
     for (const ident of this.allIds) this.subtreeSets.set(ident, new Set(buildSub(ident)));
 
-    const orderedSteps = doc.steps.some((s) => s.secondary)
-      ? [...doc.steps.filter((s) => !s.secondary), ...doc.steps.filter((s) => s.secondary)]
-      : doc.steps;
-    for (let stepOrd = 0; stepOrd < orderedSteps.length; stepOrd++) {
-      const st = orderedSteps[stepOrd];
-      if (!st) continue;
+    for (const st of doc.steps) {
       for (const c of st.animations) {
-        if (!this.nodeFirstStep.has(c.from)) this.nodeFirstStep.set(c.from, stepOrd);
-        if (!this.nodeFirstStep.has(c.to)) this.nodeFirstStep.set(c.to, stepOrd + 0.25);
+        if (!this.nodeFirstStep.has(c.from)) this.nodeFirstStep.set(c.from, st.index);
+        if (!this.nodeFirstStep.has(c.to)) this.nodeFirstStep.set(c.to, st.index + 0.25);
       }
       for (const c of st.statics) {
-        if (!this.nodeFirstStep.has(c.from)) this.nodeFirstStep.set(c.from, stepOrd + 0.5);
-        if (!this.nodeFirstStep.has(c.to)) this.nodeFirstStep.set(c.to, stepOrd + 0.75);
+        if (!this.nodeFirstStep.has(c.from)) this.nodeFirstStep.set(c.from, st.index + 0.5);
+        if (!this.nodeFirstStep.has(c.to)) this.nodeFirstStep.set(c.to, st.index + 0.75);
       }
     }
 

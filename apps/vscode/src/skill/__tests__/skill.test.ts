@@ -870,57 +870,6 @@ step "Traffic" {
       expect(outlined.stdout).toContain('1. Client (client) → App Tier (app) : "HTTPS"');
       expect(outlined.stdout).toContain('2. App Tier (app) → Store Tier (store) : "Write"');
     });
-
-    it('reports step [secondary] in dav-check --detail and dav-outline', () => {
-      const secDsl = `title "Failover"
-node a "A"
-node b "B"
-node c "C"
-step "Normal" {
-  desc "Normal forward flow."
-  animate a --> b : "Req" [desc: "Send to B"] {
-    code text "ok"
-  }
-  animate b --> c : "Write" [desc: "Write to C"]
-}
-step "Rollback" [secondary] {
-  desc "Reverse rollback path."
-  animate c --> a : "Rollback" [desc: "Notify A"]
-}
-`;
-      const file = fileWith(secDsl);
-      const checked = check('--detail', file);
-      expect(checked.status).toBe(0);
-      expect(checked.stdout).toContain(
-        'layout: secondary steps: 2 (primary steps set flow backbone)',
-      );
-
-      const outlined = run(OUTLINER, file);
-      expect(outlined.status).toBe(0);
-      expect(outlined.stdout).toContain('### Step 1: Normal');
-      expect(outlined.stdout).not.toContain('### Step 1: Normal [secondary]');
-      expect(outlined.stdout).toContain('### Step 2: Rollback [secondary]');
-
-      const jsonOut = run(OUTLINER, '--json', file);
-      expect(jsonOut.status).toBe(0);
-      const parsed = JSON.parse(jsonOut.stdout);
-      expect(parsed.steps[0].secondary).toBeUndefined();
-      expect(parsed.steps[1].secondary).toBe(true);
-
-      const allSecFile = fileWith(`title "All Secondary"
-node a "A"
-node b "B"
-step "Only" [secondary] {
-  desc "Only step."
-  animate a --> b : "Go" [desc: "Go to B"]
-}
-`);
-      const allSecChecked = check('--detail', allSecFile);
-      expect(allSecChecked.status).toBe(0);
-      expect(allSecChecked.stdout).toContain(
-        'layout: secondary steps: 1 (all active steps secondary; fallback to normal flow)',
-      );
-    });
   });
 });
 

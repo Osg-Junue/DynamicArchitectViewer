@@ -1,5 +1,4 @@
 import type { DavDocument, DavGroup, DavNode } from '../model/types';
-import { primaryStepsOf } from './flow';
 import { bboxSize, isOneWaySerialPair } from './layoutGeom';
 import {
   bottomOf,
@@ -547,7 +546,7 @@ function extractMainFlowUncached(doc: DavDocument): MainFlowResult {
     wrapEligibleBlockEdges: new Set(),
   });
 
-  const flowSteps = primaryStepsOf(doc);
+  const flowSteps = doc.steps;
   const allAnims: Array<{ si: number; sti: number; from: string; to: string; dashed: boolean }> =
     [];
   const collectStepLinks = (useStatics: boolean) => {

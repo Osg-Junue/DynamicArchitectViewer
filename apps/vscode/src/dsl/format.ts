@@ -157,8 +157,7 @@ class Printer {
     const items = node.getChildren('Attribute').map((attr) => {
       const name = attr.getChild('AttrName');
       const value = attributeValueNode(attr);
-      const key = name ? sliceOf(this.text, name) : '';
-      return value ? `${key}: ${sliceOf(this.text, value)}` : key;
+      return `${name ? sliceOf(this.text, name) : ''}: ${value ? sliceOf(this.text, value) : ''}`;
     });
     return `[${items.join(', ')}]`;
   }

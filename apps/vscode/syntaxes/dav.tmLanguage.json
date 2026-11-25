@@ -123,12 +123,6 @@
           }
         },
         {
-          "match": "(?:(?<=\\[|,)|^)\\s*\\b(secondary)\\b(?=\\s*(?:,|\\]|$))",
-          "captures": {
-            "1": { "name": "variable.other.property.dav" }
-          }
-        },
-        {
           "match": "\\b(icon|sub|badge|color|border|mount|like|visible|parallel|desc|code)\\s*(:)",
           "captures": {
             "1": { "name": "variable.other.property.dav" },

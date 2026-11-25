@@ -67,7 +67,6 @@ docs/shop.dav: layout: crossings by the zones the two connections join, "A" for 
 | `"GCP" 6 x 7` | The columns and rows that the nodes of that zone take, those of the zones inside it included |
 | `"GCP" × "GCP"–"External" 44` | Given for a diagram with zones and crossings: 44 times, a connection inside "GCP" crosses one between "GCP" and "External". A zone is one at the top level, with the zones inside it, and a node outside every zone is named by its ID. Each crossing is counted once, so the counts add up to the crossings. The ten kinds with the most are given, and the rest summed |
 | `zone roles: ...` | Given for a diagram with zones when the layout infers non-pipeline roles (`external-in`, `external-out`, `shared-twin-bridge`, `shared-foundation`) from the graph structure |
-| `secondary steps: ...` | Given when any step declares `[secondary]`: lists the 1-based step numbers excluded from the primary flow backbone (or notes fallback when every step with connections is secondary) |
 | `like (...): ...` | Given when any group declares `like`: each class's members, matched slot count (plus any `(empty)` unmatched slots), and alignment (`aligned row`, `aligned column`, `unaligned`, or `template`) |
 
 The layout is chosen as a whole, so one more edge, even a self-loop, can move zones to other places. Read the lines again after every change to the structure, and compare them with the picture you had in mind:

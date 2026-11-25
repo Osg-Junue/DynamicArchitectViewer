@@ -2,7 +2,7 @@ import { synthesizedConnections } from '../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH, pushToMap, textWidth } from '../model/text';
 import type { DavConnection, DavDocument } from '../model/types';
 import { ancestorIds, parentMap, topLevelGroups } from '../model/zones';
-import { analyzeFlow, type FlowAnalysis, primaryStepsOf } from './flow';
+import { analyzeFlow, type FlowAnalysis } from './flow';
 import { crossingsOf, type Link, segmentsOf } from './links';
 import {
   EMPTY_GROUP_CONTENT,
@@ -332,8 +332,7 @@ export function computeColumnLayout(
   // Pull grouped static-only source nodes (in-degree 0) right to sit beside their earliest
   // downstream target so auxiliary accessories (e.g. KMS -> SQS) do not stretch their group's
   // frame into column 0 and displace external primary callers above the group.
-  const hasTwoStage = primaryStepsOf(doc) !== doc.steps;
-  if (!rankOverrides && flow.hasAnimate && (doc.groups.length > 0 || hasTwoStage)) {
+  if (!rankOverrides && flow.hasAnimate && doc.groups.length > 0) {
     const hasIn = new Set(rankEdges.map(([, v]) => v));
     const hasNonStatic = new Set<string>();
     for (const c of flow.connections) {
@@ -342,55 +341,17 @@ export function computeColumnLayout(
         hasNonStatic.add(c.to);
       }
     }
-    if (hasTwoStage) {
-      // Relax multi-hop secondary-only source chains (e.g. sre -> runbook -> primary_db) iteratively
-      // so every hop sits directly adjacent to its downstream primary target.
-      const outMap = new Map<string, string[]>();
-      for (const [u, v] of rankEdges) pushToMap(outMap, u, v);
-      const reachableFromPri = new Set<string>(hasNonStatic);
-      const pQueue = [...hasNonStatic];
-      for (let head = 0; head < pQueue.length; head++) {
-        const u = pQueue[head];
-        if (u === undefined) continue;
-        for (const v of outMap.get(u) ?? []) {
-          if (!reachableFromPri.has(v)) {
-            reachableFromPri.add(v);
-            pQueue.push(v);
-          }
+    for (const n of doc.nodes) {
+      if (n.parentId === undefined || hasIn.has(n.id) || hasNonStatic.has(n.id)) continue;
+      let minTarget = Number.POSITIVE_INFINITY;
+      for (const [u, v] of rankEdges) {
+        if (u === n.id) {
+          const r = ranks.rank.get(v);
+          if (r !== undefined && r < minTarget) minTarget = r;
         }
       }
-      const sourceNodes = doc.nodes.filter((n) => !reachableFromPri.has(n.id));
-      for (let round = 0; round < sourceNodes.length; round++) {
-        let changed = false;
-        for (const n of sourceNodes) {
-          const targets = outMap.get(n.id);
-          if (!targets || targets.length === 0) continue;
-          let minTarget = Number.POSITIVE_INFINITY;
-          for (const v of targets) {
-            const r = ranks.rank.get(v);
-            if (r !== undefined && r < minTarget) minTarget = r;
-          }
-          const desired = minTarget - 1;
-          if (Number.isFinite(desired) && desired > (ranks.rank.get(n.id) ?? 0)) {
-            ranks.rank.set(n.id, desired);
-            changed = true;
-          }
-        }
-        if (!changed) break;
-      }
-    } else {
-      for (const n of doc.nodes) {
-        if (n.parentId === undefined || hasIn.has(n.id) || hasNonStatic.has(n.id)) continue;
-        let minTarget = Number.POSITIVE_INFINITY;
-        for (const [u, v] of rankEdges) {
-          if (u === n.id) {
-            const r = ranks.rank.get(v);
-            if (r !== undefined && r < minTarget) minTarget = r;
-          }
-        }
-        if (Number.isFinite(minTarget) && minTarget >= 2) {
-          ranks.rank.set(n.id, minTarget - 1);
-        }
+      if (Number.isFinite(minTarget) && minTarget >= 2) {
+        ranks.rank.set(n.id, minTarget - 1);
       }
     }
   }

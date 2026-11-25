@@ -117,7 +117,6 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 | To get this | Do this |
 | :--- | :--- |
 | Place the main backbone left to right | Write the normal forward `animate` flow in the earliest steps |
-| Keep failover, retry, or ops steps from distorting the primary backbone | Mark those steps with `[secondary]` (`step "Failover" [secondary] { ... }`) |
 | Keep background / telemetry / replication lines from distorting the backbone | Declare them with `static` (for example `static primary ..> replica` or `static vpc ..> cloudwatch`) |
 | Swap two sibling nodes in a column | Swap their `node` declarations |
 | Keep related components together | Put them in a `group`, nesting groups to mirror real architectural boundaries |

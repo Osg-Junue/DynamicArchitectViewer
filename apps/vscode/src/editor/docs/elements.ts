@@ -205,7 +205,6 @@ export function attributeMatrix(ctx: DocContext): HTMLElement {
   const typeLabel: Record<string, string> = {
     string: '"…"',
     bool: 'true | false',
-    flag: ctx.t('フラグ（値なし）', 'flag'),
     color: ctx.t('色名', 'color'),
     stateColor: `${ctx.t('色名', 'color')} | ${COLOR_RESET}`,
     icon: ctx.t('アイコン名', 'icon'),

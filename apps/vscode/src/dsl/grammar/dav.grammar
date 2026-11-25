@@ -18,7 +18,7 @@ Label { String }
 
 EdgeLabel { ":" String }
 
-Step { kw<"step"> String Attributes? StepBody }
+Step { kw<"step"> String StepBody }
 StepBody { "{" stepStatement* "}" }
 
 stepStatement { Desc | Focus | State | Animate | Static }
@@ -32,7 +32,7 @@ Code { ckw<"code"> CodeLang? (String CodeFence | CodeFence | String) }
 CodeLang { Identifier }
 
 Attributes { "[" (Attribute ("," Attribute)* ","?)? "]" }
-Attribute { AttrName (":" value)? }
+Attribute { AttrName ":" value }
 AttrName { Identifier | kw<"desc"> }
 value { String | Number | Color | Identifier | Boolean }
 Boolean { kw<"true"> | kw<"false"> }

@@ -304,7 +304,7 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
     render(ctx) {
       const { t } = ctx;
       return [
-        syntax('step "Title" [secondary]? { ... }'),
+        syntax('step "Title" { ... }'),
         live(ctx, STEPS_DSL, { matrix: true }),
         table(
           [t('文', 'Statement'), t('書式', 'Form'), t('範囲', 'Scope'), t('効果', 'Effect')],
@@ -356,10 +356,6 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
           t(
             '`animate` のないステップは動きません。全再生では保持時間だけ表示して次へ進みます。',
             'A step with no `animate` has no motion. Under Play all, it holds for the hold time, then advances.',
-          ),
-          t(
-            '障害切替や復旧などの副次シナリオには `step "障害切替" [secondary] { ... }` を付けられます。通常ステップの流れを優先して配置し、副次ステップだけの要素も主系統の近くに収まります（再生順や見た目は変わりません）。',
-            'Add `[secondary]` on failover, rollback, or recovery scenes (`step "Failover" [secondary] { ... }`). Primary steps establish the left-to-right flow first so reverse or fallback edges do not distort the layout; playback order and rendering stay unchanged.',
           ),
         ]),
       ];

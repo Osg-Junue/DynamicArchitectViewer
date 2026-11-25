@@ -1,11 +1,5 @@
 import type { DavDocument, DavGroup } from '../model/types';
-import {
-  analyzeFlow,
-  analyzeScopeFlow,
-  type FlowAnalysis,
-  flowPairKey,
-  primaryStepsOf,
-} from './flow';
+import { analyzeFlow, analyzeScopeFlow, type FlowAnalysis, flowPairKey } from './flow';
 import { getLayoutTreeIndex } from './layoutGeom';
 import {
   addToMapList,
@@ -167,7 +161,6 @@ interface DocRoleCache {
   readonly topOwnerOf: Map<string, string>;
   readonly rawEdges: readonly RawEdge[];
   readonly rawSolidDir: ReadonlySet<string>;
-  readonly rawAnimatedPairs: ReadonlySet<string>;
   readonly fullFlow: FlowAnalysis;
   readonly twins: readonly TwinPair[];
   readonly mainFlow: MainFlowResult;
@@ -207,7 +200,6 @@ function getDocCache(doc: DavDocument): DocRoleCache {
   }
 
   const rawSolidDir = new Set<string>();
-  const rawAnimatedPairs = new Set<string>();
   const rawDedup = new Map<string, RawEdge>();
   const recordRaw = (
     from: string,
@@ -217,7 +209,6 @@ function getDocCache(doc: DavDocument): DocRoleCache {
     direction: 'forward' | 'bidirectional',
   ) => {
     if (from === to) return;
-    if (animate) rawAnimatedPairs.add(flowPairKey(from, to));
     const key = `${from}\0${to}\0${animate ? 'A' : 'S'}`;
     const prev = rawDedup.get(key);
     if (!prev) {
@@ -232,11 +223,9 @@ function getDocCache(doc: DavDocument): DocRoleCache {
     }
   };
 
-  const hasTwoStage = primaryStepsOf(doc) !== doc.steps;
   for (const st of doc.steps) {
-    const isPrimaryStep = !hasTwoStage || !st.secondary;
     for (const a of st.animations) {
-      recordRaw(a.from, a.to, true, isPrimaryStep && a.style === 'solid', a.direction);
+      recordRaw(a.from, a.to, true, a.style === 'solid', a.direction);
     }
     for (const s of st.statics) {
       recordRaw(s.from, s.to, false, s.style === 'solid', s.direction);
@@ -251,7 +240,6 @@ function getDocCache(doc: DavDocument): DocRoleCache {
     topOwnerOf,
     rawEdges: [...rawDedup.values()],
     rawSolidDir,
-    rawAnimatedPairs,
     fullFlow: analyzeFlow(doc),
     twins: detectSiblingTwins(doc),
     mainFlow: extractMainFlow(doc),
@@ -473,10 +461,7 @@ function getScopeContext(
         su.solidPrimaryOut++;
         sv.solidPrimaryIn++;
       }
-    } else if (
-      c.role === 'static' &&
-      (!scFlow.useTwoStage || !cache.rawAnimatedPairs.has(flowPairKey(c.from, c.to)))
-    ) {
+    } else if (c.role === 'static') {
       su.staticOut++;
       sv.staticIn++;
       if (sibGroupSet.has(bv)) su.staticSibGroups.add(bv);

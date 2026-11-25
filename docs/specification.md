@@ -38,7 +38,7 @@ Title        ::= "title" String
 Group        ::= "group" Identifier String? Attributes? "{" (Group | Node)* "}"
 Node         ::= "node" Identifier String? Attributes?
 
-Step         ::= "step" String Attributes? "{" (Desc | Focus | State | Animate | Static)* "}"
+Step         ::= "step" String "{" (Desc | Focus | State | Animate | Static)* "}"
 Desc         ::= "desc" String
 Focus        ::= "focus" Identifier ("," Identifier)*
 State        ::= "state" Identifier Attributes
@@ -49,7 +49,7 @@ Code         ::= "code" CodeLang? (String CodeFence | CodeFence | String)
 CodeLang     ::= Identifier
 
 Attributes   ::= "[" (Attribute ("," Attribute)* ","?)? "]"
-Attribute    ::= (Identifier | "desc") (":" Value)?
+Attribute    ::= (Identifier | "desc") ":" Value
 Value        ::= String | Number | HexColor | Identifier | "true" | "false"
 ```
 
@@ -92,7 +92,6 @@ Each attribute has a type:
 | :--- | :--- |
 | string | A string: `"..."` |
 | boolean | `true` or `false` |
-| flag | A bare attribute name without `: value` (e.g. `[secondary]`) |
 | color | A color name, in any case: `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`, `gray`. In `state` only, also `none`. A color is drawn in a shade that suits the light or dark theme |
 | icon | An icon name, in any case. See [`node`](#node) |
 | border | `solid` or `dashed`, in any case |
@@ -165,7 +164,7 @@ step "Write the order and replicate" {
   static db_pri ..> db_sby : "Sync Replication"
 }
 
-step "Primary database fails over" [secondary] {
+step "Primary database fails over" {
   desc "The primary fails, so the standby is promoted and traffic moves to it."
   focus api, db_pri, db_sby
   state db_pri [badge: "DOWN", color: red]
@@ -177,10 +176,6 @@ step "Primary database fails over" [secondary] {
 The steps play in the order they are written, numbered from 1. The viewer opens on step 1 without playing it: its first phase repeats until the steps are played.
 
 A step's string is its title. Its `desc` statements are its description, joined with line breaks when there are several. The viewer's playback bar shows two lines of it, and the whole text on hover; an exported picture shows two lines, the lines after the second running on at the end of it.
-
-| Attribute | Type | Default | Effect |
-| :--- | :--- | :--- | :--- |
-| `secondary` | flag | absent | Marks a secondary scenario (e.g. failover, rollback, or recovery) for layout. Non-secondary steps establish the diagram's primary left-to-right flow and macro zone stages first; connections that appear only in `[secondary]` steps do not distort primary ranks or zone order, while secondary-only nodes and groups anchor near their primary neighbors. If every step with connections is `[secondary]`, layout falls back to normal ordering. Playback order and step rendering are unchanged |
 
 **Every statement inside a `step` applies to that step only.** `desc`, `focus`, `state`, `animate`, and `static` do not carry over to later steps.
 

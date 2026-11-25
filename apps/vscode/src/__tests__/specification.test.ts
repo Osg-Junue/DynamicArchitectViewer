@@ -62,7 +62,6 @@ function codeRows(text: string): Map<string, string[]> {
 const TYPE_NAMES: Record<AttrType, string> = {
   string: 'string',
   bool: 'boolean',
-  flag: 'flag',
   color: 'color',
   stateColor: 'color, or `none`',
   icon: 'icon',
@@ -94,12 +93,10 @@ describe('docs/specification.md', () => {
   it.each([
     ['node', '`node`'],
     ['group', '`group`'],
-    ['step', '`step`'],
     ['animate', '`animate`'],
     ['static', '`static`'],
   ] as const)('gives %s exactly its attributes, with their types', (owner: AttrOwner, heading) => {
-    const body = owner === 'step' ? (section(heading).split('\n#### ')[0] ?? '') : section(heading);
-    const attributes = codeRows(body);
+    const attributes = codeRows(section(heading));
     const schema = ATTRIBUTE_SCHEMA[owner];
     // The rows of attributes, and not those of arrows, which the same sections have.
     const written = [...attributes.keys()].filter((name) => /^[a-z]+$/.test(name));
@@ -240,13 +237,6 @@ describe('the language as docs/specification.md describes it', () => {
     expect(codes(`group a [like: a] { node x }${foot}`)).toEqual(['invalid-like']);
     expect(codes(`group p {\n  group c [like: p] { node x }\n}${foot}`)).toEqual(['invalid-like']);
     expect(codes(`group p [like: c] {\n  group c { node x }\n}${foot}`)).toEqual(['invalid-like']);
-  });
-
-  it('checks step [secondary] flag and bare attribute diagnostics', () => {
-    expect(codes('node a\nnode b\nstep "S1" [secondary] {\n  animate a --> b\n}\n')).toEqual([]);
-    expect(codes('node a\nstep "S1" [secondary: true] {}\n')).toEqual(['invalid-attribute-value']);
-    expect(codes('node a [icon]\nstep "S1" {}\n')).toEqual(['invalid-attribute-value']);
-    expect(codes('node a\nstep "S1" [badge: "x"] {}\n')).toEqual(['unknown-attribute']);
   });
 
   it('reads animate and code as their sections say', () => {

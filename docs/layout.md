@@ -117,7 +117,6 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 | To get this | Do this |
 | :--- | :--- |
 | Place the main backbone left to right | Write the normal forward `animate` flow in the earliest steps |
-| Keep failover, retry, or ops steps from distorting the primary backbone | Mark those steps with `[secondary]` (`step "Failover" [secondary] { ... }`) |
 | Keep background / telemetry / replication lines from distorting the backbone | Declare them with `static` (for example `static primary ..> replica` or `static vpc ..> cloudwatch`) |
 | Swap two sibling nodes in a column | Swap their `node` declarations |
 | Keep related components together | Put them in a `group`, nesting groups to mirror real architectural boundaries |
@@ -156,7 +155,7 @@ This section is for changing the layout code in [`layout/`](../apps/vscode/src/l
 
 | | |
 | :--- | :--- |
-| Uses | `node` and `group` declarations (including `mount`, `like`, `icon` for group header sizing and `like` slot pairing, and nesting), `label` widths for group minimum header widths, and all `animate` / `static` statements across `steps` (chronological step order, `[secondary]` staging, arrow directionality, `static` label widths, and self-loops) |
+| Uses | `node` and `group` declarations (including `mount`, `like`, `icon` for group header sizing and `like` slot pairing, and nesting), `label` widths for group minimum header widths, and all `animate` / `static` statements across `steps` (chronological step order, arrow directionality, `static` label widths, and self-loops) |
 | Ignores | Pure annotation steps (`desc`, `focus`, `state`), animation descriptions/code blocks, node `sub`/`badge`, and display-only styling (`color`, `border`) |
 | Returns | A plain, JSON-serializable rectangle for each node and group (`Layout`) |
 | Exported HTML | Embeds the `Layout` computed at export, so later layout rule changes do not alter already-exported files |

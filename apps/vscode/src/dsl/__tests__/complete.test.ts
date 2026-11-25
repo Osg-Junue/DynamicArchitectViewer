@@ -57,10 +57,6 @@ describe('computeCompletions', () => {
 
   it('completes attribute keys inside brackets', () => {
     expect(labelsAt(`${dsl}node x [`)).toEqual(expect.arrayContaining(['icon', 'badge', 'color']));
-    const stepText = `${dsl}step "Failover" [`;
-    const stepAttrs = computeCompletions(stepText, stepText.length, true);
-    expect(stepAttrs?.items.map((i) => i.label)).toEqual(['secondary']);
-    expect(stepAttrs?.items[0]?.insertText).toBe('secondary');
   });
 
   it('offers only the elements each statement accepts', () => {

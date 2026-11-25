@@ -351,11 +351,9 @@ class Analyzer {
   }
 
   private readStep(node: SyntaxNode): void {
-    const attrs = this.readAttributes(node.getChild('Attributes'), 'step');
     const step: DavStep = {
       index: this.doc.steps.length,
       title: this.readChildString(node) ?? '',
-      ...(attrs.value('secondary') ? { secondary: true } : {}),
       description: '',
       focus: [],
       states: [],

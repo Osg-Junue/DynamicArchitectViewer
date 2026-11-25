@@ -1,7 +1,6 @@
 import type { DavDocument, DavGroup, DavNode } from '../model/types';
 import { applyBorderMounts } from './borderMount';
 import { buildEstEntryFromDoc, estimate, prepareStructure } from './fastEstimator';
-import { primaryStepsOf } from './flow';
 import { crossingsOf, type Link, linksOf, segmentsOf } from './links';
 import {
   GROUP_PADDING,
@@ -792,7 +791,7 @@ export function alignSiblingTwins(
     if (!cachedDirectedAnim) {
       cachedDirectedAnim = [];
       const seenAnim = new Set<string>();
-      for (const s of primaryStepsOf(doc)) {
+      for (const s of doc.steps) {
         for (const a of s.animations) {
           if (a.from === a.to || a.direction === 'bidirectional') continue;
           const k = `${a.from}\0${a.to}`;
@@ -2644,7 +2643,7 @@ function buildCompactCandidatesForParent(
       }
     }
   }
-  for (const step of primaryStepsOf(doc)) {
+  for (const step of doc.steps) {
     for (const e of step.animations) {
       if (e.direction === 'bidirectional' || e.from === e.to) continue;
       const su = sibOfNode.get(e.from);
