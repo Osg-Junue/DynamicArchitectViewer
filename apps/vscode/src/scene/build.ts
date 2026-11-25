@@ -295,16 +295,126 @@ function groupLabelElement(g: ResolvedGroup, icons: IconShapes): VElement {
 
 const ARROW = 'url(#dav-arrow)';
 
+/** Half-width of a crossing gap along the under-passing rail (3 px rail + 1.5 px round caps => 3 px clear air on each side). */
+const CROSSING_GAP_HALF = 6;
+/** Merge consecutive crossing gaps closer than this so short solid specks never appear between parallel rails. */
+const CROSSING_GAP_MERGE = 6;
+/** Minimum distance from a segment endpoint to count as an interior crossing (excludes T-junctions & corners). */
+const CROSSING_END_TOL = 1.5;
+/** Keep arrowheads, station ports, and rounded corners intact beside a crossing gap. */
+const CROSSING_ARROW_CLEAR = 11;
+const CROSSING_PORT_CLEAR = 3;
+const CROSSING_CORNER_CLEAR = 0.5;
+
+type CrossingGaps = ReadonlyMap<string, readonly number[]>;
+
 function arrowStart(e: ResolvedEdge): string | undefined {
   return e.direction === 'bidirectional' ? ARROW : undefined;
 }
 
-function edgeElement(e: ResolvedEdge): VElement {
+function emitStraightCmds(
+  p0: Point,
+  p1: Point,
+  style: ResolvedEdge['style'],
+  marginStart: number,
+  marginEnd: number,
+  gapsByLine: CrossingGaps,
+): string[] {
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  if (Math.hypot(dx, dy) <= 0.05) return [`L ${fmtPt(p1)}`];
+  const axis: 'h' | 'v' | null = Math.abs(dy) <= 0.05 ? 'h' : Math.abs(dx) <= 0.05 ? 'v' : null;
+  if (!axis) return [`L ${fmtPt(p1)}`];
+  const fixedKey = Math.round((axis === 'h' ? p0.y : p0.x) * 10);
+  const crossings = gapsByLine.get(`${style}|${axis}:${fixedKey}`);
+  if (!crossings || crossings.length === 0) return [`L ${fmtPt(p1)}`];
+
+  const start = axis === 'h' ? p0.x : p0.y;
+  const end = axis === 'h' ? p1.x : p1.y;
+  const dir = end >= start ? 1 : -1;
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  const marginLo = dir > 0 ? marginStart : marginEnd;
+  const marginHi = dir > 0 ? marginEnd : marginStart;
+
+  const rawGaps: Array<[number, number]> = [];
+  for (const c of crossings) {
+    const a = c - CROSSING_GAP_HALF;
+    const b = c + CROSSING_GAP_HALF;
+    if (a >= lo + marginLo && b <= hi - marginHi) {
+      rawGaps.push([a, b]);
+    }
+  }
+  if (rawGaps.length === 0) return [`L ${fmtPt(p1)}`];
+
+  rawGaps.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const mergedGaps: Array<[number, number]> = [rawGaps[0] as [number, number]];
+  for (let i = 1; i < rawGaps.length; i++) {
+    const prev = mergedGaps[mergedGaps.length - 1] as [number, number];
+    const curr = rawGaps[i] as [number, number];
+    if (curr[0] <= prev[1] + CROSSING_GAP_MERGE) {
+      prev[1] = Math.max(prev[1], curr[1]);
+    } else {
+      mergedGaps.push(curr);
+    }
+  }
+
+  const solids = subtractIntervals(lo, hi, mergedGaps);
+  if (solids.length === 0) return [`L ${fmtPt(p1)}`];
+  if (dir < 0) solids.reverse();
+
+  const pt = (along: number): Point =>
+    axis === 'h' ? { x: along, y: p0.y } : { x: p0.x, y: along };
+  const cmds: string[] = [];
+  solids.forEach(([a, b], idx) => {
+    const segStart = dir > 0 ? a : b;
+    const segEnd = dir > 0 ? b : a;
+    if (idx > 0) cmds.push(`M ${fmtPt(pt(segStart))}`);
+    cmds.push(`L ${fmtPt(pt(segEnd))}`);
+  });
+  return cmds;
+}
+
+function formatOrthogonalRoute(e: ResolvedEdge, gapsByLine: CrossingGaps): string {
+  if (!('points' in e.path) || e.path.points.length < 2) return svgPath(e.path);
+  const route = e.path as Route;
+  const pieces = routePieces(route);
+  const first = pieces[0];
+  if (!first) return svgPath(route);
+  const cmds = [`M ${fmtPt(first.from)}`];
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i] as (typeof pieces)[number];
+    if (piece.via) {
+      cmds.push(`Q ${fmtPt(piece.via)} ${fmtPt(piece.to)}`);
+      continue;
+    }
+    const marginStart =
+      i === 0
+        ? e.direction === 'bidirectional'
+          ? CROSSING_ARROW_CLEAR
+          : CROSSING_PORT_CLEAR
+        : pieces[i - 1]?.via
+          ? CROSSING_CORNER_CLEAR
+          : CROSSING_PORT_CLEAR;
+    const marginEnd =
+      i === pieces.length - 1
+        ? CROSSING_ARROW_CLEAR
+        : pieces[i + 1]?.via
+          ? CROSSING_CORNER_CLEAR
+          : CROSSING_PORT_CLEAR;
+    cmds.push(
+      ...emitStraightCmds(piece.from, piece.to, e.style, marginStart, marginEnd, gapsByLine),
+    );
+  }
+  return cmds.join(' ');
+}
+
+function edgeElement(e: ResolvedEdge, gapsByLine?: CrossingGaps): VElement {
   return h(
     'g',
     { class: 'dav-edge', 'data-id': e.id },
     h('path', {
-      d: svgPath(e.path),
+      d: gapsByLine ? formatOrthogonalRoute(e, gapsByLine) : svgPath(e.path),
       fill: 'none',
       stroke: paint(e.color),
       'stroke-dasharray': e.style === 'dashed' ? '1 9' : undefined,
@@ -344,7 +454,7 @@ interface ArrowTip {
 
 interface DrawPrim {
   p0: Point;
-  via?: Point;
+  via?: Point | undefined;
   p1: Point;
   k0: string;
   k1: string;
@@ -353,13 +463,21 @@ interface DrawPrim {
 }
 
 interface DrawnChain {
-  d: string;
+  segs: DrawPrim[];
   startKey: string;
   startOutDir: AxisDir;
   endKey: string;
   endInDir: AxisDir;
   markerStart?: string;
   markerEnd?: string;
+}
+
+interface MergedStraight {
+  axis: 'h' | 'v';
+  fixedKey: number;
+  lo: number;
+  hi: number;
+  style: ResolvedEdge['style'];
 }
 
 interface OrthogonalEdgeInfo {
@@ -435,16 +553,10 @@ function extractOrthogonalEdge(edgeIdx: number, edge: ResolvedEdge): OrthogonalE
   return { edgeIdx, edge, straights, corners, arrows };
 }
 
-/**
- * Renders a connected component of overlapping same-`(style, color)` rails with collinear trunk
- * segments, shared rounded corners, and coincident arrowheads deduplicated so dashed/dotted
- * trunks (`stroke-dasharray: 1 9`) stay evenly spaced with zero double-ink overlap.
- */
-function mergedTrunkElement(infos: readonly OrthogonalEdgeInfo[]): VElement {
-  const first = infos[0] as OrthogonalEdgeInfo;
+function mergeComponentStraights(infos: readonly OrthogonalEdgeInfo[]): MergedStraight[] {
+  const first = infos[0];
+  if (!first) return [];
   const style = first.edge.style;
-  const color = first.edge.color;
-
   const byLine = new Map<
     string,
     { axis: 'h' | 'v'; fixedKey: number; segs: Array<[number, number]> }
@@ -460,8 +572,7 @@ function mergedTrunkElement(infos: readonly OrthogonalEdgeInfo[]): VElement {
       entry.segs.push([s.lo, s.hi]);
     }
   }
-
-  const prims: DrawPrim[] = [];
+  const out: MergedStraight[] = [];
   for (const { axis, fixedKey, segs } of byLine.values()) {
     segs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const merged: Array<[number, number]> = [];
@@ -473,14 +584,121 @@ function mergedTrunkElement(infos: readonly OrthogonalEdgeInfo[]): VElement {
         merged.push([lo, hi]);
       }
     }
-    const fixed = fixedKey / 10;
     for (const [lo, hi] of merged) {
-      if (hi - lo <= 0.05) continue;
-      const p0: Point = axis === 'h' ? { x: round(lo), y: fixed } : { x: fixed, y: round(lo) };
-      const p1: Point = axis === 'h' ? { x: round(hi), y: fixed } : { x: fixed, y: round(hi) };
-      const dir: AxisDir = axis === 'h' ? [1, 0] : [0, 1];
-      prims.push({ p0, p1, k0: ptKey(p0), k1: ptKey(p1), out0: dir, in1: dir });
+      if (hi - lo > 0.05) out.push({ axis, fixedKey, lo, hi, style });
     }
+  }
+  return out;
+}
+
+/**
+ * Finds strict interior orthogonal crossings across all rail components and assigns each crossing's
+ * clean pass-under gap deterministically (solid stays continuous over dashed; horizontal stays
+ * continuous over vertical when both have the same style). T-junctions and corner vertices are
+ * never broken.
+ */
+function computeCrossingGaps(
+  comps: ReadonlyMap<number, readonly OrthogonalEdgeInfo[]>,
+  compStraights: ReadonlyMap<number, readonly MergedStraight[]>,
+): CrossingGaps {
+  const cornerVias = new Set<string>();
+  for (const infos of comps.values()) {
+    for (const info of infos) {
+      for (const c of info.corners) cornerVias.add(ptKey(c.via));
+    }
+  }
+  const horiz: MergedStraight[] = [];
+  const vert: MergedStraight[] = [];
+  for (const list of compStraights.values()) {
+    for (const s of list) {
+      if (s.axis === 'h') horiz.push(s);
+      else vert.push(s);
+    }
+  }
+
+  const gaps = new Map<string, number[]>();
+  const addGap = (key: string, coord: number) => {
+    let list = gaps.get(key);
+    if (!list) {
+      list = [];
+      gaps.set(key, list);
+    }
+    list.push(coord);
+  };
+
+  for (const hSeg of horiz) {
+    const cy = hSeg.fixedKey / 10;
+    for (const vSeg of vert) {
+      const cx = vSeg.fixedKey / 10;
+      if (cx <= hSeg.lo + CROSSING_END_TOL || cx >= hSeg.hi - CROSSING_END_TOL) continue;
+      if (cy <= vSeg.lo + CROSSING_END_TOL || cy >= vSeg.hi - CROSSING_END_TOL) continue;
+      if (cornerVias.has(`${vSeg.fixedKey},${hSeg.fixedKey}`)) continue;
+      if (hSeg.style === 'dashed' && vSeg.style === 'solid') {
+        addGap(`dashed|h:${hSeg.fixedKey}`, cx);
+      } else {
+        addGap(`${vSeg.style}|v:${vSeg.fixedKey}`, cy);
+      }
+    }
+  }
+  return gaps;
+}
+
+function formatChainPath(
+  chain: DrawnChain,
+  style: ResolvedEdge['style'],
+  gapsByLine: CrossingGaps,
+): string {
+  const first = chain.segs[0];
+  if (!first) return '';
+  const cmds = [`M ${fmtPt(first.p0)}`];
+  for (let i = 0; i < chain.segs.length; i++) {
+    const seg = chain.segs[i] as DrawPrim;
+    if (seg.via) {
+      cmds.push(`Q ${fmtPt(seg.via)} ${fmtPt(seg.p1)}`);
+      continue;
+    }
+    const marginStart =
+      i === 0
+        ? chain.markerStart
+          ? CROSSING_ARROW_CLEAR
+          : CROSSING_PORT_CLEAR
+        : chain.segs[i - 1]?.via
+          ? CROSSING_CORNER_CLEAR
+          : CROSSING_PORT_CLEAR;
+    const marginEnd =
+      i === chain.segs.length - 1
+        ? chain.markerEnd
+          ? CROSSING_ARROW_CLEAR
+          : CROSSING_PORT_CLEAR
+        : chain.segs[i + 1]?.via
+          ? CROSSING_CORNER_CLEAR
+          : CROSSING_PORT_CLEAR;
+    cmds.push(...emitStraightCmds(seg.p0, seg.p1, style, marginStart, marginEnd, gapsByLine));
+  }
+  return cmds.join(' ');
+}
+
+/**
+ * Renders a connected component of overlapping same-`(style, color)` rails with collinear trunk
+ * segments, shared rounded corners, and coincident arrowheads deduplicated so dashed/dotted
+ * trunks (`stroke-dasharray: 1 9`) stay evenly spaced with zero double-ink overlap.
+ */
+function mergedTrunkElement(
+  infos: readonly OrthogonalEdgeInfo[],
+  mergedStraights: readonly MergedStraight[],
+  gapsByLine: CrossingGaps,
+): VElement {
+  const first = infos[0] as OrthogonalEdgeInfo;
+  const style = first.edge.style;
+  const color = first.edge.color;
+
+  const prims: DrawPrim[] = [];
+  for (const { axis, fixedKey, lo, hi } of mergedStraights) {
+    const fixed = fixedKey / 10;
+    const p0: Point = axis === 'h' ? { x: round(lo), y: fixed } : { x: fixed, y: round(lo) };
+    const p1: Point = axis === 'h' ? { x: round(hi), y: fixed } : { x: fixed, y: round(hi) };
+    const dir: AxisDir = axis === 'h' ? [1, 0] : [0, 1];
+    prims.push({ p0, p1, k0: ptKey(p0), k1: ptKey(p1), out0: dir, in1: dir });
   }
 
   const seenCorners = new Set<string>();
@@ -557,10 +775,7 @@ function mergedTrunkElement(infos: readonly OrthogonalEdgeInfo[]): VElement {
   const walk = (startIdx: number, fromStart: boolean) => {
     const firstSeg = orient(startIdx, fromStart);
     used[startIdx] = 1;
-    const cmds = [`M ${fmtPt(firstSeg.p0)}`];
-    cmds.push(
-      firstSeg.via ? `Q ${fmtPt(firstSeg.via)} ${fmtPt(firstSeg.p1)}` : `L ${fmtPt(firstSeg.p1)}`,
-    );
+    const segs: DrawPrim[] = [firstSeg];
     let curIdx = startIdx;
     let curEndKey = firstSeg.k1;
     let curInDir = firstSeg.in1;
@@ -569,13 +784,13 @@ function mergedTrunkElement(infos: readonly OrthogonalEdgeInfo[]): VElement {
       if (!nxt) break;
       used[nxt.idx] = 1;
       const seg = orient(nxt.idx, nxt.fromStart);
-      cmds.push(seg.via ? `Q ${fmtPt(seg.via)} ${fmtPt(seg.p1)}` : `L ${fmtPt(seg.p1)}`);
+      segs.push(seg);
       curIdx = nxt.idx;
       curEndKey = seg.k1;
       curInDir = seg.in1;
     }
     chains.push({
-      d: cmds.join(' '),
+      segs,
       startKey: firstSeg.k0,
       startOutDir: firstSeg.out0,
       endKey: curEndKey,
@@ -641,7 +856,7 @@ function mergedTrunkElement(infos: readonly OrthogonalEdgeInfo[]): VElement {
     { class: 'dav-edge dav-edge-trunk', 'data-ids': infos.map((i) => i.edge.id).join(',') },
     ...chains.map((c) =>
       h('path', {
-        d: c.d,
+        d: formatChainPath(c, style, gapsByLine),
         fill: 'none',
         stroke,
         'stroke-dasharray': dash,
@@ -732,6 +947,12 @@ function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
     comp.push(info);
   }
 
+  const compStraights = new Map<number, MergedStraight[]>();
+  for (const [root, comp] of comps) {
+    compStraights.set(root, mergeComponentStraights(comp));
+  }
+  const gapsByLine = computeCrossingGaps(comps, compStraights);
+
   const emitted = new Set<number>();
   const out: VElement[] = [];
   edges.forEach((e, idx) => {
@@ -742,12 +963,12 @@ function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
     const r = find(idx);
     const comp = comps.get(r);
     if (!comp || comp.length < 2) {
-      out.push(edgeElement(e));
+      out.push(edgeElement(e, gapsByLine));
       return;
     }
     if (emitted.has(r)) return;
     emitted.add(r);
-    out.push(mergedTrunkElement(comp));
+    out.push(mergedTrunkElement(comp, compStraights.get(r) ?? [], gapsByLine));
   });
   return out;
 }

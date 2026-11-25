@@ -1012,3 +1012,159 @@ step "Fan-in" {
     expect(internal && 'points' in internal.path).toBe(true);
   });
 });
+
+describe('orthogonal crossing gaps in buildScene', () => {
+  const emptyView = (edges: ResolvedView['edges']): ResolvedView => ({
+    title: '',
+    stepIndex: null,
+    nodes: [],
+    groups: [],
+    edges,
+    phases: [],
+    phaseDurations: [],
+  });
+
+  const makeEdge = (
+    id: string,
+    points: readonly { x: number; y: number }[],
+    style: 'solid' | 'dashed' = 'solid',
+    direction: 'forward' | 'bidirectional' = 'forward',
+  ): ResolvedView['edges'][number] => ({
+    id,
+    from: id.split('->')[0] ?? 'a',
+    to: id.split('->')[1] ?? 'b',
+    path: { points },
+    color: 'var(--dav-edge)',
+    style,
+    direction,
+    active: false,
+  });
+
+  const railPathById = (scene: VElement, id: string): string => {
+    const group = findAll(scene, (e) => e.attrs['data-id'] === id)[0];
+    const path = group ? findAll(group, (e) => e.attrs.class === 'dav-rail')[0] : undefined;
+    return String(path?.attrs.d ?? '');
+  };
+
+  it('keeps horizontal solid continuous and cuts a clean gap in crossing vertical solid', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 200 100');
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 0 L 100 94 M 100 106 L 100 200');
+  });
+
+  it('always keeps solid continuous over dashed regardless of axis', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge(
+          'hd1->hd2',
+          [
+            { x: 0, y: 100 },
+            { x: 200, y: 100 },
+          ],
+          'dashed',
+        ),
+        makeEdge(
+          'vs1->vs2',
+          [
+            { x: 100, y: 0 },
+            { x: 100, y: 200 },
+          ],
+          'solid',
+        ),
+      ]),
+    );
+    expect(railPathById(scene, 'vs1->vs2')).toBe('M 100 0 L 100 200');
+    expect(railPathById(scene, 'hd1->hd2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
+  });
+
+  it('merges nearby parallel crossings into one tunnel gap while separating wider crossings', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 80 },
+          { x: 200, y: 80 },
+        ]),
+        makeEdge('h3->h4', [
+          { x: 0, y: 94 },
+          { x: 200, y: 94 },
+        ]),
+        makeEdge('h5->h6', [
+          { x: 0, y: 130 },
+          { x: 200, y: 130 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    // Crossings at y=80 ([74,86]) and y=94 ([88,100]) are only 2 px apart -> merge into [74,100].
+    // Crossing at y=130 ([124,136]) leaves a clean 24 px solid stretch [100,124] before breaking.
+    expect(railPathById(scene, 'v1->v2')).toBe(
+      'M 100 0 L 100 74 M 100 100 L 100 124 M 100 136 L 100 220',
+    );
+  });
+
+  it('never breaks T-junction endpoints or clips arrowhead stems near crossings', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // T-junction ending directly on h1->h2 (not an interior crossing).
+        makeEdge('t1->t2', [
+          { x: 80, y: 0 },
+          { x: 80, y: 100 },
+        ]),
+        // Crossing only 10 px before the arrowhead at y=110 (< 11 + 6 px clearance).
+        makeEdge('a1->a2', [
+          { x: 140, y: 0 },
+          { x: 140, y: 110 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 't1->t2')).toBe('M 80 0 L 80 100');
+    expect(railPathById(scene, 'a1->a2')).toBe('M 140 0 L 140 110');
+  });
+
+  it('breaks under-passing merged trunk chains cleanly without affecting corners or arrowheads', () => {
+    const scene = buildScene(
+      emptyView([
+        // Two edges sharing a vertical trunk at x=100 from y=100..220 (merged trunk component).
+        makeEdge('s1->hub', [
+          { x: 40, y: 40 },
+          { x: 100, y: 40 },
+          { x: 100, y: 220 },
+        ]),
+        makeEdge('s2->hub', [
+          { x: 160, y: 80 },
+          { x: 100, y: 80 },
+          { x: 100, y: 220 },
+        ]),
+        // Horizontal solid rail crossing the shared vertical trunk at y=150.
+        makeEdge('x1->x2', [
+          { x: 20, y: 150 },
+          { x: 200, y: 150 },
+        ]),
+      ]),
+    );
+    const trunk = findAll(scene, (e) => String(e.attrs.class).includes('dav-edge-trunk'))[0];
+    expect(trunk).toBeDefined();
+    const trunkPaths = trunk ? findAll(trunk, (e) => e.attrs.class === 'dav-rail') : [];
+    const gapped = trunkPaths.filter((p) => String(p.attrs.d).includes('L 100 144 M 100 156'));
+    expect(gapped).toHaveLength(1);
+    expect(railPathById(scene, 'x1->x2')).toBe('M 20 150 L 200 150');
+  });
+});

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout } from '../../layout';
@@ -756,6 +758,27 @@ describe('planCamera', () => {
       0,
     );
     expect(markerCount).toBe(5 - (trunkIds.length - 1));
+  });
+
+  it('inserts clean pass-under path gaps at orthogonal rail crossings while keeping active flow overlays continuous', () => {
+    const dsl = readFileSync(
+      join(__dirname, '../../scene/__tests__/fixtures/09-dense-mesh.dav'),
+      'utf8',
+    );
+    const still = exportSvg(dsl, { animate: false });
+    const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
+    expect(rails.length).toBeGreaterThan(0);
+    // Real orthogonal crossings split the under-passing rail via a second `M` subpath.
+    const gappedRails = rails.filter((r) => (r.d?.match(/\bM /g)?.length ?? 0) >= 2);
+    expect(gappedRails.length).toBeGreaterThanOrEqual(1);
+
+    // Active `.dav-flow` overlays remain continuous above rails (single `M` subpath).
+    const animated = exportSvg(dsl);
+    const flows = attrs(animated, 'path').filter((a) => a.class === 'dav-flow');
+    expect(flows.length).toBeGreaterThan(0);
+    for (const flow of flows) {
+      expect(flow.d?.match(/\bM /g)?.length ?? 0).toBe(1);
+    }
   });
 });
 
