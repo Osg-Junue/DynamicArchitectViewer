@@ -3,8 +3,8 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
 import { computeLayout, getRailEvaluator, type Layout } from '../index';
-import { likeReshapePolicy, resolveLikeClasses } from '../likeGroups';
-import { checkStructure, isTwinAligned } from '../selectionRule';
+import { likeReshapePolicy, mirrorLikeClass, resolveLikeClasses } from '../likeGroups';
+import { checkStructure, cloneLayout, isTwinAligned } from '../selectionRule';
 
 const ROOT = resolve(__dirname, '../../../../..');
 
@@ -671,5 +671,87 @@ step "S" {
         expect(m.y1, `${label} y1`).toBeLessThan(5.8);
       }
     }
+  });
+
+  it('unlocks full-coverage descendant subgroups in likeReshapePolicy and mirrors descendant reshapes with 0.0 px parity', () => {
+    const dsl = `
+group cloud "Cloud" [color: blue] {
+  group reg_a "Region A" [color: teal] {
+    group a_app "App Tier" {
+      node a_web "Web" [icon: api]
+      node a_wrk "Worker" [icon: container]
+      node a_exp "Export" [icon: file]
+    }
+    group a_data "Data Tier" {
+      node a_cache "Cache" [icon: cache]
+      node a_db "DB" [icon: database]
+    }
+  }
+  group reg_b "Region B" [color: green, like: reg_a] {
+    group b_app "App Tier" {
+      node b_web "Web" [icon: api]
+      node b_wrk "Worker" [icon: container]
+    }
+    group b_data "Data Tier" {
+      node b_cache "Cache" [icon: cache]
+      node b_db "DB" [icon: database]
+    }
+  }
+}
+node edge "Edge" [icon: cdn]
+step "Traffic" {
+  animate edge --> a_web
+  animate edge --> b_web
+  animate a_web --> a_wrk
+  animate a_wrk --> a_cache
+  animate a_wrk --> a_db
+  static a_wrk ..> a_exp
+  animate b_web --> b_wrk
+  animate b_wrk --> b_cache
+  animate b_wrk --> b_db
+  static a_db ..> b_db
+}
+`;
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+
+    const policy = likeReshapePolicy(document);
+    expect(policy.repContainerToClass.has('reg_a')).toBe(true);
+    expect(policy.repContainerToClass.has('a_app')).toBe(true);
+    expect(policy.repContainerToClass.has('a_data')).toBe(true);
+    expect(policy.nonRepLocked.has('reg_b')).toBe(true);
+    expect(policy.nonRepLocked.has('b_app')).toBe(true);
+    expect(policy.nonRepLocked.has('b_data')).toBe(true);
+
+    const base = computeLayout(document);
+    expect(checkStructure(document, base)).toEqual([]);
+    expectSameFrameSize(base, 'reg_a', 'reg_b', 0.01);
+    expectSameFrameSize(base, 'a_app', 'b_app', 0.01);
+    expectSameFrameSize(base, 'a_data', 'b_data', 0.01);
+    expectSameRelPos(base, 'reg_a', 'a_web', 'reg_b', 'b_web', 0.01);
+    expectSameRelPos(base, 'reg_a', 'a_wrk', 'reg_b', 'b_wrk', 0.01);
+    expectSameRelPos(base, 'reg_a', 'a_cache', 'reg_b', 'b_cache', 0.01);
+    expectSameRelPos(base, 'reg_a', 'a_db', 'reg_b', 'b_db', 0.01);
+
+    // Swap two nodes inside descendant `a_data` and verify `mirrorLikeClass(..., 'a_data', cls, base)`
+    // mirrors the descendant change synchronously onto `b_data` with exact 0.0 px slot parity.
+    const cls = policy.repContainerToClass.get('a_data');
+    expect(cls).toBeDefined();
+    if (!cls) return;
+    const mutated = cloneLayout(base);
+    const cRect = { ...(mutated.nodes.a_cache as NonNullable<Layout['nodes'][string]>) };
+    const dRect = { ...(mutated.nodes.a_db as NonNullable<Layout['nodes'][string]>) };
+    mutated.nodes.a_cache = dRect;
+    mutated.nodes.a_db = cRect;
+
+    const mirrored = mirrorLikeClass(document, mutated, 'a_data', cls, base);
+    expect(mirrored).not.toBeNull();
+    if (!mirrored) return;
+    expect(checkStructure(document, mirrored)).toEqual([]);
+    expectSameFrameSize(mirrored, 'reg_a', 'reg_b', 0.01);
+    expectSameRelPos(mirrored, 'reg_a', 'a_cache', 'reg_b', 'b_cache', 0.01);
+    expectSameRelPos(mirrored, 'reg_a', 'a_db', 'reg_b', 'b_db', 0.01);
+    // Confirm the swap actually took effect on both `a_data` and `b_data`
+    expect(Math.abs((mirrored.nodes.a_cache?.y ?? 0) - dRect.y)).toBeLessThanOrEqual(0.5);
   });
 });

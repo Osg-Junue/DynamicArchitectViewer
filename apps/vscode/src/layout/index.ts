@@ -2,6 +2,7 @@ import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
 import { topLevelGroups } from '../model/zones';
 import { applyBorderMounts } from './borderMount';
+import { optimizeExternalBoundaryGroups, reshapeSharedFoundations } from './boundaryOptimize';
 import { computeColumnLayout, computeSingleGroupLayout } from './columns';
 import { alignExternalActors, polishBoundaryAlignment } from './externalActorAlign';
 import { analyzeFlow, findDirectedPath, flowPairKey } from './flow';
@@ -26,11 +27,7 @@ import {
   type RailEvaluator,
   type RailMeasure,
 } from './routerHook';
-import {
-  arrangePairedSharedBridges,
-  optimizeExternalBoundaryGroups,
-  reshapeSharedFoundations,
-} from './sharedBridgeArrange';
+import { arrangePairedSharedBridges } from './sharedBridgeArrange';
 import { straightenNodes } from './straightenNodes';
 import {
   alignNestedTwins,

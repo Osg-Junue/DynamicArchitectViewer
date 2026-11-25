@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import type { DavDocument } from '../../model/types';
+import { optimizeExternalBoundaryGroups, reshapeSharedFoundations } from '../boundaryOptimize';
 import { computeLayout, getRailEvaluator, type Layout } from '../index';
+import { reshapeSharedLeafGroup } from '../leafReshape';
 import { checkStructure, cloneLayout, DEFAULT_RULE_CONFIG, isTwinAligned } from '../selectionRule';
-import { optimizeExternalBoundaryGroups, reshapeSharedLeafGroup } from '../sharedBridgeArrange';
 import { alignSiblingTwins } from '../twinAlign';
 
 const ROOT = join(__dirname, '../../../../..');
@@ -818,5 +819,176 @@ step "Main" {
       expect(Math.abs(ra.width - rb.width)).toBeLessThanOrEqual(0.01);
       expect(Math.abs(ra.height - rb.height)).toBeLessThanOrEqual(0.01);
     }
+  });
+
+  it('compacts nested 3-AZ like + shared_hub + mount: border cleanly with strong crossing reduction', () => {
+    const dsl = `
+node user "End User" [icon: user]
+node ext_dns "Route 53" [icon: dns]
+
+group vpc "Production VPC" [icon: network, color: blue] {
+  node igw "API Gateway" [icon: gateway, mount: border]
+
+  group az1 "AZ 1" [color: teal] {
+    node az1_lb "AZ1 ALB" [icon: lb, mount: border]
+    node az1_api "App 1" [icon: api]
+    node az1_cache "Cache 1" [icon: cache]
+    node az1_db "DB 1" [icon: database]
+  }
+
+  group az2 "AZ 2" [color: green, like: az1] {
+    node az2_lb "AZ2 ALB" [icon: lb, mount: border]
+    node az2_api "App 2" [icon: api]
+    node az2_cache "Cache 2" [icon: cache]
+    node az2_db "DB 2" [icon: database]
+  }
+
+  group az3 "AZ 3" [color: purple, like: az1] {
+    node az3_lb "AZ3 ALB" [icon: lb, mount: border]
+    node az3_api "App 3" [icon: api]
+    node az3_db "DB 3" [icon: database]
+  }
+
+  group shared_hub "Shared VPC Hub" [color: orange] {
+    node hub_kms "KMS" [icon: key]
+    node hub_reg "ECR Registry" [icon: registry]
+    node hub_obs "Observability" [icon: monitor]
+    node hub_cfg "Config Store" [icon: file]
+  }
+}
+
+step "Multi-AZ Traffic" {
+  static hub_kms ..> az1_api : "keys"
+  static hub_kms ..> az2_api : "keys"
+  static hub_kms ..> az3_api : "keys"
+  static hub_reg ..> az1_api : "image"
+  static hub_reg ..> az2_api : "image"
+  static hub_reg ..> az3_api : "image"
+  static az1_api ..> hub_obs : "metrics"
+  static az2_api ..> hub_obs : "metrics"
+  static az3_api ..> hub_obs : "metrics"
+  static hub_cfg ..> az1_api : "flags"
+  static hub_cfg ..> az2_api : "flags"
+  static hub_cfg ..> az3_api : "flags"
+  animate user --> ext_dns : "lookup"
+  animate user --> igw : "HTTPS"
+  animate igw --> az1_lb : "33%"
+  animate igw --> az2_lb : "33%" [parallel: true]
+  animate igw --> az3_lb : "33%" [parallel: true]
+  animate az1_lb --> az1_api : "HTTP"
+  animate az1_api --> az1_cache : "get"
+  animate az1_api --> az1_db : "write"
+  animate az2_lb --> az2_api : "HTTP"
+  animate az2_api --> az2_cache : "get"
+  animate az2_api --> az2_db : "write"
+  animate az3_lb --> az3_api : "HTTP"
+  animate az3_api --> az3_db : "write"
+  static az1_db ..> az2_db : "sync"
+  static az2_db ..> az3_db : "sync"
+}
+`;
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+
+    expectSameFrameSize(layout, 'az1', 'az2');
+    expectSameFrameSize(layout, 'az1', 'az3');
+    expect(isTwinAligned(layout, 'az1', 'az2')).toBe(true);
+    expect(isTwinAligned(layout, 'az1', 'az3')).toBe(true);
+    expectSameRelPos(layout, 'az1', 'az1_api', 'az2', 'az2_api');
+    expectSameRelPos(layout, 'az1', 'az1_api', 'az3', 'az3_api');
+    expectSameRelPos(layout, 'az1', 'az1_db', 'az2', 'az2_db');
+    expectSameRelPos(layout, 'az1', 'az1_db', 'az3', 'az3_db');
+
+    const sh = layout.groups.shared_hub;
+    expect(sh).toBeDefined();
+    if (sh) {
+      expect(sh.width).toBeGreaterThan(sh.height);
+    }
+
+    const ev = getRailEvaluator();
+    if (ev) {
+      const m = ev(document, layout);
+      expect(m.crossings).toBeLessThanOrEqual(10);
+      expect(m.sharedCrossings).toBe(0);
+      expect(m.y1).toBeLessThan(6.0);
+    }
+  });
+
+  it('reorders shared-foundation leaf nodes in place without resizing to eliminate crossings', () => {
+    const dsl = `
+group stage1 "Stage 1" {
+  node a1 "Ingest" [icon: api]
+}
+group stage2 "Stage 2" {
+  node b1 "Process" [icon: server]
+}
+group stage3 "Stage 3" {
+  node c1 "Serve" [icon: server]
+}
+group shared_base "Shared Platform" {
+  node s1 "Auth" [icon: database]
+  node s2 "Metrics" [icon: monitor]
+  node s3 "Audit" [icon: storage]
+  node s4 "Cache" [icon: cache]
+}
+step "Flow" {
+  animate a1 --> b1
+  animate b1 --> c1
+  static a1 ..> s1
+  static a1 ..> s2
+  static b1 ..> s2
+  static b1 ..> s3
+  static c1 ..> s3
+  static c1 ..> s4
+}
+`;
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const ev = getRailEvaluator();
+    expect(ev).toBeDefined();
+    if (!ev) return;
+
+    const base = computeLayout(document);
+    const sg = base.groups.shared_base;
+    expect(sg).toBeDefined();
+    if (!sg) return;
+
+    // Force a horizontal 4x1 strip with deliberately scrambled (crossed) internal node slots.
+    const scrambled = cloneLayout(base);
+    expect(
+      reshapeSharedLeafGroup(document, scrambled, 'shared_base', {
+        cols: 4,
+        x: sg.x,
+        y: sg.y,
+        peerLayout: base,
+      }),
+    ).toBe(true);
+    const ids = ['s1', 's2', 's3', 's4'] as const;
+    const sortedSlots = ids
+      .map((id) => ({ ...(scrambled.nodes[id] as NonNullable<Layout['nodes'][string]>) }))
+      .sort((a, b) => a.x - b.x);
+    // Reverse order: s4 on the far left (under stage1) and s1 on the far right (under stage3).
+    const revOrder = ['s4', 's3', 's2', 's1'] as const;
+    for (let i = 0; i < revOrder.length; i++) {
+      scrambled.nodes[revOrder[i] as string] = { ...(sortedSlots[i] as (typeof sortedSlots)[0]) };
+    }
+    expect(checkStructure(document, scrambled)).toEqual([]);
+
+    const beforeM = ev(document, scrambled);
+    const beforeFrame = {
+      ...(scrambled.groups.shared_base as NonNullable<Layout['groups'][string]>),
+    };
+
+    const after = reshapeSharedFoundations(document, scrambled, ev);
+    expect(checkStructure(document, after)).toEqual([]);
+
+    // Zero-resize in-place contract: group frame is untouched while nodes untangle cleanly.
+    expect(after.groups.shared_base).toEqual(beforeFrame);
+    const afterM = ev(document, after);
+    expect(afterM.crossings).toBeLessThan(beforeM.crossings);
+    expect(afterM.y1).toBeLessThan(beforeM.y1);
+    expect(after.nodes.s1?.x ?? 0).toBeLessThan(after.nodes.s4?.x ?? 0);
   });
 });

@@ -9,6 +9,7 @@ import type {
   StaticLink,
 } from '../model/types';
 import { applyBorderMounts } from './borderMount';
+import { buildEstEntryFromDoc, estimate, prepareStructure } from './fastEstimator';
 import { analyzeFlow, type FlowAnalysis } from './flow';
 import {
   adjustEnclosingAncestors,
@@ -27,6 +28,7 @@ import {
   shiftSubtree,
   stampBlockAt,
 } from './layoutGeom';
+import { geoSignature } from './leafReshape';
 import { groupHeaderHeight, type Layout, type Rect, zoneMinWidth } from './metrics';
 import type { RailEvaluator } from './routerHook';
 import {
@@ -1361,9 +1363,8 @@ export function likeReshapePolicy(doc: DavDocument): LikeReshapePolicy {
       continue;
     }
 
-    repContainerToClass.set(rep, cls);
     for (const dg of geomIdx.descGroups.get(rep) ?? [rep]) {
-      if (dg !== rep) nonRepLocked.add(dg);
+      repContainerToClass.set(dg, cls);
       claimedByOuter.add(dg);
     }
     for (const m of cls.members) {
@@ -1794,33 +1795,105 @@ export function enforceLikeGroups(
   const hasBorderMounts = geomIdx.hasBorderMounts;
   let cur = layout;
 
-  // Step A: Guarantee mutual internal consistency on every `like` class (bottom-up), without
-  // clobbering already-consistent synchronized flips or synchronized `renderChoose` reshapes.
+  // Step A: Guarantee mutual internal consistency on every `like` class (bottom-up), preserving
+  // already-refined representative member geometry (mirrored with 0.0 px parity) alongside static
+  // union templates rather than blindly clobbering refined descendant node orders.
+  let stepAEstStruct: ReturnType<typeof prepareStructure> | null = null;
   for (const cls of classes) {
     if (classMembersMutuallyConsistent(cur, cls, geomIdx)) continue;
 
+    const seenStepA = new Set<string>();
+    const addStepACand = (list: Layout[], cand: Layout | null): void => {
+      if (!cand) return;
+      if (!classMembersMutuallyConsistent(cand, cls, geomIdx)) return;
+      if (checkStructure(doc, cand).length !== 0) return;
+      const sig = geoSignature(cand);
+      if (seenStepA.has(sig)) return;
+      seenStepA.add(sig);
+      list.push(cand);
+    };
+
+    // 1. Try mirroring each full-coverage member's already-refined internal layout across `cls`.
+    const mirrorCands: Layout[] = [];
+    for (const mid of cls.members) {
+      if (!(mid in cur.groups) || !memberCoversAllSlots(cls.mapping.rootSlot, mid)) continue;
+      addStepACand(mirrorCands, mirrorLikeClass(doc, cur, mid, cls, cur));
+    }
+
+    // 2. Always build the static union-template candidate as guaranteed fallback.
     const tplBlocks = getLikeTemplateBlocks(doc, cls, builders);
-    const trial = cloneLayout(cur);
+    const tplTrial = cloneLayout(cur);
     const touchedParents = new Set<string | null>();
     for (const mid of cls.members) {
       const b = tplBlocks.get(mid);
-      const rg = trial.groups[mid];
+      const rg = tplTrial.groups[mid];
       if (!b || !rg) continue;
-      stampBlockAt(trial, mid, b, rg.x, rg.y);
+      stampBlockAt(tplTrial, mid, b, rg.x, rg.y);
       touchedParents.add(geomIdx.groupById.get(mid)?.parentId ?? null);
     }
     for (const parId of touchedParents) {
       const locked = new Set(
         cls.members.filter((mid) => (geomIdx.groupById.get(mid)?.parentId ?? null) === parId),
       );
-      pushOverlappingSiblings(doc, trial, parId, locked, 'y', { idx: geomIdx });
-      adjustEnclosingAncestors(doc, trial, parId, { idx: geomIdx, allowShrink: false });
+      pushOverlappingSiblings(doc, tplTrial, parId, locked, 'y', { idx: geomIdx });
+      adjustEnclosingAncestors(doc, tplTrial, parId, { idx: geomIdx, allowShrink: false });
     }
-    normalizeOrigin(trial);
-    const finished = hasBorderMounts ? applyBorderMounts(doc, trial) : trial;
-    if (hasBorderMounts) equalizeBorderMountedLikeFrames(doc, finished, geomIdx, classes);
-    if (checkStructure(doc, finished).length === 0) {
-      cur = finished;
+    normalizeOrigin(tplTrial);
+    const tplFinished = hasBorderMounts ? applyBorderMounts(doc, tplTrial) : tplTrial;
+    if (hasBorderMounts) equalizeBorderMountedLikeFrames(doc, tplFinished, geomIdx, classes);
+    const tplCands: Layout[] = [];
+    addStepACand(tplCands, tplFinished);
+
+    // Pre-screen mirror candidates to at most 1 best mirror via fastEstimator, then pick
+    // between [bestMirror, tplCand] via railEvaluator (or fastEstimator if no router).
+    let bestMirror: Layout | undefined = mirrorCands[0];
+    if (mirrorCands.length >= 2) {
+      stepAEstStruct ??= prepareStructure(buildEstEntryFromDoc(doc));
+      let bestMirrorEst = estimate(bestMirror as Layout, stepAEstStruct);
+      for (let i = 1; i < mirrorCands.length; i++) {
+        const cand = mirrorCands[i] as Layout;
+        const est = estimate(cand, stepAEstStruct);
+        if (
+          est.estY1 < bestMirrorEst.estY1 - 1e-6 ||
+          (Math.abs(est.estY1 - bestMirrorEst.estY1) <= 1e-6 && est.estLen < bestMirrorEst.estLen)
+        ) {
+          bestMirror = cand;
+          bestMirrorEst = est;
+        }
+      }
+    }
+
+    const tplCand = tplCands[0];
+    if (!bestMirror && tplCand) {
+      cur = tplCand;
+    } else if (bestMirror && !tplCand) {
+      cur = bestMirror;
+    } else if (bestMirror && tplCand) {
+      stepAEstStruct ??= prepareStructure(buildEstEntryFromDoc(doc));
+      const mEst = estimate(bestMirror, stepAEstStruct);
+      const tEst = estimate(tplCand, stepAEstStruct);
+      const mirrorPromising = mEst.estY1 < tEst.estY1 - 0.02 && mEst.estLen <= tEst.estLen + 1.5;
+      if (!mirrorPromising) {
+        cur = tplCand;
+      } else if (railEvaluator) {
+        const tm = railEvaluator(doc, tplCand);
+        const mm = railEvaluator(doc, bestMirror);
+        const mirrorStrictlyDominates =
+          mm.crossings <= tm.crossings &&
+          mm.sharedCrossings <= tm.sharedCrossings &&
+          mm.railBends <= tm.railBends &&
+          mm.railLen <= tm.railLen + 0.5 &&
+          mm.y1 < tm.y1 - 1e-4;
+        if (mirrorStrictlyDominates) {
+          mm.pin?.();
+          cur = bestMirror;
+        } else {
+          tm.pin?.();
+          cur = tplCand;
+        }
+      } else {
+        cur = bestMirror;
+      }
     }
   }
 
