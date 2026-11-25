@@ -718,6 +718,45 @@ describe('planCamera', () => {
     );
     expect([...flowStrokes].some((s) => s && s !== 'var(--dav-edge)')).toBe(true);
   });
+
+  it('deduplicates mixed incoming one-way (A-->H) and bidirectional (B<->H) onto one shared trunk with exact arrowheads', () => {
+    // `a` (row 0) and `b` (row 1) both sit above `h` (row 2, aligned with `c`), so `a --> h`
+    // and `b <-> h` converge onto a shared incoming trunk into `h`.
+    const dsl = [
+      'group src "Sources" {',
+      '  node a "A"',
+      '  node b "B"',
+      '  node c "C"',
+      '}',
+      'group dst "Hub" {',
+      '  node x "X"',
+      '  node y "Y"',
+      '  node h "H"',
+      '}',
+      'step "Traffic" {',
+      '  animate a --> h',
+      '  animate b <-> h',
+      '  animate c --> h',
+      '  static x --> y',
+      '}',
+    ].join('\n');
+    const still = exportSvg(dsl, { animate: false });
+    const trunkGroups = attrs(still, 'g').filter((a) => a.class === 'dav-edge dav-edge-trunk');
+    expect(trunkGroups.length).toBe(1);
+    const trunkIds = (trunkGroups[0]?.['data-ids'] ?? '').replace(/&gt;/g, '>').split(',');
+    // Bidirectional `b->h` merges with incoming one-way `a->h` / `c->h` into one shared trunk.
+    expect(trunkIds).toContain('b->h');
+    expect(trunkIds.some((id) => id === 'a->h' || id === 'c->h')).toBe(true);
+    // Unmerged `a->h` (1) + `b<->h` (2) + `c->h` (1) + `x->y` (1) would emit 5 arrowheads;
+    // deduplicating the shared arrowhead at `h` reduces total arrowheads cleanly while keeping
+    // the reverse arrowhead at `b`.
+    const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
+    const markerCount = rails.reduce(
+      (n, r) => n + (r['marker-end'] ? 1 : 0) + (r['marker-start'] ? 1 : 0),
+      0,
+    );
+    expect(markerCount).toBe(5 - (trunkIds.length - 1));
+  });
 });
 
 describe('toXml', () => {

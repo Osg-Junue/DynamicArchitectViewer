@@ -498,8 +498,10 @@ describe('the rails of a diagram', () => {
 
   it.each(LARGE_DIAGRAMS)('%s: no rail is drawn on another one', (_, dsl) => {
     // Unrelated or different-style rails must stay cleanly separated (`>= RAIL_WIDTH + 0.5`).
-    // Same-style, same-directionality rails that share a hub may collapse onto an exact shared
-    // trunk (`apart < 0.01`, deduplicated in `buildScene`), never smudged in `(0.01, 3.5)`.
+    // Same-style rails sharing a hub with matching arrowhead presence at that hub (`out:H` for
+    // unidirectional outgoing, `in:H` for incoming or bidirectional touching `H`) may collapse
+    // onto an exact shared trunk (`apart < 0.01`, deduplicated in `buildScene`), never smudged
+    // in `(0.01, 3.5)`.
     const rails = viewOf(dsl).edges.flatMap((e) =>
       'points' in e.path
         ? [
@@ -517,12 +519,14 @@ describe('the rails of a diagram', () => {
     const span = (a: number, b: number) => [Math.min(a, b), Math.max(a, b)] as const;
     for (const [i, a] of rails.entries()) {
       for (const b of rails.slice(i + 1)) {
+        const aBi = a.direction === 'bidirectional';
+        const bBi = b.direction === 'bidirectional';
         const canBundle =
           a.style === b.style &&
-          a.direction === b.direction &&
-          (a.direction === 'bidirectional'
-            ? a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to
-            : a.from === b.from || a.to === b.to);
+          ((!aBi && !bBi && a.from === b.from) ||
+            a.to === b.to ||
+            (aBi && (a.from === b.to || (bBi && a.from === b.from))) ||
+            (bBi && b.from === a.to));
         for (const [p, q] of a.parts) {
           for (const [r, s] of b.parts) {
             const upright = p.x === q.x;

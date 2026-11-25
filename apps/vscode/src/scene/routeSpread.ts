@@ -417,12 +417,15 @@ function buildTrunkUnits(
     const s = group[i] as Stretch;
     const e = byId.get(s.id);
     if (!e?.style) continue;
+    // Match by whether the edge places an arrowhead onto the shared hub (Mermaid/ELK port rule):
+    // - `out:H`: unidirectional outgoing from H (no arrowhead at H)
+    // - `in:H`: incoming to H or bidirectional touching H (arrowhead at H)
     if (e.bothWays) {
-      addPool(`${e.style}|1|b:${e.from}`, e.from, 2, i);
-      if (e.to !== e.from) addPool(`${e.style}|1|b:${e.to}`, e.to, 2, i);
+      addPool(`${e.style}|in:${e.from}`, e.from, 1, i);
+      if (e.to !== e.from) addPool(`${e.style}|in:${e.to}`, e.to, 1, i);
     } else {
-      addPool(`${e.style}|0|f:${e.from}`, e.from, 0, i);
-      addPool(`${e.style}|0|t:${e.to}`, e.to, 1, i);
+      addPool(`${e.style}|out:${e.from}`, e.from, 0, i);
+      addPool(`${e.style}|in:${e.to}`, e.to, 1, i);
     }
   }
 

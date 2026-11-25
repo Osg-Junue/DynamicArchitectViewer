@@ -17734,16 +17734,16 @@ var Hh = class {
 		if (!this.#_ || !n.style) return 0;
 		let r = this.#b[e];
 		if (!r) return 0;
-		let i = this.#C, a = this.#x, o = this.#n, s = this.#e.W, c = n.bothWays === !0, l = 0;
-		for (let n = 0; n < r.length; n++) {
-			let u = r[n];
-			if (i[u] !== 3) continue;
-			let d = a[u];
+		let i = this.#C, a = this.#x, o = this.#n, s = this.#i, c = this.#e.W, l = t || n.bothWays === !0, u = 0;
+		for (let t = 0; t < r.length; t++) {
+			let n = r[t];
+			if (i[n] !== 3) continue;
+			let d = a[n];
 			if (!d || d.length < 2) continue;
-			let f = o[u];
-			f[0] === e && (!t || c) && (l |= 1 << lh(d[0], d[1], s)), f[1] === e && (t || c) && (l |= 1 << (lh(d[d.length - 2], d[d.length - 1], s) + 2 & 3));
+			let f = o[n], p = s[n] === 1;
+			f[0] === e && p === l && (u |= 1 << lh(d[0], d[1], c)), f[1] === e && l && (u |= 1 << (lh(d[d.length - 2], d[d.length - 1], c) + 2 & 3));
 		}
-		return l;
+		return u;
 	}
 	#ne(e, t, n = 0) {
 		let r = 0;
@@ -17897,8 +17897,8 @@ var Hh = class {
 			let t = r[e], u = t[0], d = t[1];
 			if (u === o && d === s || u === s && d === o) n[e] = 2;
 			else if (u === o || u === s || d === o || d === s) {
-				let t = c !== 0 && i[e] === c && a[e] === l && (l === 1 || u === o || d === s);
-				n[e] = t ? 3 : 1;
+				let t = a[e], r = l === 0 && t === 0 && u === o, f = d === s || l === 1 && (o === d || t === 1 && o === u) || t === 1 && u === s, p = c !== 0 && i[e] === c && (r || f);
+				n[e] = p ? 3 : 1;
 			} else n[e] = 0;
 		}
 		let u = this.#O;
@@ -18392,7 +18392,7 @@ function pg(e, t, n, r, i, a) {
 	};
 	for (let t = 0; t < e.length; t++) {
 		let n = e[t], i = r.get(n.id);
-		i?.style && (i.bothWays ? (s(`${i.style}|1|b:${i.from}`, i.from, 2, t), i.to !== i.from && s(`${i.style}|1|b:${i.to}`, i.to, 2, t)) : (s(`${i.style}|0|f:${i.from}`, i.from, 0, t), s(`${i.style}|0|t:${i.to}`, i.to, 1, t)));
+		i?.style && (i.bothWays ? (s(`${i.style}|in:${i.from}`, i.from, 1, t), i.to !== i.from && s(`${i.style}|in:${i.to}`, i.to, 1, t)) : (s(`${i.style}|out:${i.from}`, i.from, 0, t), s(`${i.style}|in:${i.to}`, i.to, 1, t)));
 	}
 	let c = [...o.values()].filter((e) => e.indices.length >= 2).map((n) => {
 		let i = Infinity, a = -Infinity, o = 0;
@@ -18735,7 +18735,9 @@ function Sg(e, t, n, r, i = []) {
 // src/scene/route.ts
 var Cg = 2;
 function wg(e, t) {
-	return !e.style || e.style !== t.style || !!e.bothWays != !!t.bothWays || e.from === t.from && e.to === t.to || e.from === t.to && e.to === t.from ? !1 : e.bothWays ? e.from === t.from || e.from === t.to || e.to === t.from || e.to === t.to : e.from === t.from || e.to === t.to;
+	if (!e.style || e.style !== t.style || e.from === t.from && e.to === t.to || e.from === t.to && e.to === t.from) return !1;
+	let n = !!e.bothWays, r = !!t.bothWays;
+	return !!(!n && !r && e.from === t.from || e.to === t.to || n && (e.from === t.to || r && e.from === t.from) || r && t.from === e.to);
 }
 function Tg(e) {
 	let t = 0;

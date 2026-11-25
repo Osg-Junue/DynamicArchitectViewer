@@ -197,4 +197,37 @@ describe('shared-endpoint same-style trunk bundling', () => {
     expect(xLeft).toBeLessThan(xMid);
     expect(xMid).toBeLessThan(xRight);
   });
+
+  it('merges incoming one-way (A-->H) with bidirectional (B<->H) on shared hub H, while separating outgoing one-way (H-->A) from bidirectional (H<->B)', () => {
+    // Incoming case: A (0) --> H (2) and B (1) <-> H (2) both place an arrowhead onto H (row 3).
+    const inNodes = [node(0, 0), node(2, 0), node(7, 3)];
+    const inEdges = [
+      edge('uni', 0, 2, { style: 'solid' }),
+      edge('bi', 1, 2, { style: 'solid', bothWays: true }),
+    ];
+    const inPaths = new Map([
+      ['uni', run([0, 0], [0, 3], [7, 3])],
+      ['bi', run([2, 0], [2, 3], [7, 3])],
+    ]);
+    const inRails = apart(cornersOf(inPaths, grid), sides(inPaths, W), inEdges, inNodes);
+    const inYUni = inRails.get('uni')?.points[2]?.y as number;
+    const inYBi = inRails.get('bi')?.points[2]?.y as number;
+    expect(Math.abs(inYUni - inYBi)).toBeLessThan(0.001);
+
+    // Outgoing case: H (0) --> A (1) has NO arrowhead at H, while H (0) <-> B (2) HAS an arrowhead at H.
+    // Merging them would misread H-->A as bidirectional, so they must stay separate.
+    const outNodes = [node(0, 3), node(5, 0), node(7, 0)];
+    const outEdges = [
+      edge('outUni', 0, 1, { style: 'solid' }),
+      edge('outBi', 0, 2, { style: 'solid', bothWays: true }),
+    ];
+    const outPaths = new Map([
+      ['outUni', run([0, 3], [5, 3], [5, 0])],
+      ['outBi', run([0, 3], [7, 3], [7, 0])],
+    ]);
+    const outRails = apart(cornersOf(outPaths, grid), sides(outPaths, W), outEdges, outNodes);
+    const outYUni = outRails.get('outUni')?.points[0]?.y as number;
+    const outYBi = outRails.get('outBi')?.points[0]?.y as number;
+    expect(Math.abs(outYUni - outYBi)).toBeGreaterThanOrEqual(7 - 0.01);
+  });
 });

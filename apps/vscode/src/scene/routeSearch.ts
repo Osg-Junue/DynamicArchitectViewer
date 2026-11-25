@@ -385,8 +385,9 @@ export class RouteSearch {
     const friend = this.#friend;
     const edgePaths = this.#edgePaths;
     const edgeEnds = this.#edgeEnds;
+    const edgeBothWays = this.#edgeBothWays;
     const W = this.#grid.W;
-    const both = edge.bothWays === true;
+    const wantArrow = incoming || edge.bothWays === true;
     let mask = 0;
     for (let i = 0; i < list.length; i++) {
       const idx = list[i] as number;
@@ -394,10 +395,11 @@ export class RouteSearch {
       const fp = edgePaths[idx];
       if (!fp || fp.length < 2) continue;
       const ends = edgeEnds[idx] as readonly [number, number];
-      if (ends[0] === k && (!incoming || both)) {
+      const sibBoth = edgeBothWays[idx] === 1;
+      if (ends[0] === k && sibBoth === wantArrow) {
         mask |= 1 << headingOf(fp[0] as number, fp[1] as number, W);
       }
-      if (ends[1] === k && (incoming || both)) {
+      if (ends[1] === k && wantArrow) {
         mask |=
           1 << ((headingOf(fp[fp.length - 2] as number, fp[fp.length - 1] as number, W) + 2) & 3);
       }
@@ -666,11 +668,14 @@ export class RouteSearch {
       const v = ends[1];
       if ((u === eFrom && v === eTo) || (u === eTo && v === eFrom)) friend[idx] = 2;
       else if (u === eFrom || u === eTo || v === eFrom || v === eTo) {
+        const sBoth = edgeBothWays[idx] as number;
+        const shareOutHub = eBoth === 0 && sBoth === 0 && u === eFrom;
+        const shareInHub =
+          v === eTo ||
+          (eBoth === 1 && (eFrom === v || (sBoth === 1 && eFrom === u))) ||
+          (sBoth === 1 && u === eTo);
         const trunkCompat =
-          eStyle !== 0 &&
-          edgeStyle[idx] === eStyle &&
-          edgeBothWays[idx] === eBoth &&
-          (eBoth === 1 || u === eFrom || v === eTo);
+          eStyle !== 0 && edgeStyle[idx] === eStyle && (shareOutHub || shareInHub);
         friend[idx] = trunkCompat ? 3 : 1;
       } else friend[idx] = 0;
     }

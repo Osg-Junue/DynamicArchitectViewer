@@ -67,11 +67,16 @@ const MAX_REROUTE_PASSES = 2;
 
 function isTrunkCompat(a: RouteEdge, b: RouteEdge): boolean {
   if (!a.style || a.style !== b.style) return false;
-  if (Boolean(a.bothWays) !== Boolean(b.bothWays)) return false;
   if ((a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from)) return false;
-  return a.bothWays
-    ? a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to
-    : a.from === b.from || a.to === b.to;
+  const aBoth = Boolean(a.bothWays);
+  const bBoth = Boolean(b.bothWays);
+  // Outgoing hub (no arrowhead at hub): only unidirectional outgoing edges from the same source.
+  if (!aBoth && !bBoth && a.from === b.from) return true;
+  // Arrow-at-hub (incoming or bidirectional): any same-style edges placing an arrowhead on the same hub.
+  if (a.to === b.to) return true;
+  if (aBoth && (a.from === b.to || (bBoth && a.from === b.from))) return true;
+  if (bBoth && b.from === a.to) return true;
+  return false;
 }
 
 function pathTurns(path: readonly number[]): number {
