@@ -1,5 +1,6 @@
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument, DavGroup } from '../model/types';
+import { hasLikeGroups, likeMemberGroups } from './likeGroups';
 import { crossingsOf, type Segment } from './links';
 import {
   bottomOf,
@@ -693,6 +694,7 @@ export function alignLeafExternalPeers(doc: DavDocument, layout: Layout): Layout
   const { leafGroups, directNonMounted, allDirectNodes } = collectLeafGroups(doc, layout, true);
   if (leafGroups.length === 0) return layout;
 
+  const likeLocked = hasLikeGroups(doc) ? likeMemberGroups(doc) : null;
   const adj = buildUndirectedNodeAdj(doc);
   let out: Layout | null = null;
   let h: HierarchyHelper | null = null;
@@ -700,6 +702,7 @@ export function alignLeafExternalPeers(doc: DavDocument, layout: Layout): Layout
   const origIndex = new Map(doc.nodes.map((n, i) => [n.id, i]));
 
   for (const g of leafGroups) {
+    if (likeLocked?.has(g.id)) continue;
     const ns = directNonMounted.get(g.id);
     if (!ns || ns.length < 2) continue;
     const allNs = allDirectNodes.get(g.id) ?? ns;
@@ -964,6 +967,7 @@ export function flattenOrphanRowLeafGroups(
   const { leafGroups, directNonMounted, allDirectNodes } = collectLeafGroups(doc, layout, true);
   if (leafGroups.length === 0) return layout;
 
+  const likeLocked = hasLikeGroups(doc) ? likeMemberGroups(doc) : null;
   const twinGroupIds = new Set<string>();
   for (const p of detectSiblingTwins(doc)) {
     twinGroupIds.add(p.a);
@@ -978,7 +982,7 @@ export function flattenOrphanRowLeafGroups(
   let curFlow: readonly [number, number] | null = null;
 
   for (const g of leafGroups) {
-    if (g.parentId === undefined || twinGroupIds.has(g.id)) continue;
+    if (g.parentId === undefined || twinGroupIds.has(g.id) || likeLocked?.has(g.id)) continue;
     const parRect = cur.groups[g.parentId];
     const liveG = cur.groups[g.id];
     if (!parRect || !liveG) continue;
@@ -1031,8 +1035,9 @@ export function flattenOrphanRowLeafGroups(
       bottomOf(r) <= bottomOf(parRect) + 0.5 &&
       rectOverlaps(paddedCand, r);
     const blocked =
-      doc.groups.some((og) => og.id !== g.id && og.id !== g.parentId && hitsInsidePar(cur.groups[og.id])) ||
-      doc.nodes.some((n) => !gSet.has(n.id) && hitsInsidePar(cur.nodes[n.id]));
+      doc.groups.some(
+        (og) => og.id !== g.id && og.id !== g.parentId && hitsInsidePar(cur.groups[og.id]),
+      ) || doc.nodes.some((n) => !gSet.has(n.id) && hitsInsidePar(cur.nodes[n.id]));
     if (blocked) continue;
 
     // Keep intra-connected nodes in their left-to-right order; place intra-disconnected nodes

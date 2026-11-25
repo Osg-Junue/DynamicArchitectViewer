@@ -123,7 +123,7 @@
           }
         },
         {
-          "match": "\\b(icon|sub|badge|color|border|mount|visible|parallel|desc|code)\\s*(:)",
+          "match": "\\b(icon|sub|badge|color|border|mount|like|visible|parallel|desc|code)\\s*(:)",
           "captures": {
             "1": { "name": "variable.other.property.dav" },
             "2": { "name": "punctuation.separator.key-value.dav" }

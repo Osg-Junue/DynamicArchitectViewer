@@ -208,6 +208,7 @@ export function attributeMatrix(ctx: DocContext): HTMLElement {
     color: ctx.t('色名', 'color'),
     stateColor: `${ctx.t('色名', 'color')} | ${COLOR_RESET}`,
     icon: ctx.t('アイコン名', 'icon'),
+    group: ctx.t('グループID', 'group'),
     ident: 'id',
   };
   return table(

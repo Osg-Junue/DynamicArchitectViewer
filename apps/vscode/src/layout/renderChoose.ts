@@ -12,6 +12,7 @@ import {
   type StructuralCosts,
 } from './fastEstimator';
 import { alignZeroIntraLeafSlots, buildUndirectedNodeAdj } from './leafPeerAlign';
+import { hasLikeGroups, likeReshapePolicy, mirrorLikeClass } from './likeGroups';
 import {
   bottomOf,
   enclosingRect,
@@ -27,7 +28,6 @@ import {
   type RailEvaluator,
   type RailMeasure,
 } from './routerHook';
-import { mirrorTwinContainer } from './twinAlign';
 import {
   addToMapList,
   aspectDistance,
@@ -59,6 +59,7 @@ import {
   selectCandidate,
   type TwinPair,
 } from './selectionRule';
+import { mirrorTwinContainer } from './twinAlign';
 
 /** Principled time-derived budget constants (verified under +-25% sensitivity in Phase 3A). */
 interface BudgetConfig {
@@ -797,7 +798,9 @@ class BudgetedDiagramContext {
       if (rr > maxR) maxR = rr;
       if (rb > maxB) maxB = rb;
     }
-    return Number.isFinite(minX) ? { x: minX, y: minY, width: maxR - minX, height: maxB - minY } : null;
+    return Number.isFinite(minX)
+      ? { x: minX, y: minY, width: maxR - minX, height: maxB - minY }
+      : null;
   }
 
   private ownRect(L: Layout, base: Layout, id: string): Rect {
@@ -1171,7 +1174,10 @@ function factorialBig(n: number): bigint {
 
 const sampledPermCache = new Map<string, Array<readonly [Int32Array, number]>>();
 
-function sampledPermsFor(nb: number, orient: 'rows' | 'cols'): Array<readonly [Int32Array, number]> {
+function sampledPermsFor(
+  nb: number,
+  orient: 'rows' | 'cols',
+): Array<readonly [Int32Array, number]> {
   const key = `${nb}:${orient}`;
   const cached = sampledPermCache.get(key);
   if (cached) return cached;
@@ -1953,6 +1959,8 @@ interface ScreenState {
   readonly headFinalFlow: readonly [number, number];
   readonly curBaseArDist: number;
   readonly headBaseTwins: readonly TwinPair[];
+  /** Member set of the `like` class currently being reshaped (exempted pre-mirror, strictly checked post-mirror). */
+  readonly likeRepClassMembers?: ReadonlySet<string> | undefined;
 }
 
 interface FastFlowSplit {
@@ -1976,7 +1984,12 @@ function preScreenFullGeometry(
   const arDist = aspectDistance(ar, DEFAULT_RULE_CONFIG);
   if (arDist > Math.max(1.05, st.curBaseArDist * 1.05) + 1e-9)
     return [false, 999, 999, 0, ar, OUTER_HARD_FAIL];
-  const [twOk] = checkTwinsPreserved(L, st.headBaseTwins, DEFAULT_RULE_CONFIG.twinAlignTolPx);
+  const checkTwins = st.likeRepClassMembers
+    ? st.headBaseTwins.filter(
+        (t) => !(st.likeRepClassMembers?.has(t.a) && st.likeRepClassMembers?.has(t.b)),
+      )
+    : st.headBaseTwins;
+  const [twOk] = checkTwinsPreserved(L, checkTwins, DEFAULT_RULE_CONFIG.twinAlignTolPx);
   if (!twOk) return [false, 999, 999, 0, ar, null];
   const maxRev = Math.max(st.curBaseFlow[0], st.headFinalFlow[0]);
   const maxBend = Math.max(st.curBaseFlow[1], st.headFinalFlow[1]);
@@ -2112,7 +2125,11 @@ function prepareContainerPool(
 
   const blockSet = new Set(canonBlocks);
   const wrapEdges = ctx.mainFlow.blockEdges.filter(
-    (e) => e.scope === container && e.wrapEligible && blockSet.has(e.fromBlock) && blockSet.has(e.toBlock),
+    (e) =>
+      e.scope === container &&
+      e.wrapEligible &&
+      blockSet.has(e.fromBlock) &&
+      blockSet.has(e.toBlock),
   );
   const wrapPairs = new Set(wrapEdges.map((e) => `${e.fromBlock}\0${e.toBlock}`));
 
@@ -2172,7 +2189,19 @@ function prepareContainerPool(
         spanH[nValid] = lf.lastSpanH;
         nValid++;
       });
-      packed = { count: nValid, fRev, fBend, alTw, manhR, arDistR, ordOrient, rankKey, pCode, spanW, spanH };
+      packed = {
+        count: nValid,
+        fRev,
+        fBend,
+        alTw,
+        manhR,
+        arDistR,
+        ordOrient,
+        rankKey,
+        pCode,
+        spanW,
+        spanH,
+      };
     } else {
       forEachOrientPermMask((orient, _oi, rk, pc) => {
         localValid.push(makePoolItem(lf, orient, EMPTY_ROWS, EMPTY_ORD_RK, pc, rk));
@@ -2190,7 +2219,9 @@ function prepareContainerPool(
     const baryOrd = barycenterOrder(ctx, canonBlocks, currentBase);
     const sqrtW = Math.max(2, Math.ceil(Math.sqrt(nb)));
     const halfW = Math.max(2, Math.floor((nb + 1) / 2));
-    const wrapWidths = [...new Set([1, 2, 3, Math.min(4, nb), sqrtW, halfW, nb])].sort((a, b) => a - b);
+    const wrapWidths = [...new Set([1, 2, 3, Math.min(4, nb), sqrtW, halfW, nb])].sort(
+      (a, b) => a - b,
+    );
     for (const orient of ['rows', 'cols'] as const) {
       const curGrid = ctx.extractGrid(canonBlocks, currentBase, orient);
       tryAdd(orient, curGrid);
@@ -2538,9 +2569,7 @@ function screenContainerBudgeted(
     const est = estimate(L, ctx.estStruct);
     estUsed++;
     const ePar =
-      est.estCross <= curEstCross &&
-      est.estBends <= curEstBends &&
-      est.estLen <= curEstLen + 1e-6;
+      est.estCross <= curEstCross && est.estBends <= curEstBends && est.estLen <= curEstLen + 1e-6;
     const eMrg = est.estY1 < curEstY1 - DEFAULT_RULE_CONFIG.margin - 1e-12;
     const sc: ScreenedCandidate = {
       cid,
@@ -2951,7 +2980,11 @@ function partitionIsolatedTopLevel(doc: DavDocument): {
   isoNodes: Set<string>;
   isoGroups: Set<string>;
 } {
-  const empty = (allIsolated: boolean) => ({ allIsolated, isoNodes: new Set<string>(), isoGroups: new Set<string>() });
+  const empty = (allIsolated: boolean) => ({
+    allIsolated,
+    isoNodes: new Set<string>(),
+    isoGroups: new Set<string>(),
+  });
   const groupParent = new Map(doc.groups.map((g) => [g.id, g.parentId]));
   const nodeParent = new Map(doc.nodes.map((n) => [n.id, n.parentId]));
   const topOwnerOf = (id: string): string => {
@@ -2965,7 +2998,10 @@ function partitionIsolatedTopLevel(doc: DavDocument): {
   };
 
   const topGroups = doc.groups.filter((g) => g.parentId === undefined).map((g) => g.id);
-  const allTops = [...topGroups, ...doc.nodes.filter((n) => n.parentId === undefined).map((n) => n.id)];
+  const allTops = [
+    ...topGroups,
+    ...doc.nodes.filter((n) => n.parentId === undefined).map((n) => n.id),
+  ];
   if (allTops.length <= 1) return empty(false);
 
   const connectedTop = new Set<string>();
@@ -3008,14 +3044,25 @@ export function selectBudgetedLayout(
   finishFn: (candDoc: DavDocument, base: Layout) => Layout,
   railEvaluator: RailEvaluator,
   cfg: BudgetConfig = DEFAULT_BUDGET_CONFIG,
+  onlyContainers?: ReadonlySet<string>,
 ): Layout {
   if (doc.groups.length <= 1) return headFinal;
   const { allIsolated, isoNodes, isoGroups } = partitionIsolatedTopLevel(doc);
   if (allIsolated) return headFinal;
 
   const runCore = (d: DavDocument, p: Layout, s: Layout, h: Layout): Layout =>
-    selectBudgetedLayoutCore(d, p, s, h, (base) => finishFn(d, base), railEvaluator, cfg);
-  if (isoNodes.size === 0 && isoGroups.size === 0) return runCore(doc, placed, straightened, headFinal);
+    selectBudgetedLayoutCore(
+      d,
+      p,
+      s,
+      h,
+      (base) => finishFn(d, base),
+      railEvaluator,
+      cfg,
+      onlyContainers,
+    );
+  if (isoNodes.size === 0 && isoGroups.size === 0)
+    return runCore(doc, placed, straightened, headFinal);
 
   const gone = new Set<string>([...isoNodes, ...isoGroups]);
   const connDoc: DavDocument = {
@@ -3052,8 +3099,12 @@ export function selectBudgetedLayout(
       if (r && r.y < minIsoY) minIsoY = r.y;
     }
   }
-  const growShift = Number.isFinite(winConnMaxB) && Number.isFinite(headConnMaxB) ? winConnMaxB - headConnMaxB : 0;
-  const clearShift = Number.isFinite(winConnMaxB) && Number.isFinite(minIsoY) ? winConnMaxB + ISOLATED_CLEAR_Y - minIsoY : 0;
+  const growShift =
+    Number.isFinite(winConnMaxB) && Number.isFinite(headConnMaxB) ? winConnMaxB - headConnMaxB : 0;
+  const clearShift =
+    Number.isFinite(winConnMaxB) && Number.isFinite(minIsoY)
+      ? winConnMaxB + ISOLATED_CLEAR_Y - minIsoY
+      : 0;
   const shiftY = Math.max(0, growShift, clearShift);
   for (const [ids, src, dst] of [
     [isoNodes, headFinal.nodes, merged.nodes],
@@ -3075,11 +3126,18 @@ function selectBudgetedLayoutCore(
   finishFn: (base: Layout) => Layout,
   railEvaluator: RailEvaluator,
   cfg: BudgetConfig,
+  onlyContainers?: ReadonlySet<string>,
 ): Layout {
   if (doc.groups.length <= 1) return headFinal;
 
   const ctx = new BudgetedDiagramContext(doc, placed, straightened);
-  const containers = ctx.eligibleContainers();
+  const likePolicy = hasLikeGroups(doc) ? likeReshapePolicy(doc) : null;
+  let containers = likePolicy
+    ? ctx.eligibleContainers().filter((c) => c === null || !likePolicy.nonRepLocked.has(c))
+    : ctx.eligibleContainers();
+  if (onlyContainers) {
+    containers = containers.filter((c) => c !== null && onlyContainers.has(c));
+  }
   if (containers.length === 0) return headFinal;
 
   const structCosts = predictStructuralCosts(ctx.estStruct);
@@ -3100,19 +3158,64 @@ function selectBudgetedLayoutCore(
   let curBaseFlowV = measureFlowViolations(ctx, currentBase);
   let curBaseArDist = aspectDistance(layoutAspect(currentBase), DEFAULT_RULE_CONFIG);
 
-  const curState = (): ScreenState => ({
-    currentBase,
-    curEst,
-    curBaseFlow: curBaseFlowV,
-    headFinalFlow: headFinalFlowV,
-    curBaseArDist,
-    headBaseTwins,
-  });
-  const poolOf = (c: string | null) => prepareContainerPool(ctx, c, curState());
+  const curState = (c?: string | null): ScreenState => {
+    const likeCls = c != null ? likePolicy?.repContainerToClass.get(c) : undefined;
+    return {
+      currentBase,
+      curEst,
+      curBaseFlow: curBaseFlowV,
+      headFinalFlow: headFinalFlowV,
+      curBaseArDist,
+      headBaseTwins,
+      ...(likeCls ? { likeRepClassMembers: new Set(likeCls.members) } : {}),
+    };
+  };
+  const poolOf = (c: string | null) => prepareContainerPool(ctx, c, curState(c));
   const screenOf = (pl: ContainerPool, cap: number): ContainerScreenResult => {
-    const scr = screenContainerBudgeted(ctx, pl, curState(), cap, cfg);
+    const scr = screenContainerBudgeted(ctx, pl, curState(pl.container), cap, cfg);
     totalEstCandidates += scr.estEvaluated;
-    return scr;
+    const likeCls =
+      pl.container !== null ? likePolicy?.repContainerToClass.get(pl.container) : undefined;
+    if (!likeCls || pl.container === null || scr.shortlist.length === 0) return scr;
+
+    // Re-score top shortlist candidates after synchronously mirroring the entire `like` class so
+    // `predGain` reflects the combined gain across all class members and invalid mirrors are pruned.
+    const topK = Math.min(16, scr.shortlist.length);
+    const rescored: ScreenedCandidate[] = [];
+    for (let i = 0; i < topK; i++) {
+      const s = scr.shortlist[i] as ScreenedCandidate;
+      const mirrored = mirrorLikeClass(doc, s.layout, pl.container, likeCls, currentBase);
+      if (!mirrored) continue;
+      const est = estimate(mirrored, ctx.estStruct);
+      const paretoOk =
+        est.estCross <= curEst.estCross &&
+        est.estBends <= curEst.estBends + DEFAULT_RULE_CONFIG.maxBendsIncrease &&
+        est.estLen <= curEst.estLen * DEFAULT_RULE_CONFIG.maxRailLenRatio + 1e-9;
+      rescored.push({
+        ...s,
+        layout: mirrored,
+        lhash: layoutHash(mirrored, ctx.sortedGroupIds, ctx.sortedNodeIds),
+        estY1: est.estY1,
+        estCross: est.estCross,
+        estBends: est.estBends,
+        estLen: est.estLen,
+        estParetoOk: paretoOk,
+      });
+    }
+    rescored.sort((a, b) => a.estY1 - b.estY1 || a.estLen - b.estLen);
+    const bestEstY1 =
+      rescored.length > 0 ? Math.min(...rescored.map((s) => s.estY1)) : scr.currentEstY1;
+    const parSl = rescored.filter((s) => s.estParetoOk);
+    const bestParY1 = parSl.length > 0 ? Math.min(...parSl.map((s) => s.estY1)) : scr.currentEstY1;
+    const predGain = Math.max(0, scr.currentEstY1 - bestEstY1);
+    const predParetoGain = Math.max(0, scr.currentEstY1 - bestParY1);
+    return {
+      ...scr,
+      shortlist: rescored,
+      predGain,
+      predParetoGain,
+      hasParetoMarginCand: predParetoGain >= DEFAULT_RULE_CONFIG.margin - 1e-9,
+    };
   };
 
   const screenBatch = (
@@ -3188,7 +3291,10 @@ function selectBudgetedLayoutCore(
     cont: string | null,
     scr: ContainerScreenResult,
     extra: Partial<ContainerSelectionLog> &
-      Pick<ContainerSelectionLog, 'routedNow' | 'testedCandidates' | 'accepted' | 'reason' | 'selectedCid'>,
+      Pick<
+        ContainerSelectionLog,
+        'routedNow' | 'testedCandidates' | 'accepted' | 'reason' | 'selectedCid'
+      >,
   ) =>
     logRecorder?.({
       pass,
@@ -3202,8 +3308,20 @@ function selectBudgetedLayoutCore(
       predParetoGain: roundTo(scr.predParetoGain, 4),
       ...extra,
     });
-  const emitSkip = (pass: string, cont: string | null, scr: ContainerScreenResult, reason: string, selectedCid: string) =>
-    emitLog(pass, cont, scr, { routedNow: 0, testedCandidates: 0, accepted: false, reason, selectedCid });
+  const emitSkip = (
+    pass: string,
+    cont: string | null,
+    scr: ContainerScreenResult,
+    reason: string,
+    selectedCid: string,
+  ) =>
+    emitLog(pass, cont, scr, {
+      routedNow: 0,
+      testedCandidates: 0,
+      accepted: false,
+      reason,
+      selectedCid,
+    });
 
   const evaluateContainerBatch = (
     passName: string,
@@ -3211,8 +3329,10 @@ function selectBudgetedLayoutCore(
     scr: ContainerScreenResult,
     kSlots: number,
   ): boolean => {
-    const isLeafCont = cont !== null && !(ctx.children.get(cont) ?? []).some((c) => ctx.kind.get(c) === 'g');
+    const isLeafCont =
+      cont !== null && !(ctx.children.get(cont) ?? []).some((c) => ctx.kind.get(c) === 'g');
     const skipGroups = new Set<string>(acceptedLeafGroups);
+    if (likePolicy) for (const gid of likePolicy.allLocked) skipGroups.add(gid);
     if (isLeafCont && cont !== null) skipGroups.add(cont);
     const cacheKeyOf = (lhash: string): string =>
       skipGroups.size === 0 ? lhash : `${lhash}|${[...skipGroups].sort().join(',')}`;
@@ -3237,16 +3357,38 @@ function selectBudgetedLayoutCore(
     for (const s of jobs) {
       const ck = cacheKeyOf(s.lhash);
       if (routedCache.has(ck)) continue;
-      let alignedBase = alignZeroIntraLeafSlots(doc, cloneLayout(s.layout), skipGroups, ctx.getUndirectedAdj());
+      let alignedBase = alignZeroIntraLeafSlots(
+        doc,
+        cloneLayout(s.layout),
+        skipGroups,
+        ctx.getUndirectedAdj(),
+      );
       if (cont !== null) {
-        for (const t of ctx.twins) {
-          if (t.a !== cont && t.b !== cont) continue;
-          const mirrored = mirrorTwinContainer(doc, alignedBase, cont, t.a === cont ? t.b : t.a, false);
-          if (mirrored) alignedBase = mirrored;
+        const likeCls = likePolicy?.repContainerToClass.get(cont);
+        if (likeCls) {
+          const mirroredLike = mirrorLikeClass(doc, alignedBase, cont, likeCls, currentBase);
+          if (!mirroredLike) continue;
+          alignedBase = mirroredLike;
+        } else {
+          for (const t of ctx.twins) {
+            if (t.a !== cont && t.b !== cont) continue;
+            const mirrored = mirrorTwinContainer(
+              doc,
+              alignedBase,
+              cont,
+              t.a === cont ? t.b : t.a,
+              false,
+            );
+            if (mirrored) alignedBase = mirrored;
+          }
         }
       }
       const fin = finishFn(alignedBase);
-      routedCache.set(ck, { layout: fin, measure: railEvaluator(doc, fin), baseLayout: alignedBase });
+      routedCache.set(ck, {
+        layout: fin,
+        measure: railEvaluator(doc, fin),
+        baseLayout: alignedBase,
+      });
       routingsUsed++;
     }
 
@@ -3286,7 +3428,10 @@ function selectBudgetedLayoutCore(
           },
           headFinalEval,
         );
-        if (winEvalVsHead.paretoOk && winEvalVsHead.y1 < headFinalEval.y1 - DEFAULT_RULE_CONFIG.margin - 1e-12) {
+        if (
+          winEvalVsHead.paretoOk &&
+          winEvalVsHead.y1 < headFinalEval.y1 - DEFAULT_RULE_CONFIG.margin - 1e-12
+        ) {
           deltaStep = roundTo(winEvalVsHead.y1 - currentEval.y1, 4);
           deltaVsHead = roundTo(winEvalVsHead.y1 - headFinalEval.y1, 4);
           winDesc = winSc.desc;

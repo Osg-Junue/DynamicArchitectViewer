@@ -8,6 +8,7 @@ import {
   flowPairKey,
   isStaticRankExcluded,
 } from './flow';
+import { applyLikeTemplatesToBlocks, hasLikeGroups, likeMemberGroups } from './likeGroups';
 import { linksOf, segmentsOf } from './links';
 import {
   EMPTY_GROUP_CONTENT,
@@ -298,7 +299,9 @@ export function structureKey(doc: DavDocument): string {
   const connDoc = connectedSubdoc(doc);
   return JSON.stringify([
     doc.nodes.map((n) => [n.id, n.parentId ?? '', n.mount ?? '']),
-    doc.groups.map((g) => [g.id, g.parentId ?? '']),
+    doc.groups.map((g) =>
+      g.like !== undefined ? [g.id, g.parentId ?? '', g.like] : [g.id, g.parentId ?? ''],
+    ),
     selfLoops,
     flowStructureSnapshot(doc, connections),
     ...(connDoc === doc ? [] : [flowStructureSnapshot(connDoc)]),
@@ -623,13 +626,24 @@ export function buildSingleZoneBlock(
   const head = groupHeaderHeight(groupLabel, width, hasIcon) + pad + loopRoom;
   const contentHeight = bounds.height;
   const height = head + contentHeight + pad;
-  const place = (r: Rect): Rect => ({ ...r, x: r.x - bounds.x + padLeft, y: r.y - bounds.y + head });
+  const place = (r: Rect): Rect => ({
+    ...r,
+    x: r.x - bounds.x + padLeft,
+    y: r.y - bounds.y + head,
+  });
   const nodesMap = new Map(Object.entries(local.nodes).map(([id, r]) => [id, place(r)]));
   const groupsMap = new Map<string, Rect>([
     [zoneId, { x: 0, y: 0, width, height }],
     ...Object.entries(local.groups).map(([id, r]): [string, Rect] => [id, place(r)]),
   ]);
-  const { groupsFlipped, reflectConst } = computeFlipMetadata(zoneId, nodes, nested, loopRoom, nodesMap, groupsMap);
+  const { groupsFlipped, reflectConst } = computeFlipMetadata(
+    zoneId,
+    nodes,
+    nested,
+    loopRoom,
+    nodesMap,
+    groupsMap,
+  );
   const result: Block = {
     id: zoneId,
     width,
@@ -702,6 +716,14 @@ export function buildBlocks(
       groups: new Map(),
       groupsFlipped: new Map(),
       reflectConst: new Map(),
+    });
+  }
+  if (hasLikeGroups(doc) && buildNested) {
+    applyLikeTemplatesToBlocks(doc, blocks, null, {
+      columnLayout,
+      buildNested,
+      buildSingle: buildSingleZoneBlock,
+      computeFlip: computeFlipMetadata,
     });
   }
   if (isUnequalTwinTemplateActive()) {
@@ -1405,7 +1427,11 @@ export function placeAuxiliaryBlocks(
         .filter((p) => (meta.get(p.block.id)?.side === 'above') === isAbove)
         .map((p) => {
           const m = meta.get(p.block.id);
-          return { placed: p, cx: m?.cx ?? midX, maxRight: m?.maxRight ?? Number.POSITIVE_INFINITY };
+          return {
+            placed: p,
+            cx: m?.cx ?? midX,
+            maxRight: m?.maxRight ?? Number.POSITIVE_INFINITY,
+          };
         });
       placeAuxiliaryBand(entries, isAbove, startRefX, bandMinY, bandMaxY, rowLimit, spacing);
     }
@@ -1473,9 +1499,10 @@ export function applyZonePlacement(
   const flow = analyzeFlow(doc);
   const { blocks, owners } = buildBlocks(doc, columnLayout, ranksByZone, flow, buildNested);
   const { connected, isolated } = partitionIsolatedBlocks(blocks, flow, owners);
+  const likeMembers = hasLikeGroups(doc) ? likeMemberGroups(doc) : null;
   const placed = connected.map((block): Placed => {
     const entry = placement.get(block.id);
-    if (entry?.order) applyNodeOrder(nodeParent, block, entry.order);
+    if (entry?.order && !likeMembers?.has(block.id)) applyNodeOrder(nodeParent, block, entry.order);
     return {
       block,
       x: entry?.x ?? 0,

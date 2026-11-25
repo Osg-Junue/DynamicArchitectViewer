@@ -3,9 +3,15 @@ import type { DavDocument } from '../model/types';
 import { topLevelGroups } from '../model/zones';
 import { applyBorderMounts } from './borderMount';
 import { computeColumnLayout, computeSingleGroupLayout } from './columns';
-import { alignExternalActors } from './externalActorAlign';
+import { alignExternalActors, polishBoundaryAlignment } from './externalActorAlign';
 import { analyzeFlow, findDirectedPath, flowPairKey } from './flow';
 import { alignLeafExternalPeers, flattenOrphanRowLeafGroups } from './leafPeerAlign';
+import {
+  enforceLikeGroups,
+  hasLikeGroups,
+  likeMemberGroups,
+  likeReshapePolicy,
+} from './likeGroups';
 import type { Layout } from './metrics';
 import {
   buildRecursiveZoneBlock,
@@ -20,6 +26,11 @@ import {
   type RailEvaluator,
   type RailMeasure,
 } from './routerHook';
+import {
+  arrangePairedSharedBridges,
+  optimizeExternalBoundaryGroups,
+  reshapeSharedFoundations,
+} from './sharedBridgeArrange';
 import { straightenNodes } from './straightenNodes';
 import {
   alignNestedTwins,
@@ -32,7 +43,13 @@ import {
   selectBestUnequalTwinCandidate,
   uniformizeTwinInternals,
 } from './twinAlign';
-import { connectedSubdoc, intraZoneFlow, runWithLayoutBlockMemo } from './zoneBlocks';
+import {
+  buildSingleZoneBlock,
+  computeFlipMetadata,
+  connectedSubdoc,
+  intraZoneFlow,
+  runWithLayoutBlockMemo,
+} from './zoneBlocks';
 import {
   applyZonePlacement,
   hasZonesToPlace,
@@ -74,7 +91,7 @@ function layoutCacheKey(doc: DavDocument): string {
   return JSON.stringify([
     structureKey(doc),
     doc.nodes.map((n) => [n.id, n.label, n.icon, n.sub ?? '']),
-    doc.groups.map((g) => [g.id, g.label, g.icon ?? '']),
+    doc.groups.map((g) => [g.id, g.label, g.icon ?? '', g.like ?? '']),
     doc.steps.map((s) => [
       s.animations.map((a) => [a.from, a.to, a.style, a.direction]),
       s.statics.map((st) => [st.from, st.to, st.style, st.direction, st.label ?? '']),
@@ -214,6 +231,73 @@ export function computeLayout(doc: DavDocument): Layout {
     } else {
       chosen = runPost(postAlign, memoEval, false);
     }
+  }
+  if (hasLikeGroups(doc)) {
+    const beforeEnforce = chosen;
+    chosen = enforceLikeGroups(
+      doc,
+      chosen,
+      {
+        columnLayout: computeColumnLayout,
+        buildNested: buildRecursiveZoneBlock,
+        buildSingle: buildSingleZoneBlock,
+        computeFlip: computeFlipMetadata,
+      },
+      memoEval,
+    );
+    if (memoEval) {
+      // If `enforceLikeGroups` rearranged a `like` class's macro placement (e.g. sandwiched a
+      // shared bridge between paired regions), allow its full-coverage root representative
+      // container one synchronized reshape pass for the new peer directions (0.0 px parity).
+      if (chosen !== beforeEnforce) {
+        const policy = likeReshapePolicy(doc);
+        const movedRepIds = new Set<string>();
+        for (const [contId, cls] of policy.repContainerToClass) {
+          if (!cls.members.includes(contId)) continue;
+          const classMoved = cls.members.some((mid) => {
+            const b = beforeEnforce.groups[mid];
+            const a = chosen.groups[mid];
+            return (
+              !b ||
+              !a ||
+              Math.abs(a.x - b.x) > 4 ||
+              Math.abs(a.y - b.y) > 4 ||
+              Math.abs(a.width - b.width) > 2 ||
+              Math.abs(a.height - b.height) > 2
+            );
+          });
+          if (classMoved) movedRepIds.add(contId);
+        }
+        if (movedRepIds.size > 0) {
+          const finishLike = (candDoc: DavDocument, candBase: Layout): Layout =>
+            alignSiblingTwins(candDoc, applyBorderMounts(candDoc, candBase));
+          chosen = selectBudgetedLayout(
+            doc,
+            chosen,
+            chosen,
+            chosen,
+            finishLike,
+            memoEval,
+            undefined,
+            movedRepIds,
+          );
+        }
+      }
+      chosen = compactTwinSurroundings(doc, chosen, memoEval);
+      const protectedLike = likeMemberGroups(doc);
+      chosen = reshapeSharedFoundations(doc, chosen, memoEval, protectedLike);
+      chosen = optimizeExternalBoundaryGroups(doc, chosen, memoEval, protectedLike);
+      chosen = polishBoundaryAlignment(doc, chosen, memoEval, protectedLike);
+    } else {
+      chosen = polishBoundaryAlignment(doc, chosen, undefined, likeMemberGroups(doc));
+    }
+  } else if (memoEval) {
+    chosen = arrangePairedSharedBridges(doc, chosen, memoEval);
+    chosen = reshapeSharedFoundations(doc, chosen, memoEval);
+    chosen = optimizeExternalBoundaryGroups(doc, chosen, memoEval);
+    chosen = polishBoundaryAlignment(doc, chosen, memoEval);
+  } else {
+    chosen = polishBoundaryAlignment(doc, chosen);
   }
   if (cacheKey !== undefined && evaluator) {
     selectedLayoutCache = { key: cacheKey, evaluator, layout: chosen };

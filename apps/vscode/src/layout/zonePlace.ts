@@ -9,6 +9,7 @@ import {
   flowPairKey,
   isLateAuxAlert,
 } from './flow';
+import { hasLikeGroups, resolveLikeClasses } from './likeGroups';
 import { type Link, linksOf } from './links';
 import { enclosingRect, STATION_CENTER } from './metrics';
 import { buildRecursiveZoneBlock } from './nestedZone';
@@ -421,7 +422,12 @@ function solveStagedPipeline(
 
   layoutRows();
   const predScore = new Map<string, number>();
-  const sortColumnByNeighbors = (ri: number, ci: number, col: Block[], predOnly: boolean): boolean => {
+  const sortColumnByNeighbors = (
+    ri: number,
+    ci: number,
+    col: Block[],
+    predOnly: boolean,
+  ): boolean => {
     predScore.clear();
     for (const blk of col) {
       let sw = 0;
@@ -668,7 +674,8 @@ function clearCorridorIntrusions(
 ): void {
   if (!flowCtx.preserveFlow || flowCtx.corridors.length === 0) return;
   const rowOf = flowCtx.wrapped ? flowCtx.rowOfBlock : undefined;
-  const countIntrusions = () => countCorridorIntrusions(flowCtx.corridors, placedRectMap(placed), rowOf);
+  const countIntrusions = () =>
+    countCorridorIntrusions(flowCtx.corridors, placedRectMap(placed), rowOf);
   let curInt = countIntrusions();
   if (curInt === 0) return;
 
@@ -801,11 +808,21 @@ export function searchZonePlacement(
   } = arr;
 
   const hClear = HORIZONTAL_CLEARANCE;
+  const likeSymGroups = new Map<string, number>();
+  if (hasLikeGroups(connDoc)) {
+    let nextSym = 1;
+    for (const cls of resolveLikeClasses(connDoc)) {
+      if (cls.parentId !== null) continue;
+      const sym = nextSym++;
+      for (const mid of cls.members) likeSymGroups.set(mid, sym);
+    }
+  }
   const entryMask = new Uint8Array(connected.length);
   if (flowCtx.preserveFlow && arr.grid.rows[0]?.[0]?.length === 1) {
     connected.forEach((b, i) => {
       if (
         b.flippable &&
+        !likeSymGroups.has(b.id) &&
         hasMultipleNodeRows(b) &&
         !flow.auxiliaryZones.has(b.id) &&
         (flow.zoneStage.get(b.id) ?? 0) === 0
@@ -892,7 +909,10 @@ export function searchZonePlacement(
       let ranksByZone = new Map<string, Readonly<Record<string, number>>>();
 
       const runFlips = (
-        extra: Pick<Parameters<typeof optimizeZoneFlips>[0], 'preserveFlowOverride' | 'flippability'>,
+        extra: Pick<
+          Parameters<typeof optimizeZoneFlips>[0],
+          'preserveFlowOverride' | 'flippability'
+        >,
         cap: number,
         mask?: Uint8Array,
       ): boolean =>
@@ -904,13 +924,16 @@ export function searchZonePlacement(
             flow,
             flowCtx,
             fallback: 'score-greedy',
+            ...(likeSymGroups.size > 0 ? { symmetryGroups: likeSymGroups } : {}),
             ...extra,
           },
           cap,
           mask,
         );
       const tryRefineOrder = (): void => {
-        if (refineZoneNodeOrder(trialPlaced, nodeParent, owners, adj, docLinks, refineBudget, flow)) {
+        if (
+          refineZoneNodeOrder(trialPlaced, nodeParent, owners, adj, docLinks, refineBudget, flow)
+        ) {
           trialLinks = buildLinks(connDoc, trialPlaced, flow);
           refreshSegments(trialLinks);
         }

@@ -1,24 +1,30 @@
 import type { DavDocument, DavGroup } from '../model/types';
-import { analyzeFlow } from './flow';
+import { topLevelGroups } from '../model/zones';
+import { analyzeFlow, countCorridorIntrusions, primaryCorridors } from './flow';
+import { areGroupMembersAligned, getLayoutTreeIndex, shiftSubtree } from './layoutGeom';
 import { crossingsOf, linksOf, segmentsOf } from './links';
 import {
   bottomOf,
   GROUP_PADDING,
   type Layout,
   NODE_SIZE,
+  ORIGIN,
   overlapsGap,
   type Rect,
   rightOf,
   STATION_CENTER,
 } from './metrics';
 import { LEVEL_CLEAR_GROUP, LEVEL_CLEAR_NODE } from './renderChoose';
+import type { RailEvaluator, RailMeasure } from './routerHook';
 import {
   addToMapSet,
   checkStructure,
   cloneLayout,
   DEFAULT_RULE_CONFIG,
+  detectSiblingTwins,
   extractMainFlow,
   flowViolTuple,
+  yardstickY1,
 } from './selectionRule';
 import { HORIZONTAL_CLEARANCE } from './zoneBlocks';
 
@@ -253,4 +259,366 @@ export function alignExternalActors(doc: DavDocument, layout: Layout): Layout {
   }
 
   return out ?? layout;
+}
+
+function buildTopBlockOwners(
+  doc: DavDocument,
+  groupById: ReadonlyMap<string, DavGroup>,
+): Map<string, string> {
+  const owners = new Map<string, string>();
+  const topOf = (gid: string): string => {
+    let cur = gid;
+    for (let p = groupById.get(cur)?.parentId; p !== undefined; p = groupById.get(cur)?.parentId) {
+      cur = p;
+    }
+    return cur;
+  };
+  for (const g of doc.groups) owners.set(g.id, topOf(g.id));
+  for (const n of doc.nodes) {
+    owners.set(n.id, n.parentId !== undefined ? topOf(n.parentId) : n.id);
+  }
+  return owners;
+}
+
+function collectTopBlockRects(doc: DavDocument, layout: Layout): Map<string, Rect> {
+  const rects = new Map<string, Rect>();
+  for (const g of topLevelGroups(doc.groups)) {
+    const r = layout.groups[g.id];
+    if (r) rects.set(g.id, r);
+  }
+  for (const n of doc.nodes) {
+    if (n.parentId === undefined && n.mount !== 'border') {
+      const r = layout.nodes[n.id];
+      if (r) rects.set(n.id, r);
+    }
+  }
+  return rects;
+}
+
+function railNoWorse(after: RailMeasure, base: RailMeasure, maxLenSlack: number): boolean {
+  return (
+    after.crossings <= base.crossings &&
+    after.sharedCrossings <= base.sharedCrossings &&
+    after.railBends <= base.railBends &&
+    after.railLen <= base.railLen + maxLenSlack &&
+    yardstickY1(after.crossings, after.railBends) <=
+      yardstickY1(base.crossings, base.railBends) + 1e-6
+  );
+}
+
+/**
+ * Final strictly Pareto-gated boundary alignment polish:
+ * 1. Relocates ungrouped external actors stranded strictly left of a group node feeding them
+ *    via a primary forward transition to a clean right-edge slot beside that feeder group.
+ * 2. Resolves small top-level primary corridor intrusions via bounded vertical clearance nudges
+ *    (`<= 48 px`) or same-stage, same-column flush alignment (`<= 60 px`), skipping `like` and
+ *    twin members so symmetry/alignment invariants stay exact.
+ */
+export function polishBoundaryAlignment(
+  doc: DavDocument,
+  layout: Layout,
+  evaluator?: RailEvaluator,
+  lockedGroups?: ReadonlySet<string>,
+): Layout {
+  if (doc.groups.length < 2) return layout;
+
+  const idx = getLayoutTreeIndex(doc);
+  const flow = analyzeFlow(doc);
+  const owners = buildTopBlockOwners(doc, idx.groupById);
+  const mfEdges = extractMainFlow(doc).blockEdges;
+  const links = linksOf(doc);
+
+  const countReversedPrimary = (lay: Layout): number => {
+    let rev = 0;
+    for (const c of flow.connections) {
+      if (c.role !== 'primary') continue;
+      const za = owners.get(c.from) ?? c.from;
+      const zb = owners.get(c.to) ?? c.to;
+      if (za === zb) continue;
+      const ra = lay.nodes[c.from];
+      const rb = lay.nodes[c.to];
+      if (ra && rb && rb.x + rb.width / 2 <= ra.x + ra.width / 2) rev++;
+    }
+    return rev;
+  };
+
+  let cur = layout;
+  let curMeasure: RailMeasure | undefined;
+  const measureOf = (lay: Layout): RailMeasure | undefined =>
+    evaluator ? evaluator(doc, lay) : undefined;
+
+  // Pass 1: Relocate ungrouped external actors receiving a reversed primary edge from a group.
+  const freeNodes = doc.nodes.filter(
+    (n) => n.parentId === undefined && n.mount !== 'border' && cur.nodes[n.id] !== undefined,
+  );
+  if (freeNodes.length > 0) {
+    const revSourcesByFree = new Map<string, Array<{ srcId: string; topG: string }>>();
+    for (const c of flow.connections) {
+      if (c.role !== 'primary') continue;
+      const dst = idx.nodeById.get(c.to);
+      if (!dst || dst.parentId !== undefined || dst.mount === 'border') continue;
+      const srcTop = owners.get(c.from);
+      if (!srcTop || !idx.groupById.has(srcTop)) continue;
+      const rSrc = cur.nodes[c.from];
+      const rDst = cur.nodes[c.to];
+      if (!rSrc || !rDst || rDst.x + rDst.width / 2 > rSrc.x + rSrc.width / 2) continue;
+      const list = revSourcesByFree.get(c.to) ?? [];
+      list.push({ srcId: c.from, topG: srcTop });
+      revSourcesByFree.set(c.to, list);
+    }
+
+    if (revSourcesByFree.size > 0) {
+      const topGroupIds = topLevelGroups(doc.groups)
+        .map((g) => g.id)
+        .filter((id) => cur.groups[id] !== undefined);
+      const freeIds = freeNodes.map((n) => n.id);
+      const orderedFree = [...revSourcesByFree.keys()].sort((a, b) => {
+        const ra = cur.nodes[a] as Rect;
+        const rb = cur.nodes[b] as Rect;
+        return (
+          ra.y - rb.y || ra.x - rb.x || (idx.declOrder.get(a) ?? 0) - (idx.declOrder.get(b) ?? 0)
+        );
+      });
+
+      for (const uid of orderedFree) {
+        const sources = revSourcesByFree.get(uid) ?? [];
+        const ru = cur.nodes[uid];
+        if (!ru || sources.length === 0) continue;
+        const beforeRevPri = countReversedPrimary(cur);
+        const beforeCross = crossingsOf(segmentsOf(links, cur));
+        const [beforeRev, beforeBend] = flowViolTuple(doc, cur, mfEdges);
+
+        const seenSlot = new Set<string>();
+        const slots: Array<{ x: number; y: number }> = [];
+        const addSlot = (x: number, y: number) => {
+          if (x < ORIGIN.x || y < ORIGIN.y) return;
+          const k = `${x},${y}`;
+          if (!seenSlot.has(k)) {
+            seenSlot.add(k);
+            slots.push({ x, y });
+          }
+        };
+        for (const { srcId, topG } of sources) {
+          const gr = cur.groups[topG];
+          const sr = cur.nodes[srcId];
+          if (!gr || !sr) continue;
+          const rightX = Math.round(rightOf(gr) + HORIZONTAL_CLEARANCE);
+          addSlot(rightX, Math.round(sr.y));
+          addSlot(rightX, Math.round(gr.y));
+        }
+
+        const isClear = (cand: Rect): boolean =>
+          topGroupIds.every(
+            (gid) =>
+              !cur.groups[gid] || !overlapsGap(cand, cur.groups[gid] as Rect, LEVEL_CLEAR_GROUP),
+          ) &&
+          freeIds.every(
+            (oid) =>
+              oid === uid ||
+              !cur.nodes[oid] ||
+              !overlapsGap(cand, cur.nodes[oid] as Rect, LEVEL_CLEAR_NODE),
+          );
+
+        let best: {
+          trial: Layout;
+          measure?: RailMeasure;
+          revPri: number;
+          cross: number;
+          len: number;
+        } | null = null;
+        for (const slot of slots) {
+          const candRect: Rect = { x: slot.x, y: slot.y, width: ru.width, height: ru.height };
+          if (!isClear(candRect)) continue;
+          const trial = cloneLayout(cur);
+          trial.nodes[uid] = candRect;
+          if (checkStructure(doc, trial).length !== 0) continue;
+          const afterRevPri = countReversedPrimary(trial);
+          if (afterRevPri >= beforeRevPri) continue;
+          const afterCross = crossingsOf(segmentsOf(links, trial));
+          if (afterCross > beforeCross) continue;
+          const [afterRev, afterBend] = flowViolTuple(doc, trial, mfEdges);
+          if (afterRev > beforeRev || (afterRev === beforeRev && afterBend > beforeBend)) continue;
+          if (!curMeasure) curMeasure = measureOf(cur);
+          const baseM = curMeasure;
+          const trialM = measureOf(trial);
+          if (baseM && trialM && !railNoWorse(trialM, baseM, 0.5)) continue;
+          const len = trialM?.railLen ?? 0;
+          if (
+            !best ||
+            afterRevPri < best.revPri ||
+            (afterRevPri === best.revPri && afterCross < best.cross) ||
+            (afterRevPri === best.revPri && afterCross === best.cross && len < best.len - 1e-6)
+          ) {
+            best = {
+              trial,
+              ...(trialM ? { measure: trialM } : {}),
+              revPri: afterRevPri,
+              cross: afterCross,
+              len,
+            };
+          }
+        }
+        if (best) {
+          cur = best.trial;
+          curMeasure = best.measure;
+        }
+      }
+    }
+  }
+
+  // Pass 2: Small bounded corridor intrusion nudges (vertical clearance or same-stage flush align).
+  const initialRects = collectTopBlockRects(doc, cur);
+  const corridors = primaryCorridors(flow, owners);
+  let liveIntr = countCorridorIntrusions(corridors, initialRects);
+  if (liveIntr === 0) return cur;
+
+  const twins = detectSiblingTwins(doc);
+  const twinTol = DEFAULT_RULE_CONFIG.twinAlignTolPx;
+  const protectedGroups = new Set<string>(lockedGroups ?? []);
+  const alignedTwinsBefore = twins.filter((t) => areGroupMembersAligned(cur, [t.a, t.b], twinTol));
+  for (const t of twins) {
+    protectedGroups.add(t.a);
+    protectedGroups.add(t.b);
+  }
+
+  const intrudingIds = new Set<string>();
+  for (const { a, b, allowed } of corridors) {
+    const ra = initialRects.get(a);
+    const rb = initialRects.get(b);
+    if (!ra || !rb) continue;
+    const minX = Math.min(ra.x + ra.width / 2, rb.x + rb.width / 2);
+    const maxX = Math.max(ra.x + ra.width / 2, rb.x + rb.width / 2);
+    const bandTop = Math.min(ra.y, rb.y);
+    const bandBot = Math.max(bottomOf(ra), bottomOf(rb));
+    for (const [zc, rc] of initialRects) {
+      if (zc === a || zc === b || allowed.has(zc) || !idx.groupById.has(zc)) continue;
+      if (protectedGroups.has(zc)) continue;
+      const cx = rc.x + rc.width / 2;
+      if (cx > minX && cx < maxX && rc.y < bandBot && bottomOf(rc) > bandTop) {
+        intrudingIds.add(zc);
+      }
+    }
+  }
+  if (intrudingIds.size === 0) return cur;
+
+  const orderedIntruders = [...intrudingIds].sort((a, b) => {
+    const ra = cur.groups[a] as Rect;
+    const rb = cur.groups[b] as Rect;
+    return ra.y - rb.y || ra.x - rb.x || (idx.declOrder.get(a) ?? 0) - (idx.declOrder.get(b) ?? 0);
+  });
+
+  for (const zc of orderedIntruders) {
+    const liveRects = collectTopBlockRects(doc, cur);
+    const rc = liveRects.get(zc);
+    if (!rc) continue;
+
+    const deltas: Array<{ dx: number; dy: number }> = [];
+    const seenDelta = new Set<string>();
+    const addDelta = (dx: number, dy: number) => {
+      if ((dx === 0 && dy === 0) || rc.x + dx < ORIGIN.x || rc.y + dy < ORIGIN.y) return;
+      const k = `${dx},${dy}`;
+      if (!seenDelta.has(k)) {
+        seenDelta.add(k);
+        deltas.push({ dx, dy });
+      }
+    };
+
+    const stageC = flow.zoneStage.get(zc);
+    for (const { a, b, allowed } of corridors) {
+      if (zc === a || zc === b || allowed.has(zc)) continue;
+      const ra = liveRects.get(a);
+      const rb = liveRects.get(b);
+      if (!ra || !rb) continue;
+      const minX = Math.min(ra.x + ra.width / 2, rb.x + rb.width / 2);
+      const maxX = Math.max(ra.x + ra.width / 2, rb.x + rb.width / 2);
+      const bandTop = Math.min(ra.y, rb.y);
+      const bandBot = Math.max(bottomOf(ra), bottomOf(rb));
+      const cx = rc.x + rc.width / 2;
+      if (!(cx > minX && cx < maxX && rc.y < bandBot && bottomOf(rc) > bandTop)) continue;
+
+      // 1. Bounded vertical clearance lift / drop (`<= 48 px` overhang).
+      const topOverhang = bottomOf(rc) - bandTop;
+      if (topOverhang > 0 && topOverhang <= 48) {
+        addDelta(0, -Math.ceil(topOverhang + 4));
+      }
+      const botOverhang = bandBot - rc.y;
+      if (botOverhang > 0 && botOverhang <= 48) {
+        addDelta(0, Math.ceil(botOverhang + 4));
+      }
+
+      // 2. Same-stage, same-width flush column alignment (`<= 60 px` horizontal nudge).
+      for (const [ep, rEp] of [
+        [a, ra],
+        [b, rb],
+      ] as const) {
+        if (stageC === undefined || flow.zoneStage.get(ep) !== stageC) continue;
+        if (bottomOf(rc) > rEp.y && bottomOf(rEp) > rc.y) continue;
+        if (Math.abs(rc.width - rEp.width) > 32) continue;
+        const dx = Math.round(rEp.x - rc.x);
+        if (Math.abs(dx) > 0 && Math.abs(dx) <= 60) {
+          addDelta(dx, 0);
+        }
+      }
+    }
+    if (deltas.length === 0) continue;
+
+    const [beforeRev, beforeBend] = flowViolTuple(doc, cur, mfEdges);
+    let best: {
+      trial: Layout;
+      measure?: RailMeasure;
+      intr: number;
+      y1: number;
+      len: number;
+      dist: number;
+    } | null = null;
+
+    for (const { dx, dy } of deltas) {
+      const trial = cloneLayout(cur);
+      shiftSubtree(trial, idx, zc, dx, dy);
+      if (checkStructure(doc, trial).length !== 0) continue;
+      const trialRects = collectTopBlockRects(doc, trial);
+      const afterIntr = countCorridorIntrusions(corridors, trialRects);
+      if (afterIntr >= liveIntr) continue;
+      const [afterRev, afterBend] = flowViolTuple(doc, trial, mfEdges);
+      if (afterRev > beforeRev || (afterRev === beforeRev && afterBend > beforeBend)) continue;
+      if (alignedTwinsBefore.some((t) => !areGroupMembersAligned(trial, [t.a, t.b], twinTol))) {
+        continue;
+      }
+      if (!curMeasure) curMeasure = measureOf(cur);
+      const baseM = curMeasure;
+      const trialM = measureOf(trial);
+      if (baseM && trialM && !railNoWorse(trialM, baseM, 1.0)) continue;
+      const y1 = trialM ? yardstickY1(trialM.crossings, trialM.railBends) : 0;
+      const len = trialM?.railLen ?? 0;
+      const dist = Math.abs(dx) + Math.abs(dy);
+      if (
+        !best ||
+        afterIntr < best.intr ||
+        (afterIntr === best.intr && y1 < best.y1 - 1e-6) ||
+        (afterIntr === best.intr && Math.abs(y1 - best.y1) <= 1e-6 && len < best.len - 1e-6) ||
+        (afterIntr === best.intr &&
+          Math.abs(y1 - best.y1) <= 1e-6 &&
+          Math.abs(len - best.len) <= 1e-6 &&
+          dist < best.dist)
+      ) {
+        best = {
+          trial,
+          ...(trialM ? { measure: trialM } : {}),
+          intr: afterIntr,
+          y1,
+          len,
+          dist,
+        };
+      }
+    }
+
+    if (best) {
+      cur = best.trial;
+      curMeasure = best.measure;
+      liveIntr = best.intr;
+      if (liveIntr === 0) break;
+    }
+  }
+
+  return cur;
 }

@@ -1,4 +1,5 @@
 import type { DavDocument, DavGroup, DavNode } from '../model/types';
+import { bboxSize, isOneWaySerialPair } from './layoutGeom';
 import {
   bottomOf,
   type Layout,
@@ -205,23 +206,8 @@ export function checkStructure(doc: DavDocument, layout: Layout): string[] {
 
 /** Returns `[x0, y0, width, height]` enclosing all node and group rectangles. */
 export function layoutBbox(layout: Layout): readonly [number, number, number, number] {
-  let x0 = Number.POSITIVE_INFINITY;
-  let y0 = Number.POSITIVE_INFINITY;
-  let x1 = Number.NEGATIVE_INFINITY;
-  let y1 = Number.NEGATIVE_INFINITY;
-  let count = 0;
-  for (const rec of [layout.nodes, layout.groups]) {
-    for (const k in rec) {
-      const r = rec[k];
-      if (!r) continue;
-      if (r.x < x0) x0 = r.x;
-      if (r.y < y0) y0 = r.y;
-      if (r.x + r.width > x1) x1 = r.x + r.width;
-      if (r.y + r.height > y1) y1 = r.y + r.height;
-      count++;
-    }
-  }
-  return count === 0 ? [0, 0, 0, 0] : [x0, y0, x1 - x0, y1 - y0];
+  const b = bboxSize(layout);
+  return [b.x, b.y, b.width, b.height];
 }
 
 /** Whole-diagram aspect ratio `W / H`. */
@@ -252,6 +238,7 @@ export interface TwinPair {
   jaccard: number;
   nodesA: number;
   nodesB: number;
+  explicit?: boolean;
 }
 
 interface AggLink {
@@ -364,6 +351,79 @@ export function detectSiblingTwins(
       }
     }
   }
+
+  // Merge explicit `group ... [like: <target>]` parallel sibling pairs (regardless of node count or Jaccard)
+  if (doc.groups.some((g) => g.like !== undefined)) {
+    const isAnc = (anc: string, desc: string): boolean => {
+      for (let p = gmap.get(desc)?.parentId; p !== undefined; p = gmap.get(p)?.parentId) {
+        if (p === anc) return true;
+      }
+      return false;
+    };
+    const uf = new Map<string, string>();
+    const find = (x: string): string => {
+      let r = x;
+      while (uf.get(r) !== undefined && uf.get(r) !== r) r = uf.get(r) as string;
+      return r;
+    };
+    for (const g of doc.groups) {
+      const target = g.like;
+      if (
+        target === undefined ||
+        !gmap.has(target) ||
+        target === g.id ||
+        isAnc(g.id, target) ||
+        isAnc(target, g.id)
+      ) {
+        continue;
+      }
+      if (!uf.has(g.id)) uf.set(g.id, g.id);
+      if (!uf.has(target)) uf.set(target, target);
+      const ra = find(g.id);
+      const rb = find(target);
+      if (ra !== rb) uf.set(rb, ra);
+    }
+    const byComp = new Map<string, string[]>();
+    for (const id of uf.keys()) addToMapList(byComp, find(id), id);
+    const outByPair = new Map<string, TwinPair>(
+      out.map((t) => [t.a < t.b ? `${t.a}\0${t.b}` : `${t.b}\0${t.a}`, t]),
+    );
+    for (const members of byComp.values()) {
+      if (members.length < 2) continue;
+      for (let i = 0; i < members.length; i++) {
+        for (let j = i + 1; j < members.length; j++) {
+          const idA = members[i] as string;
+          const idB = members[j] as string;
+          const ga = gmap.get(idA);
+          const gb = gmap.get(idB);
+          if (!ga || !gb || (ga.parentId ?? null) !== (gb.parentId ?? null)) continue;
+          const na = descNodes.get(idA) ?? [];
+          const nb = descNodes.get(idB) ?? [];
+          if (isOneWaySerialPair(doc, idA, idB)) {
+            continue;
+          }
+          const pk = idA < idB ? `${idA}\0${idB}` : `${idB}\0${idA}`;
+          const existing = outByPair.get(pk);
+          if (existing) {
+            existing.explicit = true;
+          } else {
+            const pair: TwinPair = {
+              a: idA,
+              b: idB,
+              parent: ga.parentId ?? null,
+              jaccard: 1,
+              nodesA: na.length,
+              nodesB: nb.length,
+              explicit: true,
+            };
+            out.push(pair);
+            outByPair.set(pk, pair);
+          }
+        }
+      }
+    }
+  }
+
   if (cfg === DEFAULT_RULE_CONFIG) defaultTwinCache.set(doc, out);
   return out;
 }
@@ -907,10 +967,20 @@ export function checkMainFlowDirection(
   return [r === 0 && b === 0, Array.from({ length: r }), Array.from({ length: b })];
 }
 
+export interface WedgingBridgeExemption {
+  /** Paired twin / `like` sibling group IDs (`>= 2`) in this scope. */
+  readonly pairMembers: readonly string[];
+  /** `shared-twin-bridge` sibling group IDs bridging `pairMembers` in this scope. */
+  readonly bridgeIds: readonly string[];
+}
+
 export interface PreparedWedgingScope {
   scopeName: string;
   mfPairs: ReadonlyArray<readonly [string, string]>;
   supportBlocks: readonly string[];
+  /** Populated when `bridgeExemptions` are supplied so E1/E2 checks stay O(1) when omitted. */
+  mfBlocks?: ReadonlySet<string>;
+  bridgeExemptions?: readonly WedgingBridgeExemption[];
 }
 
 export function isAxisWedged(
@@ -937,6 +1007,7 @@ export function isAxisWedged(
 export function prepareWedgingScope(
   scopeBlocks: readonly string[],
   blockEdges: readonly MainFlowBlockEdge[],
+  bridgeExemptions?: readonly WedgingBridgeExemption[],
 ): PreparedWedgingScope | null {
   const bset = new Set(scopeBlocks);
   const mfBlocks = new Set<string>();
@@ -960,7 +1031,117 @@ export function prepareWedgingScope(
       if (b !== a) mfPairs.push([a, b]);
     }
   }
+  if (bridgeExemptions && bridgeExemptions.length > 0) {
+    return { scopeName, mfPairs, supportBlocks, mfBlocks, bridgeExemptions };
+  }
   return { scopeName, mfPairs, supportBlocks };
+}
+
+function isBridgeSandwichedBetweenPair(
+  layout: Layout,
+  rc: Rect,
+  pairMembers: readonly string[],
+  tolPx: number,
+  twinTolPx: number,
+): boolean {
+  for (let i = 0; i < pairMembers.length; i++) {
+    const r1 = rectOf(layout, pairMembers[i] as string);
+    if (!r1) continue;
+    for (let j = i + 1; j < pairMembers.length; j++) {
+      const r2 = rectOf(layout, pairMembers[j] as string);
+      if (!r2) continue;
+      // Row-aligned sandwich: [left] [c] [right]
+      if (
+        Math.abs(r1.y - r2.y) <= twinTolPx &&
+        Math.abs(bottomOf(r1) - bottomOf(r2)) <= twinTolPx
+      ) {
+        const [left, right] = r1.x <= r2.x ? [r1, r2] : [r2, r1];
+        const bandTop = Math.min(left.y, right.y);
+        const bandBot = Math.max(bottomOf(left), bottomOf(right));
+        if (
+          rightOf(left) <= right.x + tolPx &&
+          rc.x >= rightOf(left) - tolPx &&
+          rightOf(rc) <= right.x + tolPx &&
+          rc.y < bandBot - tolPx &&
+          bottomOf(rc) > bandTop + tolPx
+        ) {
+          return true;
+        }
+      }
+      // Col-aligned sandwich: [top] / [c] / [bot]
+      if (Math.abs(r1.x - r2.x) <= twinTolPx && Math.abs(rightOf(r1) - rightOf(r2)) <= twinTolPx) {
+        const [top, bot] = r1.y <= r2.y ? [r1, r2] : [r2, r1];
+        const bandLeft = Math.min(top.x, bot.x);
+        const bandRight = Math.max(rightOf(top), rightOf(bot));
+        if (
+          bottomOf(top) <= bot.y + tolPx &&
+          rc.y >= bottomOf(top) - tolPx &&
+          bottomOf(rc) <= bot.y + tolPx &&
+          rc.x < bandRight - tolPx &&
+          rightOf(rc) > bandLeft + tolPx
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function isWedgingBridgeExempt(
+  layout: Layout,
+  a: string,
+  b: string,
+  c: string,
+  axis: 'H' | 'V',
+  reverseH: boolean,
+  scope: PreparedWedgingScope,
+  tolPx: number,
+  twinTolPx: number,
+): boolean {
+  const exemptions = scope.bridgeExemptions;
+  if (!exemptions || exemptions.length === 0) return false;
+  const ra = rectOf(layout, a);
+  const rb = rectOf(layout, b);
+  const rc = rectOf(layout, c);
+  if (!ra || !rb || !rc) return false;
+
+  for (const ex of exemptions) {
+    // E1: `c` is a `shared-twin-bridge` geometrically sandwiched between two aligned pair members.
+    if (
+      ex.bridgeIds.includes(c) &&
+      isBridgeSandwichedBetweenPair(layout, rc, ex.pairMembers, tolPx, twinTolPx)
+    ) {
+      return true;
+    }
+    // E2: `c` is a paired twin of an active main-flow twin `pActive`, never wedging upstream -> `pActive`.
+    if (ex.pairMembers.includes(c) && !ex.pairMembers.includes(b)) {
+      for (const pActive of ex.pairMembers) {
+        if (pActive === c) continue;
+        if (pActive !== a && !scope.mfBlocks?.has(pActive)) continue;
+        const rp = rectOf(layout, pActive);
+        if (!rp) continue;
+        const sameCol =
+          Math.abs(rp.x - rc.x) <= twinTolPx && Math.abs(rightOf(rp) - rightOf(rc)) <= twinTolPx;
+        const sameRow =
+          Math.abs(rp.y - rc.y) <= twinTolPx && Math.abs(bottomOf(rp) - bottomOf(rc)) <= twinTolPx;
+        if (!sameCol && !sameRow) continue;
+        if (pActive === a) return true;
+        if (axis === 'H') {
+          // E2a: `c` shares `pActive`'s column between `a` and `b` (e.g. `[global] [tokyo/shared/osaka] [dr]`).
+          const [abL, abR] = reverseH ? [rb, ra] : [ra, rb];
+          if (sameCol && rp.x >= rightOf(abL) - tolPx && rightOf(rp) <= abR.x + tolPx) return true;
+          // E2b: `c` is row-aligned downstream of `pActive` (e.g. `[global] [tokyo] [shared] [osaka] [dr]`).
+          const [acL, acR] = reverseH ? [rc, ra] : [ra, rc];
+          if (sameRow && rp.x >= rightOf(acL) - tolPx && rightOf(rp) <= acR.x + tolPx) return true;
+        } else {
+          if (sameRow && rp.y >= bottomOf(ra) - tolPx && bottomOf(rp) <= rb.y + tolPx) return true;
+          if (sameCol && rp.y >= bottomOf(ra) - tolPx && bottomOf(rp) <= rc.y + tolPx) return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function forEachWedging(
@@ -969,7 +1150,9 @@ function forEachWedging(
   tolPx: number,
   reverseH: boolean,
   onHit: (a: string, b: string, c: string, axis: 'H' | 'V') => void,
+  twinTolPx: number = DEFAULT_RULE_CONFIG.twinAlignTolPx,
 ): void {
+  const hasExemptions = (scope.bridgeExemptions?.length ?? 0) > 0;
   const wedged = (a: Rect, b: Rect, c: Rect, isV: boolean) =>
     isV
       ? isAxisWedged(
@@ -1006,8 +1189,20 @@ function forEachWedging(
     for (const c of scope.supportBlocks) {
       const rc = rectOf(layout, c);
       if (!rc) continue;
-      if (wedged(ha, hb, rc, false)) onHit(a, b, c, 'H');
-      if (wedged(ra, rb, rc, true)) onHit(a, b, c, 'V');
+      if (
+        wedged(ha, hb, rc, false) &&
+        (!hasExemptions ||
+          !isWedgingBridgeExempt(layout, a, b, c, 'H', reverseH, scope, tolPx, twinTolPx))
+      ) {
+        onHit(a, b, c, 'H');
+      }
+      if (
+        wedged(ra, rb, rc, true) &&
+        (!hasExemptions ||
+          !isWedgingBridgeExempt(layout, a, b, c, 'V', reverseH, scope, tolPx, twinTolPx))
+      ) {
+        onHit(a, b, c, 'V');
+      }
     }
   }
 }
@@ -1017,11 +1212,19 @@ export function countPreparedScopeWedging(
   scope: PreparedWedgingScope,
   tolPx: number = DEFAULT_RULE_CONFIG.blockSepTolPx,
   reverseH = false,
+  twinTolPx: number = DEFAULT_RULE_CONFIG.twinAlignTolPx,
 ): number {
   let count = 0;
-  forEachWedging(layout, scope, tolPx, reverseH, () => {
-    count++;
-  });
+  forEachWedging(
+    layout,
+    scope,
+    tolPx,
+    reverseH,
+    () => {
+      count++;
+    },
+    twinTolPx,
+  );
   return count;
 }
 
@@ -1031,9 +1234,11 @@ function countScopeWedging(
   blockEdges: readonly MainFlowBlockEdge[],
   tolPx: number = DEFAULT_RULE_CONFIG.blockSepTolPx,
   reverseH = false,
+  bridgeExemptions?: readonly WedgingBridgeExemption[],
+  twinTolPx: number = DEFAULT_RULE_CONFIG.twinAlignTolPx,
 ): number {
-  const prep = prepareWedgingScope(scopeBlocks, blockEdges);
-  return prep ? countPreparedScopeWedging(layout, prep, tolPx, reverseH) : 0;
+  const prep = prepareWedgingScope(scopeBlocks, blockEdges, bridgeExemptions);
+  return prep ? countPreparedScopeWedging(layout, prep, tolPx, reverseH, twinTolPx) : 0;
 }
 
 function countAllScopesWedging(
@@ -1041,6 +1246,7 @@ function countAllScopesWedging(
   layout: Layout,
   blockEdges: readonly MainFlowBlockEdge[],
   cfg: RuleConfig = DEFAULT_RULE_CONFIG,
+  bridgeExemptionsByScope?: ReadonlyMap<string | null, readonly WedgingBridgeExemption[]>,
 ): number {
   const byScope = new Map<string | null, MainFlowBlockEdge[]>();
   for (const e of blockEdges) addToMapList(byScope, e.scope, e);
@@ -1057,6 +1263,8 @@ function countAllScopesWedging(
       elist,
       cfg.blockSepTolPx,
       sc !== null && revScopes.has(sc),
+      bridgeExemptionsByScope?.get(sc),
+      cfg.twinAlignTolPx,
     );
   }
   return total;
@@ -1067,8 +1275,9 @@ export function checkAllScopesSupportWedging(
   layout: Layout,
   blockEdges: readonly MainFlowBlockEdge[],
   cfg: RuleConfig = DEFAULT_RULE_CONFIG,
+  bridgeExemptionsByScope?: ReadonlyMap<string | null, readonly WedgingBridgeExemption[]>,
 ): readonly [boolean, unknown[]] {
-  const w = countAllScopesWedging(doc, layout, blockEdges, cfg);
+  const w = countAllScopesWedging(doc, layout, blockEdges, cfg, bridgeExemptionsByScope);
   return [w === 0, Array.from({ length: w })];
 }
 
@@ -1078,9 +1287,10 @@ export function flowViolTuple(
   layout: Layout,
   mfEdges: readonly MainFlowBlockEdge[],
   cfg: RuleConfig = DEFAULT_RULE_CONFIG,
+  bridgeExemptionsByScope?: ReadonlyMap<string | null, readonly WedgingBridgeExemption[]>,
 ): readonly [number, number] {
   const [revs, bends] = countMainFlowViolations(layout, mfEdges, cfg);
-  return [revs + countAllScopesWedging(doc, layout, mfEdges, cfg), bends];
+  return [revs + countAllScopesWedging(doc, layout, mfEdges, cfg, bridgeExemptionsByScope), bends];
 }
 
 function cmpTuple(a: readonly (number | string)[], b: readonly (number | string)[]): number {

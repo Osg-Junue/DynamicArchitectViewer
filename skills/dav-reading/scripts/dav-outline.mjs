@@ -76,7 +76,8 @@ var _ = {
 	group: {
 		icon: "icon",
 		color: "color",
-		border: "border"
+		border: "border",
+		like: "group"
 	},
 	state: {
 		badge: "string",
@@ -1938,7 +1939,8 @@ var ze = {
 	stateColor: [...c, u].join(" | "),
 	icon: o.join(" | "),
 	border: f.join(" | "),
-	mount: m.join(" | ")
+	mount: m.join(" | "),
+	group: "group id"
 };
 function Be(e, t, n) {
 	let { value: r, invalid: i } = Le(X(e, t));
@@ -2003,6 +2005,7 @@ function He(e, t, n, r, i) {
 			let e = a.toLowerCase();
 			return h(e) ? e : o();
 		}
+		case "group": return r.name === "Identifier" ? a : o();
 	}
 }
 function Ue(e, t, n, r) {
@@ -2081,6 +2084,7 @@ var Xe = class {
 	stepRanges = [];
 	references = [];
 	stateChecks = [];
+	likeChecks = [];
 	doc = {
 		title: "",
 		groups: [],
@@ -2163,18 +2167,28 @@ var Xe = class {
 		s !== void 0 && (a.color = s);
 		let c = i.value("border");
 		c !== void 0 && (a.border = c);
-		let l = this.declare({
+		let l = i.get("like");
+		l !== void 0 && this.references.push({
+			id: l.value,
+			range: Z(l.node),
+			allowed: ["group"]
+		});
+		let u = this.declare({
 			kind: "group",
 			id: r,
 			from: e.from,
 			to: e.to,
 			idRange: Z(n)
 		});
-		l && this.doc.groups.push(a);
-		let u = e.getChild("GroupBody");
-		if (!u) return;
-		let d = l ? r : t;
-		for (let e of Y(u)) e.name === "Group" ? this.readGroup(e, d) : e.name === "Node" && this.readNode(e, d);
+		u && (this.doc.groups.push(a), l !== void 0 && this.likeChecks.push({
+			group: a,
+			target: l.value,
+			range: Z(l.node)
+		}));
+		let d = e.getChild("GroupBody");
+		if (!d) return;
+		let f = u ? r : t;
+		for (let e of Y(d)) e.name === "Group" ? this.readGroup(e, f) : e.name === "Node" && this.readNode(e, f);
 	}
 	readNode(e, t) {
 		let n = e.getChild("Identifier");
@@ -2371,6 +2385,16 @@ var Xe = class {
 				kind: t.kind
 			});
 		}
+		if (this.likeChecks.length > 0) {
+			let e = new Map(this.doc.groups.map((e) => [e.id, e.parentId])), t = (t, n) => {
+				for (let r = e.get(n); r !== void 0; r = e.get(r)) if (r === t) return !0;
+				return !1;
+			};
+			for (let e of this.likeChecks) this.elements.get(e.target)?.kind === "group" && (e.group.id === e.target || t(e.group.id, e.target) || t(e.target, e.group.id) ? this.report("invalid-like", "warning", e.range, {
+				id: e.group.id,
+				target: e.target
+			}) : e.group.like = e.target);
+		}
 	}
 	report(e, t, n, r = {}) {
 		this.diagnostics.push({
@@ -2402,7 +2426,8 @@ var Qe = {
 		"invalid-escape": "エスケープシーケンス \"{sequence}\" は使えません（使用可: \\\" \\\\ \\n \\t）",
 		"attribute-not-applicable": "属性 \"{name}\" は{kind}には適用されません",
 		"empty-state": "state に属性が指定されていません",
-		"duplicate-code": "code は1つの animate に1つだけ指定できます（空でない最後のものが使われます）"
+		"duplicate-code": "code は1つの animate に1つだけ指定できます（空でない最後のものが使われます）",
+		"invalid-like": "グループ \"{id}\" の like に \"{target}\" は指定できません（自分自身・親・子孫は指定不可）"
 	},
 	en: {
 		"syntax-error": "Syntax error: unexpected \"{token}\"{hint}",
@@ -2421,7 +2446,8 @@ var Qe = {
 		"invalid-escape": "Invalid escape sequence \"{sequence}\" (allowed: \\\" \\\\ \\n \\t)",
 		"attribute-not-applicable": "Attribute \"{name}\" does not apply to {kind}",
 		"empty-state": "state has no attributes",
-		"duplicate-code": "Only one code block is allowed per animate (the last one that is not empty is used)"
+		"duplicate-code": "Only one code block is allowed per animate (the last one that is not empty is used)",
+		"invalid-like": "Group \"{id}\" cannot use like \"{target}\" (cannot reference itself, an ancestor, or a descendant)"
 	}
 }, $e = {
 	ja: {

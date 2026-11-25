@@ -145,6 +145,14 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
               'Frame line (default `solid`), e.g. for an AZ',
             ),
           ],
+          [
+            '`like`',
+            t('グループID', 'group ID'),
+            t(
+              '指定したグループと同じ組み方で並べる（同じアイコンどうしを接続と宣言順で対応付け、欠けた位置は空ける）',
+              'Match the layout arrangement of the named group (pairs same-icon nodes by connectivity and order, leaving missing slots empty)',
+            ),
+          ],
         ]),
         list([
           t(

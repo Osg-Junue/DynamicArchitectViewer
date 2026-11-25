@@ -67,6 +67,7 @@ const TYPE_NAMES: Record<AttrType, string> = {
   icon: 'icon',
   border: 'border',
   mount: 'mount',
+  group: 'group',
 };
 
 describe('docs/specification.md', () => {
@@ -221,6 +222,18 @@ describe('the language as docs/specification.md describes it', () => {
     expect(codes(step('  static a --> g\n'))).toEqual([]);
     expect(codes(step('  animate a --> ghost\n'))).toEqual(['undefined-reference']);
     expect(codes(step('  static a --> ghost\n'))).toEqual(['undefined-reference']);
+  });
+
+  it('checks group like references and invalid-like hierarchy rules', () => {
+    expect(codes(`group a { node x }\ngroup b [like: a] { node y }${foot}`)).toEqual([]);
+    expect(codes(`group b [like: a] { node y }\ngroup a { node x }${foot}`)).toEqual([]);
+    expect(codes(`group a [like: missing] { node x }${foot}`)).toEqual(['undefined-reference']);
+    expect(codes(`node n\ngroup a [like: n] { node x }${foot}`)).toEqual([
+      'reference-kind-mismatch',
+    ]);
+    expect(codes(`group a [like: a] { node x }${foot}`)).toEqual(['invalid-like']);
+    expect(codes(`group p {\n  group c [like: p] { node x }\n}${foot}`)).toEqual(['invalid-like']);
+    expect(codes(`group p [like: c] {\n  group c { node x }\n}${foot}`)).toEqual(['invalid-like']);
   });
 
   it('reads animate and code as their sections say', () => {

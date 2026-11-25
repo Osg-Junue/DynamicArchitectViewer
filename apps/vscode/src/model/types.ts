@@ -135,6 +135,8 @@ export interface DavGroup {
   color?: ColorName;
   /** Border stroke style (`solid` by default). */
   border?: LineStyle;
+  /** ID of another group whose layout arrangement this group matches. */
+  like?: string;
   /** Enclosing group ID (nested groups). */
   parentId?: string;
 }

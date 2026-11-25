@@ -19,7 +19,8 @@ export type DiagnosticCode =
   | 'invalid-escape'
   | 'attribute-not-applicable'
   | 'empty-state'
-  | 'duplicate-code';
+  | 'duplicate-code'
+  | 'invalid-like';
 
 export interface Diagnostic {
   code: DiagnosticCode;
@@ -53,6 +54,8 @@ const MESSAGES: Record<Locale, Record<DiagnosticCode, string>> = {
     'empty-state': 'state に属性が指定されていません',
     'duplicate-code':
       'code は1つの animate に1つだけ指定できます（空でない最後のものが使われます）',
+    'invalid-like':
+      'グループ "{id}" の like に "{target}" は指定できません（自分自身・親・子孫は指定不可）',
   },
   en: {
     'syntax-error': 'Syntax error: unexpected "{token}"{hint}',
@@ -74,6 +77,8 @@ const MESSAGES: Record<Locale, Record<DiagnosticCode, string>> = {
     'empty-state': 'state has no attributes',
     'duplicate-code':
       'Only one code block is allowed per animate (the last one that is not empty is used)',
+    'invalid-like':
+      'Group "{id}" cannot use like "{target}" (cannot reference itself, an ancestor, or a descendant)',
   },
 };
 

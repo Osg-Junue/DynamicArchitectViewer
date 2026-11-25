@@ -50,6 +50,7 @@ const EXPECTED_BY_TYPE: Record<AttrType, string> = {
   icon: ICON_NAMES.join(' | '),
   border: BORDER_STYLES.join(' | '),
   mount: MOUNT_MODES.join(' | '),
+  group: 'group id',
 };
 
 /** Decodes a `"..."` syntax node and reports any invalid escape sequences. */
@@ -150,6 +151,8 @@ function convertValue(
       const lower = raw.toLowerCase();
       return isNodeMount(lower) ? lower : invalid();
     }
+    case 'group':
+      return node.name === 'Identifier' ? raw : invalid();
   }
 }
 

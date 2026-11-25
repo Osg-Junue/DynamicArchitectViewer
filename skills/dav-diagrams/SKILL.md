@@ -225,6 +225,7 @@ Nodes and groups share one namespace, and each identifier can be declared once. 
 | Each end of a `static` | A node or a group |
 | Each name in `focus` | A node or a group |
 | The target of `state` | A node or a group |
+| `like` on a `group` | A group |
 
 A name that is declared as nothing reports `undefined-reference`, and one of another kind reports `reference-kind-mismatch`. An `animate` or `static` with such an end is ignored.
 
@@ -240,6 +241,7 @@ Each attribute has a type:
 | icon | An icon name, in any case. See [`node`](#node) |
 | border | `solid` or `dashed`, in any case |
 | mount | `border`, in any case |
+| group | An identifier naming a declared `group` (case-sensitive) |
 
 Attribute names are lowercase, as the tables give them: `Icon` is an unknown attribute. Color and icon names are written without quotes: `color: "red"` reports `invalid-attribute-value`. No attribute takes a number. An attribute that the statement does not take reports `unknown-attribute` and is ignored. One that it takes, given twice in one block, reports `duplicate-attribute`, and the last one that is not ignored is used. A value of the wrong type, or not one of the allowed names, reports `invalid-attribute-value`, `invalid-color` or `unknown-icon`, and the attribute is ignored. A color or an icon written within two letters of a name, or one letter for a name of three letters or fewer, gets that name as a suggestion; `none` is never suggested, and a hex color gets no suggestion.
 
@@ -252,6 +254,7 @@ A group is a zone: a frame drawn round its members. It contains only groups and 
 | `icon` | icon | none | Optional header icon drawn beside the zone label (e.g. `cloud`, `region`, `account`, `network`, `building`) |
 | `color` | color | none | Color of the zone |
 | `border` | border | `solid` | Border stroke style (`solid` or `dashed`, e.g. for Availability Zones) |
+| `like` | group | none | Arranges the group with the same internal layout as the named group (recursively for nested subgroups), pairing same-icon nodes by connectivity and declaration order and leaving missing slots empty; parallel siblings under the same parent also align their outer frames and sizes (`invalid-like` warning and ignored if naming itself, an ancestor, or a descendant) |
 
 #### `node`
 
@@ -397,6 +400,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `unknown-attribute` | Warning | The statement does not take the attribute. It is ignored |
 | `duplicate-attribute` | Warning | An attribute that the statement takes appears twice in one block. The last one that is not ignored is used |
 | `duplicate-code` | Warning | An `animate` has more than one `code`. The last one that is not empty is used |
+| `invalid-like` | Warning | A group's `like` names itself, an ancestor, or a descendant. It is ignored |
 | `invalid-attribute-value` | Error | The value has the wrong type. The attribute is ignored |
 | `attribute-not-applicable` | Warning | A `state` attribute does not apply to its kind of target, or `mount: border` is used on a top-level node. It changes nothing on the target, though `visible: false` on `state` still keeps the `state` from emphasizing it |
 | `empty-state` | Warning | A `state` has an empty attribute block |

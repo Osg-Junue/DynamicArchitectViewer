@@ -44,6 +44,12 @@ interface PendingStateCheck {
   attrs: ReadonlyMap<string, ValidAttr>;
 }
 
+interface PendingLikeCheck {
+  group: DavGroup;
+  target: string;
+  range: SourceRange;
+}
+
 interface ParsedConnection<O extends 'animate' | 'static'> {
   from: string;
   to: string;
@@ -136,6 +142,7 @@ class Analyzer {
   private readonly stepRanges: SourceRange[] = [];
   private readonly references: Reference[] = [];
   private readonly stateChecks: PendingStateCheck[] = [];
+  private readonly likeChecks: PendingLikeCheck[] = [];
   private readonly doc: DavDocument = {
     title: '',
     groups: [],
@@ -269,6 +276,14 @@ class Analyzer {
     if (color !== undefined) group.color = color;
     const border = attrs.value('border');
     if (border !== undefined) group.border = border;
+    const likeAttr = attrs.get('like');
+    if (likeAttr !== undefined) {
+      this.references.push({
+        id: likeAttr.value,
+        range: rangeOf(likeAttr.node),
+        allowed: ['group'],
+      });
+    }
 
     const declared = this.declare({
       kind: 'group',
@@ -277,7 +292,12 @@ class Analyzer {
       to: node.to,
       idRange: rangeOf(idNode),
     });
-    if (declared) this.doc.groups.push(group);
+    if (declared) {
+      this.doc.groups.push(group);
+      if (likeAttr !== undefined) {
+        this.likeChecks.push({ group, target: likeAttr.value, range: rangeOf(likeAttr.node) });
+      }
+    }
 
     const body = node.getChild('GroupBody');
     if (!body) return;
@@ -605,6 +625,34 @@ class Analyzer {
             name,
             kind: target.kind,
           });
+        }
+      }
+    }
+
+    if (this.likeChecks.length > 0) {
+      const parentById = new Map<string, string | undefined>(
+        this.doc.groups.map((g) => [g.id, g.parentId]),
+      );
+      const isAncestor = (anc: string, desc: string): boolean => {
+        for (let p = parentById.get(desc); p !== undefined; p = parentById.get(p)) {
+          if (p === anc) return true;
+        }
+        return false;
+      };
+      for (const check of this.likeChecks) {
+        const target = this.elements.get(check.target);
+        if (target?.kind !== 'group') continue;
+        if (
+          check.group.id === check.target ||
+          isAncestor(check.group.id, check.target) ||
+          isAncestor(check.target, check.group.id)
+        ) {
+          this.report('invalid-like', 'warning', check.range, {
+            id: check.group.id,
+            target: check.target,
+          });
+        } else {
+          check.group.like = check.target;
         }
       }
     }

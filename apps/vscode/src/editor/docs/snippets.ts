@@ -335,6 +335,7 @@ export const DIAGNOSTIC_EXAMPLES: Record<DiagnosticCode, string> = {
   'empty-state': 'node a\nstep "S" {\n  state a []\n}',
   'duplicate-code':
     'node a\nnode b\nstep "S" {\n  animate a --> b [code: "x"] {\n    code "y"\n  }\n}',
+  'invalid-like': 'group g [like: g] {\n  node a\n}\nstep "S" {}',
 };
 
 /** All documents animated or rendered by the documentation, for validation. */

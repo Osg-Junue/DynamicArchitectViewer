@@ -522,9 +522,16 @@ step "forward" {
       for (const c of flow.connections) {
         if (c.role !== 'primary') continue;
         if ((zoneOf.get(c.from) ?? c.from) === (zoneOf.get(c.to) ?? c.to)) continue;
-        expect(centerX(rectOf(layout.nodes, c.to))).toBeGreaterThan(
-          centerX(rectOf(layout.nodes, c.from)),
-        );
+        const fromR = rectOf(layout.nodes, c.from);
+        const toR = rectOf(layout.nodes, c.to);
+        if (fixture === '06-cicd-feedback.dav') {
+          // 2-row wrapped pipeline allows a vertical downward U-turn drop (`approve -> argo`)
+          // while disallowing any leftward backbone inversion.
+          const isDownwardWrap = Math.abs(centerX(toR) - centerX(fromR)) <= 1 && toR.y > fromR.y;
+          expect(centerX(toR) > centerX(fromR) || isDownwardWrap).toBe(true);
+        } else {
+          expect(centerX(toR)).toBeGreaterThan(centerX(fromR));
+        }
       }
     }
   });

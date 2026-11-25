@@ -293,6 +293,24 @@ export function applyBorderMounts(doc: DavDocument, layout: Layout): Layout {
 
   const groupParent = parentMap(doc.groups);
   const groupById = new Map(doc.groups.map((g) => [g.id, g]));
+  const preserveFrameGroups = new Set<string>();
+  if (doc.groups.some((g) => g.like !== undefined)) {
+    for (const g of doc.groups) {
+      if (g.like !== undefined && groupById.has(g.like) && g.like !== g.id) {
+        preserveFrameGroups.add(g.id);
+        preserveFrameGroups.add(g.like);
+      }
+    }
+    // Descendants of a `like` group also preserve their union-template frame edges.
+    for (const g of doc.groups) {
+      for (let p = g.parentId; p !== undefined; p = groupById.get(p)?.parentId) {
+        if (preserveFrameGroups.has(p)) {
+          preserveFrameGroups.add(g.id);
+          break;
+        }
+      }
+    }
+  }
   const conns = synthesizedConnections(doc);
 
   // Process innermost mounted groups first so parent bounds see final child rects.
@@ -453,6 +471,7 @@ export function applyBorderMounts(doc: DavDocument, layout: Layout): Layout {
     let newRight = rightOf(oldRect);
     let newTop = oldRect.y;
     let newBot = bottomOf(oldRect);
+    const preserveFrame = preserveFrameGroups.has(parentId);
 
     if (inner) {
       const origMounted = mounted
@@ -499,7 +518,7 @@ export function applyBorderMounts(doc: DavDocument, layout: Layout): Layout {
           });
           const desired = isLow ? Math.max(...vals) : Math.min(...vals);
           const insetLimit = oldEdge + sgn * edgeInset;
-          if (sgn * (boundEdge - insetLimit) >= 0) {
+          if (!preserveFrame && sgn * (boundEdge - insetLimit) >= 0) {
             return Math.round(
               isLow ? clamp(desired, insetLimit, boundEdge) : clamp(desired, boundEdge, insetLimit),
             );
@@ -539,7 +558,7 @@ export function applyBorderMounts(doc: DavDocument, layout: Layout): Layout {
             sgn * ((isY ? (isLow ? r.y : bottomOf(r)) : isLow ? r.x : rightOf(r)) - innerEdge) < 0,
         );
         const retracted = innerEdge - sgn * (side === 'top' ? hdrH + GROUP_PADDING : GROUP_PADDING);
-        if (hadOutside && sgn * (retracted - oldEdge) > 0) {
+        if (!preserveFrame && hadOutside && sgn * (retracted - oldEdge) > 0) {
           const clamped = isLow
             ? Math.min(retracted, oppEdge - minSpan)
             : Math.max(retracted, oppEdge + minSpan);

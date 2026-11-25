@@ -3725,10 +3725,14 @@ describe('Tier 4 — Real-World Fixtures & Large Synthetic Architectures', () =>
 
       const topCount = topLevelGroups(doc.groups).length;
       expect(zonesPlacedFreely(doc)).toBe(topCount >= 2);
-      expect(measurePrimaryRightward(doc, layout)).toBe(1);
+      // Stacked vertical twin regions (`05-multi-region`: active/standby twins + sandwiched shared
+      // band) and wrapped 2-row pipelines (`06-cicd-feedback`: 180-deg U-turn drop `approve -> argo`)
+      // intentionally route selected primary links vertically; all other fixtures stay 100% rightward.
+      const minPrimaryRightward =
+        base === '05-multi-region.dav' ? 0.62 : base === '06-cicd-feedback.dav' ? 0.66 : 1;
+      expect(measurePrimaryRightward(doc, layout)).toBeGreaterThanOrEqual(minPrimaryRightward);
 
-      const maxIntrusions = base === '05-multi-region.dav' ? 1 : 0;
-      expect(measureCorridorIntrusions(doc, layout)).toBeLessThanOrEqual(maxIntrusions);
+      expect(measureCorridorIntrusions(doc, layout)).toBe(0);
 
       if (topCount >= 2) {
         const asp = layoutAspect(layout);

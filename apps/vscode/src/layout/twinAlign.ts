@@ -27,6 +27,7 @@ import {
   type TwinPair,
 } from './selectionRule';
 import type { Block, computeFlipMetadata } from './zoneBlocks';
+import { classifyZoneRoles } from './zoneRoles';
 
 let unequalTwinTemplateActive = false;
 
@@ -280,7 +281,13 @@ function directChildIds(idx: TwinTreeIndex, parId: string | null, L?: Layout): s
 function shiftItemAxis(L: Layout, idx: TwinTreeIndex, id: string, axis: Axis, delta: number): void {
   if (delta === 0) return;
   if (idx.groupById.has(id)) {
-    shiftSubtreeAxis(L, idx.subGroupsMap.get(id) ?? [id], idx.subNodesMap.get(id) ?? [], axis, delta);
+    shiftSubtreeAxis(
+      L,
+      idx.subGroupsMap.get(id) ?? [id],
+      idx.subNodesMap.get(id) ?? [],
+      axis,
+      delta,
+    );
   } else {
     const r = L.nodes[id];
     if (!r) return;
@@ -289,7 +296,12 @@ function shiftItemAxis(L: Layout, idx: TwinTreeIndex, id: string, axis: Axis, de
   }
 }
 
-function minSiblingGap(L: Layout, idx: TwinTreeIndex, sibIds: readonly string[], axis: Axis): number {
+function minSiblingGap(
+  L: Layout,
+  idx: TwinTreeIndex,
+  sibIds: readonly string[],
+  axis: Axis,
+): number {
   const perp: Axis = axis === 'x' ? 'y' : 'x';
   let minG = Number.POSITIVE_INFINITY;
   for (let i = 0; i < sibIds.length; i++) {
@@ -299,7 +311,10 @@ function minSiblingGap(L: Layout, idx: TwinTreeIndex, sibIds: readonly string[],
       const r2 = itemRect(L, idx, sibIds[j] as string);
       if (!r2) continue;
       if (startOf(r1, perp) < endOf(r2, perp) && startOf(r2, perp) < endOf(r1, perp)) {
-        const g = Math.max(startOf(r2, axis) - endOf(r1, axis), startOf(r1, axis) - endOf(r2, axis));
+        const g = Math.max(
+          startOf(r2, axis) - endOf(r1, axis),
+          startOf(r1, axis) - endOf(r2, axis),
+        );
         if (g >= GROUP_PADDING && g < minG) minG = g;
       }
     }
@@ -453,7 +468,9 @@ const twinSharedAxis = (rA: Rect, rB: Rect): Axis =>
     ? 'x'
     : 'y';
 
-const pairOrders = (t: TwinPair): readonly [readonly [string, string], readonly [string, string]] => [
+const pairOrders = (
+  t: TwinPair,
+): readonly [readonly [string, string], readonly [string, string]] => [
   [t.a, t.b],
   [t.b, t.a],
 ];
@@ -581,7 +598,12 @@ function applyTwinMirror(
     for (const [s, d] of pairs) {
       const rs = srcRec[s];
       if (!rs) return false;
-      dstRec[d] = { x: dstX + (rs.x - rSrc.x), y: dstY + (rs.y - rSrc.y) + hdrDiff, width: rs.width, height: rs.height };
+      dstRec[d] = {
+        x: dstX + (rs.x - rSrc.x),
+        y: dstY + (rs.y - rSrc.y) + hdrDiff,
+        width: rs.width,
+        height: rs.height,
+      };
     }
   }
   return true;
@@ -619,7 +641,11 @@ export function alignSiblingTwins(
   } = idx;
   const depthOf = (gid: string): number => {
     let d = 0;
-    for (let cur = groupById.get(gid)?.parentId; cur !== undefined; cur = groupById.get(cur)?.parentId) {
+    for (
+      let cur = groupById.get(gid)?.parentId;
+      cur !== undefined;
+      cur = groupById.get(cur)?.parentId
+    ) {
       d++;
     }
     return d;
@@ -661,11 +687,42 @@ export function alignSiblingTwins(
     );
   };
 
+  const bridgeCacheByParent = new Map<string | null, Map<string, Set<string>>>();
+  const bridgesForTwin = (
+    parId: string | null,
+    a: string,
+    b: string,
+  ): ReadonlySet<string> | undefined => {
+    let byPair = bridgeCacheByParent.get(parId);
+    if (!byPair) {
+      byPair = new Map<string, Set<string>>();
+      const roles = classifyZoneRoles(doc, parId);
+      for (const pb of roles.pairedBridges) {
+        if (pb.bridges.length === 0) continue;
+        const bIds = pb.bridges.map((br) => br.groupId);
+        for (let i = 0; i < pb.pairMembers.length; i++) {
+          for (let j = i + 1; j < pb.pairMembers.length; j++) {
+            const pk = pairKey(pb.pairMembers[i] as string, pb.pairMembers[j] as string);
+            let set = byPair.get(pk);
+            if (!set) {
+              set = new Set<string>();
+              byPair.set(pk, set);
+            }
+            for (const bid of bIds) set.add(bid);
+          }
+        }
+      }
+      bridgeCacheByParent.set(parId, byPair);
+    }
+    return byPair.get(pairKey(a, b));
+  };
+
   const detectAxis = (cur: Layout, t: TwinPair, requireCenterOverlap = true): Axis | null => {
     const ra = cur.groups[t.a];
     const rb = cur.groups[t.b];
     if (!ra || !rb) return null;
     const sibs = childGroupsByParent.get(t.parent) ?? [];
+    const twinBridges = bridgesForTwin(t.parent, t.a, t.b);
     for (const axis of ['x', 'y'] as const) {
       const perp: Axis = axis === 'x' ? 'y' : 'x';
       if (
@@ -693,7 +750,8 @@ export function alignSiblingTwins(
           s === t.a ||
           s === t.b ||
           twinKeySet.has(pairKey(s, t.a)) ||
-          twinKeySet.has(pairKey(s, t.b))
+          twinKeySet.has(pairKey(s, t.b)) ||
+          twinBridges?.has(s)
         ) {
           return false;
         }
@@ -753,7 +811,9 @@ export function alignSiblingTwins(
 
   // Phase 1: Outer-frame alignment (bottom-up, spatial order)
   const unaligned = twins
-    .filter((t) => t.a in layout.groups && t.b in layout.groups && !isTwinAligned(layout, t.a, t.b, tol))
+    .filter(
+      (t) => t.a in layout.groups && t.b in layout.groups && !isTwinAligned(layout, t.a, t.b, tol),
+    )
     .sort((p, q) => cmpPairSpatial(layout, p, q, true));
 
   for (const t of unaligned) {
@@ -774,7 +834,8 @@ export function alignSiblingTwins(
       const parCenter = parRect ? centerOfAxis(parRect, axis) : null;
       let best: { trial: Layout; cross: number; len: number; tie: number } | null = null;
       for (const [mover, anchor] of pairOrders(t)) {
-        const delta = startOf(live.groups[anchor] as Rect, axis) - startOf(live.groups[mover] as Rect, axis);
+        const delta =
+          startOf(live.groups[anchor] as Rect, axis) - startOf(live.groups[mover] as Rect, axis);
         if (Math.abs(delta) <= 0.5) continue;
         const trial = cloneLayout(live);
         const sNodes = subNodesMap.get(mover) ?? [];
@@ -783,8 +844,12 @@ export function alignSiblingTwins(
         const afterCross = crossingsOf(segmentsOf(links, trial));
         if (afterCross > beforeCross) continue;
         const len = totalEdgeLen(links, trial, new Set(sNodes));
-        const tie = parCenter !== null ? Math.abs(centerOfAxis(trial.groups[mover] as Rect, axis) - parCenter) : 0;
-        if (isBetterCrossTrial(afterCross, len, tie, best)) best = { trial, cross: afterCross, len, tie };
+        const tie =
+          parCenter !== null
+            ? Math.abs(centerOfAxis(trial.groups[mover] as Rect, axis) - parCenter)
+            : 0;
+        if (isBetterCrossTrial(afterCross, len, tie, best))
+          best = { trial, cross: afterCross, len, tie };
       }
       if (best) out = best.trial;
     } else {
@@ -797,11 +862,21 @@ export function alignSiblingTwins(
       const nEnd = endOf(rNarrow, axis);
       const trial = cloneLayout(live);
       const shiftDelta =
-        nStart < wStart - 0.5 ? wStart - nStart : nEnd > wStart + wSpan + 0.5 ? wStart + wSpan - nEnd : 0;
+        nStart < wStart - 0.5
+          ? wStart - nStart
+          : nEnd > wStart + wSpan + 0.5
+            ? wStart + wSpan - nEnd
+            : 0;
       if (shiftDelta !== 0) {
         const links = getLinks();
         const beforeCross = crossingsOf(segmentsOf(links, live));
-        shiftSubtreeAxis(trial, subGroupsMap.get(narrowerId) ?? [narrowerId], subNodesMap.get(narrowerId) ?? [], axis, shiftDelta);
+        shiftSubtreeAxis(
+          trial,
+          subGroupsMap.get(narrowerId) ?? [narrowerId],
+          subNodesMap.get(narrowerId) ?? [],
+          axis,
+          shiftDelta,
+        );
         if (crossingsOf(segmentsOf(links, trial)) > beforeCross) continue;
       }
       expandFrameWithMounts(trial, idx, narrowerId, axis, wStart, wSpan);
@@ -818,7 +893,9 @@ export function alignSiblingTwins(
       if (!axis) continue;
       const parId = t.parent;
       const sibIds = siblingsOfParent(parId, live);
-      const origRects = new Map<string, Rect>(sibIds.map((id) => [id, { ...(rectOf(live, id) as Rect) }]));
+      const origRects = new Map<string, Rect>(
+        sibIds.map((id) => [id, { ...(rectOf(live, id) as Rect) }]),
+      );
       const defaultGap = minSiblingGap(live, idx, sibIds, axis);
       const links = getLinks();
       const beforeCross = crossingsOf(segmentsOf(links, live));
@@ -840,7 +917,17 @@ export function alignSiblingTwins(
             expandFrameWithMounts(trial, idx, gid, axis, tgtStart, tgtSpan);
           }
         }
-        cascadePushAxis(trial, (id) => origRects.get(id) as Rect, idx, sibIds, [anchor, mover], axis, defaultGap, 'bi', delta);
+        cascadePushAxis(
+          trial,
+          (id) => origRects.get(id) as Rect,
+          idx,
+          sibIds,
+          [anchor, mover],
+          axis,
+          defaultGap,
+          'bi',
+          delta,
+        );
 
         if (parId === null) clampOriginToOrig(trial, live);
         else if (!directChildrenFit(trial, idx, parId, sibIds)) continue;
@@ -856,7 +943,8 @@ export function alignSiblingTwins(
         }
         const len = totalEdgeLen(links, trial);
         const tie = Math.abs(delta);
-        if (isBetterCrossTrial(afterCross, len, tie, best)) best = { trial, cross: afterCross, len, tie };
+        if (isBetterCrossTrial(afterCross, len, tie, best))
+          best = { trial, cross: afterCross, len, tie };
       }
       if (best) out = best.trial;
     }
@@ -1181,8 +1269,7 @@ export function alignSiblingTwins(
           tol,
       )
       .sort(
-        (p, q) =>
-          startOf(rectOf(live, p[0]) as Rect, ax) - startOf(rectOf(live, q[0]) as Rect, ax),
+        (p, q) => startOf(rectOf(live, p[0]) as Rect, ax) - startOf(rectOf(live, q[0]) as Rect, ax),
       );
 
     for (const [a, t] of misaligned) {
@@ -1273,7 +1360,8 @@ function twinRoleCounts(
   };
   const ia = bucket(da);
   const ib = bucket(db);
-  const cmp = (p: Rect, q: Rect): number => startOf(p, ax) - startOf(q, ax) || startOf(p, ot) - startOf(q, ot);
+  const cmp = (p: Rect, q: Rect): number =>
+    startOf(p, ax) - startOf(q, ax) || startOf(p, ot) - startOf(q, ot);
   let ok = 0;
   let tot = 0;
   for (const [ic, xs] of ia) {
@@ -1290,12 +1378,7 @@ function twinRoleCounts(
   return [ok, tot];
 }
 
-function computeTwinDegrees(
-  doc: DavDocument,
-  idx: TwinTreeIndex,
-  srcId: string,
-  dstId: string,
-) {
+function computeTwinDegrees(doc: DavDocument, idx: TwinTreeIndex, srcId: string, dstId: string) {
   const srcSet = new Set(idx.subNodesMap.get(srcId) ?? []);
   const dstSet = new Set(idx.subNodesMap.get(dstId) ?? []);
   const intraOut = new Map<string, number>();
@@ -1347,7 +1430,8 @@ function matchTwinChildGroups(
   dCh: readonly string[],
   jacMin: number,
 ): Array<readonly [string, string]> {
-  const cands: Array<{ a: string; b: string; jac: number; diffN: number; sy: number; sx: number }> = [];
+  const cands: Array<{ a: string; b: string; jac: number; diffN: number; sy: number; sx: number }> =
+    [];
   for (const a of sCh) {
     const bs = iconHistogram(idx.descNonMountNodes.get(a) ?? []);
     const rs = layout.groups[a];
@@ -1424,7 +1508,16 @@ function cascadePushSiblingCollisions(
   const sibIds = directChildIds(idx, parId, trial);
   const origOf = (id: string): Rect => itemRect(orig, idx, id) as Rect;
   for (const axis of axes) {
-    cascadePushAxis(trial, origOf, idx, sibIds, anchors, axis, minSiblingGap(orig, idx, sibIds, axis), 'bi-overlap');
+    cascadePushAxis(
+      trial,
+      origOf,
+      idx,
+      sibIds,
+      anchors,
+      axis,
+      minSiblingGap(orig, idx, sibIds, axis),
+      'bi-overlap',
+    );
   }
 }
 
@@ -1475,7 +1568,17 @@ export function mirrorTwinContainer(
     const map = buildPartialRoleMapping(doc, layout, idx, srcId, dstId);
     if (!map || map.extraDstGroups.length > 0) return null;
     if (map.extraDstNodes.length === 0 && alreadyMatchesPairs(map.nodePairs)) return null;
-    return tryPartialMirrorTwin(doc, layout, idx, srcId, dstId, map, rDst.x, rDst.y, allowParentExpand);
+    return tryPartialMirrorTwin(
+      doc,
+      layout,
+      idx,
+      srcId,
+      dstId,
+      map,
+      rDst.x,
+      rDst.y,
+      allowParentExpand,
+    );
   }
   if (alreadyMatchesPairs(bij.nodePairs)) return null;
 
@@ -1682,7 +1785,11 @@ function tryAxisOnlySnapTwin(
     : null;
 }
 
-function tightContentSpan(layout: Layout, idx: TwinTreeIndex, gid: string): readonly [number, number] | null {
+function tightContentSpan(
+  layout: Layout,
+  idx: TwinTreeIndex,
+  gid: string,
+): readonly [number, number] | null {
   const r = layout.groups[gid];
   const bb = r ? bboxOfIds(layout, idx, directChildIds(idx, gid, layout)) : null;
   return r && bb ? [bb.maxR + GROUP_PADDING - r.x, bb.maxB + GROUP_PADDING - r.y] : null;
@@ -1702,7 +1809,8 @@ function tryPartialMirrorTwin(
   compactSubgroups = false,
 ): Layout | null {
   if (map.extraDstGroups.length > 0) return null;
-  if (compactSubgroups && (map.extraDstNodes.length > 0 || map.groupPairs.length === 0)) return null;
+  if (compactSubgroups && (map.extraDstNodes.length > 0 || map.groupPairs.length === 0))
+    return null;
   const rSrc = layout.groups[srcId];
   const rDst = layout.groups[dstId];
   const srcMeta = idx.groupById.get(srcId);
@@ -1736,7 +1844,11 @@ function tryPartialMirrorTwin(
       if (shiftX !== 0) shiftItemAxis(trial, idx, dG, 'x', -shiftX);
       const dNodes = idx.directNonMountNodes.get(dG) ?? [];
       if (dNodes.length === 0) continue;
-      const bb = bboxOfIds(trial, idx, dNodes.map((n) => n.id));
+      const bb = bboxOfIds(
+        trial,
+        idx,
+        dNodes.map((n) => n.id),
+      );
       if (bb) {
         const tightW = bb.maxR + GROUP_PADDING - rg.x;
         if (tightW > 0 && tightW < rg.width - 1) {
@@ -1774,7 +1886,12 @@ function tryPartialMirrorTwin(
         [maxR + hGap, minY],
       ] as const) {
         const cr: Rect = { x: cx, y: cy, width: origR.width, height: origR.height };
-        if (!sibs.some((sid) => { const sr = itemRect(trial, idx, sid); return sr !== undefined && rectOverlaps(cr, sr); })) {
+        if (
+          !sibs.some((sid) => {
+            const sr = itemRect(trial, idx, sid);
+            return sr !== undefined && rectOverlaps(cr, sr);
+          })
+        ) {
           placedSpot = cr;
           break;
         }
@@ -1822,6 +1939,7 @@ export function uniformizeTwinInternals(
   let estStruct: ReturnType<typeof prepareStructure> | null = null;
 
   for (const t of twins) {
+    if (t.explicit) continue;
     const da = idx.descNonMountNodes.get(t.a) ?? [];
     const db = idx.descNonMountNodes.get(t.b) ?? [];
     const alignedBefore = isTwinAligned(cur, t.a, t.b, tol);
@@ -1913,7 +2031,9 @@ export function uniformizeTwinInternals(
       if (alignedBefore) {
         pushCand(tryAxisOnlySnapTwin(doc, cur, idx, srcId, dstId, map));
         pushCand(tryPartialMirrorTwin(doc, cur, idx, srcId, dstId, map, rDst.x, rDst.y, true));
-        pushCand(tryPartialMirrorTwin(doc, cur, idx, srcId, dstId, map, rDst.x, rDst.y, true, false, true));
+        pushCand(
+          tryPartialMirrorTwin(doc, cur, idx, srcId, dstId, map, rDst.x, rDst.y, true, false, true),
+        );
         const tight = tightContentSpan(cur, idx, srcId);
         if (tight && (tight[0] < rSrc.width - 1 || tight[1] < rSrc.height - 1)) {
           const isRow = isRowAligned(rDst, rSrc, tol);
@@ -1949,7 +2069,15 @@ export function uniformizeTwinInternals(
           const [rev, bend] = flowViolTuple(doc, c, mfEdges);
           const [bx0, by0, bx1, by1] = layoutBbox(c);
           const est = estimate(c, estStruct as ReturnType<typeof prepareStructure>);
-          return { c, cOk, rev, bend, area: (bx1 - bx0) * (by1 - by0), estY1: est.estY1, estLen: est.estLen };
+          return {
+            c,
+            cOk,
+            rev,
+            bend,
+            area: (bx1 - bx0) * (by1 - by0),
+            estY1: est.estY1,
+            estLen: est.estLen,
+          };
         })
         .sort(
           (p, q) =>
@@ -2093,10 +2221,14 @@ export function alignNestedTwins(
 
     const [beforeRev, beforeBend] = flowViolTuple(doc, cur, mfEdges);
     const sibIds = directChildIds(idx, parId, cur);
-    const bijAB = buildRoleBijection(doc, cur, idx, t.a, t.b);
+    // Explicit `like` twins already share exact union-template geometry from `applyLikeTemplatesToBlocks`;
+    // keep their internals untouched and translate rigidly during alignment + surrounding compaction.
+    const bijAB = t.explicit ? null : buildRoleBijection(doc, cur, idx, t.a, t.b);
     const bijBA = bijAB ? buildRoleBijection(doc, cur, idx, t.b, t.a) : null;
-    const mapAB = tpl && !bijAB ? buildPartialRoleMapping(doc, cur, idx, t.a, t.b) : null;
-    const mapBA = tpl && !bijAB ? buildPartialRoleMapping(doc, cur, idx, t.b, t.a) : null;
+    const mapAB =
+      !t.explicit && tpl && !bijAB ? buildPartialRoleMapping(doc, cur, idx, t.a, t.b) : null;
+    const mapBA =
+      !t.explicit && tpl && !bijAB ? buildPartialRoleMapping(doc, cur, idx, t.b, t.a) : null;
 
     type PreCand = {
       layout: Layout;
@@ -2208,7 +2340,10 @@ export function alignNestedTwins(
           if (parId === null) clampOriginToOrig(trial, cur);
           else expandAncestorsAndPushOuter(trial, cur, idx, parId);
           const mounted = alignSiblingTwins(doc, applyBorderMounts(doc, trial), false);
-          if (!isTwinAligned(mounted, t.a, t.b, tol) || !preservesAlignedTwins(twins, cur, mounted, tol)) {
+          if (
+            !isTwinAligned(mounted, t.a, t.b, tol) ||
+            !preservesAlignedTwins(twins, cur, mounted, tol)
+          ) {
             continue;
           }
           const flowOk = validNonRegressingFlow(doc, mounted, mfEdges, beforeRev, beforeBend);
@@ -2231,33 +2366,72 @@ export function alignNestedTwins(
     if (preCands.length === 0) continue;
     preCands.sort(
       tpl
-        ? (p, q) => p.rev - q.rev || p.bend - q.bend || p.estY1 - q.estY1 || p.area - q.area || p.estLen - q.estLen
-        : (p, q) => p.rev - q.rev || p.bend - q.bend || p.area - q.area || p.estY1 - q.estY1 || p.estLen - q.estLen,
+        ? (p, q) =>
+            p.rev - q.rev ||
+            p.bend - q.bend ||
+            p.estY1 - q.estY1 ||
+            p.area - q.area ||
+            p.estLen - q.estLen
+        : (p, q) =>
+            p.rev - q.rev ||
+            p.bend - q.bend ||
+            p.area - q.area ||
+            p.estY1 - q.estY1 ||
+            p.estLen - q.estLen,
     );
 
-    if (!curMeasure) curMeasure = railEvaluator(doc, cur);
-    const maxTry = fastSelect ? 1 : tpl ? Math.min(2, preCands.length) : 1;
+    if (!curMeasure && !t.explicit) curMeasure = railEvaluator(doc, cur);
+    const maxTry = fastSelect ? 1 : tpl || t.explicit ? Math.min(2, preCands.length) : 1;
     let bestLayout: Layout | null = null;
     let bestMeasure: RailMeasure | null = null;
     for (let ci = 0; ci < maxTry; ci++) {
       const pc = preCands[ci] as PreCand;
-      const parAligned = twins.filter((tw) => tw.parent === parId && isTwinAligned(pc.layout, tw.a, tw.b, tol));
+      const parAligned = twins.filter(
+        (tw) => tw.parent === parId && isTwinAligned(pc.layout, tw.a, tw.b, tol),
+      );
       const compactInfo =
         parAligned.length > 0
-          ? buildCompactCandidatesForParent(doc, pc.layout, idx, twins, parId, parAligned, mf, links, () => estStruct, tol)
+          ? buildCompactCandidatesForParent(
+              doc,
+              pc.layout,
+              idx,
+              twins,
+              parId,
+              parAligned,
+              mf,
+              links,
+              () => estStruct,
+              tol,
+            )
           : null;
       const compactTop = compactInfo?.preCands[0];
       if (fastSelect) {
-        const picked = compactTop && compactTop.estY1 <= pc.estY1 + 1e-9 ? compactTop.layout : pc.layout;
+        const picked =
+          compactTop && compactTop.estY1 <= pc.estY1 + 1e-9 ? compactTop.layout : pc.layout;
         const m = railEvaluator(doc, picked);
-        if (m.y1 < (curMeasure as RailMeasure).y1 - 1e-9) {
+        if (
+          t.explicit
+            ? isBetterRealMeasure(m, bestMeasure, () => false)
+            : m.y1 < (curMeasure as RailMeasure).y1 - 1e-9
+        ) {
+          bestLayout = picked;
+          bestMeasure = m;
+        }
+      } else if (t.explicit) {
+        const picked =
+          compactTop && compactTop.estY1 <= pc.estY1 + 0.15 ? compactTop.layout : pc.layout;
+        const m = railEvaluator(doc, picked);
+        if (isBetterRealMeasure(m, bestMeasure, () => false)) {
           bestLayout = picked;
           bestMeasure = m;
         }
       } else {
         const tryBetter = (cand: Layout): boolean => {
           const m = railEvaluator(doc, cand);
-          if (improvesRealMeasure(m, curMeasure as RailMeasure) && (!bestMeasure || m.y1 < bestMeasure.y1 - 1e-9)) {
+          if (
+            improvesRealMeasure(m, curMeasure as RailMeasure) &&
+            (!bestMeasure || m.y1 < bestMeasure.y1 - 1e-9)
+          ) {
             bestLayout = cand;
             bestMeasure = m;
             return true;
@@ -2362,8 +2536,7 @@ function buildCompactCandidatesForParent(
     innerLeft = pr.x + GROUP_PADDING;
     innerTop = pr.y + hdrH + GROUP_PADDING;
     parentInnerArea =
-      Math.max(1, pr.width - GROUP_PADDING * 2) *
-      Math.max(1, pr.height - hdrH - GROUP_PADDING * 2);
+      Math.max(1, pr.width - GROUP_PADDING * 2) * Math.max(1, pr.height - hdrH - GROUP_PADDING * 2);
   }
   if (parentInnerArea <= 0 || sibBb.area / parentInnerArea >= 0.55) return null;
 
@@ -2404,7 +2577,9 @@ function buildCompactCandidatesForParent(
   const gapY = Math.max(28, isRowTwin ? rawGapY : Math.max(rawGapY, twinSep));
   const gapX = Math.max(
     28,
-    isRowTwin ? Math.min(rawGapX, twinSep) : Math.min(rawGapX, Math.max(GROUP_PADDING * 2, twinSep)),
+    isRowTwin
+      ? Math.min(rawGapX, twinSep)
+      : Math.min(rawGapX, Math.max(GROUP_PADDING * 2, twinSep)),
   );
 
   const sibOfNode = new Map<string, string>();
@@ -2482,7 +2657,7 @@ function buildCompactCandidatesForParent(
   }
 
   const rowSpanW = (ids: readonly string[], g: number): number =>
-    ids.reduce((acc, id) => acc + ((itemRect(cur, idx, id) as Rect).width), 0) +
+    ids.reduce((acc, id) => acc + (itemRect(cur, idx, id) as Rect).width, 0) +
     Math.max(0, ids.length - 1) * g;
   const twinSpanW = tMaxX - tMinX;
 
@@ -2492,7 +2667,8 @@ function buildCompactCandidatesForParent(
     underTwin = orderByFlowAndBary(trailing, localFlow, baryX, origCenterX);
   } else {
     const leftOfTwin = trailing.filter(
-      (id) => (itemRect(cur, idx, id) as Rect).x + (itemRect(cur, idx, id) as Rect).width <= tMinX + tol,
+      (id) =>
+        (itemRect(cur, idx, id) as Rect).x + (itemRect(cur, idx, id) as Rect).width <= tMinX + tol,
     );
     const overlapTwin = trailing.filter((id) => !leftOfTwin.includes(id));
     if (
@@ -2646,7 +2822,12 @@ function buildCompactCandidatesForParent(
   if (preCands.length === 0) return null;
   preCands.sort(
     (p, q) =>
-      p.rev - q.rev || p.bend - q.bend || p.tier - q.tier || p.estY1 - q.estY1 || p.area - q.area || p.estLen - q.estLen,
+      p.rev - q.rev ||
+      p.bend - q.bend ||
+      p.tier - q.tier ||
+      p.estY1 - q.estY1 ||
+      p.area - q.area ||
+      p.estLen - q.estLen,
   );
   return { curArea, preCands };
 }
@@ -2755,6 +2936,7 @@ export function mirrorUnequalTwinBlocks(
 
   const mirrored: Array<readonly [string, string]> = [];
   for (const t of twins) {
+    if (t.explicit) continue;
     const da = idx.descNonMountNodes.get(t.a) ?? [];
     const db = idx.descNonMountNodes.get(t.b) ?? [];
     if (da.length === db.length || Math.min(da.length, db.length) < 2) continue;
@@ -2878,6 +3060,7 @@ export function hasUnresolvedUnequalSubsetTwin(doc: DavDocument, layout: Layout)
   const idx = buildTwinTreeIndex(doc);
 
   for (const t of twins) {
+    if (t.explicit) continue;
     if (!(t.a in layout.groups) || !(t.b in layout.groups)) continue;
     const da = idx.descNonMountNodes.get(t.a) ?? [];
     const db = idx.descNonMountNodes.get(t.b) ?? [];
@@ -3009,16 +3192,25 @@ export function selectBestUnequalTwinCandidate(
     if (
       !alignedGain &&
       !roleGain &&
-      (tEst.y1 >= bEst.y1 - 1e-4 || tEst.railBends > bEst.railBends || tEst.railLen > bEst.railLen + 0.5)
+      (tEst.y1 >= bEst.y1 - 1e-4 ||
+        tEst.railBends > bEst.railBends ||
+        tEst.railLen > bEst.railLen + 0.5)
     ) {
       continue;
     }
-    ranked.push({ layout: cand, aligned: tAligned, roles: tRoles, estY1: tEst.y1, estLen: tEst.railLen });
+    ranked.push({
+      layout: cand,
+      aligned: tAligned,
+      roles: tRoles,
+      estY1: tEst.y1,
+      estLen: tEst.railLen,
+    });
   }
 
   if (ranked.length === 0) return base;
   ranked.sort(
-    (p, q) => q.aligned - p.aligned || q.roles - p.roles || p.estY1 - q.estY1 || p.estLen - q.estLen,
+    (p, q) =>
+      q.aligned - p.aligned || q.roles - p.roles || p.estY1 - q.estY1 || p.estLen - q.estLen,
   );
 
   const cm = railEvaluator(doc, base);

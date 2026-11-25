@@ -2,6 +2,7 @@ import { pushToMap } from '../model/text';
 import type { DavDocument } from '../model/types';
 import { idPair, parentMap, topLevelGroups } from '../model/zones';
 import { analyzeFlow, analyzeScopeFlow, type FlowAnalysis, flowPairKey } from './flow';
+import { applyLikeTemplatesToBlocks, hasLikeGroups } from './likeGroups';
 import {
   enclosingRect,
   GROUP_PADDING,
@@ -196,7 +197,8 @@ const colBlocksHeight = (col: readonly Block[], rowGap: number, includeLoop = tr
   Math.max(0, col.length - 1) * rowGap;
 
 const nodesWithinPeerRatio = (a: Block, b: Block): boolean =>
-  Math.abs(a.nodes.size - b.nodes.size) <= Math.max(1, Math.floor(Math.min(a.nodes.size, b.nodes.size) / 2));
+  Math.abs(a.nodes.size - b.nodes.size) <=
+  Math.max(1, Math.floor(Math.min(a.nodes.size, b.nodes.size) / 2));
 
 function buildGroupBlock(
   zoneId: string,
@@ -244,7 +246,12 @@ function widenBlock(block: Block, targetWidth: number): Block {
   const dx = Math.round((targetWidth - block.width) / 2);
   const shiftRect = (r: Rect): Rect => ({ ...r, x: r.x + dx });
   const remapGroups = (src: ReadonlyMap<string, Rect>): Map<string, Rect> =>
-    new Map([...src].map(([id, r]) => [id, id === block.id ? { ...r, width: targetWidth } : shiftRect(r)]));
+    new Map(
+      [...src].map(([id, r]) => [
+        id,
+        id === block.id ? { ...r, width: targetWidth } : shiftRect(r),
+      ]),
+    );
   return {
     ...block,
     width: targetWidth,
@@ -457,7 +464,11 @@ function wrapPlacedChildren(doc: DavDocument, zoneId: string, placed: readonly P
     const bx = padLeft + rx;
     const by = head + ry - minTop;
     for (const [nid, nr] of block.nodes) {
-      nodesMap.set(nid, { ...nr, x: bx + nr.x, y: by + (p.flip ? flippedY(block, nr, nid) : nr.y) });
+      nodesMap.set(nid, {
+        ...nr,
+        x: bx + nr.x,
+        y: by + (p.flip ? flippedY(block, nr, nid) : nr.y),
+      });
     }
     for (const [gid, gr] of p.flip ? block.groupsFlipped : block.groups) {
       groupsMap.set(gid, { ...gr, x: bx + gr.x, y: by + gr.y });
@@ -702,6 +713,8 @@ function placeContainerChildren(
   const extInCount = new Map<string, number>(blocks.map((b) => [b.id, 0]));
   const extOutCount = new Map<string, number>(blocks.map((b) => [b.id, 0]));
   const extPriInCount = new Map<string, number>(blocks.map((b) => [b.id, 0]));
+  const extPeerGroups = new Map<string, Set<string>>(blocks.map((b) => [b.id, new Set()]));
+  const nodeParent = new Map<string, string | undefined>(doc.nodes.map((n) => [n.id, n.parentId]));
   const extPriInFirstStep = new Map<string, number>();
   const blockFirstPriStep = new Map<string, number>();
   const recordMinStep = (map: Map<string, number>, id: string, step: number) => {
@@ -719,6 +732,7 @@ function placeContainerChildren(
     if ((inFrom !== undefined) === (inTo !== undefined)) continue;
     if (inTo !== undefined) {
       extInCount.set(inTo, (extInCount.get(inTo) ?? 0) + 1);
+      extPeerGroups.get(inTo)?.add(nodeParent.get(c.from) ?? c.from);
       if (c.role === 'primary') {
         extPriInCount.set(inTo, (extPriInCount.get(inTo) ?? 0) + 1);
         recordMinStep(extPriInFirstStep, inTo, fs);
@@ -726,6 +740,7 @@ function placeContainerChildren(
     }
     if (inFrom !== undefined) {
       extOutCount.set(inFrom, (extOutCount.get(inFrom) ?? 0) + 1);
+      extPeerGroups.get(inFrom)?.add(nodeParent.get(c.to) ?? c.to);
     }
   }
   const declOrder = new Map<string, number>();
@@ -748,11 +763,23 @@ function placeContainerChildren(
   if (internalConnected.length === 0) {
     const toPlace = active.length > 0 ? active : trulyIsolated;
     const sorted = [...toPlace].sort((a, b) => {
-      // Upstream-receiving children left/top, downstream-sending children right/bottom.
-      const sa = (extOutCount.get(a.id) ?? 0) - (extInCount.get(a.id) ?? 0);
-      const sb = (extOutCount.get(b.id) ?? 0) - (extInCount.get(b.id) ?? 0);
-      if (isAuxiliary && sa !== sb) return sa - sb;
-      return compareId(a.id, b.id);
+      if (isAuxiliary) {
+        // Horizontal auxiliary bands put upstream-receiving children left and sending children right.
+        const sa = (extOutCount.get(a.id) ?? 0) - (extInCount.get(a.id) ?? 0);
+        const sb = (extOutCount.get(b.id) ?? 0) - (extInCount.get(b.id) ?? 0);
+        if (sa !== sb) return sa - sb;
+      } else {
+        // Vertical non-auxiliary stacks: primary-receiving children anchor the top, then focused
+        // lower-fanout children sit above wider cross-cutting ones, then more compact sub-blocks
+        // above taller ones, breaking exact structural ties by declaration order (ID-independent).
+        const priInDiff = (extPriInCount.get(b.id) ?? 0) - (extPriInCount.get(a.id) ?? 0);
+        if (priInDiff !== 0) return priInDiff;
+        const peerDiff =
+          (extPeerGroups.get(a.id)?.size ?? 0) - (extPeerGroups.get(b.id)?.size ?? 0);
+        if (peerDiff !== 0) return peerDiff;
+        if (a.height !== b.height) return a.height - b.height;
+      }
+      return (declOrder.get(a.id) ?? 0) - (declOrder.get(b.id) ?? 0) || compareId(a.id, b.id);
     });
     const placedActive: Placed[] = [];
     if (isAuxiliary) {
@@ -889,7 +916,9 @@ function placeContainerChildren(
             if (c.role !== 'primary') return c;
             const bu = childOwners.get(c.from);
             const bv = childOwners.get(c.to);
-            return bu && bv && demotedPairs.has(`${bu}\0${bv}`) ? { ...c, role: 'return' as const } : c;
+            return bu && bv && demotedPairs.has(`${bu}\0${bv}`)
+              ? { ...c, role: 'return' as const }
+              : c;
           }),
         };
       }
@@ -909,7 +938,11 @@ function placeContainerChildren(
       const dk = `${bu}\0${bv}`;
       anyDirPair.add(dk);
       if (c.role === 'primary') {
-        recordMinStep(firstStepByDirPair, dk, fullFlow.pairFirstStep.get(flowPairKey(c.from, c.to)) ?? 0);
+        recordMinStep(
+          firstStepByDirPair,
+          dk,
+          fullFlow.pairFirstStep.get(flowPairKey(c.from, c.to)) ?? 0,
+        );
         if (c.direction === 'bidirectional') hasBidirBetween.add(pk);
       } else if (c.role === 'static') {
         hasStaticBetween.add(pk);
@@ -932,14 +965,17 @@ function placeContainerChildren(
           const colA = columns[ci];
           if (!colA) continue;
           for (const a of colA) {
-            if (a.groups.size < 1 || a.nodes.size < 2 || directChildGroupCount(a.id) !== auxSub) continue;
+            if (a.groups.size < 1 || a.nodes.size < 2 || directChildGroupCount(a.id) !== auxSub)
+              continue;
             if (!nodesWithinPeerRatio(a, aux)) continue;
             const pk = flowPairKey(a.id, aux.id);
             if (!hasStaticBetween.has(pk) && !hasBidirBetween.has(pk)) continue;
             let upstreamId: string | undefined;
             for (const prevCol of columns.slice(0, ci)) {
               const found = prevCol.find(
-                (p) => firstStepByDirPair.has(`${p.id}\0${a.id}`) && anyDirPair.has(`${p.id}\0${aux.id}`),
+                (p) =>
+                  firstStepByDirPair.has(`${p.id}\0${a.id}`) &&
+                  anyDirPair.has(`${p.id}\0${aux.id}`),
               );
               if (found) {
                 upstreamId = found.id;
@@ -1014,7 +1050,8 @@ function placeContainerChildren(
           if (!colB) continue;
           for (let bi = colB.length - 1; bi >= 0; bi--) {
             const b = colB[bi];
-            if (!b || b.groups.size < 1 || b.nodes.size < 2 || !nodesWithinPeerRatio(a, b)) continue;
+            if (!b || b.groups.size < 1 || b.nodes.size < 2 || !nodesWithinPeerRatio(a, b))
+              continue;
             const pk = flowPairKey(a.id, b.id);
             if (!hasStaticBetween.has(pk) && !hasBidirBetween.has(pk)) continue;
             const sameSubCount = directChildGroupCount(a.id) === directChildGroupCount(b.id);
@@ -1197,11 +1234,18 @@ function placeContainerChildren(
   const peerEdgePairs = new Set<string>();
   if (depth >= 1) {
     forEachInternalConn((c, bu, bv) => {
-      if (c.role === 'static' || c.direction === 'bidirectional') peerEdgePairs.add(flowPairKey(bu, bv));
+      if (c.role === 'static' || c.direction === 'bidirectional')
+        peerEdgePairs.add(flowPairKey(bu, bv));
     });
   }
   const areColumnPeers = (a: Block, b: Block): boolean => {
-    if (depth < 1 || a.groups.size < 1 || b.groups.size < 1 || a.nodes.size < 2 || b.nodes.size < 2) {
+    if (
+      depth < 1 ||
+      a.groups.size < 1 ||
+      b.groups.size < 1 ||
+      a.nodes.size < 2 ||
+      b.nodes.size < 2
+    ) {
       return false;
     }
     const symA = effectiveSymmetryGroups.get(a.id);
@@ -1526,12 +1570,17 @@ function placeContainerChildren(
           if (cb.minY + colShiftY < priMinY - 24 || cb.maxB + colShiftY > priMaxBot + 24) continue;
           const auxCx = auxX + auxW / 2;
           const auxCy = auxY + auxH / 2;
-          let score = (side === 'bottom' ? 60 : 0) + (colIdx === 0 ? auxExtRight - auxExtLeft : auxExtLeft - auxExtRight) * 180;
+          let score =
+            (side === 'bottom' ? 60 : 0) +
+            (colIdx === 0 ? auxExtRight - auxExtLeft : auxExtLeft - auxExtRight) * 180;
           for (const [peerId, w] of auxPeerIds) {
             const peer = pm.get(peerId);
             if (!peer) continue;
             const py = cb.items.includes(peer) ? peer.y + colShiftY : peer.y;
-            score += w * (Math.abs(auxCx - (peer.x + peer.block.width / 2)) + Math.abs(auxCy - (py + peer.block.height / 2)));
+            score +=
+              w *
+              (Math.abs(auxCx - (peer.x + peer.block.width / 2)) +
+                Math.abs(auxCy - (py + peer.block.height / 2)));
           }
           if (!bestPocket || score < bestPocket.score) {
             bestPocket = { colIdx, side, auxX, auxY, colShiftY, score };
@@ -1776,6 +1825,23 @@ export function buildRecursiveZoneBlock(
       ),
       ...directNodes.map((dn) => makeNodeBlock(dn.id, docLoops)),
     ];
+
+    if (hasLikeGroups(doc)) {
+      const likeParallel = applyLikeTemplatesToBlocks(doc, rawBlocks, zoneId, {
+        columnLayout,
+        buildNested: buildRecursiveZoneBlock,
+        buildSingle: buildSingleZoneBlock,
+        computeFlip: computeFlipMetadata,
+      });
+      let nextSymId = Math.max(0, ...symmetryGroups.values()) + 1;
+      for (const groupIds of likeParallel) {
+        const existingSym = groupIds
+          .map((id) => symmetryGroups.get(id))
+          .find((s) => s !== undefined);
+        const sym = existingSym ?? nextSymId++;
+        for (const id of groupIds) symmetryGroups.set(id, sym);
+      }
+    }
 
     if (isUnequalTwinTemplateActive()) {
       const mirrored = mirrorUnequalTwinBlocks(doc, rawBlocks, zoneId, computeFlipMetadata);

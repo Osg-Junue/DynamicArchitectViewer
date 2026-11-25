@@ -1,5 +1,6 @@
 import type { DavDocument } from '../model/types';
 import { analyzeFlow, flowPairKey } from './flow';
+import { hasLikeGroups, likeProtectedNodes } from './likeGroups';
 import { type Link, linksOf, properlyCross, type Segment, shareStation } from './links';
 import {
   GROUP_PADDING,
@@ -62,6 +63,7 @@ export function straightenNodes(doc: DavDocument, layout: Layout): Layout {
   for (const link of links) {
     for (const id of new Set(link)) linksAt.set(id, [...(linksAt.get(id) ?? []), link]);
   }
+  const protectedNodes = hasLikeGroups(doc) ? likeProtectedNodes(doc) : null;
 
   /** A node with the room its loops need above it. */
   const reach = (id: string, r: Rect): Rect => {
@@ -153,6 +155,7 @@ export function straightenNodes(doc: DavDocument, layout: Layout): Layout {
    * gains none, or where their links would cross more.
    */
   const weigh = (ids: readonly string[], dx: number, dy: number): number => {
+    if (protectedNodes && ids.some((nid) => protectedNodes.has(nid))) return 0;
     const home = ids.map((id) => ({ ...(nodes[id] as Rect) }));
     const goHome = () => {
       ids.forEach((id, k) => {
@@ -211,6 +214,7 @@ export function straightenNodes(doc: DavDocument, layout: Layout): Layout {
   for (let round = 0; round < ROUNDS; round++) {
     let moved = false;
     for (const { id } of doc.nodes) {
+      if (protectedNodes?.has(id)) continue;
       const r = nodes[id];
       if (!r) continue;
       const moves: Array<{ dx: number; dy: number }> = [];

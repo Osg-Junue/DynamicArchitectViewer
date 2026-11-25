@@ -113,6 +113,12 @@ const ATTRIBUTE_KEYS: readonly LocalizedItem[] = [
     detail: ['親グループ枠線上に配置', 'Mount node on parent group border'],
   },
   {
+    label: 'like',
+    kind: 'property',
+    insertText: 'like: ',
+    detail: ['同じ組み方で並べる相手グループ', 'Group whose layout arrangement to match'],
+  },
+  {
     label: 'visible',
     kind: 'property',
     insertText: 'visible: true',
@@ -193,8 +199,11 @@ export function computeCompletions(
   const open = ctx.openBracket;
   if (open >= 0) {
     const inside = text.slice(open + 1, pos);
-    const owner = attributeOwner(text.slice(text.lastIndexOf('\n', open) + 1, open));
-    const value = /\b(icon|color|border|mount|visible|parallel)\s*:\s*([A-Za-z_]*)$/.exec(inside);
+    const headBeforeBracket = text.slice(text.lastIndexOf('\n', open) + 1, open);
+    const owner = attributeOwner(headBeforeBracket);
+    const value = /\b(icon|color|border|mount|like|visible|parallel)\s*:\s*([A-Za-z0-9_]*)$/.exec(
+      inside,
+    );
     if (value) {
       const key = value[1];
       const valFrom = pos - (value[2]?.length ?? 0);
@@ -237,6 +246,21 @@ export function computeCompletions(
           from: valFrom,
           to: pos,
           items: MOUNT_MODES.map((mode) => ({ label: mode, kind: 'constant' })),
+        };
+      }
+      if (key === 'like') {
+        const selfId = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(headBeforeBracket)?.[1];
+        const { document } = parse(text);
+        return {
+          from: valFrom,
+          to: pos,
+          items: document.groups
+            .filter((g) => g.id !== selfId)
+            .map((g) => ({
+              label: g.id,
+              kind: 'class',
+              detail: `group "${g.label}"`,
+            })),
         };
       }
       return { from: valFrom, to: pos, items: [...BOOL_COMPLETIONS] };

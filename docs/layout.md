@@ -122,6 +122,7 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 | Keep related components together | Put them in a `group`, nesting groups to mirror real architectural boundaries |
 | Show a gateway or endpoint on a group's border | Declare it inside the group with `[mount: border]`—the layout picks the edge facing its external connections automatically |
 | Distinguish logical/HA boundaries (e.g. AZs) from strong boundaries (e.g. VPCs) | Add `[border: dashed]` on the `group` |
+| Line up alike groups with the same internal arrangement (even when one omits nodes) | Add `[like: <group_id>]` on the matching `group` (e.g. `group osaka [like: tokyo]`) |
 | Connect an entire group to observability/security without picking an arbitrary inner node | Use the group ID as an endpoint of `static` (for example `static vpc ..> cloudwatch : "Flow Logs"`) |
 | Reveal a node only in a later step without shifting layout | Declare it with `[visible: false]`, then show it via `state` (or use it in that step's `animate` / `static`) |
 | Widen the gap between two columns | Use a longer `static` label on a connection between those adjacent columns |
@@ -133,6 +134,8 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 **Both `animate` and `static` across all steps synthesize the overview graph, with different layout weights.** `animate` statements in early steps establish the primary left-to-right stages; later return paths and cross-cutting `static` links (such as monitoring, secrets, audit logs, and NAT egress return chains) are separated so they do not invert the primary flow.
 
 **Top-level zones in multi-zone diagrams follow flow order, not declaration order.** When a diagram has two or more top-level groups, the layout [places top-level zones freely](#placing-zones-freely) into deterministic left-to-right stages and above/below auxiliary bands (for example, placing monitoring or security zones in a band or corner pocket rather than in the middle of the primary path).
+
+**External boundary zones and cross-cutting shared groups are inferred from graph structure (never from IDs or labels).** Pure ingress/egress groups stay on outer edges, while shared groups bridging paired (`[like: ...]` or automatic sibling twin) groups or spanning multiple stages reshape flexibly—horizontally or vertically, and either between paired groups or spanning alongside them—whenever doing so improves real routed crossings, bends, and compactness.
 
 **Isolated additions never move connected parts.** Adding a disconnected node or disconnected group places it in a separate row below the connected diagram with `0.0` units of drift on existing elements.
 
