@@ -34,9 +34,10 @@ export function bindPointer(viewport: HTMLElement, svgEl: SVGSVGElement, on: Poi
     drag = null;
     viewport.classList.remove('dav-dragging');
     if (!wasDragged && e.type === 'pointerup') {
-      const nodeEl = e.target instanceof Element ? e.target.closest('.dav-node') : null;
-      const nodeId = nodeEl?.getAttribute('data-id');
-      if (nodeId) on.selectNode(nodeId);
+      const targetEl =
+        e.target instanceof Element ? e.target.closest('.dav-node, .dav-group') : null;
+      const targetId = targetEl?.getAttribute('data-id');
+      if (targetId) on.selectNode(targetId);
     }
   };
   const wheel = (e: WheelEvent) => {

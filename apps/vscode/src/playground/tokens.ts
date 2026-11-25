@@ -12,11 +12,27 @@ const CODE_TEXT = '(?=\\s*(?:"|```))';
 function attributes(named: boolean): string {
   const names = Object.values(ATTRIBUTE_SCHEMA).flatMap((attrs) =>
     Object.entries(attrs)
-      .filter(([, type]) => !named || type === 'color' || type === 'stateColor' || type === 'icon')
+      .filter(
+        ([, type]) =>
+          type !== 'flag' &&
+          (!named || type === 'color' || type === 'stateColor' || type === 'icon'),
+      )
       .map(([name]) => name),
   );
   return [...new Set(names)].join('|');
 }
+
+/** Bare flag attributes (written without a `: value`, such as `step "..." [secondary]`). */
+function flagAttributes(): string {
+  const names = Object.values(ATTRIBUTE_SCHEMA).flatMap((attrs) =>
+    Object.entries(attrs)
+      .filter(([, type]) => type === 'flag')
+      .map(([name]) => name),
+  );
+  return [...new Set(names)].join('|');
+}
+
+const FLAG_ATTRS = flagAttributes();
 
 /**
  * Colors the text in Monaco, which reads no TextMate grammar: the rules of
@@ -36,6 +52,18 @@ export const DAV_TOKENS: languages.IMonarchLanguage = {
         ['attribute.name', '', 'delimiter', '', 'constant.named'],
       ],
       [new RegExp(`\\b(${attributes(false)})(\\s*)(:)`), ['attribute.name', '', 'delimiter']],
+      ...(FLAG_ATTRS
+        ? [
+            [
+              new RegExp(`(\\[)(\\s*)(${FLAG_ATTRS})\\b(?=\\s*(?:,|\\]|$))`),
+              ['@brackets', '', 'attribute.name'],
+            ] as languages.IMonarchLanguageRule,
+            [
+              new RegExp(`(,)(\\s*)(${FLAG_ATTRS})\\b(?=\\s*(?:,|\\]|$))`),
+              ['delimiter', '', 'attribute.name'],
+            ] as languages.IMonarchLanguageRule,
+          ]
+        : []),
       // `code` is a word of the language only where a statement starts: on its line, or after `{`.
       [new RegExp(`^(\\s*)(code)(\\s+)(${IDENT})${CODE_TEXT}`), ['', 'keyword', '', 'type']],
       [new RegExp(`^(\\s*)(code)${CODE_TEXT}`), ['', 'keyword']],

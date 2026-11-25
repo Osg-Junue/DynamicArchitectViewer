@@ -27,6 +27,7 @@ import {
   yardstickY1,
 } from './selectionRule';
 import { HORIZONTAL_CLEARANCE } from './zoneBlocks';
+import { wedgingBridgeExemptionsOf } from './zoneRoles';
 
 type OuterSide = 'right' | 'top' | 'bottom';
 
@@ -247,8 +248,15 @@ export function alignExternalActors(doc: DavDocument, layout: Layout): Layout {
           !overlapsGap(cand, live.nodes[oid] as Rect, LEVEL_CLEAR_NODE),
       );
 
+    const exemptions = wedgingBridgeExemptionsOf(doc);
     const beforeCross = crossingsOf(segmentsOf(links, live));
-    const [beforeRev, beforeBend] = flowViolTuple(doc, live, mfEdges);
+    const [beforeRev, beforeBend] = flowViolTuple(
+      doc,
+      live,
+      mfEdges,
+      DEFAULT_RULE_CONFIG,
+      exemptions,
+    );
     type ValidCand = {
       trial: Layout;
       side: OuterSide;
@@ -267,7 +275,13 @@ export function alignExternalActors(doc: DavDocument, layout: Layout): Layout {
       if (checkStructure(doc, trial).length !== 0) continue;
       const afterCross = crossingsOf(segmentsOf(links, trial));
       if (afterCross > beforeCross) continue;
-      const [afterRev, afterBend] = flowViolTuple(doc, trial, mfEdges);
+      const [afterRev, afterBend] = flowViolTuple(
+        doc,
+        trial,
+        mfEdges,
+        DEFAULT_RULE_CONFIG,
+        exemptions,
+      );
       if (afterRev > beforeRev || (afterRev === beforeRev && afterBend > beforeBend)) continue;
       valid.push({
         trial,
@@ -415,13 +429,20 @@ export function polishBoundaryAlignment(
         );
       });
 
+      const exemptions = wedgingBridgeExemptionsOf(doc);
       for (const uid of orderedFree) {
         const sources = revSourcesByFree.get(uid) ?? [];
         const ru = cur.nodes[uid];
         if (!ru || sources.length === 0) continue;
         const beforeRevPri = countReversedPrimary(cur);
         const beforeCross = crossingsOf(segmentsOf(links, cur));
-        const [beforeRev, beforeBend] = flowViolTuple(doc, cur, mfEdges);
+        const [beforeRev, beforeBend] = flowViolTuple(
+          doc,
+          cur,
+          mfEdges,
+          DEFAULT_RULE_CONFIG,
+          exemptions,
+        );
 
         const seenSlot = new Set<string>();
         const slots: Array<{ x: number; y: number }> = [];
@@ -471,7 +492,13 @@ export function polishBoundaryAlignment(
           if (afterRevPri >= beforeRevPri) continue;
           const afterCross = crossingsOf(segmentsOf(links, trial));
           if (afterCross > beforeCross) continue;
-          const [afterRev, afterBend] = flowViolTuple(doc, trial, mfEdges);
+          const [afterRev, afterBend] = flowViolTuple(
+            doc,
+            trial,
+            mfEdges,
+            DEFAULT_RULE_CONFIG,
+            exemptions,
+          );
           if (afterRev > beforeRev || (afterRev === beforeRev && afterBend > beforeBend)) continue;
           if (!curMeasure) curMeasure = measureOf(cur);
           const baseM = curMeasure;
@@ -597,7 +624,14 @@ export function polishBoundaryAlignment(
     }
     if (deltas.length === 0) continue;
 
-    const [beforeRev, beforeBend] = flowViolTuple(doc, cur, mfEdges);
+    const exemptions = wedgingBridgeExemptionsOf(doc);
+    const [beforeRev, beforeBend] = flowViolTuple(
+      doc,
+      cur,
+      mfEdges,
+      DEFAULT_RULE_CONFIG,
+      exemptions,
+    );
     let best: {
       trial: Layout;
       measure?: RailMeasure;
@@ -614,7 +648,13 @@ export function polishBoundaryAlignment(
       const trialRects = collectTopBlockRects(doc, trial);
       const afterIntr = countCorridorIntrusions(corridors, trialRects);
       if (afterIntr >= liveIntr) continue;
-      const [afterRev, afterBend] = flowViolTuple(doc, trial, mfEdges);
+      const [afterRev, afterBend] = flowViolTuple(
+        doc,
+        trial,
+        mfEdges,
+        DEFAULT_RULE_CONFIG,
+        exemptions,
+      );
       if (afterRev > beforeRev || (afterRev === beforeRev && afterBend > beforeBend)) continue;
       if (alignedTwinsBefore.some((t) => !areGroupMembersAligned(trial, [t.a, t.b], twinTol))) {
         continue;

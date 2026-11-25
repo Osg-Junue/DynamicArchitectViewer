@@ -2481,7 +2481,9 @@ var Qe = {
 		step: "step",
 		state: "state",
 		animate: "animate",
-		static: "static"
+		static: "static",
+		"flag (no value)": "フラグ（値なし）",
+		"group id": "グループID"
 	},
 	en: {
 		node: "a node",
@@ -2489,7 +2491,9 @@ var Qe = {
 		step: "a step",
 		state: "a state",
 		animate: "an animate",
-		static: "a static"
+		static: "a static",
+		"flag (no value)": "flag (no value)",
+		"group id": "group id"
 	}
 }, et = {
 	ja: "（もしかして \"{value}\"？）",

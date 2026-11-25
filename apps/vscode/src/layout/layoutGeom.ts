@@ -463,10 +463,15 @@ function getSerialLinks(doc: DavDocument): readonly SerialLink[] {
       cur.hasStatic = true;
     }
   };
+  const hasTwoStage =
+    doc.steps.some((s) => Boolean(s.secondary)) && doc.steps.some((s) => !s.secondary);
   for (const st of doc.steps) {
+    const countSolidAnim = !hasTwoStage || !st.secondary;
     for (const a of st.animations) {
-      add(a.from, a.to, true, a.style === 'solid');
-      if (a.direction === 'bidirectional') add(a.to, a.from, true, a.style === 'solid');
+      add(a.from, a.to, true, countSolidAnim && a.style === 'solid');
+      if (a.direction === 'bidirectional') {
+        add(a.to, a.from, true, countSolidAnim && a.style === 'solid');
+      }
     }
     for (const s of st.statics) {
       add(s.from, s.to, false, s.style === 'solid');

@@ -166,7 +166,10 @@ export function stepFrame(
   view: ResolvedView,
   options: { fixed?: boolean; follow?: readonly Packet[] } = {},
 ): Frame {
-  const rects = view.nodes.filter((n) => n.focused).map((n) => n.rect);
+  const rects = [
+    ...view.nodes.filter((n) => n.focused).map((n) => n.rect),
+    ...view.groups.filter((g) => g.focused).map((g) => g.rect),
+  ];
   if (rects.length === 0 || options.fixed) return wholeDiagramFrame(layout, view);
   rects.push(...calloutsOf(view.phases.flat()));
   const bounds = boundsOf(rects);

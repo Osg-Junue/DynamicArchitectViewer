@@ -229,5 +229,74 @@ describe('shared-endpoint same-style trunk bundling', () => {
     const outYUni = outRails.get('outUni')?.points[0]?.y as number;
     const outYBi = outRails.get('outBi')?.points[0]?.y as number;
     expect(Math.abs(outYUni - outYBi)).toBeGreaterThanOrEqual(7 - 0.01);
+
+    // Reversed bidirectional endpoint order (A-->H + H<->B) and bidirectional sharing `from`
+    // (A<->B + A<->C) both place arrowheads onto the shared hub and merge cleanly.
+    const revEdges = [
+      edge('uni', 0, 2, { style: 'solid' }),
+      edge('revBi', 2, 1, { style: 'solid', bothWays: true }),
+    ];
+    const revPaths = new Map([
+      ['uni', run([0, 0], [0, 3], [7, 3])],
+      ['revBi', run([7, 3], [2, 3], [2, 0])],
+    ]);
+    const revRails = apart(cornersOf(revPaths, grid), sides(revPaths, W), revEdges, inNodes);
+    expect(
+      Math.abs(
+        (revRails.get('uni')?.points[2]?.y as number) -
+          (revRails.get('revBi')?.points[0]?.y as number),
+      ),
+    ).toBeLessThan(0.001);
+  });
+
+  it('keeps left/right branches separated across an already-claimed dual-pool bidirectional rail', () => {
+    // H1=(5,3), H2=(5,9), A=(1,5), B=(9,5), C=(1,7), D=(9,7), E=(1,8)
+    const nodes = [
+      node(5, 3),
+      node(5, 9),
+      node(1, 5),
+      node(9, 5),
+      node(1, 7),
+      node(9, 7),
+      node(1, 8),
+    ];
+    const edges = [
+      edge('L', 2, 0, { style: 'solid' }),
+      edge('R', 3, 0, { style: 'solid' }),
+      edge('MID', 0, 1, { style: 'solid', bothWays: true }),
+      edge('M1', 4, 1, { style: 'solid' }),
+      edge('M2', 5, 1, { style: 'solid' }),
+      edge('M3', 6, 1, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['L', run([1, 5], [5, 5], [5, 3])],
+      ['R', run([9, 5], [5, 5], [5, 3])],
+      ['MID', run([5, 3], [5, 9])],
+      ['M1', run([1, 7], [5, 7], [5, 9])],
+      ['M2', run([9, 7], [5, 7], [5, 9])],
+      ['M3', run([1, 8], [5, 8], [5, 9])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const xL = rails.get('L')?.points[1]?.x as number;
+    const xMid = rails.get('MID')?.points[0]?.x as number;
+    const xR = rails.get('R')?.points[1]?.x as number;
+    expect(xL).toBeLessThan(xMid);
+    expect(xMid).toBeLessThan(xR);
+  });
+
+  it('does not merge opposite-heading loops on a shared non-hub corridor', () => {
+    const nodes = [node(8, 2), node(2, 2), node(5, 6)];
+    const edges = [
+      edge('e1', 0, 2, { style: 'solid' }),
+      edge('e2', 1, 2, { style: 'solid', bothWays: true }),
+    ];
+    const paths = new Map([
+      ['e1', run([8, 2], [3, 2], [3, 6], [5, 6])],
+      ['e2', run([2, 2], [7, 2], [7, 6], [5, 6])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const y1 = rails.get('e1')?.points[0]?.y as number;
+    const y2 = rails.get('e2')?.points[0]?.y as number;
+    expect(Math.abs(y1 - y2)).toBeGreaterThanOrEqual(7 - 0.01);
   });
 });

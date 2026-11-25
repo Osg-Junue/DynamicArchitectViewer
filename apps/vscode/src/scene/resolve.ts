@@ -60,6 +60,8 @@ export interface ResolvedGroup {
   border?: LineStyle;
   rect: Rect;
   depth: number;
+  /** True when the step explicitly focuses or targets this group as an endpoint. */
+  focused?: boolean;
   dimmed: boolean;
 }
 
@@ -246,6 +248,7 @@ function resolveGroups(ctx: StepContext, nodes: readonly ResolvedNode[]): Resolv
       label: g.label,
       rect,
       depth: ancestorIds(groupParent, g.parentId).length,
+      ...(ctx.step !== undefined && focus.has(g.id) ? { focused: true } : {}),
       dimmed: filtering && !focusedGroups.has(g.id) && !inFocusedGroup(ctx, g.parentId),
     };
     if (g.icon) group.icon = g.icon;

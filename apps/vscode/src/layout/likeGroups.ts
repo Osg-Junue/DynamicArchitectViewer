@@ -353,7 +353,7 @@ function buildLikeClassMapping(
   const ownerMemberByNode = new Map<string, string>();
 
   const anchorId = members[0] as string;
-  const slotPrefix = `__like_${anchorId}`;
+  const slotPrefix = '__like_slot';
 
   const registerSubtreeAsNewSlots = (
     memberRootId: string,
@@ -531,8 +531,10 @@ function buildLikeClassMapping(
       }
 
       const pairs = solveOptimalAssignment(tplChildren.length, candChildren.length, scoreMatrix);
-      const matchedCandToTplIdx = new Map<number, number>();
-      for (const [r, c] of pairs) matchedCandToTplIdx.set(c, r);
+      const matchedCandToTplSlot = new Map<number, TemplateGroupSlot>();
+      for (const [r, c] of pairs) {
+        matchedCandToTplSlot.set(c, tplChildren[r] as TemplateGroupSlot);
+      }
 
       // Recurse into matched child groups
       for (const [r, c] of pairs) {
@@ -541,14 +543,14 @@ function buildLikeClassMapping(
 
       // Insert unmatched candidate child groups as new union slots near their preceding sibling
       for (let c = 0; c < candChildren.length; c++) {
-        if (matchedCandToTplIdx.has(c)) continue;
+        if (matchedCandToTplSlot.has(c)) continue;
         const chG = candChildren[c] as string;
         const newSlot = registerSubtreeAsNewSlots(memberRootId, chG, tplSlot.slotId);
         let insertAt = tplChildren.length;
         for (let pc = c - 1; pc >= 0; pc--) {
-          const prevSlot = matchedCandToTplIdx.get(pc);
+          const prevSlot = matchedCandToTplSlot.get(pc);
           if (prevSlot !== undefined) {
-            const idxInTpl = tplChildren.indexOf(tplChildren[prevSlot] as TemplateGroupSlot);
+            const idxInTpl = tplChildren.indexOf(prevSlot);
             if (idxInTpl >= 0) insertAt = Math.min(tplChildren.length, idxInTpl + 1);
             break;
           }

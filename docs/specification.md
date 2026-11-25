@@ -38,7 +38,7 @@ Title        ::= "title" String
 Group        ::= "group" Identifier String? Attributes? "{" (Group | Node)* "}"
 Node         ::= "node" Identifier String? Attributes?
 
-Step         ::= "step" String "{" (Desc | Focus | State | Animate | Static)* "}"
+Step         ::= "step" String Attributes? "{" (Desc | Focus | State | Animate | Static)* "}"
 Desc         ::= "desc" String
 Focus        ::= "focus" Identifier ("," Identifier)*
 State        ::= "state" Identifier Attributes
@@ -49,7 +49,7 @@ Code         ::= "code" CodeLang? (String CodeFence | CodeFence | String)
 CodeLang     ::= Identifier
 
 Attributes   ::= "[" (Attribute ("," Attribute)* ","?)? "]"
-Attribute    ::= (Identifier | "desc") ":" Value
+Attribute    ::= (Identifier | "desc") (":" Value)?
 Value        ::= String | Number | HexColor | Identifier | "true" | "false"
 ```
 
@@ -253,7 +253,7 @@ static api --> metrics [color: teal]
 | `color` | color | default edge color | Color of the line during this step |
 
 - **The label** after `:` is drawn on the line during this step only. It is not shown in the overview.
-- **On a self-loop,** `static a --> a` and `static a ..> a` draw a static loop at the upper right of the node. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
+- **On a self-loop,** `static a --> a` and `static a ..> a` draw a static loop at the upper right of the endpoint. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
 - **Both endpoints** are visible and emphasized during this step, just as for `animate`.
 
 #### `code`
@@ -304,7 +304,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `missing-step` | Error | The file declares no `step` |
 | `duplicate-title` | Warning | `title` appears more than once. The last one is used |
 | `duplicate-id` | Error | An identifier (`node` or `group`) is declared more than once. A node or a group declared later is left out |
-| `undefined-reference` | Error | `focus`, `state`, `animate`, or `static` names an identifier that is not declared |
+| `undefined-reference` | Error | `focus`, `state`, `animate`, `static`, or `group [like: ...]` names an identifier that is not declared |
 | `reference-kind-mismatch` | Error | A name is of the wrong kind, such as a node as a group's `like` target |
 | `unknown-attribute` | Warning | The statement does not take the attribute. It is ignored |
 | `duplicate-attribute` | Warning | An attribute that the statement takes appears twice in one block. The last one that is not ignored is used |
@@ -315,7 +315,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `empty-state` | Warning | A `state` has an empty attribute block |
 | `unknown-icon` | Error | The icon is not one of the 51. A name within reach is suggested, as [Attributes](#attributes) says |
 | `invalid-color` | Error | The color is not one of the nine names, or `none` outside `state`, or a hex color. A name within reach is suggested, as [Attributes](#attributes) says |
-| `invalid-self-arrow` | Error | An `animate` or `static` from a node to itself uses `<->` or `<.>` |
+| `invalid-self-arrow` | Error | An `animate` or `static` from an endpoint to itself uses `<->` or `<.>` |
 | `invalid-escape` | Error | A string contains an escape other than `\"`, `\\`, `\n` and `\t` |
 | `unexpected-eof` | Error | The file ends before a statement or a `{ }` or `[ ]` block is complete, outside a string and a code fence, and no `syntax-error` came before |
 | `syntax-error` | Error | Anything else the grammar does not allow, such as a `dav` header, top-level edge syntax, a string or a code fence that the file ends inside. For a `code` string given a title on the same line, the message says that only a code fence takes one. A line that `.dav` v1 wrote, the `dav 1` header or a connection without `animate` or `static`, gets one error that says how v2 writes it, and the rest of the file is read as if the line were not there |

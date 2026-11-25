@@ -104,4 +104,29 @@ describe('computeCompletions', () => {
     const afterClosedWithBracket = `${dsl}step "s" {\n  animate api --> db {\n    code text \`\`\`\n      [unbalanced\n    \`\`\`\n    `;
     expect(labelsAt(afterClosedWithBracket)).toEqual(['code', 'desc']);
   });
+
+  it('excludes self, ancestors, and descendants when completing group like targets', () => {
+    const nested = [
+      'group outer "Outer" {',
+      '  group mid "Mid" [like: ] {',
+      '    group inner "Inner" {',
+      '      node a "A"',
+      '    }',
+      '  }',
+      '}',
+      'group peer "Peer" {',
+      '  node b "B"',
+      '}',
+      'step "S" {',
+      '  animate a --> b',
+      '}',
+    ].join('\n');
+    const pos = nested.indexOf('[like: ') + '[like: '.length;
+    const result = computeCompletions(nested, pos, true);
+    const labels = result?.items.map((i) => i.label) ?? [];
+    expect(labels).toContain('peer');
+    expect(labels).not.toContain('mid');
+    expect(labels).not.toContain('outer');
+    expect(labels).not.toContain('inner');
+  });
 });

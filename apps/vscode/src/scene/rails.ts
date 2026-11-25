@@ -1,5 +1,10 @@
 import { type Layout, type Rect, rectOverlaps, stationRect } from '../layout';
-import { selfLoopNodeIds, synthesizedConnections, unorderedPairKey } from '../model/connections';
+import {
+  selfLoopNodeIds,
+  stepConnections,
+  synthesizedConnections,
+  unorderedPairKey,
+} from '../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../model/text';
 import type { DavDocument, IconName } from '../model/types';
 import { ancestorIds, parentMap } from '../model/zones';
@@ -670,7 +675,7 @@ function buildRoutesKey(
     `E${edges.length}`,
     ...edges.map(
       (e) =>
-        `${e.id}:${e.from}>${e.to}:${e.contained ? 1 : 0}:${e.bothWays ? 1 : 0}:${e.style ?? ''}${[...e.home].map((z) => `,${z}`).join('')}`,
+        `${e.id}:${e.from}>${e.to}:${e.contained ? 1 : 0}:${e.bothWays ? 1 : 0}:${e.bundleFrom ?? ''}:${e.bundleTo ?? ''}:${e.style ?? ''}${[...e.home].map((z) => `,${z}`).join('')}`,
     ),
   ].join(';');
 }
@@ -698,7 +703,7 @@ function routeDiagram(
   const groupParent = parentMap(doc.groups);
   const nodeParent = parentMap(doc.nodes);
 
-  // Append synthetic border-endpoint RouteNodes for any groups referenced as `static` endpoints.
+  // Append synthetic border-endpoint RouteNodes for any groups referenced as `static` or `animate` endpoints.
   const endpointGroups: Array<{ id: string; rect: Rect }> = [];
   for (const conn of connections) {
     for (const id of [conn.from, conn.to]) {
@@ -718,6 +723,32 @@ function routeDiagram(
     return ancestorIds(groupParent, nodeParent.get(id)).flatMap((g) => groupIndex.get(g) ?? []);
   };
 
+  // Track per-endpoint arrowhead consistency across all steps: if an overview-promoted edge
+  // places an arrowhead on endpoint H in one step and leaves H without an arrowhead in another,
+  // suppress hub bundling at H so step views never inherit a sibling's arrowhead onto an exit stem.
+  const epArrowMask = new Map<string, Map<string, number>>();
+  const markEpArrow = (pk: string, ep: string, hasArrow: boolean) => {
+    let byEp = epArrowMask.get(pk);
+    if (!byEp) {
+      byEp = new Map();
+      epArrowMask.set(pk, byEp);
+    }
+    byEp.set(ep, (byEp.get(ep) ?? 0) | (hasArrow ? 2 : 1));
+  };
+  for (const conn of connections) {
+    const pk = unorderedPairKey(conn.from, conn.to);
+    markEpArrow(pk, conn.from, conn.direction === 'bidirectional');
+    markEpArrow(pk, conn.to, true);
+  }
+  const emptyCanon = new Map<string, string>();
+  for (const step of doc.steps) {
+    for (const sc of stepConnections(step, emptyCanon)) {
+      const pk = unorderedPairKey(sc.from, sc.to);
+      markEpArrow(pk, sc.from, sc.direction === 'bidirectional');
+      markEpArrow(pk, sc.to, true);
+    }
+  }
+
   const wanted: RouteEdge[] = [];
   const entries = new Map<string, { conn: (typeof connections)[number]; id: string }>();
   connections.forEach((conn, i) => {
@@ -726,6 +757,10 @@ function routeDiagram(
     const b = endpointIndex.get(conn.to);
     if (a === undefined || b === undefined) return;
     const id = `c${i}`;
+    const pk = unorderedPairKey(conn.from, conn.to);
+    const epMasks = epArrowMask.get(pk);
+    const fromMixed = epMasks?.get(conn.from) === 3;
+    const toMixed = epMasks?.get(conn.to) === 3;
     const fromZones = zonesAround(conn.from);
     const toZones = zonesAround(conn.to);
     const toZoneSet = new Set(toZones);
@@ -748,8 +783,10 @@ function routeDiagram(
       contained: lca !== undefined,
       bothWays: conn.direction === 'bidirectional',
       style: conn.style,
+      ...(fromMixed ? { bundleFrom: 'none' as const } : {}),
+      ...(toMixed ? { bundleTo: 'none' as const } : {}),
     });
-    entries.set(unorderedPairKey(conn.from, conn.to), { conn, id });
+    entries.set(pk, { conn, id });
   });
 
   const names = zoneNameAreas(doc, layout);

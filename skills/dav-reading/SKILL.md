@@ -199,11 +199,11 @@ Without the script, read the file itself, in this order:
 
 1. `title "..."`: what the diagram is about.
 2. `group id "Label" { ... }`: the zones, and the `node` lines inside them. `node id "Label" [icon: ..., sub: "..."]`. A node outside every `group` belongs to no zone. `visible: false` means hidden until a step shows it. `mount: border` puts a node on the border of its zone, as a gateway.
-3. Each `step "Title" { ... }`, top to bottom. There are no connections outside the steps: the overview joins those of every step, with the arrows from [Connections](#connections). Everything in a step applies **to that step only**:
+3. Each `step "Title" { ... }` (or `step "Title" [secondary] { ... }` for failover, retry, or secondary flows that `dav-outline` tags with `[secondary]`), top to bottom. There are no connections outside the steps: the overview joins those of every step, with the arrows from [Connections](#connections). Everything in a step applies **to that step only**:
    - `desc "..."`: the summary of the step.
    - `state id [...]`: how a node or a zone looks in this step. `badge: ""` removes a declared badge and `color: none` a declared color, `visible: true` shows a hidden node.
    - `focus a, b`: emphasis for this step.
-   - `animate a --> b : "Label" [desc: "..."]`: one packet. Each `animate` travels after the one before it, except with `[parallel: true]`, which travels together with the one before it. `<->` and `<.>` in an `animate` go there and back. A `{ code ... }` block after it holds an example of what the packet carries.
-   - `static a --> b : "Label"`: a connection shown in this step that no packet travels, such as replication or monitoring. One end can be a zone.
+   - `animate a --> b : "Label" [desc: "..."]`: one packet. Each `animate` travels after the one before it, except with `[parallel: true]`, which travels together with the one before it. `<->` and `<.>` in an `animate` go there and back. Either end can be a node or a zone. A `{ code ... }` block after it holds an example of what the packet carries.
+   - `static a --> b : "Label"`: a connection shown in this step that no packet travels, such as replication or monitoring. Either end can be a node or a zone.
 
 IDs are what the file uses to refer to things; resolve each ID to its label before explaining. [references/specification.md](references/specification.md) has the full grammar.

@@ -42,6 +42,8 @@ export interface RouteGroup {
   rect: Rect;
   depth: number;
 }
+export type HubRole = 'in' | 'out' | 'none';
+
 export interface RouteEdge {
   id: string;
   from: number;
@@ -54,6 +56,19 @@ export interface RouteEdge {
   bothWays?: boolean;
   /** Visual rail style used for same-style trunk bundling; omit to keep all rails separate. */
   style?: 'solid' | 'dashed';
+  /**
+   * Optional per-endpoint hub-bundling role override (`'none'` suppresses bundling at an endpoint
+   * whose arrowhead presence varies across individual steps, preventing step-view misreads).
+   */
+  bundleFrom?: HubRole;
+  bundleTo?: HubRole;
+}
+
+export function edgeHubRole(
+  edge: Pick<RouteEdge, 'bothWays' | 'bundleFrom' | 'bundleTo'>,
+  isTo: boolean,
+): HubRole {
+  return isTo ? (edge.bundleTo ?? 'in') : (edge.bundleFrom ?? (edge.bothWays ? 'in' : 'out'));
 }
 
 export interface RoutedRail {
@@ -68,15 +83,16 @@ const MAX_REROUTE_PASSES = 2;
 function isTrunkCompat(a: RouteEdge, b: RouteEdge): boolean {
   if (!a.style || a.style !== b.style) return false;
   if ((a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from)) return false;
-  const aBoth = Boolean(a.bothWays);
-  const bBoth = Boolean(b.bothWays);
-  // Outgoing hub (no arrowhead at hub): only unidirectional outgoing edges from the same source.
-  if (!aBoth && !bBoth && a.from === b.from) return true;
-  // Arrow-at-hub (incoming or bidirectional): any same-style edges placing an arrowhead on the same hub.
-  if (a.to === b.to) return true;
-  if (aBoth && (a.from === b.to || (bBoth && a.from === b.from))) return true;
-  if (bBoth && b.from === a.to) return true;
-  return false;
+  const aFrom = edgeHubRole(a, false);
+  const aTo = edgeHubRole(a, true);
+  const bFrom = edgeHubRole(b, false);
+  const bTo = edgeHubRole(b, true);
+  return (
+    (a.from === b.from && aFrom !== 'none' && aFrom === bFrom) ||
+    (a.from === b.to && aFrom !== 'none' && aFrom === bTo) ||
+    (a.to === b.from && aTo !== 'none' && aTo === bFrom) ||
+    (a.to === b.to && aTo !== 'none' && aTo === bTo)
+  );
 }
 
 function pathTurns(path: readonly number[]): number {
@@ -174,6 +190,8 @@ export function routeEdges(
     edges.map((e) => ({
       ...(e.style ? { style: e.style } : {}),
       ...(e.bothWays ? { bothWays: true } : {}),
+      ...(e.bundleFrom ? { bundleFrom: e.bundleFrom } : {}),
+      ...(e.bundleTo ? { bundleTo: e.bundleTo } : {}),
     })),
   );
   const span = (e: RouteEdge): number => {

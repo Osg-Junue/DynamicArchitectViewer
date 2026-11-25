@@ -19,6 +19,7 @@ import {
   type ResolvedView,
   resolveView,
   round,
+  stepFrame,
   type VElement,
   wrapText,
 } from '../index';
@@ -1166,5 +1167,131 @@ describe('orthogonal crossing gaps in buildScene', () => {
     const gapped = trunkPaths.filter((p) => String(p.attrs.d).includes('L 100 144 M 100 156'));
     expect(gapped).toHaveLength(1);
     expect(railPathById(scene, 'x1->x2')).toBe('M 20 150 L 200 150');
+  });
+
+  it('protects interior merged-trunk branch attachment points from nearby crossing gaps and gap merges', () => {
+    // `s2->hub` joins the vertical trunk at (100, 89) via Q (100, 80) (100, 89).
+    const baseTrunk = [
+      makeEdge('s1->hub', [
+        { x: 40, y: 40 },
+        { x: 100, y: 40 },
+        { x: 100, y: 220 },
+      ]),
+      makeEdge('s2->hub', [
+        { x: 160, y: 80 },
+        { x: 100, y: 80 },
+        { x: 100, y: 220 },
+      ]),
+    ];
+    // Crossing at y=90 (gap [84, 96]) overlaps branch tangent y=89 -> must NOT sever it.
+    const nearJoin = buildScene(
+      emptyView([
+        ...baseTrunk,
+        makeEdge('x1->x2', [
+          { x: 20, y: 90 },
+          { x: 200, y: 90 },
+        ]),
+      ]),
+    );
+    const trunk1 = findAll(nearJoin, (e) => String(e.attrs.class).includes('dav-edge-trunk'))[0];
+    const paths1 = trunk1 ? findAll(trunk1, (e) => e.attrs.class === 'dav-rail') : [];
+    expect(paths1.some((p) => String(p.attrs.d).includes('M 100 96'))).toBe(false);
+
+    // Crossings at y=78 ([72,84]) and y=96 ([90,102]) sit 6 px apart across y=89 -> must keep
+    // solid stretch [84,90] intact instead of merging into [72,102] across the branch attachment.
+    const straddleJoin = buildScene(
+      emptyView([
+        ...baseTrunk,
+        makeEdge('u1->u2', [
+          { x: 20, y: 78 },
+          { x: 200, y: 78 },
+        ]),
+        makeEdge('d1->d2', [
+          { x: 20, y: 96 },
+          { x: 200, y: 96 },
+        ]),
+      ]),
+    );
+    const trunk2 = findAll(straddleJoin, (e) =>
+      String(e.attrs.class).includes('dav-edge-trunk'),
+    )[0];
+    const paths2 = trunk2 ? findAll(trunk2, (e) => e.attrs.class === 'dav-rail') : [];
+    expect(
+      paths2.some((p) => String(p.attrs.d).includes('L 100 72 M 100 84 L 100 90 M 100 102')),
+    ).toBe(true);
+  });
+
+  it('detects crossings along over-passing rounded corners (RAIL_GAP = 7 px from turn vertex)', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 100, y: 100 },
+          { x: 100, y: 200 },
+        ]),
+        // 7 px left of turn vertex x=100, crossing the Q (91,100) (100,100) (100,109) arc.
+        makeEdge('v1->v2', [
+          { x: 93, y: 0 },
+          { x: 93, y: 200 },
+        ]),
+      ]),
+    );
+    const vd = railPathById(scene, 'v1->v2');
+    expect(vd.match(/\bM /g)?.length ?? 0).toBe(2);
+  });
+
+  it('keeps colored static rails continuous over neutral rails, and handles reversed segments & bidirectional marker-start clearance', () => {
+    const coloredVert = {
+      ...makeEdge('vc1->vc2', [
+        { x: 100, y: 200 },
+        { x: 100, y: 0 },
+      ]),
+      color: 'red',
+    };
+    const neutralHoriz = makeEdge('hn1->hn2', [
+      { x: 200, y: 100 },
+      { x: 0, y: 100 },
+    ]);
+    const scene1 = buildScene(emptyView([coloredVert, neutralHoriz]));
+    expect(railPathById(scene1, 'vc1->vc2')).toBe('M 100 200 L 100 0');
+    expect(railPathById(scene1, 'hn1->hn2')).toBe('M 200 100 L 106 100 M 94 100 L 0 100');
+
+    // Bidirectional vertical rail starting at y=90 (marker-start at y=90) crossed at y=100
+    // (only 10 px from marker-start < 11 + 6 px) must not clip its start arrowhead stem.
+    const scene2 = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        makeEdge(
+          'bi1->bi2',
+          [
+            { x: 100, y: 90 },
+            { x: 100, y: 220 },
+          ],
+          'solid',
+          'bidirectional',
+        ),
+      ]),
+    );
+    expect(railPathById(scene2, 'bi1->bi2')).toBe('M 100 90 L 100 220');
+  });
+
+  it('includes focused or animated empty-group endpoints inside stepFrame', () => {
+    const dsl = [
+      'node client "Client"',
+      'group ext "External System" {}',
+      'step "Call group" {',
+      '  animate client --> ext : "Webhook"',
+      '}',
+    ].join('\n');
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    const view = resolveView(doc, layout, 0);
+    const frame = stepFrame({ width: 960, height: 540 }, layout, view);
+    const extRect = layout.groups.ext as Rect;
+    expect(frame.rect.x + frame.rect.width).toBeGreaterThanOrEqual(extRect.x + extRect.width);
+    expect(frame.rect.y + frame.rect.height).toBeGreaterThanOrEqual(extRect.y + extRect.height);
   });
 });

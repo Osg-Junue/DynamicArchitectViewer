@@ -117,13 +117,14 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 | To get this | Do this |
 | :--- | :--- |
 | Place the main backbone left to right | Write the normal forward `animate` flow in the earliest steps |
+| Keep failover, retry, or ops steps from distorting the primary backbone | Mark those steps with `[secondary]` (`step "Failover" [secondary] { ... }`) |
 | Keep background / telemetry / replication lines from distorting the backbone | Declare them with `static` (for example `static primary ..> replica` or `static vpc ..> cloudwatch`) |
 | Swap two sibling nodes in a column | Swap their `node` declarations |
 | Keep related components together | Put them in a `group`, nesting groups to mirror real architectural boundaries |
 | Show a gateway or endpoint on a group's border | Declare it inside the group with `[mount: border]`—the layout picks the edge facing its external connections automatically |
 | Distinguish logical/HA boundaries (e.g. AZs) from strong boundaries (e.g. VPCs) | Add `[border: dashed]` on the `group` |
 | Line up alike groups with the same internal arrangement (even when one omits nodes) | Add `[like: <group_id>]` on the matching `group` (e.g. `group osaka [like: tokyo]`) |
-| Connect an entire group to observability/security without picking an arbitrary inner node | Use the group ID as an endpoint of `static` (for example `static vpc ..> cloudwatch : "Flow Logs"`) |
+| Connect an entire group to another endpoint without picking an arbitrary inner node | Use the group ID as an endpoint of `static` or `animate` (for example `static vpc ..> cloudwatch : "Flow Logs"` or `animate client --> ext_group`) |
 | Reveal a node only in a later step without shifting layout | Declare it with `[visible: false]`, then show it via `state` (or use it in that step's `animate` / `static`) |
 | Widen the gap between two columns | Use a longer `static` label on a connection between those adjacent columns |
 
@@ -145,5 +146,5 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 
 **There is no syntax to pin a node.** This is deliberate. See [Design decisions](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/design-decisions.md).
 
-**Lines run level and upright, keep clear of nodes, and avoid hugging borders.** A rail is made of straight stretches with rounded corners. It avoids running through unrelated nodes, zone titles, or tightly alongside group borders, and routes group-endpoint `static` lines straight into the group's outer perimeter without entering the interior. Two stations 12 units or less off level are joined by one straight line.
+**Lines run level and upright, keep clear of nodes, and avoid hugging borders.** A rail is made of straight stretches with rounded corners. It avoids running through unrelated nodes, zone titles, or tightly alongside group borders, and routes group-endpoint `static` and `animate` lines straight into the group's outer perimeter without entering the interior. Two stations 12 units or less off level are joined by one straight line.
 

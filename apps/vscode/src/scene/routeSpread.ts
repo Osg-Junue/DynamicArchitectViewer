@@ -1,5 +1,11 @@
 import type { Point } from './geometry';
-import type { RoutedRail, RouteEdge, RouteGroup, RouteNode } from './route';
+import {
+  edgeHubRole,
+  type RoutedRail,
+  type RouteEdge,
+  type RouteGroup,
+  type RouteNode,
+} from './route';
 import {
   type Grid,
   headingOf,
@@ -174,6 +180,8 @@ interface Stretch {
   arrowAtLo: boolean;
   /** Places an arrowhead at the `hi` end of this stretch. */
   arrowAtHi: boolean;
+  /** Travel direction from `from -> to` along the stretch axis (`+1` ascending, `-1` descending). */
+  travelDir: 1 | -1;
   /** Non-zero when merged into a shared-endpoint same-style trunk on its grid line. */
   trunkId: number;
   /** How far the stretch is moved off its line. */
@@ -224,6 +232,7 @@ function stretchesOf(
         atEnd,
         arrowAtLo: aAlong <= bAlong ? arrowAtA : arrowAtB,
         arrowAtHi: aAlong <= bAlong ? arrowAtB : arrowAtA,
+        travelDir: aAlong <= bAlong ? 1 : -1,
         trunkId: 0,
         offset: 0,
         shared: false,
@@ -420,12 +429,14 @@ function buildTrunkUnits(
     // Match by whether the edge places an arrowhead onto the shared hub (Mermaid/ELK port rule):
     // - `out:H`: unidirectional outgoing from H (no arrowhead at H)
     // - `in:H`: incoming to H or bidirectional touching H (arrowhead at H)
-    if (e.bothWays) {
-      addPool(`${e.style}|in:${e.from}`, e.from, 1, i);
-      if (e.to !== e.from) addPool(`${e.style}|in:${e.to}`, e.to, 1, i);
-    } else {
-      addPool(`${e.style}|out:${e.from}`, e.from, 0, i);
-      addPool(`${e.style}|in:${e.to}`, e.to, 1, i);
+    // - `none`: arrowhead presence varies across steps -> never bundle at H
+    const fromRole = edgeHubRole(e, false);
+    const toRole = edgeHubRole(e, true);
+    if (fromRole !== 'none') {
+      addPool(`${e.style}|${fromRole}:${e.from}`, e.from, fromRole === 'in' ? 1 : 0, i);
+    }
+    if (toRole !== 'none' && (e.to !== e.from || toRole !== fromRole)) {
+      addPool(`${e.style}|${toRole}:${e.to}`, e.to, toRole === 'in' ? 1 : 0, i);
     }
   }
 
@@ -461,16 +472,23 @@ function buildTrunkUnits(
         a.roleRank - b.roleRank,
     );
 
-  const canPair = (ia: number, ib: number): boolean => {
+  const sameUnorderedPair = (ea: RouteEdge, eb: RouteEdge): boolean =>
+    (ea.from === eb.from && ea.to === eb.to) || (ea.from === eb.to && ea.to === eb.from);
+
+  const hubTravelDir = (s: Stretch, e: RouteEdge, hub: number, roleRank: number): 1 | -1 =>
+    roleRank === 0 ? s.travelDir : e.to === hub ? s.travelDir : s.travelDir === 1 ? -1 : 1;
+
+  const canPair = (ia: number, ib: number, hub: number, roleRank: number): boolean => {
     const sa = group[ia] as Stretch;
     const sb = group[ib] as Stretch;
     const ea = byId.get(sa.id);
     const eb = byId.get(sb.id);
     if (!ea || !eb || sa.id === sb.id) return false;
-    if ((ea.from === eb.from && ea.to === eb.to) || (ea.from === eb.to && ea.to === eb.from)) {
-      return false;
-    }
+    if (sameUnorderedPair(ea, eb)) return false;
     if (Math.min(sa.hi, sb.hi) - Math.max(sa.lo, sb.lo) <= 0.5) return false;
+    // Do not merge opposite-heading loops on a shared corridor (e.g. `A --> H` moving left vs
+    // `B <-> H` moving right, which would visually bridge `A` straight into `B`'s arrowhead).
+    if (hubTravelDir(sa, ea, hub, roleRank) !== hubTravelDir(sb, eb, hub, roleRank)) return false;
     return noArrowCollision(sa, sb);
   };
 
@@ -501,15 +519,15 @@ function buildTrunkUnits(
   };
 
   for (const pool of ranked) {
-    const poolSet = new Set(pool.indices);
     const avail = pool.indices.filter((idx) => !assigned[idx]);
     if (avail.length < 2) continue;
-    // Do not merge two branches across a non-pool rail that strictly avoids crossing BOTH
-    // (`|w| >= WEAK` on opposite sides, e.g. an incoming rail splitting left/right port branches);
+    const availSet = new Set(avail);
+    // Do not merge two branches across a non-pool rail (or a rail already claimed by another
+    // trunk unit) that strictly avoids crossing BOTH (`|w| >= WEAK` on opposite sides);
     // weak `0.1` ties (which cross either way) never split a trunk unit.
     const splitByStrictOther = (sa: Stretch, sb: Stretch): boolean => {
       for (let oi = 0; oi < group.length; oi++) {
-        if (poolSet.has(oi)) continue;
+        if (availSet.has(oi)) continue;
         const other = group[oi] as Stretch;
         const wa = beside(sa, other);
         if (Math.abs(wa) < WEAK) continue;
@@ -527,12 +545,22 @@ function buildTrunkUnits(
         const cur = comp[q] as number;
         for (const cand of avail) {
           if (visited.has(cand)) continue;
-          if (!canPair(cur, cand)) continue;
+          if (!canPair(cur, cand, pool.hub, pool.roleRank)) continue;
           const sc = group[cand] as Stretch;
+          const ec = byId.get(sc.id);
           if (
+            !ec ||
             !comp.every((m) => {
               const sm = group[m] as Stretch;
-              return noArrowCollision(sm, sc) && !splitByStrictOther(sm, sc);
+              const em = byId.get(sm.id);
+              return (
+                !!em &&
+                !sameUnorderedPair(em, ec) &&
+                hubTravelDir(sm, em, pool.hub, pool.roleRank) ===
+                  hubTravelDir(sc, ec, pool.hub, pool.roleRank) &&
+                noArrowCollision(sm, sc) &&
+                !splitByStrictOther(sm, sc)
+              );
             })
           ) {
             continue;

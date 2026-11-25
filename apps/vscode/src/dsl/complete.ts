@@ -261,11 +261,24 @@ export function computeCompletions(
       if (key === 'like') {
         const selfId = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(headBeforeBracket)?.[1];
         const { document } = parse(text);
+        const parentById = new Map(document.groups.map((g) => [g.id, g.parentId]));
+        const isAncestorOf = (ancestor: string, target: string): boolean => {
+          let cur = parentById.get(target);
+          while (cur !== undefined) {
+            if (cur === ancestor) return true;
+            cur = parentById.get(cur);
+          }
+          return false;
+        };
         return {
           from: valFrom,
           to: pos,
           items: document.groups
-            .filter((g) => g.id !== selfId)
+            .filter(
+              (g) =>
+                g.id !== selfId &&
+                (!selfId || (!isAncestorOf(g.id, selfId) && !isAncestorOf(selfId, g.id))),
+            )
             .map((g) => ({
               label: g.id,
               kind: 'class',

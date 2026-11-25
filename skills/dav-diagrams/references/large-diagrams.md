@@ -36,7 +36,7 @@ The labels of nodes and packets, descriptions, `desc`, `focus` and `state` never
 
 - **Write each `animate` from the node that sends to the node that receives,** in the order of the scenario. The first step that joins two nodes decides how the layout reads the pair.
 - **A reply goes back the same way:** a round trip `<->` when the reply follows at once, or an `animate` back in a later phase. It may point left.
-- **Write a link that no packet travels as `static`:** replication, monitoring, DNS, secrets. A group can be one end of a `static`, for a link of a whole zone, such as its logs.
+- **Write a link that no packet travels as `static`:** replication, monitoring, DNS, secrets. A group can be one end of a `static` or `animate`, for a link of a whole zone, such as its logs or an external system boundary.
 - **An arrow says who sends, and the steps say what happens first.** Write both as the facts give them, also where another way would place a zone better.
 
 ## Read what the checker says

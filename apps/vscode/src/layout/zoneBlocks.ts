@@ -297,11 +297,21 @@ export function structureKey(doc: DavDocument): string {
     ...new Set(connections.filter((c) => c.from === c.to).map((c) => c.from)),
   ].sort();
   const connDoc = connectedSubdoc(doc);
+  const trackIcons = hasLikeGroups(doc);
   return JSON.stringify([
-    doc.nodes.map((n) => [n.id, n.parentId ?? '', n.mount ?? '']),
-    doc.groups.map((g) =>
-      g.like !== undefined ? [g.id, g.parentId ?? '', g.like] : [g.id, g.parentId ?? ''],
+    doc.nodes.map((n) =>
+      trackIcons
+        ? [n.id, n.parentId ?? '', n.mount ?? '', n.icon]
+        : [n.id, n.parentId ?? '', n.mount ?? ''],
     ),
+    doc.groups.map((g) => {
+      const iconKey = g.icon ?? '';
+      return g.like !== undefined
+        ? [g.id, g.parentId ?? '', g.like, iconKey]
+        : iconKey
+          ? [g.id, g.parentId ?? '', '', iconKey]
+          : [g.id, g.parentId ?? ''];
+    }),
     selfLoops,
     ...(doc.steps.some((s) => s.secondary) ? [doc.steps.map((s) => (s.secondary ? 1 : 0))] : []),
     flowStructureSnapshot(doc, connections),
@@ -492,8 +502,18 @@ export function intraZoneFlow(
       }
       s.add(v);
     };
-    for (const c of staticConns) {
+    const secondaryPairs = docFlow.secondaryOnlyPairs;
+    const orderedStatics = secondaryPairs
+      ? [
+          ...staticConns.filter((c) => !secondaryPairs.has(pairKey(c.from, c.to))),
+          ...staticConns.filter((c) => secondaryPairs.has(pairKey(c.from, c.to))),
+        ]
+      : staticConns;
+    for (const c of orderedStatics) {
       const k = pairKey(c.from, c.to);
+      if (secondaryPairs?.has(k) && isStaticRankExcluded(c.from, c.to, docFlow)) {
+        continue;
+      }
       if (
         docFlow.egressReturnPairs?.has(k) &&
         (!docFlow.useTwoStage || docFlow.primaryBackboneAdj?.has(c.to))

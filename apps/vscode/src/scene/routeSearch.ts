@@ -1,4 +1,4 @@
-import type { RouteEdge, RouteNode } from './route';
+import { edgeHubRole, type HubRole, type RouteEdge, type RouteNode } from './route';
 import {
   ALONG_BORDER,
   type Grid,
@@ -193,7 +193,11 @@ type Doors = Map<number, Float64Array>;
 export interface RouteEdgeMeta {
   readonly style?: 'solid' | 'dashed';
   readonly bothWays?: boolean;
+  readonly bundleFrom?: HubRole;
+  readonly bundleTo?: HubRole;
 }
+
+const roleCode = (r: HubRole): number => (r === 'in' ? 2 : r === 'out' ? 1 : 0);
 
 /**
  * Finds the cheapest way over the grid for one link at a time (A*). A state is a crossing,
@@ -205,7 +209,8 @@ export class RouteSearch {
   readonly #nodes: readonly RouteNode[];
   readonly #edgeEnds: ReadonlyArray<readonly [number, number]>;
   readonly #edgeStyle: Uint8Array;
-  readonly #edgeBothWays: Uint8Array;
+  readonly #edgeFromRole: Uint8Array;
+  readonly #edgeToRole: Uint8Array;
   readonly #best: Float64Array;
   readonly #cameFrom: Int32Array;
   readonly #stamp: Uint16Array;
@@ -286,17 +291,20 @@ export class RouteSearch {
     this.#nodes = nodes;
     this.#edgeEnds = edgeEnds;
     const edgeStyle = new Uint8Array(edgeEnds.length);
-    const edgeBothWays = new Uint8Array(edgeEnds.length);
+    const edgeFromRole = new Uint8Array(edgeEnds.length);
+    const edgeToRole = new Uint8Array(edgeEnds.length);
     if (edgeMeta) {
       for (let i = 0; i < edgeEnds.length; i++) {
         const m = edgeMeta[i];
         if (!m) continue;
         edgeStyle[i] = m.style === 'solid' ? 1 : m.style === 'dashed' ? 2 : 0;
-        edgeBothWays[i] = m.bothWays ? 1 : 0;
+        edgeFromRole[i] = roleCode(edgeHubRole(m, false));
+        edgeToRole[i] = roleCode(edgeHubRole(m, true));
       }
     }
     this.#edgeStyle = edgeStyle;
-    this.#edgeBothWays = edgeBothWays;
+    this.#edgeFromRole = edgeFromRole;
+    this.#edgeToRole = edgeToRole;
     this.#best = searchPool.best;
     this.#cameFrom = searchPool.cameFrom;
     this.#stamp = searchPool.stamp;
@@ -380,14 +388,16 @@ export class RouteSearch {
   /** 4-bit mask of sides on node `k` already carrying a routed trunk-compatible sibling in the matching direction. */
   #trunkFreeSides(k: number, incoming: boolean, edge: RouteEdge): number {
     if (!this.#hasTrunkSibs || !edge.style) return 0;
+    const wantRole = roleCode(edgeHubRole(edge, incoming));
+    if (wantRole === 0) return 0;
     const list = this.#adjEdges[k];
     if (!list) return 0;
     const friend = this.#friend;
     const edgePaths = this.#edgePaths;
     const edgeEnds = this.#edgeEnds;
-    const edgeBothWays = this.#edgeBothWays;
+    const edgeFromRole = this.#edgeFromRole;
+    const edgeToRole = this.#edgeToRole;
     const W = this.#grid.W;
-    const wantArrow = incoming || edge.bothWays === true;
     let mask = 0;
     for (let i = 0; i < list.length; i++) {
       const idx = list[i] as number;
@@ -395,11 +405,10 @@ export class RouteSearch {
       const fp = edgePaths[idx];
       if (!fp || fp.length < 2) continue;
       const ends = edgeEnds[idx] as readonly [number, number];
-      const sibBoth = edgeBothWays[idx] === 1;
-      if (ends[0] === k && sibBoth === wantArrow) {
+      if (ends[0] === k && edgeFromRole[idx] === wantRole) {
         mask |= 1 << headingOf(fp[0] as number, fp[1] as number, W);
       }
-      if (ends[1] === k && wantArrow) {
+      if (ends[1] === k && edgeToRole[idx] === wantRole) {
         mask |=
           1 << ((headingOf(fp[fp.length - 2] as number, fp[fp.length - 1] as number, W) + 2) & 3);
       }
@@ -657,25 +666,27 @@ export class RouteSearch {
     const friend = this.#friend;
     const edgeEnds = this.#edgeEnds;
     const edgeStyle = this.#edgeStyle;
-    const edgeBothWays = this.#edgeBothWays;
+    const edgeFromRole = this.#edgeFromRole;
+    const edgeToRole = this.#edgeToRole;
     const eFrom = edge.from;
     const eTo = edge.to;
     const eStyle = edge.style === 'solid' ? 1 : edge.style === 'dashed' ? 2 : 0;
-    const eBoth = edge.bothWays ? 1 : 0;
+    const eFromRole = roleCode(edgeHubRole(edge, false));
+    const eToRole = roleCode(edgeHubRole(edge, true));
     for (let idx = 0; idx < edgeEnds.length; idx++) {
       const ends = edgeEnds[idx] as readonly [number, number];
       const u = ends[0];
       const v = ends[1];
       if ((u === eFrom && v === eTo) || (u === eTo && v === eFrom)) friend[idx] = 2;
       else if (u === eFrom || u === eTo || v === eFrom || v === eTo) {
-        const sBoth = edgeBothWays[idx] as number;
-        const shareOutHub = eBoth === 0 && sBoth === 0 && u === eFrom;
-        const shareInHub =
-          v === eTo ||
-          (eBoth === 1 && (eFrom === v || (sBoth === 1 && eFrom === u))) ||
-          (sBoth === 1 && u === eTo);
-        const trunkCompat =
-          eStyle !== 0 && edgeStyle[idx] === eStyle && (shareOutHub || shareInHub);
+        const sFromRole = edgeFromRole[idx] as number;
+        const sToRole = edgeToRole[idx] as number;
+        const shareHub =
+          (u === eFrom && eFromRole !== 0 && sFromRole === eFromRole) ||
+          (u === eTo && eToRole !== 0 && sFromRole === eToRole) ||
+          (v === eFrom && eFromRole !== 0 && sToRole === eFromRole) ||
+          (v === eTo && eToRole !== 0 && sToRole === eToRole);
+        const trunkCompat = eStyle !== 0 && edgeStyle[idx] === eStyle && shareHub;
         friend[idx] = trunkCompat ? 3 : 1;
       } else friend[idx] = 0;
     }

@@ -551,13 +551,14 @@ function extractMainFlowUncached(doc: DavDocument): MainFlowResult {
   const allAnims: Array<{ si: number; sti: number; from: string; to: string; dashed: boolean }> =
     [];
   const collectStepLinks = (useStatics: boolean) => {
-    for (const st of flowSteps) {
+    for (let flowIdx = 0; flowIdx < flowSteps.length; flowIdx++) {
+      const st = flowSteps[flowIdx] as (typeof flowSteps)[number];
       const list = useStatics ? st.statics : st.animations;
       for (let sti = 0; sti < list.length; sti++) {
         const c = list[sti];
         if (!c || !isNodeLink(c.from, c.to)) continue;
         if (useStatics && c.direction === 'bidirectional') continue;
-        allAnims.push({ si: st.index, sti, from: c.from, to: c.to, dashed: c.style === 'dashed' });
+        allAnims.push({ si: flowIdx, sti, from: c.from, to: c.to, dashed: c.style === 'dashed' });
       }
     }
   };
@@ -580,7 +581,8 @@ function extractMainFlowUncached(doc: DavDocument): MainFlowResult {
 
   const staticIn = new Set<string>();
   const solidInSteps = new Map<string, number[]>();
-  for (const st of flowSteps) {
+  for (let flowIdx = 0; flowIdx < flowSteps.length; flowIdx++) {
+    const st = flowSteps[flowIdx] as (typeof flowSteps)[number];
     if (!fromStaticsOnly) {
       for (const c of st.statics) {
         if (isNodeLink(c.from, c.to) && c.direction !== 'bidirectional') staticIn.add(c.to);
@@ -588,7 +590,7 @@ function extractMainFlowUncached(doc: DavDocument): MainFlowResult {
     }
     for (const c of fromStaticsOnly ? st.statics : st.animations) {
       if (isNodeLink(c.from, c.to) && c.style === 'solid' && c.direction !== 'bidirectional') {
-        addToMapList(solidInSteps, c.to, st.index);
+        addToMapList(solidInSteps, c.to, flowIdx);
       }
     }
   }

@@ -28,7 +28,7 @@ import {
   type TwinPair,
 } from './selectionRule';
 import type { Block, computeFlipMetadata } from './zoneBlocks';
-import { classifyZoneRoles } from './zoneRoles';
+import { classifyZoneRoles, wedgingBridgeExemptionsOf } from './zoneRoles';
 
 let unequalTwinTemplateActive = false;
 
@@ -485,8 +485,9 @@ const flowNonRegressing = (
   mfEdges: readonly MainFlowBlockEdge[],
   beforeRev: number,
   beforeBend: number,
+  exemptions?: ReturnType<typeof wedgingBridgeExemptionsOf>,
 ): readonly [number, number] | null => {
-  const [rev, bend] = flowViolTuple(doc, layout, mfEdges);
+  const [rev, bend] = flowViolTuple(doc, layout, mfEdges, DEFAULT_RULE_CONFIG, exemptions);
   return rev > beforeRev || (rev === beforeRev && bend > beforeBend) ? null : [rev, bend];
 };
 
@@ -496,9 +497,10 @@ const validNonRegressingFlow = (
   mfEdges: readonly MainFlowBlockEdge[],
   beforeRev: number,
   beforeBend: number,
+  exemptions?: ReturnType<typeof wedgingBridgeExemptionsOf>,
 ): readonly [number, number] | null =>
   checkStructure(doc, cand).length === 0
-    ? flowNonRegressing(doc, cand, mfEdges, beforeRev, beforeBend)
+    ? flowNonRegressing(doc, cand, mfEdges, beforeRev, beforeBend, exemptions)
     : null;
 
 const passesUnequalRealGate = (
@@ -2772,7 +2774,8 @@ function buildCompactCandidatesForParent(
     corridorVariants.push({ tier: 0, pos: new Map() });
   }
 
-  const [beforeRev, beforeBend] = flowViolTuple(doc, cur, mfEdges);
+  const exemptions = wedgingBridgeExemptionsOf(doc);
+  const [beforeRev, beforeBend] = flowViolTuple(doc, cur, mfEdges, DEFAULT_RULE_CONFIG, exemptions);
   const [cx0, cy0, cx1, cy1] = layoutBbox(cur);
   const curArea = (cx1 - cx0) * (cy1 - cy0);
   const estStruct = getEstStruct();
@@ -2801,7 +2804,14 @@ function buildCompactCandidatesForParent(
       tightenAncestors(trial, cur, idx, parId);
       const mounted = alignSiblingTwins(doc, applyBorderMounts(doc, trial), false);
       if (!preservesAlignedTwins(twins, cur, mounted, tol)) continue;
-      const flowOk = validNonRegressingFlow(doc, mounted, mfEdges, beforeRev, beforeBend);
+      const flowOk = validNonRegressingFlow(
+        doc,
+        mounted,
+        mfEdges,
+        beforeRev,
+        beforeBend,
+        exemptions,
+      );
       if (!flowOk) continue;
 
       const [bx0, by0, bx1, by1] = layoutBbox(mounted);

@@ -117,13 +117,14 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 | To get this | Do this |
 | :--- | :--- |
 | Place the main backbone left to right | Write the normal forward `animate` flow in the earliest steps |
+| Keep failover, retry, or ops steps from distorting the primary backbone | Mark those steps with `[secondary]` (`step "Failover" [secondary] { ... }`) |
 | Keep background / telemetry / replication lines from distorting the backbone | Declare them with `static` (for example `static primary ..> replica` or `static vpc ..> cloudwatch`) |
 | Swap two sibling nodes in a column | Swap their `node` declarations |
 | Keep related components together | Put them in a `group`, nesting groups to mirror real architectural boundaries |
 | Show a gateway or endpoint on a group's border | Declare it inside the group with `[mount: border]`—the layout picks the edge facing its external connections automatically |
 | Distinguish logical/HA boundaries (e.g. AZs) from strong boundaries (e.g. VPCs) | Add `[border: dashed]` on the `group` |
 | Line up alike groups with the same internal arrangement (even when one omits nodes) | Add `[like: <group_id>]` on the matching `group` (e.g. `group osaka [like: tokyo]`) |
-| Connect an entire group to observability/security without picking an arbitrary inner node | Use the group ID as an endpoint of `static` (for example `static vpc ..> cloudwatch : "Flow Logs"`) |
+| Connect an entire group to another endpoint without picking an arbitrary inner node | Use the group ID as an endpoint of `static` or `animate` (for example `static vpc ..> cloudwatch : "Flow Logs"` or `animate client --> ext_group`) |
 | Reveal a node only in a later step without shifting layout | Declare it with `[visible: false]`, then show it via `state` (or use it in that step's `animate` / `static`) |
 | Widen the gap between two columns | Use a longer `static` label on a connection between those adjacent columns |
 
@@ -145,7 +146,7 @@ Nested containers (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones �
 
 **There is no syntax to pin a node.** This is deliberate. See [Design decisions](design-decisions.md).
 
-**Lines run level and upright, keep clear of nodes, and avoid hugging borders.** A rail is made of straight stretches with rounded corners. It avoids running through unrelated nodes, zone titles, or tightly alongside group borders, and routes group-endpoint `static` lines straight into the group's outer perimeter without entering the interior. Two stations 12 units or less off level are joined by one straight line.
+**Lines run level and upright, keep clear of nodes, and avoid hugging borders.** A rail is made of straight stretches with rounded corners. It avoids running through unrelated nodes, zone titles, or tightly alongside group borders, and routes group-endpoint `static` and `animate` lines straight into the group's outer perimeter without entering the interior. Two stations 12 units or less off level are joined by one straight line.
 
 ## Exact rules
 
@@ -155,8 +156,8 @@ This section is for changing the layout code in [`layout/`](../apps/vscode/src/l
 
 | | |
 | :--- | :--- |
-| Uses | `node` and `group` declarations (including `mount` and nesting), `label` widths for group minimum header widths, and all `animate` / `static` statements across `steps` (chronological step order, arrow directionality, `static` label widths, and self-loops) |
-| Ignores | Pure annotation steps (`desc`, `focus`, `state`), animation descriptions/code blocks, node `sub`/`badge`, and display-only styling (`color`, `border`, `icon`) |
+| Uses | `node` and `group` declarations (including `mount`, `like`, `icon` for group header sizing and `like` slot pairing, and nesting), `label` widths for group minimum header widths, and all `animate` / `static` statements across `steps` (chronological step order, `[secondary]` staging, arrow directionality, `static` label widths, and self-loops) |
+| Ignores | Pure annotation steps (`desc`, `focus`, `state`), animation descriptions/code blocks, node `sub`/`badge`, and display-only styling (`color`, `border`) |
 | Returns | A plain, JSON-serializable rectangle for each node and group (`Layout`) |
 | Exported HTML | Embeds the `Layout` computed at export, so later layout rule changes do not alter already-exported files |
 
@@ -234,7 +235,7 @@ Last, `layout/borderMount.ts: applyBorderMounts` positions nodes declared with `
 
 Rails are routed after layout by `routeEdges` in `scene/route.ts` once per arrangement: a rail keeps its course from step to step. Self-loops stay curves at the upper right of their station.
 
-1. **The grid** (`scene/routeGrid.ts`). Routes run on lines through station centers (plus off-center vertical ports when a zone label sits overhead), `8` units beside station areas, `12` units beside wider label blocks, `12` units inside and outside every zone border, midpoint tracks centered between nested group borders, all four sides of every wall, and interior tracks across wide gaps (`36+` units). Group-endpoint `static` connections open border doors around all four outer edges of the endpoint group (excluding its title wall) so routes meet the border perpendicularly without entering the group's interior.
+1. **The grid** (`scene/routeGrid.ts`). Routes run on lines through station centers (plus off-center vertical ports when a zone label sits overhead), `8` units beside station areas, `12` units beside wider label blocks, `12` units inside and outside every zone border, midpoint tracks centered between nested group borders, all four sides of every wall, and interior tracks across wide gaps (`36+` units). Group-endpoint `static` and `animate` connections open border doors around all four outer edges of the endpoint group (excluding its title wall) so routes meet the border perpendicularly without entering the group's interior.
 2. **Shortest reach first with rip-up & reroute** (`scene/routeSearch.ts`, `scene/route.ts`). A* finds the cheapest grid path per edge (using an admissible rectangle-distance heuristic for group-border endpoints), followed by up to two rip-up-and-reroute passes on winding or crossing routes:
 
    | Cost | Amount |
@@ -254,8 +255,8 @@ Rails are routed after layout by `routeEdges` in `scene/route.ts` once per arran
 
    When both endpoints share an enclosing container (their lowest common ancestor group, LCA), `edge.home` is restricted to zones within that LCA and `contained: true` applies the same `THROUGH = 4` surcharge to stretches leaving the LCA into an outer ancestor or open canvas, keeping intra-group routes inside their shared boundary whenever space permits.
 
-3. **Side by side** (`scene/routeSpread.ts`). Routes sharing a track pack into non-overlapping intervals spaced up to `7` units apart (expanding to `PORT_ARROW_GAP = 9` on faces with crowded arrowheads, and `BOTTOM_PORT_GAP = 10` across `76..96` units on bottom ports), clamped clear of every adjacent node's `area` and wide `labelArea` and at least `BORDER_KEEP_OUT = 5` units away from parallel zone borders whenever space permits.
-4. **The ends.** A route stops `2` units outside its station outline or target group border. One leaving a node downward starts below the node's labels.
+3. **Shared trunks & side by side** (`scene/routeSpread.ts`, `scene/build.ts`). Same-style rails sharing a hub endpoint and matching arrowhead presence at that hub (Mermaid/ELK arrow-at-hub rule: unidirectional outgoing `out:H`, incoming or bidirectional `in:H`, suppressed when a multi-step connection flips arrow presence at `H`) bundle onto a single deduplicated trunk path and shared arrowhead. Distinct rails sharing a track pack into non-overlapping intervals spaced up to `7` units apart (expanding to `PORT_ARROW_GAP = 9` on faces with crowded arrowheads, and `BOTTOM_PORT_GAP = 10` across `76..96` units on bottom ports), clamped clear of every adjacent node's `area` and wide `labelArea` and at least `BORDER_KEEP_OUT = 5` units away from parallel zone borders whenever space permits.
+4. **The ends & orthogonal crossings.** A route stops `2` units outside its station outline or target group border. One leaving a node downward starts below the node's labels. Where unrelated orthogonal rails cross strictly in their interior, `scene/build.ts` cuts a clean pass-under path gap (`±6` units, merged across adjacent parallel tracks) in the lower-priority rail—keeping colored static rails continuous over neutral rails, solid over dashed, and horizontal over vertical—while leaving T-junctions, rounded corners, arrowheads, and active `.dav-flow` overlays unbroken.
 
 **Edge labels** (`placeLabels` in `scene/rails.ts`) are placed on the longest clear stretch of each rail, avoiding stations, node labels, zone titles, rails, numbered stop midpoints, other labels, and group border lines (`+40` penalty). In the overview, edge labels are hidden by default and rendered only when requested (`dav export --still --labels`, which picks each endpoint pair's first non-empty label across steps, checking `animate` before `static` within each step).
 

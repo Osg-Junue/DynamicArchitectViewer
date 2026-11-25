@@ -543,6 +543,43 @@ describe('the rails of a diagram', () => {
     }
   });
 
+  it('does not merge a multi-step bidirectional-promoted exit with an incoming rail in a step where it leaves without an arrowhead', () => {
+    const dsl = [
+      'node client "Client"',
+      'node api "API"',
+      'node db "DB"',
+      'step "Request" {',
+      '  animate client --> api',
+      '  animate api --> db',
+      '}',
+      'step "Response" {',
+      '  animate db --> api',
+      '}',
+    ].join('\n');
+    const doc = parse(dsl).document;
+    // Place client and db both to the left of api so both rails approach api's left face.
+    const layout = {
+      nodes: {
+        client: { x: 40, y: 40, width: 176, height: 112 },
+        db: { x: 40, y: 220, width: 176, height: 112 },
+        api: { x: 360, y: 130, width: 176, height: 112 },
+      },
+      groups: {},
+    };
+    const step0 = resolveView(doc, layout, 0);
+    const eIn = step0.edges.find((e) => e.from === 'client' && e.to === 'api');
+    const eOut = step0.edges.find((e) => e.from === 'api' && e.to === 'db');
+    expect(eIn && 'points' in eIn.path).toBe(true);
+    expect(eOut && 'points' in eOut.path).toBe(true);
+    if (eIn && 'points' in eIn.path && eOut && 'points' in eOut.path) {
+      const endIn = eIn.path.points[eIn.path.points.length - 1] as { x: number; y: number };
+      const startOut = eOut.path.points[0] as { x: number; y: number };
+      expect(Math.hypot(endIn.x - startOut.x, endIn.y - startOut.y)).toBeGreaterThanOrEqual(
+        RAIL_WIDTH + 0.5,
+      );
+    }
+  });
+
   it('routes a rail that passes a station with a loop round the loop and its label', () => {
     // The rails beside a node took the room its loop is drawn in for a way through: the rail
     // from `job` down to `latest` ran through the loop of `svc`, and the one from `idp` over it.

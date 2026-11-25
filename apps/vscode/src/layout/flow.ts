@@ -413,6 +413,9 @@ export function analyzeFlow(
   const useTwoStage = hasSecondaryStep && nonSecondarySteps.some(hasValidStepConn);
   const stage1Steps = useTwoStage ? nonSecondarySteps : doc.steps;
   const stage1Pairs = useTwoStage ? new Set<string>() : undefined;
+  const stage1StaticMeta = useTwoStage
+    ? new Map<string, { from: string; to: string; direction: Direction }>()
+    : undefined;
 
   let activeStepCount = 0;
   for (const step of stage1Steps) {
@@ -423,7 +426,15 @@ export function analyzeFlow(
       recordStep(s.from, s.to, stepIdx);
       if (stage1Pairs && s.from !== s.to && known.has(s.from) && known.has(s.to)) {
         const pk = flowPairKey(s.from, s.to);
-        if (connByPair.has(pk)) stage1Pairs.add(pk);
+        if (connByPair.has(pk)) {
+          stage1Pairs.add(pk);
+          const prev = stage1StaticMeta?.get(pk);
+          if (!prev) {
+            stage1StaticMeta?.set(pk, { from: s.from, to: s.to, direction: s.direction });
+          } else if (s.direction === 'bidirectional' || prev.from !== s.from) {
+            prev.direction = 'bidirectional';
+          }
+        }
       }
       if (s.from === s.to || s.direction !== 'forward') continue;
       if (!known.has(s.from) || !known.has(s.to)) continue;
@@ -517,11 +528,12 @@ export function analyzeFlow(
   const staticConnections: ClassifiedConnection[] = [];
   for (const [key, conn] of connByPair) {
     if (byPair.has(key)) continue;
+    const s1 = !hasAnimate ? stage1StaticMeta?.get(key) : undefined;
     const classified: ClassifiedConnection = {
-      from: conn.from,
-      to: conn.to,
+      from: s1 ? s1.from : conn.from,
+      to: s1 ? s1.to : conn.to,
       role: 'static',
-      direction: conn.direction,
+      direction: s1 ? s1.direction : conn.direction,
     };
     byPair.set(key, classified);
     staticConnections.push(classified);
@@ -661,8 +673,11 @@ export function analyzeFlow(
  * (member of a static egress/return chain back to an upstream primary ancestor).
  */
 export function isStaticRankExcluded(from: string, to: string, docFlow: FlowAnalysis): boolean {
-  if (!docFlow.hasAnimate) return false;
-  if (docFlow.egressReturnPairs?.has(flowPairKey(from, to))) return true;
+  const pk = flowPairKey(from, to);
+  if (!docFlow.hasAnimate) {
+    if (!docFlow.secondaryOnlyPairs?.has(pk)) return false;
+  }
+  if (docFlow.egressReturnPairs?.has(pk)) return true;
   const backbone = docFlow.primaryBackboneAdj;
   if (backbone?.has(from) && backbone.has(to) && canReach(backbone, from, to)) return true;
   return false;

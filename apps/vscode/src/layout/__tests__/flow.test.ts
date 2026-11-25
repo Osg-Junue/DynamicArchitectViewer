@@ -4,11 +4,17 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { zoneOfNodes } from '../../model/zones';
 import { computeColumnLayout } from '../columns';
-import { analyzeFlow, analyzeScopeFlow, flowPairKey, primaryCorridors } from '../flow';
+import {
+  analyzeFlow,
+  analyzeScopeFlow,
+  flowPairKey,
+  isStaticRankExcluded,
+  primaryCorridors,
+} from '../flow';
 import { adoptZonePlan, computeLayout, pendingZoneSearch, zonesPlacedFreely } from '../index';
-import { areGroupMembersAligned } from '../layoutGeom';
+import { areGroupMembersAligned, isOneWaySerialPair } from '../layoutGeom';
 import { type Rect, rectContains, rectOverlaps, STATION_CENTER } from '../metrics';
-import { DEFAULT_RULE_CONFIG } from '../selectionRule';
+import { DEFAULT_RULE_CONFIG, extractMainFlow } from '../selectionRule';
 import { straightenNodes } from '../straightenNodes';
 import {
   applyZonePlacement,
@@ -1711,5 +1717,70 @@ step "Only" {
     expect(computeLayout(parse(allSecFlagged).document)).toEqual(
       computeLayout(parse(allSecBase).document),
     );
+  });
+
+  it('keeps static-only Stage 1 direction intact against earlier [secondary] reverse animate, invalidates structureKey on like icons, and handles leading [secondary] steps', () => {
+    // Stage 1 is static-only (`a --> b --> c`) while an earlier [secondary] step reverses `b --> a`
+    // and adds a lateral secondary shortcut `a --> c`.
+    const staticStage1 = parse(`
+group za "ZA" { node a "A" }
+group zb "ZB" { node b "B" }
+group zc "ZC" { node c "C" }
+step "Reverse Secondary First" [secondary] {
+  animate b --> a
+  animate a --> c
+}
+step "Primary Static Backbone" {
+  static a --> b
+  static b --> c
+}
+`).document;
+    const sf = analyzeFlow(staticStage1);
+    expect(sf.zoneStage.get('za')).toBe(0);
+    expect(sf.zoneStage.get('zb')).toBe(1);
+    expect(sf.zoneStage.get('zc')).toBe(2);
+    expect(isStaticRankExcluded('a', 'b', sf)).toBe(false);
+    expect(isStaticRankExcluded('a', 'c', sf)).toBe(true);
+
+    // Editing a node's icon inside a `like` group must invalidate `structureKey`.
+    const likeIconA = parse(`
+group g1 "G1" { node a1 "A1" [icon: api]; node d1 "D1" [icon: database] }
+group g2 "G2" [like: g1] { node a2 "A2" [icon: api]; node d2 "D2" [icon: database] }
+step "S" { animate a1 --> d1; animate a2 --> d2 }
+`).document;
+    const likeIconB = parse(`
+group g1 "G1" { node a1 "A1" [icon: api]; node d1 "D1" [icon: database] }
+group g2 "G2" [like: g1] { node a2 "A2" [icon: cache]; node d2 "D2" [icon: database] }
+step "S" { animate a1 --> d1; animate a2 --> d2 }
+`).document;
+    expect(structureKey(likeIconA)).not.toBe(structureKey(likeIconB));
+
+    // Leading `[secondary]` step at index 0 must not break `extractMainFlow` entry-source detection.
+    const leadingSec = parse(`
+group g1 "G1" { node a "A" }
+group g2 "G2" { node b "B" }
+group g3 "G3" { node c "C" }
+step "Ops" [secondary] { animate c --> a }
+step "Main" { animate a --> b; animate b --> c; animate c --> a }
+`).document;
+    const trailingSec = parse(`
+group g1 "G1" { node a "A" }
+group g2 "G2" { node b "B" }
+group g3 "G3" { node c "C" }
+step "Main" { animate a --> b; animate b --> c; animate c --> a }
+step "Ops" [secondary] { animate c --> a }
+`).document;
+    expect(
+      extractMainFlow(leadingSec).blockEdges.map((e) => `${e.fromBlock}->${e.toBlock}`),
+    ).toEqual(extractMainFlow(trailingSec).blockEdges.map((e) => `${e.fromBlock}->${e.toBlock}`));
+
+    // A `[secondary]` failover `animate` between parallel `like` peers must not classify them as serial.
+    const failoverPeers = parse(`
+group tokyo "Tokyo" { node ta "API"; node td "DB" }
+group osaka "Osaka" [like: tokyo] { node oa "API"; node od "DB" }
+step "Normal" { animate ta --> td }
+step "Failover" [secondary] { animate td --> od; animate oa --> od }
+`).document;
+    expect(isOneWaySerialPair(failoverPeers, 'tokyo', 'osaka')).toBe(false);
   });
 });
