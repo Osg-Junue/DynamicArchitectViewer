@@ -506,4 +506,28 @@ describe('shared-endpoint same-style trunk bundling', () => {
     const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
     expect(Math.abs(last('ax') - last('bx'))).toBeGreaterThanOrEqual(7 - 0.01);
   });
+
+  it('joins a rail to a trunk only a clear way after the place where another rail left it', () => {
+    // `a -> x` runs straight along row 3 and `a -> y` leaves it upwards. `b -> x` comes up onto
+    // the row from below. At the column where `a -> y` leaves, the two corners would read as one
+    // rail from `b` up to `y`; three columns further on, `b -> x` joins the trunk into `x`.
+    const edges = [
+      edge('ax', 0, 1, { style: 'solid' }),
+      edge('ay', 0, 2, { style: 'solid' }),
+      edge('bx', 3, 1, { style: 'solid' }),
+    ];
+    const gapAtX = (leaves: number, joins: number): number => {
+      const nodes = [node(1, 3), node(8, 3), node(leaves, 1), node(joins, 6)];
+      const paths = new Map([
+        ['ax', run([1, 3], [8, 3])],
+        ['ay', run([1, 3], [leaves, 3], [leaves, 1])],
+        ['bx', run([joins, 6], [joins, 3], [8, 3])],
+      ]);
+      const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+      const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
+      return Math.abs(last('ax') - last('bx'));
+    };
+    expect(gapAtX(4, 4)).toBeGreaterThanOrEqual(7 - 0.01);
+    expect(gapAtX(3, 6)).toBeLessThan(0.01);
+  });
 });

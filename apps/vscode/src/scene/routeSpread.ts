@@ -19,6 +19,11 @@ import {
 
 /** Distance between two routes on one line, and the most a group of them may take up. */
 const GAP = RAIL_GAP;
+/**
+ * How far apart on a line two rails must be that are put on one trunk and may not share a track:
+ * the straight piece of the trunk between them is as long as their two corners (9 units each).
+ */
+const JOIN_CLEAR = 18;
 /** Preferred distance between crowded arrowheads on a 2–3 rail station face. */
 const PORT_ARROW_GAP = 9;
 /** Preferred distance between rails meeting the wider bottom label edge of a node. */
@@ -602,10 +607,13 @@ function buildTrunkUnits(
   // the other rail into its target.
   const poolsOf: HubPool[][] = Array.from({ length: group.length }, () => []);
   for (const pool of ranked) for (const idx of pool.indices) (poolsOf[idx] as HubPool[]).push(pool);
+  // Apart means a clear way apart, not end to end: where one rail turned off the line at the
+  // place another came onto it, the two corners would read as one rail that runs on, from the
+  // source of the rail that comes in to the target of the rail that leaves.
   const apartOnLine = (ia: number, ib: number): boolean => {
     const sa = group[ia] as Stretch;
     const sb = group[ib] as Stretch;
-    return Math.min(sa.hi, sb.hi) - Math.max(sa.lo, sb.lo) <= 0.5;
+    return Math.max(sa.lo, sb.lo) - Math.min(sa.hi, sb.hi) >= JOIN_CLEAR;
   };
   const shareAtSomeHub = (ia: number, ib: number): boolean =>
     (poolsOf[ia] as HubPool[]).some(
