@@ -7206,7 +7206,7 @@ function ua(e, t, n, r, i = [], a = []) {
 function da(e, t) {
 	return t ? e.bundleTo ?? "in" : e.bundleFrom ?? (e.bothWays ? "in" : "out");
 }
-var fa = 2, pa = 250, ma = 165, ha = 400, ga = 40, _a = .05;
+var fa = 2, pa = 250, ma = 250, ha = 400, ga = 40, _a = .05;
 function va(e, t, n, r) {
 	return e * pa + t * ma + (n >= 3 ? ha : 0) + n * ga + r * _a;
 }

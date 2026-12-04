@@ -80,7 +80,12 @@ export interface RoutedRail {
 
 const MAX_REROUTE_PASSES = 2;
 const EDGE_UNREL_CROSS_W = 250;
-const EDGE_SHARED_CROSS_W = 165;
+/**
+ * A crossing of two rails that share a station weighs as much as one of unrelated rails when a
+ * reroute is judged. At less (165), two such crossings weighed less than one rail with three
+ * turns, and a rail left the trunk it shared to run across its own siblings.
+ */
+const EDGE_SHARED_CROSS_W = 250;
 const EDGE_WINDING_W = 400;
 const EDGE_TURN_W = 40;
 const EDGE_LEN_W = 0.05;
