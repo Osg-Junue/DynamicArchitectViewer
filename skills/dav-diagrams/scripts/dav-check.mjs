@@ -13726,6 +13726,7 @@ var Sd = W.width, Cd = W.height, wd = 50, Td = 16, Ed = 16 + W.width / 2, Dd = 4
 	staticRule: 1,
 	peerCost: 12,
 	usePeers: 0,
+	likeStack: 12,
 	wFlow: 1,
 	wBack: 1,
 	wStatic: .7,
@@ -14166,6 +14167,7 @@ var Id = class {
 	lines = 0;
 	pinsOf;
 	copies = [];
+	alike = [];
 	peers = /* @__PURE__ */ new Map();
 	ordBuf;
 	minxBuf;
@@ -14206,26 +14208,27 @@ var Id = class {
 			}
 		}
 		{
-			let t = Array.from({ length: n }, () => []), r = new Uint8Array(n), i = (e) => e.cu !== e.cv && e.cu !== e.lca && e.cv !== e.lca;
-			for (let t of e.edges) t.kind === 0 && i(t) && (r[t.cv] = 1);
-			for (let n of e.edges) n.kind === 1 || !i(n) || n.kind === 2 && r[n.cv] || t[n.cv].push(n.cu);
-			let a = new Int32Array(n).fill(-1), o = (e) => {
-				if (a[e] >= 0) return a[e];
-				a[e] = 0;
-				let n = 0;
-				for (let r of t[e]) n = Math.max(n, o(r) + 1);
-				return a[e] = n, n;
-			}, s = /* @__PURE__ */ new Map();
+			let r = Array.from({ length: n }, () => []), i = new Uint8Array(n), a = (e) => e.cu !== e.cv && e.cu !== e.lca && e.cv !== e.lca;
+			for (let t of e.edges) t.kind === 0 && a(t) && (i[t.cv] = 1);
+			let o = Array.from({ length: n }, () => /* @__PURE__ */ new Set());
+			for (let t of e.edges) t.kind !== 1 && a(t) && (o[t.cv].add(t.cu), t.kind === 2 && i[t.cv] || r[t.cv].push(t.cu));
+			let s = new Int32Array(n).fill(-1), c = (e) => {
+				if (s[e] >= 0) return s[e];
+				s[e] = 0;
+				let t = 0;
+				for (let n of r[e]) t = Math.max(t, c(n) + 1);
+				return s[e] = t, t;
+			}, l = /* @__PURE__ */ new Map(), u = /* @__PURE__ */ new Set();
 			for (let t of e.twinPairs) {
 				if (!t.siblings) continue;
-				let e = s.get(t.a) ?? [t.a];
-				e.push(t.b), s.set(t.a, e);
+				let e = l.get(t.a) ?? [t.a];
+				e.push(t.b), l.set(t.a, e), t.written && u.add(t.a);
 			}
-			for (let e of s.values()) {
-				e.sort((e, t) => e - t);
-				for (let t = 0; t < e.length; t++) for (let n = t + 1; n < e.length; n++) {
-					let r = e[t], i = e[n];
-					o(r) === o(i) && this.copies.push([r, i]);
+			for (let [e, n] of l) {
+				n.sort((e, t) => e - t);
+				for (let r = 0; r < n.length; r++) for (let i = r + 1; i < n.length; i++) {
+					let a = n[r], s = n[i], l = [...o[a]].some((e) => e !== s && o[s].has(e));
+					u.has(e) && t.likeStack > 0 ? this.alike.push([a, s]) : (l || c(a) === c(s)) && this.copies.push([a, s]);
 				}
 			}
 		}
@@ -14695,6 +14698,7 @@ var Id = class {
 			}
 			c += r.cross * i;
 		}
+		for (let [e, t] of this.alike) this.has(e) && this.has(t) && this.rel(e, t) !== jd && (c += r.likeStack);
 		if (r.usePeers > 0) for (let [e, t] of this.copies) this.has(e) && this.has(t) && this.rel(e, t) !== jd && (c += r.peerCost);
 		{
 			let t = this.areaBuf, o = this.lastList;
@@ -15235,14 +15239,25 @@ function Hd(e, t = {}, n) {
 		return i(l) >= i(o) - 1e-6 ? (r && Object.assign(r, a), o) : (Object.assign(n, s), r && Object.assign(r, c), l);
 	}, o = (e, t) => (n && Object.assign(n, t), e), s = r.peerCost > 0 && r.usePeers <= 0 ? Zt() : void 0, c = {}, l = {}, u = a(r, c, s ? l : void 0), d = l.layout;
 	if (!s || !d || JSON.stringify(u) === JSON.stringify(d)) return o(u, c);
-	let f = Bd(e).filter((e) => e.kind === "flow").map((e) => [e.from, e.to]), p = s(e, u, f), m = s(e, d, f);
-	return Vd({
+	let f = Bd(e).filter((e) => e.kind === "flow").map((e) => [e.from, e.to]), p = s(e, u, f), m = s(e, d, f), h = Vd({
 		lines: m,
 		over: i(d)
 	}, {
 		lines: p,
 		over: i(u)
-	}) ? (m.pin?.(), o(d, {
+	}), g = (e, t) => ({
+		crossings: e.crossings,
+		sharedCrossings: e.sharedCrossings,
+		bends: e.railBends,
+		length: e.railLen,
+		against: e.flowAgainst ?? 0,
+		over: t
+	});
+	return c.judged = {
+		first: g(p, i(u)),
+		stacked: g(m, i(d)),
+		taken: h
+	}, h ? (m.pin?.(), o(d, {
 		...c,
 		...l.stats
 	})) : (p.pin?.(), o(u, c));

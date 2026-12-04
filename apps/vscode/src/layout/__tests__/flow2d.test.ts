@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import { parse } from '../../dsl';
+import { computeFlowLayout, type FlowParams } from '../flow2d';
+
+const layoutOf = (dsl: string, params: Partial<FlowParams> = {}) => {
+  const { document, diagnostics } = parse(dsl);
+  expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+  return computeFlowLayout(document, params);
+};
+
+describe('groups written like one another', () => {
+  // The standby zone is reached by static lines only: a standby route, and the sync from the
+  // primary. It still stands under the primary, drawn alike.
+  const standby = `
+node user "User" [icon: users]
+group vpc "VPC" {
+  node alb "ALB" [icon: lb]
+  group az_a "Zone A" {
+    node app_a "App" [icon: container]
+    node db_a "DB" [icon: database]
+    node cache_a "Cache" [icon: cache]
+  }
+  group az_b "Zone B" [like: az_a] {
+    node app_b "App" [icon: container]
+    node db_b "DB" [icon: database]
+  }
+}
+step "Request" {
+  animate user --> alb
+  animate alb --> app_a
+  animate app_a --> db_a
+  animate app_a --> cache_a
+  static alb ..> app_b : "Standby"
+  static db_a ..> db_b : "Sync"
+  animate app_b --> db_b
+}
+`;
+
+  // Two zones behind one load balancer, each with three subnets, and lines that go back to the
+  // gateway: laid out for the lines alone, the zones stand side by side.
+  const twoZones = `
+title "Multi-AZ Web Application Architecture"
+
+node users "Shoppers" [icon: users]
+node waf "AWS WAF" [icon: firewall]
+node cf "Amazon CloudFront" [icon: cdn]
+
+group vpc "Production VPC (10.0.0.0/16)" {
+  node igw "Internet Gateway" [icon: router]
+  node alb "Application Load Balancer" [icon: lb]
+
+  group az1 "Availability Zone A" {
+    group pub1 "Public Subnet A (10.0.1.0/24)" {
+      node nat1 "NAT Gateway A" [icon: router]
+    }
+    group app1 "Private App Subnet A (10.0.11.0/24)" {
+      node ecs1 "ECS Fargate Tasks (AZ-A)" [icon: container]
+    }
+    group data1 "Private Data Subnet A (10.0.21.0/24)" {
+      node db1 "Aurora Primary" [icon: database]
+      node cache1 "ElastiCache Primary" [icon: cache]
+    }
+  }
+
+  group az2 "Availability Zone C" [like: az1] {
+    group pub2 "Public Subnet C (10.0.2.0/24)" {
+      node nat2 "NAT Gateway C" [icon: router]
+    }
+    group app2 "Private App Subnet C (10.0.12.0/24)" {
+      node ecs2 "ECS Fargate Tasks (AZ-C)" [icon: container]
+    }
+    group data2 "Private Data Subnet C (10.0.22.0/24)" {
+      node db2 "Aurora Replica" [icon: database]
+      node cache2 "ElastiCache Replica" [icon: cache]
+    }
+  }
+
+  node vpce "VPC Interface Endpoints" [icon: router]
+}
+
+node secrets "AWS Secrets Manager" [icon: auth]
+node cw "Amazon CloudWatch" [icon: monitor]
+
+step "Customer checkout" {
+  focus users, waf, cf, igw, alb, ecs1, ecs2, db1, cache1, db2, cache2
+  animate users --> waf : "HTTPS"
+  animate waf --> cf : "Allowed"
+  animate cf --> igw : "Origin"
+  animate igw --> alb : "Forward"
+  animate alb --> ecs1 : "AZ-A"
+  animate alb --> ecs2 : "AZ-C"
+  animate ecs1 --> db1 : "Write"
+  animate ecs1 --> cache1 : "Read"
+  animate ecs2 --> db2 : "Read"
+  animate ecs2 --> cache2 : "Read"
+  static db1 --> db2 : "Replication"
+  static cache1 --> cache2 : "Replication"
+}
+
+step "Outbound egress and observability" {
+  focus ecs1, ecs2, nat1, nat2, igw, vpce, secrets, cw
+  static ecs1 --> nat1 : "Egress"
+  static nat1 --> igw : "Internet"
+  static ecs2 --> nat2 : "Egress"
+  static nat2 --> igw : "Internet"
+  static ecs1 --> vpce : "PrivateLink"
+  static ecs2 --> vpce : "PrivateLink"
+  static vpce --> secrets : "Secrets"
+  static vpce --> cw : "Logs"
+}
+`;
+
+  it('stand one above the other in the order they are written', () => {
+    // It is a rule, not the outcome of comparing two pictures: it holds with that turned off.
+    const layout = layoutOf(twoZones, { peerCost: 0 });
+    const a = layout.groups.az1;
+    const b = layout.groups.az2;
+    expect(a && b).toBeTruthy();
+    if (!a || !b) return;
+    expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+    expect(b.x).toBe(a.x);
+    expect(b.width).toBe(a.width);
+    expect(b.height).toBe(a.height);
+  });
+
+  it('stand so when the second is reached by static lines only', () => {
+    const layout = layoutOf(standby);
+    const a = layout.groups.az_a;
+    const b = layout.groups.az_b;
+    expect(a && b).toBeTruthy();
+    if (a && b) expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+  });
+
+  it('keep that order when the flow reaches the second one first', () => {
+    const layout = layoutOf(
+      standby
+        .replace('animate alb --> app_a', 'animate alb --> app_b')
+        .replace('static alb ..> app_b : "Standby"', 'static alb ..> app_a : "Standby"'),
+    );
+    const a = layout.groups.az_a;
+    const b = layout.groups.az_b;
+    expect(a && b).toBeTruthy();
+    if (a && b) expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+  });
+
+  it('put matching nodes at the same place inside each group', () => {
+    const layout = layoutOf(standby);
+    const at = (group: string, node: string) => {
+      const g = layout.groups[group];
+      const n = layout.nodes[node];
+      return g && n ? { x: n.x - g.x, y: n.y - g.y } : undefined;
+    };
+    expect(at('az_b', 'app_b')).toEqual(at('az_a', 'app_a'));
+    expect(at('az_b', 'db_b')).toEqual(at('az_a', 'db_a'));
+  });
+});

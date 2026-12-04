@@ -108,6 +108,13 @@ export interface FlowParams {
   peerCost: number;
   /** 1: lay the diagram out with such groups one above the other, without comparing. */
   usePeers: number;
+  /**
+   * Sibling groups written `like` one another stand one above the other, in the order they are
+   * written: the writer has said they are to be drawn alike, so this is a rule and is not
+   * weighed against the lines (it costs this much to break it). 0 treats them like groups found
+   * to be copies.
+   */
+  likeStack: number;
   wFlow: number;
   wBack: number;
   wStatic: number;
@@ -152,6 +159,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   staticRule: 1,
   peerCost: 12,
   usePeers: 0,
+  likeStack: 12,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,
@@ -962,6 +970,8 @@ export class Engine {
   readonly pinsOf: Array<number[] | undefined>;
   /** Pairs of sibling groups built the same way that stand at the same stage of the flow, the one written first named first. */
   readonly copies: Array<[number, number]> = [];
+  /** Pairs of sibling groups written `like` one another, the one written first named first. */
+  readonly alike: Array<[number, number]> = [];
   /** For a group drawn alike with others: each of the others, and which child stands for which. */
   readonly peers = new Map<number, Array<{ box: number; to: Map<number, number> }>>();
   readonly ordBuf: Int32Array;
@@ -1028,8 +1038,13 @@ export class Engine {
       const reached = new Uint8Array(n);
       const between = (e: Edge): boolean => e.cu !== e.cv && e.cu !== e.lca && e.cv !== e.lca;
       for (const e of m.edges) if (e.kind === 0 && between(e)) reached[e.cv] = 1;
+      // Every sibling a line comes from, whatever the line: two copies fed from the same place
+      // stand at the same stage, even when a line also runs from one copy to the other.
+      const sources: Array<Set<number>> = Array.from({ length: n }, () => new Set<number>());
       for (const e of m.edges) {
-        if (e.kind === 1 || !between(e) || (e.kind === 2 && reached[e.cv])) continue;
+        if (e.kind === 1 || !between(e)) continue;
+        (sources[e.cv] as Set<number>).add(e.cu);
+        if (e.kind === 2 && reached[e.cv]) continue;
         (fedBy[e.cv] as number[]).push(e.cu);
       }
       const stage = new Int32Array(n).fill(-1);
@@ -1042,20 +1057,26 @@ export class Engine {
         return d;
       };
       const classes = new Map<number, number[]>();
+      const written = new Set<number>();
       for (const tp of m.twinPairs) {
         if (!tp.siblings) continue;
         const members = classes.get(tp.a) ?? [tp.a];
         members.push(tp.b);
         classes.set(tp.a, members);
+        if (tp.written) written.add(tp.a);
       }
-      for (const members of classes.values()) {
+      for (const [lead, members] of classes) {
         // in the order they are written: the first stands on top
         members.sort((a, b) => a - b);
         for (let i = 0; i < members.length; i++) {
           for (let j = i + 1; j < members.length; j++) {
             const a = members[i] as number;
             const b = members[j] as number;
-            if (depth(a) === depth(b)) this.copies.push([a, b]);
+            const shared = [...(sources[a] as Set<number>)].some(
+              (c) => c !== b && (sources[b] as Set<number>).has(c),
+            );
+            if (written.has(lead) && prm.likeStack > 0) this.alike.push([a, b]);
+            else if (shared || depth(a) === depth(b)) this.copies.push([a, b]);
           }
         }
       }
@@ -1984,6 +2005,11 @@ export class Engine {
         }
       }
       total += prm.cross * crossings;
+    }
+    // Groups written `like` one another stand one above the other, the first on top.
+    for (const [a, b] of this.alike) {
+      if (!this.has(a) || !this.has(b)) continue;
+      if (this.rel(a, b) !== ABOVE) total += prm.likeStack;
     }
     // Copies at the same stage of the flow stand one above the other, the first on top.
     if (prm.usePeers > 0) {
@@ -2986,12 +3012,24 @@ export function flowLines(
   }));
 }
 
+/** What is counted on a picture: its drawn lines, its flow against the natural way (px), its size against the screen. */
+export interface Counted {
+  crossings: number;
+  sharedCrossings: number;
+  bends: number;
+  length: number;
+  against: number;
+  over: number;
+}
+
 export interface FlowLayoutStats {
   evals?: number;
   /** How many boxes hold a single line of children too large for the screen. */
   lines?: number;
   /** How many pairs of sibling groups are copies of one another at the same stage of the flow. */
   copies?: number;
+  /** What was counted on the two pictures, where copies were also tried one above the other. */
+  judged?: { first: Counted; stacked: Counted; taken: boolean };
   /** The side of its group that each node standing on a border was given. */
   mountSides?: Map<string, 'left' | 'right' | 'top' | 'bottom'>;
 }
@@ -3085,7 +3123,17 @@ export function computeFlowLayout(
     .map((line) => [line.from, line.to] as const);
   const a = draw(doc, first, flow);
   const b = draw(doc, second, flow);
-  if (drawnBetter({ lines: b, over: over(second) }, { lines: a, over: over(first) })) {
+  const taken = drawnBetter({ lines: b, over: over(second) }, { lines: a, over: over(first) });
+  const count = (m: RailMeasure, size: number): Counted => ({
+    crossings: m.crossings,
+    sharedCrossings: m.sharedCrossings,
+    bends: m.railBends,
+    length: m.railLen,
+    against: m.flowAgainst ?? 0,
+    over: size,
+  });
+  firstStats.judged = { first: count(a, over(first)), stacked: count(b, over(second)), taken };
+  if (taken) {
     b.pin?.();
     return give(second, { ...firstStats, ...stacked.stats });
   }
