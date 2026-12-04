@@ -143,6 +143,89 @@ step "Outbound egress and observability" {
     if (a && b) expect(a.y + a.height).toBeLessThanOrEqual(b.y);
   });
 
+  // Three zones written alike, each with a node on its border and static lines to a shared hub.
+  // The rule that a static line between stacked boxes does not end left of its start used to keep
+  // the third zone from being made like the first.
+  const threeZones = `
+node user "End User" [icon: user]
+node ext_dns "Route 53" [icon: dns]
+
+group vpc "Production VPC" [icon: network, color: blue] {
+  node igw "API Gateway" [icon: gateway, mount: border]
+
+  group az1 "AZ 1" [color: teal] {
+    node az1_lb "AZ1 ALB" [icon: lb, mount: border]
+    node az1_api "App 1" [icon: api]
+    node az1_cache "Cache 1" [icon: cache]
+    node az1_db "DB 1" [icon: database]
+  }
+
+  group az2 "AZ 2" [color: green, like: az1] {
+    node az2_lb "AZ2 ALB" [icon: lb, mount: border]
+    node az2_api "App 2" [icon: api]
+    node az2_cache "Cache 2" [icon: cache]
+    node az2_db "DB 2" [icon: database]
+  }
+
+  group az3 "AZ 3" [color: purple, like: az1] {
+    node az3_lb "AZ3 ALB" [icon: lb, mount: border]
+    node az3_api "App 3" [icon: api]
+    node az3_db "DB 3" [icon: database]
+  }
+
+  group shared_hub "Shared VPC Hub" [color: orange] {
+    node hub_kms "KMS" [icon: key]
+    node hub_reg "ECR Registry" [icon: registry]
+    node hub_obs "Observability" [icon: monitor]
+    node hub_cfg "Config Store" [icon: file]
+  }
+}
+
+step "Multi-AZ Traffic" {
+  static hub_kms ..> az1_api : "keys"
+  static hub_kms ..> az2_api : "keys"
+  static hub_kms ..> az3_api : "keys"
+  static hub_reg ..> az1_api : "image"
+  static hub_reg ..> az2_api : "image"
+  static hub_reg ..> az3_api : "image"
+  static az1_api ..> hub_obs : "metrics"
+  static az2_api ..> hub_obs : "metrics"
+  static az3_api ..> hub_obs : "metrics"
+  static hub_cfg ..> az1_api : "flags"
+  static hub_cfg ..> az2_api : "flags"
+  static hub_cfg ..> az3_api : "flags"
+  animate user --> ext_dns : "lookup"
+  animate user --> igw : "HTTPS"
+  animate igw --> az1_lb : "33%"
+  animate igw --> az2_lb : "33%" [parallel: true]
+  animate igw --> az3_lb : "33%" [parallel: true]
+  animate az1_lb --> az1_api : "HTTP"
+  animate az1_api --> az1_cache : "get"
+  animate az1_api --> az1_db : "write"
+  animate az2_lb --> az2_api : "HTTP"
+  animate az2_api --> az2_cache : "get"
+  animate az2_api --> az2_db : "write"
+  animate az3_lb --> az3_api : "HTTP"
+  animate az3_api --> az3_db : "write"
+  static az1_db ..> az2_db : "sync"
+  static az2_db ..> az3_db : "sync"
+}
+`;
+
+  it('are the same size and stand in line, whatever the lines to a shared group ask for', () => {
+    const layout = layoutOf(threeZones);
+    const [a, b, c] = [layout.groups.az1, layout.groups.az2, layout.groups.az3];
+    expect(a && b && c).toBeTruthy();
+    if (!a || !b || !c) return;
+    for (const other of [b, c]) {
+      expect(other.width).toBe(a.width);
+      expect(other.height).toBe(a.height);
+      expect(other.x).toBe(a.x);
+    }
+    expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+    expect(b.y + b.height).toBeLessThanOrEqual(c.y);
+  });
+
   it('put matching nodes at the same place inside each group', () => {
     const layout = layoutOf(standby);
     const at = (group: string, node: string) => {

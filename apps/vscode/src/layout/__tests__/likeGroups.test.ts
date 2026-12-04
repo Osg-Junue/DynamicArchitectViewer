@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
-import { computeLayout, getRailEvaluator, type Layout } from '../index';
-import { likeReshapePolicy, mirrorLikeClass, resolveLikeClasses } from '../likeGroups';
-import { checkStructure, cloneLayout, isTwinAligned } from '../selectionRule';
+import { computeLayout, type Layout } from '../index';
+import { resolveLikeClasses } from '../likeGroups';
+import { checkStructure, isTwinAligned } from '../structure';
 
 const ROOT = resolve(__dirname, '../../../../..');
 
@@ -624,134 +624,5 @@ step "S" {
     const sharedCy = shared.y + shared.height / 2;
     expect(sharedCy).toBeGreaterThanOrEqual(topEnd - 8);
     expect(sharedCy).toBeLessThanOrEqual(botStart + 8);
-  });
-
-  it('synchronously reshapes like representative and mirrors 0.0 px slot parity on 05-multi-region (6v6 & ab02)', () => {
-    const baseDsl = readFileSync(
-      join(ROOT, 'apps/vscode/src/scene/__tests__/fixtures/05-multi-region.dav'),
-      'utf8',
-    );
-    const withLike = baseDsl.replace(
-      /group osaka ("[^"]*") \[([^\]]*)\]/,
-      'group osaka $1 [$2, like: tokyo]',
-    );
-    const ab02 = withLike
-      .split(/\r?\n/)
-      .filter((line) => !/\bo_cache\b/.test(line))
-      .join('\n');
-
-    const ev = getRailEvaluator();
-    for (const [label, src, hasCache] of [
-      ['6v6', withLike, true],
-      ['ab02', ab02, false],
-    ] as const) {
-      const { document, diagnostics } = parse(src);
-      expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-
-      const policy = likeReshapePolicy(document);
-      expect(policy.repContainerToClass.has('tokyo'), label).toBe(true);
-      expect(policy.nonRepLocked.has('osaka'), label).toBe(true);
-
-      const layout = computeLayout(document);
-      expect(checkStructure(document, layout), label).toEqual([]);
-      expectSameFrameSize(layout, 'tokyo', 'osaka', 0.01);
-      expect(isTwinAligned(layout, 'tokyo', 'osaka'), label).toBe(true);
-      expectSameRelPos(layout, 'tokyo', 't_lb', 'osaka', 'o_lb', 0.01);
-      expectSameRelPos(layout, 'tokyo', 't_app1', 'osaka', 'o_app1', 0.01);
-      expectSameRelPos(layout, 'tokyo', 't_app2', 'osaka', 'o_app2', 0.01);
-      expectSameRelPos(layout, 'tokyo', 't_db', 'osaka', 'o_db', 0.01);
-      if (hasCache) {
-        expectSameRelPos(layout, 'tokyo', 't_cache', 'osaka', 'o_cache', 0.01);
-      }
-
-      if (ev) {
-        const m = ev(document, layout);
-        expect(m.crossings, `${label} crossings`).toBeLessThanOrEqual(8);
-        expect(m.sharedCrossings, `${label} sharedCrossings`).toBe(0);
-        expect(m.y1, `${label} y1`).toBeLessThan(5.8);
-      }
-    }
-  });
-
-  it('unlocks full-coverage descendant subgroups in likeReshapePolicy and mirrors descendant reshapes with 0.0 px parity', () => {
-    const dsl = `
-group cloud "Cloud" [color: blue] {
-  group reg_a "Region A" [color: teal] {
-    group a_app "App Tier" {
-      node a_web "Web" [icon: api]
-      node a_wrk "Worker" [icon: container]
-      node a_exp "Export" [icon: file]
-    }
-    group a_data "Data Tier" {
-      node a_cache "Cache" [icon: cache]
-      node a_db "DB" [icon: database]
-    }
-  }
-  group reg_b "Region B" [color: green, like: reg_a] {
-    group b_app "App Tier" {
-      node b_web "Web" [icon: api]
-      node b_wrk "Worker" [icon: container]
-    }
-    group b_data "Data Tier" {
-      node b_cache "Cache" [icon: cache]
-      node b_db "DB" [icon: database]
-    }
-  }
-}
-node edge "Edge" [icon: cdn]
-step "Traffic" {
-  animate edge --> a_web
-  animate edge --> b_web
-  animate a_web --> a_wrk
-  animate a_wrk --> a_cache
-  animate a_wrk --> a_db
-  static a_wrk ..> a_exp
-  animate b_web --> b_wrk
-  animate b_wrk --> b_cache
-  animate b_wrk --> b_db
-  static a_db ..> b_db
-}
-`;
-    const { document, diagnostics } = parse(dsl);
-    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-
-    const policy = likeReshapePolicy(document);
-    expect(policy.repContainerToClass.has('reg_a')).toBe(true);
-    expect(policy.repContainerToClass.has('a_app')).toBe(true);
-    expect(policy.repContainerToClass.has('a_data')).toBe(true);
-    expect(policy.nonRepLocked.has('reg_b')).toBe(true);
-    expect(policy.nonRepLocked.has('b_app')).toBe(true);
-    expect(policy.nonRepLocked.has('b_data')).toBe(true);
-
-    const base = computeLayout(document);
-    expect(checkStructure(document, base)).toEqual([]);
-    expectSameFrameSize(base, 'reg_a', 'reg_b', 0.01);
-    expectSameFrameSize(base, 'a_app', 'b_app', 0.01);
-    expectSameFrameSize(base, 'a_data', 'b_data', 0.01);
-    expectSameRelPos(base, 'reg_a', 'a_web', 'reg_b', 'b_web', 0.01);
-    expectSameRelPos(base, 'reg_a', 'a_wrk', 'reg_b', 'b_wrk', 0.01);
-    expectSameRelPos(base, 'reg_a', 'a_cache', 'reg_b', 'b_cache', 0.01);
-    expectSameRelPos(base, 'reg_a', 'a_db', 'reg_b', 'b_db', 0.01);
-
-    // Swap two nodes inside descendant `a_data` and verify `mirrorLikeClass(..., 'a_data', cls, base)`
-    // mirrors the descendant change synchronously onto `b_data` with exact 0.0 px slot parity.
-    const cls = policy.repContainerToClass.get('a_data');
-    expect(cls).toBeDefined();
-    if (!cls) return;
-    const mutated = cloneLayout(base);
-    const cRect = { ...(mutated.nodes.a_cache as NonNullable<Layout['nodes'][string]>) };
-    const dRect = { ...(mutated.nodes.a_db as NonNullable<Layout['nodes'][string]>) };
-    mutated.nodes.a_cache = dRect;
-    mutated.nodes.a_db = cRect;
-
-    const mirrored = mirrorLikeClass(document, mutated, 'a_data', cls, base);
-    expect(mirrored).not.toBeNull();
-    if (!mirrored) return;
-    expect(checkStructure(document, mirrored)).toEqual([]);
-    expectSameFrameSize(mirrored, 'reg_a', 'reg_b', 0.01);
-    expectSameRelPos(mirrored, 'reg_a', 'a_cache', 'reg_b', 'b_cache', 0.01);
-    expectSameRelPos(mirrored, 'reg_a', 'a_db', 'reg_b', 'b_db', 0.01);
-    // Confirm the swap actually took effect on both `a_data` and `b_data`
-    expect(Math.abs((mirrored.nodes.a_cache?.y ?? 0) - dRect.y)).toBeLessThanOrEqual(0.5);
   });
 });

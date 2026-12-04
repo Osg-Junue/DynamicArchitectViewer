@@ -4,8 +4,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { SAMPLE_TEMPLATES } from '../../samples';
+import { loopClosers } from '../flow2d';
 import {
-  backEdgesOf,
   computeLayout,
   countCrossings,
   NODE_SIZE,
@@ -209,14 +209,12 @@ step "S" {
     expect(Object.keys(layout.nodes)).toHaveLength(3);
   });
 
-  it('names the edge it leaves out of a loop, the loop, and where the search came into it', () => {
+  it('names the line that closes a loop, and the loop', () => {
     // The search reaches b from x first, so the loop runs b, c, a, and a --> b closes it.
     const { document, layout } = layoutOf(
       'node x\nnode a\nnode b\nnode c\nstep "S" {\n  static x --> b\n  static a --> b\n  static b --> c\n  static c --> a\n}',
     );
-    expect(backEdgesOf(document)).toEqual([
-      { from: 'a', to: 'b', loop: ['b', 'c', 'a'], root: 'x' },
-    ]);
+    expect(loopClosers(document)).toEqual([{ from: 'c', to: 'a', loop: ['a', 'b', 'c'] }]);
     // One line of the loop has to point back: the other three lines of the diagram point right.
     const x = (id: string) => layout.nodes[id]?.x ?? Number.NaN;
     const lines = [
@@ -228,7 +226,7 @@ step "S" {
     expect(lines.filter(([from, to]) => x(from) < x(to))).toHaveLength(3);
     // A self-loop closes no loop of columns, and a two-way edge counts one way only.
     expect(
-      backEdgesOf(
+      loopClosers(
         layoutOf('node a\nnode b\nstep "S" {\n  static a --> a\n  static a <-> b\n}').document,
       ),
     ).toEqual([]);

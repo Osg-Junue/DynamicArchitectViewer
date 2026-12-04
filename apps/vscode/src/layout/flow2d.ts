@@ -111,8 +111,8 @@ export interface FlowParams {
   /**
    * Sibling groups written `like` one another stand one above the other, in the order they are
    * written: the writer has said they are to be drawn alike, so this is a rule and is not
-   * weighed against the lines (it costs this much to break it). 0 treats them like groups found
-   * to be copies.
+   * weighed against the lines (it costs this much to break it, more than any diagram's lines).
+   * 0 treats them like groups found to be copies.
    */
   likeStack: number;
   wFlow: number;
@@ -159,7 +159,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   staticRule: 1,
   peerCost: 12,
   usePeers: 0,
-  likeStack: 12,
+  likeStack: 1000,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,
@@ -943,6 +943,11 @@ interface Cons {
   nearBorder: number[];
   /** 1 where the constraint is the width or height of a box. */
   extent: number[];
+  /**
+   * 1 where the constraint only asks that a line between two boxes standing one above the other
+   * does not end to the left of its start. Such a rule gives way to groups drawn alike.
+   */
+  soft: number[];
 }
 
 export class Engine {
@@ -1083,6 +1088,21 @@ export class Engine {
         stage[c] = d;
         return d;
       };
+      /** Whether the siblings that feed `later`, and those that feed them, include `earlier`. */
+      const follows = (later: number, earlier: number): boolean => {
+        const seen = new Set<number>([later]);
+        const queue = [later];
+        for (let h = 0; h < queue.length; h++) {
+          for (const f of fedBy[queue[h] as number] as number[]) {
+            if (f === earlier) return true;
+            if (!seen.has(f)) {
+              seen.add(f);
+              queue.push(f);
+            }
+          }
+        }
+        return false;
+      };
       const classes = new Map<number, number[]>();
       const written = new Set<number>();
       for (const tp of m.twinPairs) {
@@ -1102,7 +1122,9 @@ export class Engine {
             const shared = [...(sources[a] as Set<number>)].some(
               (c) => c !== b && (sources[b] as Set<number>).has(c),
             );
-            if (written.has(lead) && prm.likeStack > 0) this.alike.push([a, b]);
+            // Stages of a pipeline, where one only follows the other, stay in a line.
+            const serial = !shared && (follows(a, b) || follows(b, a));
+            if (written.has(lead) && prm.likeStack > 0 && !serial) this.alike.push([a, b]);
             else if (shared || depth(a) === depth(b)) this.copies.push([a, b]);
           }
         }
@@ -1467,13 +1489,14 @@ export class Engine {
 
   consX(list: number[]): Cons {
     const m = this.m;
-    const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [] };
+    const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
     const add = (t: number, h: number, l: number, nb = 0, ex = 0): void => {
       c.tail.push(t);
       c.head.push(h);
       c.len.push(l);
       c.nearBorder.push(nb);
       c.extent.push(ex);
+      c.soft.push(0);
     };
     for (const g of list) {
       if (!m.isGroup[g]) continue;
@@ -1525,13 +1548,14 @@ export class Engine {
 
   consY(list: number[], left: Float64Array, right: Float64Array): Cons {
     const m = this.m;
-    const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [] };
+    const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
     const add = (t: number, h: number, l: number, nb = 0, ex = 0): void => {
       c.tail.push(t);
       c.head.push(h);
       c.len.push(l);
       c.nearBorder.push(nb);
       c.extent.push(ex);
+      c.soft.push(0);
     };
     for (const g of list) {
       if (!m.isGroup[g]) continue;
@@ -1592,6 +1616,7 @@ export class Engine {
       c.len.push(l);
       c.nearBorder.push(0);
       c.extent.push(0);
+      c.soft.push(0);
     };
     const flow: number[] = [];
     /** Static lines between two boxes standing one above the other: asked after the lines of the flow. */
@@ -1753,6 +1778,7 @@ export class Engine {
         // A way from b back to a would mean x[a] >= x[b]; only then it has to be searched for.
         if ((x[b] as number) <= (x[a] as number) && reach(b, a)) continue;
         push(a, b, 0);
+        c.soft[c.soft.length - 1] = 1;
         let l = extra[a];
         if (!l) {
           l = [];
@@ -2037,6 +2063,9 @@ export class Engine {
     for (const [a, b] of this.alike) {
       if (!this.has(a) || !this.has(b)) continue;
       if (this.rel(a, b) !== ABOVE) total += prm.likeStack;
+      // They are set in line afterwards: what stands beside one of them only pushes all aside.
+      else if (prm.likeStack > 0)
+        total += Math.abs((this.gx[a] as number) - (this.gx[b] as number)) / px;
     }
     // Copies at the same stage of the flow stand one above the other, the first on top.
     if (prm.usePeers > 0) {
@@ -2769,6 +2798,7 @@ export class Engine {
         weight.push(w);
       };
       for (let e = 0; e < c.tail.length; e++) {
+        if (c.soft[e] && dropped[e]) continue;
         const w = c.extent[e] ? (c.tail[e] === 0 ? WROOT : WBOX) : c.nearBorder[e] ? WNEAR : 0;
         push(c.tail[e] as number, c.head[e] as number, c.len[e] as number, w);
       }
@@ -2845,6 +2875,8 @@ export class Engine {
     const bottom = new Float64Array(n);
     this.withLabels = true;
     const cx = this.rulesX(0, list, false).cons;
+    /** The soft rules of cx that were given up for groups drawn alike. */
+    const dropped = new Uint8Array(cx.tail.length);
     let cy: Cons | undefined;
     const solveBoth = (
       aX: Int32Array,
@@ -2931,7 +2963,32 @@ export class Engine {
         offY = oY;
         return true;
       };
-      if (!attempt(true) && !attempt(false)) solveBoth(ancX, offX, ancY, offY);
+      if (!attempt(true)) {
+        // Groups written `like` come first: a line that touches them need not keep its end from
+        // standing left of its start. Standing in line comes before that too. Groups that are
+        // only found to be copies give no rule up.
+        const touches = (v: number): boolean =>
+          this.inside(v >> 1, tp.a) || this.inside(v >> 1, tp.b);
+        const given: number[] = [];
+        for (let e = 0; tp.written && e < cx.tail.length; e++) {
+          if (!cx.soft[e] || dropped[e]) continue;
+          if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
+        }
+        const give = (on: number): void => {
+          for (const e of given) dropped[e] = on;
+        };
+        give(1);
+        if (given.length === 0 || !attempt(true)) {
+          give(0);
+          if (!attempt(false)) {
+            give(1);
+            if (given.length === 0 || !attempt(false)) {
+              give(0);
+              solveBoth(ancX, offX, ancY, offY);
+            }
+          }
+        }
+      }
     }
     void cy;
     this.withLabels = false;
