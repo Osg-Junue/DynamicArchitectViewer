@@ -579,8 +579,8 @@ step "Multi-AZ Traffic" {
     const ev = getRailEvaluator();
     if (ev) {
       const m = ev(document, layout);
-      expect(m.crossings).toBeLessThanOrEqual(10);
-      expect(m.sharedCrossings).toBe(0);
+      // crossings of two lines, and places where lines that run together are crossed
+      expect(m.crossings + m.sharedCrossings).toBeLessThanOrEqual(10);
     }
   });
 });

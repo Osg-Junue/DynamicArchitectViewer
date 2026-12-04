@@ -115,6 +115,18 @@ export interface FlowParams {
    * 0 treats them like groups found to be copies.
    */
   likeStack: number;
+  /**
+   * A box that two or more sibling groups drawn alike have lines with, and that feeds none of
+   * them, is shared by them: it is no stage of the flow. So the diagram is also laid out with
+   * such a box between two of the groups, its lines free of any direction (this is what it costs
+   * in that picture to stand elsewhere; 0 never tries), once for each such box, and a picture is
+   * taken where its drawn lines are no worse in any respect.
+   */
+  shared: number;
+  /** Which shared box is being stood between its groups: its number, from 1. 0 for none. */
+  useShared: number;
+  /** How many shared boxes are tried at most. */
+  sharedTries: number;
   wFlow: number;
   wBack: number;
   wStatic: number;
@@ -160,6 +172,9 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   peerCost: 12,
   usePeers: 0,
   likeStack: 1000,
+  shared: 1000,
+  useShared: 0,
+  sharedTries: 2,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,
@@ -1004,6 +1019,11 @@ export class Engine {
   readonly copies: Array<[number, number]> = [];
   /** Pairs of sibling groups written `like` one another, the one written first named first. */
   readonly alike: Array<[number, number]> = [];
+  /** The boxes shared by sibling groups drawn alike, each with the groups that share it. */
+  readonly sharedBoxes: Array<{ box: number; users: number[] }> = [];
+  /** For a shared box, and for each line between it and one of its groups: its number, from 1. */
+  readonly isShared: Int32Array;
+  readonly sharedLine: Int32Array;
   /** For a group drawn alike with others: each of the others, and which child stands for which. */
   readonly peers = new Map<number, Array<{ box: number; to: Map<number, number> }>>();
   readonly ordBuf: Int32Array;
@@ -1103,8 +1123,11 @@ export class Engine {
         }
         return false;
       };
+      this.isShared = new Int32Array(n);
+      this.sharedLine = new Int32Array(Math.max(1, m.edges.length));
       const classes = new Map<number, number[]>();
       const written = new Set<number>();
+      const found: Array<{ box: number; users: number[]; lines: number[] }> = [];
       for (const tp of m.twinPairs) {
         if (!tp.siblings) continue;
         const members = classes.get(tp.a) ?? [tp.a];
@@ -1115,6 +1138,7 @@ export class Engine {
       for (const [lead, members] of classes) {
         // in the order they are written: the first stands on top
         members.sort((a, b) => a - b);
+        let drawnAlike = false;
         for (let i = 0; i < members.length; i++) {
           for (let j = i + 1; j < members.length; j++) {
             const a = members[i] as number;
@@ -1124,10 +1148,54 @@ export class Engine {
             );
             // Stages of a pipeline, where one only follows the other, stay in a line.
             const serial = !shared && (follows(a, b) || follows(b, a));
-            if (written.has(lead) && prm.likeStack > 0 && !serial) this.alike.push([a, b]);
-            else if (shared || depth(a) === depth(b)) this.copies.push([a, b]);
+            if (written.has(lead) && prm.likeStack > 0 && !serial) {
+              this.alike.push([a, b]);
+              drawnAlike = true;
+            } else if (shared || depth(a) === depth(b)) {
+              this.copies.push([a, b]);
+              drawnAlike = true;
+            }
           }
         }
+        if (!drawnAlike || prm.shared <= 0) continue;
+        // A sibling that two or more of them have lines with, and that feeds none of them.
+        const inClass = new Set(members);
+        const users = new Map<number, Set<number>>();
+        const feeds = new Set<number>();
+        const ends = (e: Edge): [number, number] | undefined => {
+          if (!between(e)) return undefined;
+          if (inClass.has(e.cu) && !inClass.has(e.cv)) return [e.cv, e.cu];
+          if (inClass.has(e.cv) && !inClass.has(e.cu)) return [e.cu, e.cv];
+          return undefined;
+        };
+        for (const e of m.edges) {
+          const pair = ends(e);
+          if (!pair) continue;
+          const set = users.get(pair[0]) ?? new Set<number>();
+          set.add(pair[1]);
+          users.set(pair[0], set);
+          if (e.kind === 0 && e.cu === pair[0]) feeds.add(pair[0]);
+        }
+        for (let ei = 0; ei < m.edges.length; ei++) {
+          const pair = ends(m.edges[ei] as Edge);
+          if (!pair || feeds.has(pair[0])) continue;
+          const [box] = pair;
+          const set = users.get(box) as Set<number>;
+          if (set.size < 2) continue;
+          let entry = found.find((f) => f.box === box);
+          if (!entry) {
+            entry = { box, users: [...set].sort((a, b) => a - b), lines: [] };
+            found.push(entry);
+          }
+          if (entry.users.includes(pair[1])) entry.lines.push(ei);
+        }
+      }
+      // Each shared box costs a layout and a drawing of the lines: those with the most lines first.
+      found.sort((a, b) => b.lines.length - a.lines.length || a.box - b.box);
+      for (const f of found.slice(0, prm.sharedTries)) {
+        this.sharedBoxes.push({ box: f.box, users: f.users });
+        this.isShared[f.box] = this.sharedBoxes.length;
+        for (const ei of f.lines) this.sharedLine[ei] = this.sharedBoxes.length;
       }
     }
     this.bandOf = new Int32Array(n);
@@ -1322,6 +1390,51 @@ export class Engine {
       this.M[f.target] = M.map(to);
       this.reindex(f.target);
     }
+  }
+
+  /**
+   * Puts the nodes of a box of nodes in one rank, where no line of the flow runs between them: a
+   * shared box is no stage of the flow, so its nodes stand in one row or one column.
+   */
+  flatten(c: number): void {
+    if (!this.layered[c] || this.rowsOfGroups[c] || (this.orient[c] as number) > 1) return;
+    if (this.hasInnerFlow[c]) return;
+    const ranks = this.ranks[c] as number[][];
+    if (ranks.length < 2) return;
+    this.ranks[c] = [ranks.flat()];
+    this.setLayered(c);
+  }
+
+  /** Notes the arrangement as it stands; the function returned brings it back. */
+  keep(): () => void {
+    const lists = (from: number[][]): number[][] => from.map((a) => a.slice());
+    const P = lists(this.P);
+    const M = lists(this.M);
+    const ranks = this.ranks.map(lists);
+    const iso = this.isoOf.map((a) => a?.slice());
+    const arrays = [
+      this.pp,
+      this.pm,
+      this.layered,
+      this.orient,
+      this.pinSide,
+      this.bandOf,
+      this.rowHead,
+      this.rowTail,
+      this.rowsOfGroups,
+    ];
+    const kept = arrays.map((a) => a.slice());
+    return () => {
+      for (let g = 0; g < P.length; g++) {
+        this.P[g] = (P[g] as number[]).slice();
+        this.M[g] = (M[g] as number[]).slice();
+        this.ranks[g] = lists(ranks[g] as number[][]);
+        this.isoOf[g] = iso[g]?.slice();
+      }
+      arrays.forEach((a, i) => {
+        a.set(kept[i] as typeof a);
+      });
+    };
   }
 
   /** How sibling a stands to sibling b. */
@@ -1663,6 +1776,7 @@ export class Engine {
           this.rowHead[e.cv] === 1
             ? 2
             : 1;
+      } else if (this.prm.useShared > 0 && this.sharedLine[ei] === this.prm.useShared) {
       } else if (e.kind === 0) flow.push(ei);
       else if (e.kind === 2 && this.prm.staticRule > 0) still.push(ei);
     }
@@ -1997,7 +2111,8 @@ export class Engine {
           ns++;
         }
       }
-      if (e.kind !== 1 && !m.isGroup[e.u] && !m.isGroup[e.v]) {
+      const free = prm.useShared > 0 && this.sharedLine[ei] === prm.useShared;
+      if (e.kind !== 1 && !free && !m.isGroup[e.u] && !m.isGroup[e.v]) {
         const share = e.kind === 0 ? 1 : prm.staticDir;
         // The turn of a folded box runs with the reading, like the next line of a text.
         if (dx < -8 && !turn) total += share * (prm.leftFix + (prm.leftPer * -dx) / px);
@@ -2066,6 +2181,19 @@ export class Engine {
       // They are set in line afterwards: what stands beside one of them only pushes all aside.
       else if (prm.likeStack > 0)
         total += Math.abs((this.gx[a] as number) - (this.gx[b] as number)) / px;
+    }
+    // The shared box that is being tried stands between two of the groups that share it.
+    const sb = prm.useShared > 0 ? this.sharedBoxes[prm.useShared - 1] : undefined;
+    if (sb && this.has(sb.box)) {
+      let between = false;
+      for (const a of sb.users) {
+        if (between || !this.has(a)) continue;
+        const r = this.rel(a, sb.box);
+        if (r !== ABOVE && r !== LEFT) continue;
+        for (const b of sb.users)
+          if (b !== a && this.has(b) && this.rel(sb.box, b) === r) between = true;
+      }
+      if (!between) total += prm.shared;
     }
     // Copies at the same stage of the flow stand one above the other, the first on top.
     if (prm.usePeers > 0) {
@@ -2251,12 +2379,60 @@ export class Engine {
     return [...set].sort((a, b) => b - a);
   }
 
-  /** Tries child c of g at every allowed place; calls back with the cost of each. */
+  /**
+   * Orders the nodes in each rank of a box of nodes by where their lines to the outside lead, as
+   * the diagram stands after the last evaluate. Returns the order of before, or nothing when the
+   * nodes already stand so.
+   */
+  fitOrder(c: number): number[][] | undefined {
+    const m = this.m;
+    const o = this.orient[c] as number;
+    if (!this.layered[c] || this.rowsOfGroups[c] || o > 1) return undefined;
+    const ranks = this.ranks[c] as number[][];
+    if (ranks.every((rank) => rank.length < 2)) return undefined;
+    // nodes of a rank stand one above the other in a box laid across, and side by side in one laid down
+    const at = (b: number): number =>
+      o === 0
+        ? m.isGroup[b]
+          ? ((this.gy[b] as number) + (this.gb[b] as number)) / 2
+          : (this.gy[b] as number) + CY
+        : m.isGroup[b]
+          ? ((this.gx[b] as number) + (this.gr[b] as number)) / 2
+          : (this.gx[b] as number) + NW / 2;
+    const sum = new Map<number, number>();
+    const lines = new Map<number, number>();
+    for (const e of m.edges) {
+      const mine = m.parent[e.u] === c ? e.u : m.parent[e.v] === c ? e.v : -1;
+      const other = mine === e.u ? e.v : e.u;
+      if (mine < 0 || this.inside(other, c)) continue;
+      sum.set(mine, (sum.get(mine) ?? 0) + at(other));
+      lines.set(mine, (lines.get(mine) ?? 0) + 1);
+    }
+    const key = (k: number): number =>
+      lines.has(k) ? (sum.get(k) as number) / (lines.get(k) as number) : at(k);
+    const fitted = ranks.map((rank) => {
+      const order = rank.map((k, i) => ({ k, i, at: key(k) }));
+      order.sort((a, b) => a.at - b.at || a.i - b.i);
+      return order.map((x) => x.k);
+    });
+    if (fitted.every((rank, r) => rank.every((k, i) => k === (ranks[r] as number[])[i])))
+      return undefined;
+    this.ranks[c] = fitted;
+    this.setLayered(c);
+    return ranks;
+  }
+
+  /**
+   * Tries child c of g at every allowed place; calls back with the cost of each. With `refit`, a
+   * box of nodes is also tried with its nodes ordered for the place, and where that is better the
+   * callback is given that order.
+   */
   tryPlaces(
     g: number,
     c: number,
     scope: number,
-    cb: (cost: number, i: number, j: number, v: number) => void,
+    cb: (cost: number, i: number, j: number, v: number, ranks?: number[][]) => void,
+    refit = false,
   ): void {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
@@ -2271,7 +2447,19 @@ export class Engine {
         for (const j of cj) {
           M.splice(j, 0, c);
           this.reindex(g);
-          cb(this.evaluate(scope, false), i, j, v);
+          let cost = this.evaluate(scope, false);
+          let ranks: number[][] | undefined;
+          const was = refit ? this.fitOrder(c) : undefined;
+          if (was) {
+            const fitted = this.evaluate(scope, false);
+            if (fitted < cost - 1e-9) {
+              cost = fitted;
+              ranks = this.ranks[c] as number[][];
+            }
+            this.ranks[c] = was;
+            this.setLayered(c);
+          }
+          cb(cost, i, j, v, ranks);
           M.splice(j, 1);
         }
         P.splice(i, 1);
@@ -2616,16 +2804,28 @@ export class Engine {
       let bv = ov;
       let bestCost = base - 1e-6;
       let found = false;
-      this.tryPlaces(g, c, 0, (cost, i, j, v) => {
-        if (cost < bestCost - 1e-9) {
-          bestCost = cost;
-          bi = i;
-          bj = j;
-          bv = v;
-          found = true;
-        }
-      });
+      let order: number[][] | undefined;
+      this.tryPlaces(
+        g,
+        c,
+        0,
+        (cost, i, j, v, ranks) => {
+          if (cost < bestCost - 1e-9) {
+            bestCost = cost;
+            bi = i;
+            bj = j;
+            bv = v;
+            order = ranks;
+            found = true;
+          }
+        },
+        this.prm.useShared > 0 && this.isShared[c] === this.prm.useShared,
+      );
       this.setVariant(c, bv);
+      if (order) {
+        this.ranks[c] = order;
+        this.setLayered(c);
+      }
       P.splice(bi, 0, c);
       M.splice(bj, 0, c);
       this.reindex(g);
@@ -3127,8 +3327,17 @@ export interface FlowLayoutStats {
   lines?: number;
   /** How many pairs of sibling groups are copies of one another at the same stage of the flow. */
   copies?: number;
-  /** What was counted on the two pictures, where copies were also tried one above the other. */
-  judged?: { first: Counted; stacked: Counted; taken: boolean };
+  /** How many boxes are shared by sibling groups drawn alike. */
+  shared?: number;
+  /**
+   * What was counted on the pictures, where the diagram was also laid out another way: with copies
+   * one above the other (`stacked`), or with a shared box between the groups that share it
+   * (`shared`, once for each such box). Each is compared with the best picture before it.
+   */
+  judged?: {
+    first: Counted;
+    tried: Array<{ what: Tried['what']; box: string; counted: Counted; taken: boolean }>;
+  };
   /** The side of its group that each node standing on a border was given. */
   mountSides?: Map<string, 'left' | 'right' | 'top' | 'bottom'>;
 }
@@ -3165,8 +3374,9 @@ function drawnBetter(b: Drawn, a: Drawn): boolean {
  * whole then fits better. The folded picture is taken if it fits the screen better.
  *
  * Where sibling groups are copies of one another at the same stage of the flow, the diagram is
- * laid out a second time with the copies one above the other. The lines of both pictures are
- * drawn, and the second is taken only if its lines are no worse in any respect and better in one.
+ * laid out a second time with the copies one above the other; where groups drawn alike share a
+ * box, with that box between them. The lines of each picture are drawn, and another picture is
+ * taken only if its lines are no worse in any respect and better in one.
  */
 export function computeFlowLayout(
   doc: DavDocument,
@@ -3187,70 +3397,80 @@ export function computeFlowLayout(
     }
     return x1 < x0 ? 1 : Math.max(1, (x1 - x0) / prm.fitW, (y1 - y0) / prm.fitH);
   };
-  const arrange = (p: FlowParams, into: FlowLayoutStats, other?: Stacked): Layout => {
-    const plainOther: Stacked = {};
-    const plain = layoutOnce(doc, { ...p, fold: 0 }, into, other ? plainOther : undefined);
+  const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Layout => {
+    const plainOthers: Tried[] = [];
+    const plain = layoutOnce(doc, { ...p, fold: 0 }, into, others ? plainOthers : undefined);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
-      if (other) Object.assign(other, plainOther);
+      others?.push(...plainOthers);
       return plain;
     }
     const folded: FlowLayoutStats = {};
-    const foldedOther: Stacked = {};
-    const fitted = layoutOnce(doc, p, folded, other ? foldedOther : undefined);
+    const foldedOthers: Tried[] = [];
+    const fitted = layoutOnce(doc, p, folded, others ? foldedOthers : undefined);
     if (over(fitted) >= over(plain) - 1e-6) {
-      if (other) Object.assign(other, plainOther);
+      others?.push(...plainOthers);
       return plain;
     }
     Object.assign(into, folded);
-    if (other) Object.assign(other, foldedOther);
+    others?.push(...foldedOthers);
     return fitted;
   };
   const give = (layout: Layout, from: FlowLayoutStats): Layout => {
     if (stats) Object.assign(stats, from);
     return layout;
   };
-  const draw = prm.peerCost > 0 && prm.usePeers <= 0 ? getRailEvaluator() : undefined;
+  const compare = (prm.peerCost > 0 && prm.usePeers <= 0) || (prm.shared > 0 && prm.useShared <= 0);
+  const draw = compare ? getRailEvaluator() : undefined;
   const firstStats: FlowLayoutStats = {};
-  const stacked: Stacked = {};
-  const first = arrange(prm, firstStats, draw ? stacked : undefined);
-  const second = stacked.layout;
-  if (!draw || !second || JSON.stringify(first) === JSON.stringify(second))
-    return give(first, firstStats);
+  const tried: Tried[] = [];
+  const first = arrange(prm, firstStats, draw ? tried : undefined);
+  const seen = new Set([JSON.stringify(first)]);
+  const others = tried.filter((t) => {
+    const text = JSON.stringify(t.layout);
+    if (seen.has(text)) return false;
+    seen.add(text);
+    return true;
+  });
+  if (!draw || others.length === 0) return give(first, firstStats);
   const flow = flowLines(doc)
     .filter((line) => line.kind === 'flow')
     .map((line) => [line.from, line.to] as const);
-  const a = draw(doc, first, flow);
-  const b = draw(doc, second, flow);
-  const taken = drawnBetter({ lines: b, over: over(second) }, { lines: a, over: over(first) });
-  const count = (m: RailMeasure, size: number): Counted => ({
-    crossings: m.crossings,
-    sharedCrossings: m.sharedCrossings,
-    bends: m.railBends,
-    length: m.railLen,
-    against: m.flowAgainst ?? 0,
-    over: size,
+  const count = (d: Drawn): Counted => ({
+    crossings: d.lines.crossings,
+    sharedCrossings: d.lines.sharedCrossings,
+    bends: d.lines.railBends,
+    length: d.lines.railLen,
+    against: d.lines.flowAgainst ?? 0,
+    over: d.over,
   });
-  firstStats.judged = { first: count(a, over(first)), stacked: count(b, over(second)), taken };
-  if (taken) {
-    b.pin?.();
-    return give(second, { ...firstStats, ...stacked.stats });
+  const drawn = (layout: Layout): Drawn => ({ lines: draw(doc, layout, flow), over: over(layout) });
+  let best = { layout: first, stats: firstStats, drawn: drawn(first) };
+  const judged: NonNullable<FlowLayoutStats['judged']> = { first: count(best.drawn), tried: [] };
+  for (const t of others) {
+    const d = drawn(t.layout);
+    const taken = drawnBetter(d, best.drawn);
+    judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
+    if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
   }
-  a.pin?.();
-  return give(first, firstStats);
+  best.drawn.lines.pin?.();
+  return give(best.layout, { ...best.stats, judged });
 }
 
-/** The same picture with the copies stood one above the other, where a diagram has copies. */
-interface Stacked {
-  layout?: Layout;
-  stats?: FlowLayoutStats;
+/** The same diagram laid out another way, to be compared on its drawn lines. */
+interface Tried {
+  what: 'stacked' | 'shared';
+  /** The shared box that was stood between its groups; empty for copies one above the other. */
+  box: string;
+  layout: Layout;
+  stats: FlowLayoutStats;
 }
 
 function layoutOnce(
   doc: DavDocument,
   prm: FlowParams,
   stats?: FlowLayoutStats,
-  other?: Stacked,
+  others?: Tried[],
 ): Layout {
   const model = buildModel(doc, prm);
   // its own values: they are switched while the second picture is made
@@ -3273,19 +3493,29 @@ function layoutOnce(
   const mainFirst = eng.pieceLined[0] === true;
   let main: Layout = { nodes: rectRecord(), groups: rectRecord() };
   let mainSides = eng.pinSide.slice();
-  let second: Layout | undefined;
-  let secondSides = mainSides;
+  const again: Array<{ what: Tried['what']; box: string; layout: Layout; sides: Int8Array }> = [];
   if (mainFirst) {
     eng.improveAll(0);
     main = eng.finish();
     mainSides = eng.pinSide.slice();
-    if (other && prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0) {
-      // The same picture, with the copies stood one above the other and what follows from that.
-      eng.prm.usePeers = 1;
-      eng.improveAll(0);
-      second = eng.finish();
-      secondSides = eng.pinSide.slice();
-      eng.prm.usePeers = 0;
+    const stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
+    const share = prm.shared > 0 && prm.useShared <= 0 && eng.sharedBoxes.length > 0;
+    if (others && (stack || share)) {
+      // The same picture laid out another way, and what follows from that.
+      const back = eng.keep();
+      const lay = (what: Tried['what'], peers: number, shared: number): void => {
+        eng.prm.usePeers = peers;
+        eng.prm.useShared = shared;
+        if (shared > 0) eng.flatten(eng.sharedBoxes[shared - 1]?.box ?? 0);
+        eng.improveAll(0);
+        const box = shared > 0 ? (model.ids[eng.sharedBoxes[shared - 1]?.box ?? 0] ?? '') : '';
+        again.push({ what, box, layout: eng.finish(), sides: eng.pinSide.slice() });
+        eng.prm.usePeers = 0;
+        eng.prm.useShared = 0;
+        back();
+      };
+      if (stack) lay('stacked', 1, 0);
+      if (share) for (let k = 1; k <= eng.sharedBoxes.length; k++) lay('shared', 0, k);
     }
   }
   const parts: Layout[] = [];
@@ -3336,15 +3566,19 @@ function layoutOnce(
     }
     return layout;
   };
-  if (other && second) {
-    other.layout = whole(second);
-    other.stats = { mountSides: sides(secondSides) };
-  }
+  for (const t of again)
+    others?.push({
+      what: t.what,
+      box: t.box,
+      layout: whole(t.layout),
+      stats: { mountSides: sides(t.sides) },
+    });
   const layout = whole(main);
   if (stats) {
     stats.evals = eng.evals;
     stats.lines = eng.lines;
     stats.copies = eng.copies.length;
+    stats.shared = eng.sharedBoxes.length;
     stats.mountSides = sides(mainSides);
   }
   return layout;

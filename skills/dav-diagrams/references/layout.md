@@ -88,6 +88,7 @@ step "Read" {
 - **Nested groups** (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones ⊃ Subnets) are laid out from the inside out: each group arranges the groups and nodes directly inside it.
 - **A group written `[like: other]`** is arranged inside exactly as the other group is, nested groups included, with an empty place where it lacks a node the other has. Where both stand under the same parent, they stand one above the other in the order they are written, with the same outer size. Stages of a pipeline, where one only follows the other in the flow, stay in a line.
 - **Groups that are built exactly alike** (the same icons in the same nesting) are arranged alike inside without `like`. Where they stand at the same place in the flow, the layout also tries them one above the other, and keeps that picture if its drawn lines are no worse in any respect.
+- **A group or node shared by groups drawn alike** (two or more of them have lines with it, and it feeds none of them: a bus, a hub, shared services) is no stage of the flow. The layout also tries it between two of those groups, its nodes in one row or column beside the nodes they have lines with, and keeps that picture if its drawn lines are no worse in any respect.
 - **A node written `[mount: border]`** stands on the border of its group, on the side its connections leave by.
 - **A group can be an endpoint** of `static` or `animate`, for a connection of the whole group.
 
