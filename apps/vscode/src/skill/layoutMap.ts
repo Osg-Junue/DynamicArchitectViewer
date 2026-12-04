@@ -1,6 +1,5 @@
 import '../scene/registerLayoutEvaluator';
-import { computeLayout, type Layout, type Rect } from '../layout';
-import { areGroupMembersAligned } from '../layout/layoutGeom';
+import { computeLayout, type Layout, type Rect, rectOverlaps } from '../layout';
 import {
   hasLikeGroups,
   type LikeClass,
@@ -8,8 +7,6 @@ import {
   type TemplateGroupSlot,
 } from '../layout/likeGroups';
 import { segmentsOf } from '../layout/links';
-import { DEFAULT_RULE_CONFIG } from '../layout/selectionRule';
-import { classifyAllZoneRoles } from '../layout/zoneRoles';
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument, DavGroup, DavNode } from '../model/types';
 import { ancestorIds, parentMap, topLevelGroups, zoneOfGroups, zoneOfNodes } from '../model/zones';
@@ -28,8 +25,7 @@ import { arrowOf } from './outline';
  * 1. A zone, and a node outside every zone, is one piece of the layout. The pieces come first,
  *    each with a line that says which pieces are beside it: the map of the zones.
  * 2. The nodes of a zone stand on a grid of their own, so each zone then gets a table. Zones
- *    placed freely do not share columns, so there is no table of the whole diagram where there
- *    are zones.
+ *    do not share columns, so there is no table of the whole diagram where there are zones.
  * 3. Last, each connection gets a line that says where its second node lies from its first.
  */
 
@@ -74,7 +70,7 @@ interface Piece {
 /**
  * How the places of one piece meet the table of the zone beside it. All of them in its columns
  * or rows: `under its columns 3 to 4`. One node between two of them: `between its rows 1 and 2`.
- * Nothing when neither holds: zones placed freely need not line up, and then nothing is said.
+ * Nothing when neither holds: zones need not line up, and then nothing is said.
  */
 function meets(
   own: readonly number[],
@@ -241,19 +237,16 @@ export function orderedLikeClasses(doc: DavDocument): readonly LikeClass[] {
 /** Human-readable alignment status of a `like` class in the computed layout. */
 export function likeAlignmentLabel(cls: LikeClass, layout: Layout): string {
   if (!cls.isParallelSiblings) return 'template';
-  const tol = DEFAULT_RULE_CONFIG.twinAlignTolPx;
-  if (!areGroupMembersAligned(layout, cls.members, tol)) return 'unaligned';
   const rects = cls.members
     .map((id) => layout.groups[id])
     .filter((r): r is Rect => r !== undefined);
   const r0 = rects[0];
-  if (
-    r0 &&
-    rects.every((r) => Math.abs(r.y - r0.y) <= tol && Math.abs(r.height - r0.height) <= tol)
-  ) {
-    return 'aligned row';
-  }
-  return 'aligned column';
+  if (!r0 || rects.length !== cls.members.length) return 'unaligned';
+  if (rects.some((a, i) => rects.some((b, j) => i < j && rectOverlaps(a, b)))) return 'unaligned';
+  const same = (a: number, b: number): boolean => Math.abs(a - b) <= SAME;
+  if (rects.every((r) => same(r.y, r0.y) && same(r.height, r0.height))) return 'aligned row';
+  if (rects.every((r) => same(r.x, r0.x) && same(r.width, r0.width))) return 'aligned column';
+  return 'unaligned';
 }
 
 function formatLikeMappingLines(doc: DavDocument, layout: Layout): string[] {
@@ -311,8 +304,6 @@ export function layoutMap(doc: DavDocument): string[] {
     lines.push(
       `${plural(whole.xs.length, 'column')} x ${plural(whole.ys.length, 'row')} in all, numbered from the left and from the top across the whole diagram`,
     );
-    const allRoles = classifyAllZoneRoles(doc);
-    const rootRoles = allRoles.get(null);
     const parents = parentMap(doc.groups);
     const within = (zone: string) =>
       doc.nodes.filter((n) => ancestorIds(parents, n.parentId).includes(zone));
@@ -350,10 +341,8 @@ export function layoutMap(doc: DavDocument): string[] {
     // The pieces first, from left to right: the whole picture, before what is inside each zone.
     for (const piece of pieces) {
       const where = beside(piece, pieces);
-      const role = rootRoles?.blocks.get(piece.id)?.role;
-      const roleTag = role && role !== 'pipeline' ? ` [${role}]` : '';
       lines.push(
-        `${piece.title}${piece.grid ? `, ${piece.grid.size}` : ''}${roleTag}${where ? `: ${where}` : ''}`,
+        `${piece.title}${piece.grid ? `, ${piece.grid.size}` : ''}${where ? `: ${where}` : ''}`,
       );
     }
     for (const piece of pieces) {
@@ -374,18 +363,6 @@ export function layoutMap(doc: DavDocument): string[] {
         lines.push(
           `  inside ${inside}, zone ${called(inner)} (${inner.id}): ${listed(columns, 'column')}, ${listed(rows, 'row')}`,
         );
-      }
-    }
-    // Nested scopes with inferred non-pipeline roles (e.g. nested shared-twin-bridge or external).
-    for (const g of doc.groups) {
-      const scopeRoles = allRoles.get(g.id);
-      if (!scopeRoles) continue;
-      const notable: string[] = [];
-      for (const [id, info] of scopeRoles.blocks) {
-        if (info.role !== 'pipeline') notable.push(`${id} [${info.role}]`);
-      }
-      if (notable.length > 0) {
-        lines.push(`roles inside ${called(g)} (${g.id}): ${notable.join(', ')}`);
       }
     }
   }

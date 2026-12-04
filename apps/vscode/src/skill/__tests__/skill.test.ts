@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { format, parse } from '../../dsl';
-import { computeLayout, zonesPlacedFreely } from '../../layout';
+import { computeLayout } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { anchorsOf } from '../carriedDocs';
 import { crossingsByZone, layoutReport, NOTE_CODES } from '../layoutReport';
@@ -121,12 +121,11 @@ describe('references/checker.md', () => {
 
 describe('the layout lines of the checker', () => {
   const fixtures = join(ROOT, 'apps/vscode/src/scene/__tests__/fixtures');
-  it.each(readdirSync(fixtures).sort())('%s: say how the zones are placed', (file) => {
+  it.each(readdirSync(fixtures).sort())('%s: say what the zones take', (file) => {
     const { document } = parse(readFileSync(join(fixtures, file), 'utf8'));
     const { summary } = layoutReport(document);
-    const free = zonesPlacedFreely(document);
     expect(summary).toContainEqual(
-      expect.stringMatching(`^layout: zones ${free ? 'placed freely' : 'in shared columns'}, `),
+      expect.stringMatching('^layout: zones, as columns x rows of nodes: '),
     );
   });
 });
@@ -442,7 +441,7 @@ describe('dav-check', () => {
           ),
         );
         expect(stdout).toContain(
-          'layout: zones placed freely, as columns x rows of nodes: "Front" 2 x 1, "Back" 1 x 1',
+          'layout: zones, as columns x rows of nodes: "Front" 2 x 1, "Back" 1 x 1',
         );
       });
 
@@ -499,7 +498,7 @@ describe('dav-check', () => {
         );
       });
 
-      it('notes an edge left out of a loop, with the loop and where its far end stands', () => {
+      it('notes a line that closes a loop, with the loop and where its two ends stand', () => {
         const { status, stdout } = lines(
           good(
             'node x "X"\nnode a "A"\nnode b "B"\nnode c "C"',
@@ -507,12 +506,12 @@ describe('dav-check', () => {
           ),
         );
         expect(stdout).toContain(
-          'note back-edge: a --> b points back, so it does not count for the columns: it closes the loop b → c → a. The layout came into the loop at b, from x, and set it out from left to right in that order: a stands at its far end, in column 4, with b in column 2.',
+          'note back-edge: a --> b points back: it closes the loop b → c → a, which the lines before it set out, so it does not set where the two stand. a stands in column 4, and b in column 2.',
         );
         expect(status).toBe(0);
       });
 
-      it('leaves out a request and its response laid out as the guide says', () => {
+      it('leaves out a request and its response, whichever of the two is written first', () => {
         const { stdout: clean } = lines(
           good(
             'node a "A"\nnode b "B"',
@@ -526,9 +525,7 @@ describe('dav-check', () => {
             '  animate x --> b : "v" [desc: "d"] {\n    code text "x"\n  }\n  animate b --> a : "response" [desc: "d"]\n  animate a --> b : "request" [desc: "d"]\n',
           ),
         );
-        expect(reversed).toContain(
-          'note back-edge: a <-> b points back, so it does not count for the columns: it closes the loop b → a. The layout came into the loop at b, from x,',
-        );
+        expect(reversed).not.toContain('note back-edge');
       });
 
       it('does not fabricate a false 2-node back-edge loop for cross-zone return cycles', () => {
@@ -783,7 +780,7 @@ step "S" {
       }
     });
 
-    it('reports inferred zone roles and like auto-mapping (including empty slots and subgroups)', () => {
+    it('reports like auto-mapping (including empty slots and subgroups)', () => {
       const likeDsl = `title "Multi-Region"
 group global "Global" {
   node dns "DNS" [icon: dns]
@@ -827,15 +824,12 @@ step "Serve" {
       const file = fileWith(likeDsl);
       const { status, stdout } = check('--detail', '--map', file);
       expect(status).toBe(0);
-      expect(stdout).toContain('layout: zone roles:');
-      expect(stdout).toContain('global [external-in]');
-      expect(stdout).toContain('shared [shared-twin-bridge]');
       expect(stdout).toMatch(
         /layout: like \(tokyo, osaka\): 4 slots across 1 subgroup \(1 empty\), aligned (row|column)/,
       );
-      expect(stdout).toContain('zone "Global" (global), 1 column x 1 row [external-in]');
+      expect(stdout).toContain('zone "Global" (global), 1 column x 1 row');
       expect(stdout).toContain('zone "Shared" (shared),');
-      expect(stdout).toContain('[shared-twin-bridge]');
+      expect(stdout).not.toContain('zone roles');
       expect(stdout).toMatch(
         /map: like \(tokyo, osaka\) \[aligned (row|column)\]: t_lb = o_lb, t_app = o_app, t_cache = \(empty\)/,
       );

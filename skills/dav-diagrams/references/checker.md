@@ -54,7 +54,7 @@ With `--detail`, the checker describes the layout that the preview draws. The la
 
 ```
 docs/shop.dav: layout: 2251 x 1620 (1.4 : 1), 8 columns x 19 rows of nodes, 85 crossings
-docs/shop.dav: layout: zones placed freely, as columns x rows of nodes: "Clients" 1 x 2, "GCP" 6 x 7, "External" 1 x 12
+docs/shop.dav: layout: zones, as columns x rows of nodes: "Clients" 1 x 2, "GCP" 6 x 7, "External" 1 x 12
 docs/shop.dav: layout: crossings by the zones the two connections join, "A" for one inside a zone and "A"–"B" for one between two: "GCP" × "GCP"–"External" 44, "GCP" × "GCP" 28, "GCP"–"External" × "GCP"–"External" 13
 ```
 
@@ -63,19 +63,18 @@ docs/shop.dav: layout: crossings by the zones the two connections join, "A" for 
 | `2251 x 1620 (1.4 : 1)` | The size of the whole diagram and its proportion. One node takes 176 x 118 |
 | `8 columns x 19 rows of nodes` | How many different places the nodes take across and down. A node with `visible: false` keeps its place and is counted |
 | `85 crossings` | Pairs of connections that cross, counted on straight lines between the nodes. The drawn lines go round nodes, so it is a guide |
-| `zones placed freely` | Given for a diagram with zones: `placed freely` where the search [placed the zones](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md#placing-zones-freely), so that they share no columns and a link between them sets none, or `in shared columns`. Each zone placed freely lines up its own columns; `--map` numbers columns across the whole diagram, so the numbers of two such zones can interleave, or meet where one stands above the other |
+| `zones, as columns x rows of nodes` | Given for a diagram with zones. Each zone lines up its own columns; `--map` numbers columns across the whole diagram, so the numbers of two zones can interleave, or meet where one stands above the other |
 | `"GCP" 6 x 7` | The columns and rows that the nodes of that zone take, those of the zones inside it included |
 | `"GCP" × "GCP"–"External" 44` | Given for a diagram with zones and crossings: 44 times, a connection inside "GCP" crosses one between "GCP" and "External". A zone is one at the top level, with the zones inside it, and a node outside every zone is named by its ID. Each crossing is counted once, so the counts add up to the crossings. The ten kinds with the most are given, and the rest summed |
-| `zone roles: ...` | Given for a diagram with zones when the layout infers non-pipeline roles (`external-in`, `external-out`, `shared-twin-bridge`, `shared-foundation`) from the graph structure |
 | `like (...): ...` | Given when any group declares `like`: each class's members, matched slot count (plus any `(empty)` unmatched slots), and alignment (`aligned row`, `aligned column`, `unaligned`, or `template`) |
 
 The layout is chosen as a whole, so one more edge, even a self-loop, can move zones to other places. Read the lines again after every change to the structure, and compare them with the picture you had in mind:
 
-- **A flow should read across.** In a diagram laid out in columns, count the nodes on the longest path from an entry point: the diagram should have about that many columns. Fewer means that an edge points the wrong way or is missing. Zones that are placed freely share no columns, so such a diagram counts more: the line of zones says which it is.
+- **A flow should read across, or down.** The layout keeps the lines short and the flow running to the right or downwards. A diagram with far fewer columns than the longest path from an entry point has nodes often means that an edge points the wrong way or is missing.
 - **A zone of one column** holds nodes that no connection puts in order. That is right for peers, such as replicas or separate stores. If one of them feeds another, write that connection in the step where it happens.
-- **Wider than tall is usual.** The bundled examples are between 2 : 1 and 6 : 1. A diagram taller than wide usually has a zone of one column. Act on the proportion only when the note `tall-diagram` is given: without it, a diagram outside that range is in order.
-- **Crossings** often go away when two nodes of one column swap their declarations.
-- **Many crossings between connections of one kind,** such as `"GCP"–"External" × "GCP"–"External"`, come from the order of the nodes at one end. **Many between connections inside a zone and ones that leave it** mean that those run across the zone. [Writing a large diagram](large-diagrams.md#read-what-the-checker-says) says what to do about each.
+- **Wider than tall is usual.** A diagram taller than wide usually has a zone of one column. Act on the proportion only when the note `tall-diagram` is given: without it, the diagram is in order.
+- **Crossings** are weighed against the length of the lines, so some remain. There is nothing to rewrite for them, unless one of the connections is written the wrong way round.
+- **Many crossings between connections inside a zone and ones that leave it,** such as `"GCP" × "GCP"–"External"`, mean that those run across the zone. [Writing a large diagram](large-diagrams.md#read-what-the-checker-says) says how to read them.
 
 ## Notes
 
@@ -83,10 +82,10 @@ With `--detail`, the checker points at shapes of the layout that are often not w
 
 | Code | Given when | What to do |
 | :--- | :--- | :--- |
-| `tall-diagram` | The diagram is more than 1.5 times as tall as it is wide | Nodes that no connection puts in order are stacked in one column. Where one of them really feeds another, write that connection in the step where it happens, and it moves to the right |
+| `tall-diagram` | The diagram is more than 1.5 times as tall as it is wide | Nodes that stand at the same place in the flow are stacked in one column. Where one of them really feeds another, write that connection in the step where it happens, and it moves to the right |
 | `stacked-zone` | A zone holds 4 nodes or more directly, all in one column, because no connection runs between them | Leave it for peers, such as replicas, separate stores, outside services or people gathered in one zone. If one of them feeds another, write that connection in the step where it happens, and they spread to the right |
-| `back-edge` | An edge closes a loop, so it does not count for the columns. The note gives the loop, where the layout came into it, and the columns of the two ends of the edge. A loop of two nodes, such as a request and its response, is named only where the node declared later stands on the left | The node where the layout came into the loop stands on its left. To start the loop at another of its nodes, declare that node before the one the note names. A way back to an earlier screen of a screen flow closes a loop too: where the screens stand in the order a user meets them, leave the note. [How diagrams are laid out](layout.md#cycles) explains loops |
-| `crossings` | Connections cross, counted on straight lines between the nodes. The note names up to three of the pairs | Swapping the declarations of two nodes that share a column often removes a crossing. In a diagram with zones, the layout line of crossings by zone says which kinds of connections cross. In a large diagram, leave the rest once the zones stand in the order you mean |
+| `back-edge` | A connection closes a loop that the connections before it set out, so it points back and does not set where its two ends stand. The note gives the loop and the columns of the two ends. A request and its response between two nodes are one line, and are not named | Leave it where the connection is a way back, such as a retry, an alert or a return to an earlier screen: the steps are then in the order things happen. Where the loop should start at another node, write the step that reaches that node first. [How diagrams are laid out](layout.md#loops) explains loops |
+| `crossings` | Connections cross, counted on straight lines between the nodes. The note names up to three of the pairs | The layout has weighed them against the length of the lines, so there is nothing to rewrite for them. See only whether one of the named connections is written the wrong way round. In a diagram with zones, the layout line of crossings by zone says which kinds of connections cross |
 
 ## The map
 
@@ -114,4 +113,4 @@ It goes from the whole to the parts: first the zones, then the nodes of each zon
 - **Columns and rows are numbered across the whole diagram,** from the left and from the top, and the first line says how many there are. So any two nodes compare by their numbers, in whatever zones they are: the lower column number is further left, the lower row number further up, and the same number is one column or one row. The numbers of one table may skip, where a column or a row of another zone stands between. The numbers give the order, not the distance.
 - **Where a piece meets the zone beside it** is said in those numbers as well: `level with its row 1`, `under its column 4`, `over its columns 6 to 7`, and for one node that stands between two of them, `between its rows 1 and 3`. Two nodes that stand in line are `level`, or one is `straight above` the other.
 - **A connection's line** says where its second endpoint lies from its first, on a straight line; the drawn line may bend. One that runs `left` points against the reading direction: see whether that edge is written the wrong way round.
-- **Inferred roles and `like` auto-mapping:** Top-level pieces with an inferred non-pipeline role carry `[external-in]`, `[external-out]`, `[shared-twin-bridge]`, or `[shared-foundation]`, and nested scopes with inferred roles add a `roles inside "..." (id): ...` line. Diagrams that declare `like` append `like (a, b) [aligned row|aligned column|unaligned|template]: ...` lines showing each matched node/subgroup slot (with `(empty)` where a member omits a slot).
+- **`like` auto-mapping:** Diagrams that declare `like` append `like (a, b) [aligned row|aligned column|unaligned|template]: ...` lines showing each matched node/subgroup slot (with `(empty)` where a member omits a slot).

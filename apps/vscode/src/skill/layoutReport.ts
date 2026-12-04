@@ -1,9 +1,9 @@
 import '../scene/registerLayoutEvaluator';
-import { type BackEdge, backEdgesOf, computeLayout, type Rect, zonesPlacedFreely } from '../layout';
+import { computeLayout, type Rect } from '../layout';
+import { loopClosers } from '../layout/flow2d';
 import type { LikeClass, TemplateGroupSlot } from '../layout/likeGroups';
 import { linksOf, properlyCross, type Segment, segmentsOf, shareStation } from '../layout/links';
 import { enclosingRect } from '../layout/metrics';
-import { classifyAllZoneRoles } from '../layout/zoneRoles';
 import { synthesizedConnections } from '../model/connections';
 import type { DavConnection, DavDocument } from '../model/types';
 import {
@@ -99,31 +99,17 @@ export function crossingsByZone(
   return [...tally.values()].sort((a, b) => b.count - a.count);
 }
 
-/**
- * Whether an edge that closes a loop is worth a note. A loop of two nodes is mostly a request
- * and its response, laid out as the guide says: the node of the two declared first on the left.
- * It is told only where the other one stands there, having been reached first from elsewhere.
- */
-function surprising(edge: BackEdge, declared: ReadonlyMap<string, number>): boolean {
-  if (edge.loop.length > 2) return true;
-  return (declared.get(edge.to) ?? 0) > (declared.get(edge.from) ?? 0);
-}
-
-/** What an edge that sets no column did to the layout, and how to have it otherwise. */
+/** What a line that closes a loop did to the layout. */
 function backEdgeNote(
   connections: readonly DavConnection[],
-  edge: BackEdge,
+  edge: { from: string; to: string; loop: readonly string[] },
   columnOf: (id: string) => number,
 ): string {
   const written = connections.find(
     (e) => (e.from === edge.from && e.to === edge.to) || (e.from === edge.to && e.to === edge.from),
   );
   const arrow = written ? arrowOf(written) : '-->';
-  const cameIn =
-    edge.root === edge.to
-      ? `${edge.to}, the node of it declared first`
-      : `${edge.to}, from ${edge.root}`;
-  return `${edge.from} ${arrow} ${edge.to} points back, so it does not count for the columns: it closes the loop ${edge.loop.join(' → ')}. The layout came into the loop at ${cameIn}, and set it out from left to right in that order: ${edge.from} stands at its far end, in column ${columnOf(edge.from)}, with ${edge.to} in column ${columnOf(edge.to)}.`;
+  return `${edge.from} ${arrow} ${edge.to} points back: it closes the loop ${edge.loop.join(' → ')}, which the lines before it set out, so it does not set where the two stand. ${edge.from} stands in column ${columnOf(edge.from)}, and ${edge.to} in column ${columnOf(edge.to)}.`;
 }
 
 function countLikeSlots(cls: LikeClass): { nodes: number; empty: number; subgroups: number } {
@@ -180,26 +166,10 @@ export function layoutReport(doc: DavDocument): LayoutReport {
   const zones = topLevelGroups(doc.groups)
     .map((g) => ({ g, rects: inside(g.id).flatMap((n) => rectOf(n.id)) }))
     .filter(({ rects }) => rects.length > 0);
-  // Placed freely, zones share no columns, and a link between them sets none.
-  const free = zones.length > 0 && zonesPlacedFreely(doc);
   if (zones.length > 0) {
     summary.push(
-      `layout: zones ${free ? 'placed freely' : 'in shared columns'}, as columns x rows of nodes: ${zones.map(({ g, rects }) => `"${g.label || g.id}" ${grid(rects)}`).join(', ')}`,
+      `layout: zones, as columns x rows of nodes: ${zones.map(({ g, rects }) => `"${g.label || g.id}" ${grid(rects)}`).join(', ')}`,
     );
-    const allRoles = classifyAllZoneRoles(doc);
-    const roleEntries: string[] = [];
-    const pushScopeRoles = (scopeId: string | null) => {
-      const scopeRoles = allRoles.get(scopeId);
-      if (!scopeRoles) return;
-      for (const [id, info] of scopeRoles.blocks) {
-        if (info.role !== 'pipeline') roleEntries.push(`${id} [${info.role}]`);
-      }
-    };
-    pushScopeRoles(null);
-    for (const g of doc.groups) pushScopeRoles(g.id);
-    if (roleEntries.length > 0) {
-      summary.push(`layout: zone roles: ${roleEntries.join(', ')}`);
-    }
   }
   const likeClasses = orderedLikeClasses(doc);
   if (likeClasses.length > 0) {
@@ -234,7 +204,7 @@ export function layoutReport(doc: DavDocument): LayoutReport {
   if (height > width * TALL_FROM) {
     notes.push({
       code: 'tall-diagram',
-      message: `The diagram is ${(height / width).toFixed(1)} times as tall as it is wide. Nodes that no connection puts in order are stacked in one column: where one of them really feeds another, write that connection in the step where it happens, and it moves to the right.`,
+      message: `The diagram is ${(height / width).toFixed(1)} times as tall as it is wide. Nodes that stand at the same place in the flow are stacked in one column: where one of them really feeds another, write that connection in the step where it happens, and it moves to the right.`,
     });
   }
   for (const g of doc.groups) {
@@ -250,19 +220,15 @@ export function layoutReport(doc: DavDocument): LayoutReport {
   const columnXs = [...new Set(nodeRects.map((r) => Math.round(r.x)))].sort((a, b) => a - b);
   const columnOf = (id: string): number =>
     columnXs.indexOf(Math.round(layout.nodes[id]?.x ?? Number.NaN)) + 1;
-  const declared = new Map(doc.nodes.map((n, i) => [n.id, i]));
-  // Two edges that join the same pair the same way close the same loop: one note says it.
-  const told = new Set<string>();
-  for (const edge of backEdgesOf(doc)) {
-    const pair = idPair(edge.from, edge.to);
-    if (told.has(pair) || !surprising(edge, declared)) continue;
-    told.add(pair);
+  // Lines that end at a zone itself stand in no column: only those between two nodes are told.
+  for (const edge of loopClosers(doc)) {
+    if (!layout.nodes[edge.from] || !layout.nodes[edge.to]) continue;
     notes.push({ code: 'back-edge', message: backEdgeNote(connections, edge, columnOf) });
   }
   if (crossings > 0) {
     notes.push({
       code: 'crossings',
-      message: `${crossings === 1 ? 'One pair of connections crosses' : `${crossings} pairs of connections cross`}, counted on straight lines between the nodes: ${crossing.slice(0, CROSSINGS_NAMED).join('; ')}${crossings > CROSSINGS_NAMED ? '; and more' : ''}. Swapping the declarations of two nodes that share a column often removes a crossing. In a large diagram, leave the rest once the zones stand in the order you mean.`,
+      message: `${crossings === 1 ? 'One pair of connections crosses' : `${crossings} pairs of connections cross`}, counted on straight lines between the nodes: ${crossing.slice(0, CROSSINGS_NAMED).join('; ')}${crossings > CROSSINGS_NAMED ? '; and more' : ''}. The layout has weighed them against the length of the lines, so there is nothing to rewrite for them: see only whether one of those connections is written the wrong way round.`,
     });
   }
   return { summary, notes };

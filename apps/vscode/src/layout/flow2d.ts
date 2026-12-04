@@ -224,6 +224,11 @@ interface Model {
   /** Pairs of nodes joined by a line, and pairs of sibling boxes joined by a line that ends at a box. */
   linked: Set<number>;
   boxLinked: Set<number>;
+  /**
+   * Lines that close a loop, as they are written, each with the way the diagram already led from
+   * its end back to its start.
+   */
+  closing: Array<{ u: number; v: number; way: number[] }>;
 }
 
 export function buildModel(doc: DavDocument, prm: FlowParams): Model {
@@ -399,6 +404,25 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     }
     return false;
   };
+  /** The shortest way the lines read so far lead from a to b, both included. */
+  const wayFrom = (a: number, b: number): number[] => {
+    const from = new Int32Array(n).fill(-1);
+    const queue = [a];
+    from[a] = a;
+    for (let h = 0; h < queue.length && from[b] === -1; h++) {
+      const x = queue[h] as number;
+      for (const y of dag[x] as number[]) {
+        if (from[y] !== -1) continue;
+        from[y] = x;
+        queue.push(y);
+      }
+    }
+    if (from[b] === -1) return [a, b];
+    const way = [b];
+    for (let x = b; x !== a; x = from[x] as number) way.push(from[x] as number);
+    return way.reverse();
+  };
+  const closing: Model['closing'] = [];
   const edges: Edge[] = [];
   const hasMain = new Uint8Array(n);
   const add = (u: number, v: number, kind: 0 | 1 | 2): void => {
@@ -443,6 +467,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
           add(v, u, 0);
           (dag[v] as number[]).push(u);
         } else {
+          closing.push({ u, v, way: wayFrom(v, u) });
           add(u, v, 1);
         }
       } else {
@@ -460,6 +485,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       if (seenPair.has(key)) continue;
       seenPair.add(key);
       if (reach(v, u)) {
+        closing.push({ u, v, way: wayFrom(v, u) });
         add(v, u, 2);
         (dag[v] as number[]).push(u);
       } else {
@@ -693,6 +719,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     mounted,
     linked,
     boxLinked,
+    closing,
   };
 }
 
@@ -3020,6 +3047,21 @@ export interface Counted {
   length: number;
   against: number;
   over: number;
+}
+
+/**
+ * The lines of a diagram that close a loop, as they are written: the diagram already led from the
+ * end of the line to its start (`loop`, from that end to that start), so the line points back. A
+ * line of the flow that does so is drawn as a way back and does not set where the two stand; a
+ * static one is laid out as if it led the other way.
+ */
+export function loopClosers(doc: DavDocument): Array<{ from: string; to: string; loop: string[] }> {
+  const m = buildModel(doc, DEFAULT_FLOW_PARAMS);
+  return m.closing.map(({ u, v, way }) => ({
+    from: m.ids[u] as string,
+    to: m.ids[v] as string,
+    loop: way.map((b) => m.ids[b] as string),
+  }));
 }
 
 export interface FlowLayoutStats {
