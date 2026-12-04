@@ -507,6 +507,7 @@ interface DrawnChain {
 }
 
 interface MergedStraight {
+  compId: number;
   axis: 'h' | 'v';
   fixedKey: number;
   lo: number;
@@ -590,7 +591,10 @@ function extractOrthogonalEdge(edgeIdx: number, edge: ResolvedEdge): OrthogonalE
   return { edgeIdx, edge, straights, corners, arrows };
 }
 
-function mergeComponentStraights(infos: readonly OrthogonalEdgeInfo[]): MergedStraight[] {
+function mergeComponentStraights(
+  compId: number,
+  infos: readonly OrthogonalEdgeInfo[],
+): MergedStraight[] {
   const first = infos[0];
   if (!first) return [];
   const style = first.edge.style;
@@ -633,6 +637,7 @@ function mergeComponentStraights(infos: readonly OrthogonalEdgeInfo[]): MergedSt
       const pLo: Point = axis === 'h' ? { x: lo, y: fixed } : { x: fixed, y: lo };
       const pHi: Point = axis === 'h' ? { x: hi, y: fixed } : { x: fixed, y: hi };
       out.push({
+        compId,
         axis,
         fixedKey,
         lo,
@@ -657,20 +662,25 @@ function computeCrossingGaps(
   comps: ReadonlyMap<number, readonly OrthogonalEdgeInfo[]>,
   compStraights: ReadonlyMap<number, readonly MergedStraight[]>,
 ): CrossingGaps {
-  const cornerVias = new Set<string>();
+  const cornerViasByComp = new Map<number, Set<string>>();
   const allCorners: Array<CornerArc & { style: ResolvedEdge['style']; emphasized: boolean }> = [];
-  for (const infos of comps.values()) {
+  for (const [compId, infos] of comps) {
     const first = infos[0];
     if (!first) continue;
     const style = first.edge.style;
     const emphasized = first.edge.color !== THEME_COLOR.edge;
     const seen = new Set<string>();
+    let compVias = cornerViasByComp.get(compId);
     for (const info of infos) {
       for (const c of info.corners) {
         const ka = ptKey(c.from);
         const kv = ptKey(c.via);
         const kb = ptKey(c.to);
-        cornerVias.add(kv);
+        if (!compVias) {
+          compVias = new Set();
+          cornerViasByComp.set(compId, compVias);
+        }
+        compVias.add(kv);
         const canon = ka <= kb ? `${ka}|${kv}|${kb}` : `${kb}|${kv}|${ka}`;
         if (seen.has(canon)) continue;
         seen.add(canon);
@@ -708,7 +718,12 @@ function computeCrossingGaps(
       const vHiTol = !hOver && vSeg.hasCornerHi ? -0.05 : CROSSING_END_TOL;
       if (cx <= hSeg.lo + hLoTol || cx >= hSeg.hi - hHiTol) continue;
       if (cy <= vSeg.lo + vLoTol || cy >= vSeg.hi - vHiTol) continue;
-      if (cornerVias.has(`${vSeg.fixedKey},${hSeg.fixedKey}`)) continue;
+      if (
+        hSeg.compId === vSeg.compId &&
+        cornerViasByComp.get(hSeg.compId)?.has(`${vSeg.fixedKey},${hSeg.fixedKey}`)
+      ) {
+        continue;
+      }
       if (hOver) {
         addGap(crossingGapKey(vSeg.emphasized, vSeg.style, 'v', vSeg.fixedKey), cy);
       } else {
@@ -1136,7 +1151,7 @@ function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
 
   const compStraights = new Map<number, MergedStraight[]>();
   for (const [root, comp] of comps) {
-    compStraights.set(root, mergeComponentStraights(comp));
+    compStraights.set(root, mergeComponentStraights(root, comp));
   }
   const gapsByLine = computeCrossingGaps(comps, compStraights);
 

@@ -36,7 +36,8 @@ export interface Quality {
   sharedCrossings: number;
   /**
    * Rails between zones that step aside: two turns, leaving and arriving the same way, at most
-   * 120 apart. Moving one of the zones that little would make them straight.
+   * 120 apart, where shifting one zone could straighten them (shared-trunk multi-target Y-forks
+   * straddling a hub are not counted as zone misalignment jogs).
    */
   jogs: number;
   /**
@@ -136,6 +137,70 @@ function countStepCalloutCollisions(view: ResolvedView): number {
   return collisions;
 }
 
+function countJogs(rails: readonly RailEntry[], ownerOf: (id: string) => string): number {
+  interface JogCandidate {
+    rail: RailEntry;
+    apart: number;
+    outKey: string;
+    inKey: string;
+  }
+  const level = (s: Stretch) => Math.abs(s[0].y - s[1].y) < 0.5;
+  const cands: JogCandidate[] = [];
+  for (const rail of rails) {
+    const { edge, stretches } = rail;
+    const [first, , last] = stretches;
+    if (stretches.length !== 3 || !first || !last) continue;
+    if (ownerOf(edge.from) === ownerOf(edge.to)) continue;
+    const isH = level(first);
+    if (isH !== level(last)) continue;
+    const apart = isH ? last[1].y - first[0].y : last[1].x - first[0].x;
+    if (Math.abs(apart) > 120) continue;
+    const outDir = Math.sign(isH ? first[1].x - first[0].x : first[1].y - first[0].y);
+    const inDir = Math.sign(isH ? last[1].x - last[0].x : last[1].y - last[0].y);
+    const outLine = Math.round(isH ? first[0].y : first[0].x);
+    const inLine = Math.round(isH ? last[1].y : last[1].x);
+    const axis = isH ? 'h' : 'v';
+    cands.push({
+      rail,
+      apart,
+      outKey: `out:${edge.from}|${ownerOf(edge.to)}|${axis}|${outDir}|${outLine}`,
+      inKey: `in:${edge.to}|${ownerOf(edge.from)}|${axis}|${inDir}|${inLine}`,
+    });
+  }
+
+  const byOut = new Map<string, JogCandidate[]>();
+  const byIn = new Map<string, JogCandidate[]>();
+  for (const c of cands) {
+    const o = byOut.get(c.outKey);
+    if (o) o.push(c);
+    else byOut.set(c.outKey, [c]);
+    const i = byIn.get(c.inKey);
+    if (i) i.push(c);
+    else byIn.set(c.inKey, [c]);
+  }
+
+  const exempt = new Set<JogCandidate>();
+  const handleGroup = (
+    group: readonly JogCandidate[],
+    distinctEnd: (c: JogCandidate) => string,
+  ) => {
+    if (group.length < 2) return;
+    if (new Set(group.map(distinctEnd)).size < 2) return;
+    const hasNeg = group.some((c) => c.apart < -0.5);
+    const hasPos = group.some((c) => c.apart > 0.5);
+    if (hasNeg && hasPos) {
+      for (const c of group) exempt.add(c);
+    } else {
+      const sorted = [...group].sort((a, b) => Math.abs(a.apart) - Math.abs(b.apart));
+      for (let k = 1; k < sorted.length; k++) exempt.add(sorted[k] as JogCandidate);
+    }
+  };
+  for (const group of byOut.values()) handleGroup(group, (c) => c.rail.edge.to);
+  for (const group of byIn.values()) handleGroup(group, (c) => c.rail.edge.from);
+
+  return cands.filter((c) => !exempt.has(c)).length;
+}
+
 /** Measures the overview and step playback quality of a diagram as the preview draws it. */
 export function qualityOf(dsl: string): Quality {
   const doc = parse(dsl).document;
@@ -173,15 +238,7 @@ export function qualityOf(dsl: string): Quality {
   const share = (of: readonly { forward: boolean }[]): number =>
     of.length === 0 ? 1 : round(of.filter((l) => l.forward).length / of.length);
 
-  const jogs = rails.filter(({ edge, stretches }) => {
-    const [first, , last] = stretches;
-    if (stretches.length !== 3 || !first || !last) return false;
-    if (ownerOf(edge.from) === ownerOf(edge.to)) return false;
-    const level = (s: Stretch) => Math.abs(s[0].y - s[1].y) < 0.5;
-    if (level(first) !== level(last)) return false;
-    const apart = level(first) ? first[0].y - last[1].y : first[0].x - last[1].x;
-    return Math.abs(apart) <= 120;
-  }).length;
+  const jogs = countJogs(rails, ownerOf);
 
   let stepCalloutCollisions = 0;
   let stepCoveredLabels = 0;

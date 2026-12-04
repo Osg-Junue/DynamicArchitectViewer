@@ -1,3 +1,4 @@
+import type { Rect } from '../layout';
 import type { Point } from './geometry';
 import {
   edgeHubRole,
@@ -170,6 +171,8 @@ interface Stretch {
    * the line of the corner it turns to. Absent where the route ends.
    */
   leaves: readonly [number | undefined, number | undefined];
+  /** Adjacent perpendicular stretches at the `lo` and `hi` ends, for post-spread endpoint coords. */
+  adj: readonly [Stretch | undefined, Stretch | undefined];
   /** Ends at a station. */
   port: boolean;
   /** Starts at the edge's source station. */
@@ -227,6 +230,7 @@ function stretchesOf(
         cover: cover[i] ?? [],
         lean: lean(points[i - 1]) + lean(points[i + 2]),
         leaves: aAlong <= bAlong ? [fromA, fromB] : [fromB, fromA],
+        adj: [undefined, undefined],
         port: atStart || atEnd,
         atStart,
         atEnd,
@@ -242,6 +246,10 @@ function stretchesOf(
       const entry = byLine.get(key);
       if (entry) entry.stretches.push(stretch);
       else byLine.set(key, { upright, fixed, stretches: [stretch] });
+    }
+    for (let i = 0; i < own.length; i++) {
+      const s = own[i] as Stretch;
+      s.adj = s.travelDir === 1 ? [own[i - 1], own[i + 1]] : [own[i + 1], own[i - 1]];
     }
     byRoute.set(id, own);
   }
@@ -478,18 +486,24 @@ function buildTrunkUnits(
   const hubTravelDir = (s: Stretch, e: RouteEdge, hub: number, roleRank: number): 1 | -1 =>
     roleRank === 0 ? s.travelDir : e.to === hub ? s.travelDir : s.travelDir === 1 ? -1 : 1;
 
-  const canPair = (ia: number, ib: number, hub: number, roleRank: number): boolean => {
+  const canShareTrack = (ia: number, ib: number, hub: number, roleRank: number): boolean => {
     const sa = group[ia] as Stretch;
     const sb = group[ib] as Stretch;
     const ea = byId.get(sa.id);
     const eb = byId.get(sb.id);
     if (!ea || !eb || sa.id === sb.id) return false;
     if (sameUnorderedPair(ea, eb)) return false;
-    if (Math.min(sa.hi, sb.hi) - Math.max(sa.lo, sb.lo) <= 0.5) return false;
     // Do not merge opposite-heading loops on a shared corridor (e.g. `A --> H` moving left vs
     // `B <-> H` moving right, which would visually bridge `A` straight into `B`'s arrowhead).
     if (hubTravelDir(sa, ea, hub, roleRank) !== hubTravelDir(sb, eb, hub, roleRank)) return false;
     return noArrowCollision(sa, sb);
+  };
+
+  const canPair = (ia: number, ib: number, hub: number, roleRank: number): boolean => {
+    const sa = group[ia] as Stretch;
+    const sb = group[ib] as Stretch;
+    if (Math.min(sa.hi, sb.hi) - Math.max(sa.lo, sb.lo) <= 0.5) return false;
+    return canShareTrack(ia, ib, hub, roleRank);
   };
 
   const assigned = new Uint8Array(group.length);
@@ -522,12 +536,20 @@ function buildTrunkUnits(
     const avail = pool.indices.filter((idx) => !assigned[idx]);
     if (avail.length < 2) continue;
     const availSet = new Set(avail);
-    // Do not merge two branches across a non-pool rail (or a rail already claimed by another
-    // trunk unit) that strictly avoids crossing BOTH (`|w| >= WEAK` on opposite sides);
-    // weak `0.1` ties (which cross either way) never split a trunk unit.
-    const splitByStrictOther = (sa: Stretch, sb: Stretch): boolean => {
+    // Do not merge two branches across a rail that cannot join the same trunk unit and strictly
+    // avoids crossing BOTH (`|w| >= WEAK` on opposite sides); weak `0.1` ties never split a trunk.
+    const splitByStrictOther = (ia: number, ib: number): boolean => {
+      const sa = group[ia] as Stretch;
+      const sb = group[ib] as Stretch;
       for (let oi = 0; oi < group.length; oi++) {
-        if (availSet.has(oi)) continue;
+        if (oi === ia || oi === ib) continue;
+        if (
+          availSet.has(oi) &&
+          canShareTrack(ia, oi, pool.hub, pool.roleRank) &&
+          canShareTrack(ib, oi, pool.hub, pool.roleRank)
+        ) {
+          continue;
+        }
         const other = group[oi] as Stretch;
         const wa = beside(sa, other);
         if (Math.abs(wa) < WEAK) continue;
@@ -546,22 +568,11 @@ function buildTrunkUnits(
         for (const cand of avail) {
           if (visited.has(cand)) continue;
           if (!canPair(cur, cand, pool.hub, pool.roleRank)) continue;
-          const sc = group[cand] as Stretch;
-          const ec = byId.get(sc.id);
           if (
-            !ec ||
-            !comp.every((m) => {
-              const sm = group[m] as Stretch;
-              const em = byId.get(sm.id);
-              return (
-                !!em &&
-                !sameUnorderedPair(em, ec) &&
-                hubTravelDir(sm, em, pool.hub, pool.roleRank) ===
-                  hubTravelDir(sc, ec, pool.hub, pool.roleRank) &&
-                noArrowCollision(sm, sc) &&
-                !splitByStrictOther(sm, sc)
-              );
-            })
+            !comp.every(
+              (m) =>
+                canShareTrack(m, cand, pool.hub, pool.roleRank) && !splitByStrictOther(m, cand),
+            )
           ) {
             continue;
           }
@@ -600,6 +611,7 @@ function spread(
   ends: ReadonlyMap<string, readonly [number, number]>,
   byId: ReadonlyMap<string, RouteEdge>,
   groups: readonly RouteGroup[],
+  walls: readonly Rect[],
   allocTrunkId: () => number,
 ): void {
   /** The sign of where `s` belongs relative to `t`; 0 when they do not run side by side. */
@@ -609,18 +621,25 @@ function spread(
     return common === undefined ? 0 : (side.get(`${s.id}|${t.id}|${common}`) ?? 0);
   };
   const besideUnits = (a: TrunkUnit, b: TrunkUnit): number => {
-    let sum = 0;
-    let count = 0;
+    let strongSum = 0;
+    let strongCount = 0;
+    let weakSum = 0;
+    let weakCount = 0;
     for (const s of a.stretches) {
       for (const t of b.stretches) {
         const w = beside(s, t);
-        if (w !== 0) {
-          sum += w;
-          count++;
+        if (w === 0) continue;
+        if (Math.abs(w) >= WEAK) {
+          strongSum += w;
+          strongCount++;
+        } else {
+          weakSum += w;
+          weakCount++;
         }
       }
     }
-    return count > 0 ? sum / count : 0;
+    if (strongCount > 0 && strongSum !== 0) return strongSum;
+    return weakCount > 0 ? weakSum / weakCount : 0;
   };
   const settle = (group: Stretch[]) => {
     if (group.length < 2) return;
@@ -754,6 +773,33 @@ function spread(
           else if (b > line.fixed) maxOff = Math.min(maxOff, b - BORDER_KEEP_OUT - line.fixed);
         }
       }
+      for (const w of walls) {
+        const [par0, par1, perp0, perp1] = axisSpan(w);
+        if (gHi <= par0 || gLo >= par1) continue;
+        if (perp1 <= line.fixed) minOff = Math.max(minOff, perp1 + 2 - line.fixed);
+        else if (perp0 >= line.fixed) maxOff = Math.min(maxOff, perp0 - 2 - line.fixed);
+      }
+      if (port && bottomSpan === undefined) {
+        const clampStation = (nd: RouteNode | undefined, s: Stretch) => {
+          if (!nd || nd.groupBorder) return;
+          const c = stationCenter(nd);
+          if (line.upright && Math.abs(s.lo - c.y) < 1 && s.hi > c.y + 0.5) return;
+          const p0 = (line.upright ? nd.station.x : nd.station.y) + 2;
+          const p1 =
+            (line.upright ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
+          if (line.fixed >= p0 - 1 && line.fixed <= p1 + 1) {
+            minOff = Math.max(minOff, p0 - line.fixed);
+            maxOff = Math.min(maxOff, p1 - line.fixed);
+          }
+        };
+        for (const s of group) {
+          if (!s.port) continue;
+          const edge = byId.get(s.id);
+          if (!edge) continue;
+          if (s.atStart) clampStation(nodes[edge.from], s);
+          if (s.atEnd) clampStation(nodes[edge.to], s);
+        }
+      }
       if (maxOff - minOff >= maxTrack * (TIGHT_GAP + 0.05)) {
         gap = Math.max(TIGHT_GAP, Math.min(gap, (maxOff - minOff) / maxTrack));
         const half = (maxTrack * gap) / 2;
@@ -823,6 +869,9 @@ function keepApart(wanted: readonly number[], gaps: readonly number[]): number[]
   return result;
 }
 
+const stretchLo = (s: Stretch): number => s.lo + (s.adj[0]?.offset ?? 0);
+const stretchHi = (s: Stretch): number => s.hi + (s.adj[1]?.offset ?? 0);
+
 /**
  * Which side of rail `b` (at `bAt`) rail `a` has to be on not to cross it where one of them
  * turns off: below zero the side of the smaller coordinate, above zero the other, 0 when
@@ -830,22 +879,47 @@ function keepApart(wanted: readonly number[], gaps: readonly number[]): number[]
  */
 function sideToTurnOff(a: Stretch, aAt: number, b: Stretch, bAt: number): number {
   let vote = 0;
-  let votes = 0;
+  const aLo = stretchLo(a);
+  const aHi = stretchHi(a);
+  const bLo = stretchLo(b);
+  const bHi = stretchHi(b);
   // A rail that turns off where the other runs on goes on the side of the other that it turns
   // towards: from the far side, its turn would cross the other.
-  const from = (s: Stretch, other: Stretch, otherAt: number, sign: number) => {
-    [s.lo, s.hi].forEach((end, k) => {
+  const from = (
+    s: Stretch,
+    sLo: number,
+    sHi: number,
+    otherLo: number,
+    otherHi: number,
+    otherAt: number,
+    sign: number,
+  ) => {
+    [sLo, sHi].forEach((end, k) => {
       const to = s.leaves[k];
-      if (to === undefined || end <= other.lo + 0.5 || end >= other.hi - 0.5) return;
+      if (to === undefined || end <= otherLo + 0.5 || end >= otherHi - 0.5) return;
       const way = Math.sign(to - otherAt);
       if (way === 0) return;
       vote += sign * way;
-      votes++;
     });
   };
-  from(a, b, bAt, 1);
-  from(b, a, aAt, -1);
-  return Math.abs(vote) === votes ? Math.sign(vote) : 0;
+  from(a, aLo, aHi, bLo, bHi, bAt, 1);
+  from(b, bLo, bHi, aLo, aHi, aAt, -1);
+  // Two rails turning off at the exact same endpoint toward opposite sides avoid crossing when
+  // each sits on the side it turns towards.
+  for (const k of [0, 1] as const) {
+    const endA = k === 0 ? aLo : aHi;
+    const endB = k === 0 ? bLo : bHi;
+    if (Math.abs(endA - endB) > 0.5) continue;
+    const toA = a.leaves[k];
+    const toB = b.leaves[k];
+    if (toA === undefined || toB === undefined) continue;
+    const wayA = Math.sign(toA - bAt);
+    const wayB = Math.sign(toB - aAt);
+    if (wayA !== 0 && wayB !== 0 && wayA !== wayB) {
+      vote += wayA;
+    }
+  }
+  return vote;
 }
 
 interface SepItem {
@@ -858,17 +932,12 @@ interface SepItem {
 
 function sideToTurnOffItems(a: SepItem, aAt: number, b: SepItem, bAt: number): number {
   let vote = 0;
-  let votes = 0;
   for (const sa of a.stretches) {
     for (const sb of b.stretches) {
-      const v = sideToTurnOff(sa, aAt, sb, bAt);
-      if (v !== 0) {
-        vote += v;
-        votes++;
-      }
+      vote += sideToTurnOff(sa, aAt, sb, bAt);
     }
   }
-  return votes > 0 && Math.abs(vote) === votes ? Math.sign(vote) : 0;
+  return Math.sign(vote);
 }
 
 /**
@@ -958,18 +1027,28 @@ function separate(
       });
       for (const list of members.values()) {
         // Only rails of different lines change places: `spread` has set those of one line.
+        // Allow an item to shift left past neutral different-line items when an earlier item asks
+        // to sit after it, without disturbing the relative order of any two items on the same line.
         for (let pass = 0; pass < list.length; pass++) {
-          let swapped = false;
-          for (let k = 0; k + 1 < list.length; k++) {
-            const a = items[list[k] as number] as SepItem;
-            const b = items[list[k + 1] as number] as SepItem;
-            if (a.line === b.line || sideToTurnOffItems(a, at(a), b, at(b)) <= 0) {
-              continue;
+          let moved = false;
+          for (let k = 1; k < list.length; k++) {
+            const bIdx = list[k] as number;
+            const b = items[bIdx] as SepItem;
+            let target = -1;
+            for (let j = k - 1; j >= 0; j--) {
+              const a = items[list[j] as number] as SepItem;
+              if (a.line === b.line) break;
+              const pref = sideToTurnOffItems(a, at(a), b, at(b));
+              if (pref < 0) break;
+              if (pref > 0) target = j;
             }
-            [list[k], list[k + 1]] = [list[k + 1] as number, list[k] as number];
-            swapped = true;
+            if (target >= 0) {
+              list.splice(k, 1);
+              list.splice(target, 0, bIdx);
+              moved = true;
+            }
           }
-          if (!swapped) break;
+          if (!moved) break;
         }
         const wanted = list.map((i) => at(items[i] as SepItem));
         const gaps = list.slice(0, -1).map((i, k) => {
@@ -1013,13 +1092,15 @@ export function apart(
   edges: readonly RouteEdge[],
   nodes: readonly RouteNode[],
   groups: readonly RouteGroup[] = [],
+  walls: readonly Rect[] = [],
 ): Map<string, RoutedRail> {
   const ends = new Map(edges.map((e) => [e.id, [e.from, e.to] as const]));
   const byId = new Map(edges.map((e) => [e.id, e]));
   const { byRoute, byLine } = stretchesOf(found, byId);
   let nextTrunkId = 1;
   const allocTrunkId = () => nextTrunkId++;
-  for (const line of byLine.values()) spread(line, side, nodes, ends, byId, groups, allocTrunkId);
+  for (const line of byLine.values())
+    spread(line, side, nodes, ends, byId, groups, walls, allocTrunkId);
   separate(byLine.values());
 
   const routes = new Map<string, RoutedRail>();

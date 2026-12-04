@@ -143,4 +143,23 @@ step "Ping-Pong" {
     expect(q.stepCalloutCollisions).toBe(0);
     expect(q.flowForward).toBe(1);
   });
+
+  it('does not count a straddling shared-trunk inter-zone Y-fork as misalignment jogs', () => {
+    const dsl = `
+group left "Left" {
+  node hub "Hub"
+}
+group right "Right" {
+  node up "Up"
+  node down "Down"
+}
+step "Fork" {
+  animate hub --> up : "Upper"
+  animate hub --> down : "Lower" [parallel: true]
+}
+`;
+    const q = qualityOf(dsl);
+    expect(q.jogs).toBe(0);
+    expect(q.sharedCrossings).toBe(0);
+  });
 });

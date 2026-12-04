@@ -1286,6 +1286,59 @@ describe('orthogonal crossing gaps in buildScene', () => {
     expect(railPathById(scene2, 'bi1->bi2')).toBe('M 100 90 L 100 220');
   });
 
+  it('scopes cornerVias per component so a third component corner never suppresses an unrelated crossing gap', () => {
+    const scene = buildScene(
+      emptyView([
+        // Two unrelated rails crossing cleanly at (100, 100).
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 200 },
+        ]),
+        // A third unrelated rail (distinct endpoints & style) whose rounded corner via sits at (100, 100).
+        makeEdge(
+          'c1->c2',
+          [
+            { x: 40, y: 100 },
+            { x: 100, y: 100 },
+            { x: 100, y: 40 },
+          ],
+          'dashed',
+        ),
+      ]),
+    );
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 200 100');
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 0 L 100 94 M 100 106 L 100 200');
+
+    // Conversely, an internal 4-way corner vertex inside one merged trunk component is never broken.
+    const sameCompScene = buildScene(
+      emptyView([
+        makeEdge('a->hub', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        makeEdge('b->hub', [
+          { x: 100, y: 0 },
+          { x: 100, y: 200 },
+        ]),
+        makeEdge('c->hub', [
+          { x: 0, y: 100 },
+          { x: 100, y: 100 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    const trunk = findAll(sameCompScene, (e) =>
+      String(e.attrs.class).includes('dav-edge-trunk'),
+    )[0];
+    expect(trunk).toBeDefined();
+    const trunkPaths = trunk ? findAll(trunk, (e) => e.attrs.class === 'dav-rail') : [];
+    expect(trunkPaths.some((p) => String(p.attrs.d).includes('L 100 94 M 100 106'))).toBe(false);
+  });
+
   it('includes focused or animated empty-group endpoints inside stepFrame', () => {
     const dsl = [
       'node client "Client"',
