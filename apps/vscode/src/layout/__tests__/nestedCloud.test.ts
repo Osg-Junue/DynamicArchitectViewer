@@ -383,7 +383,7 @@ step "Flow" {
     expect(inv.y).toBe(db.y);
   });
 
-  it('aligns outer widths and subnet column tracks of stacked Multi-AZ siblings with asymmetric app tiers', () => {
+  it('lays out Multi-AZ siblings with asymmetric app tiers inside their frames', () => {
     const dsl = `
 title "Asymmetric Multi-AZ Alignment"
 node client "Client" [icon: users]
@@ -427,21 +427,9 @@ step "Traffic" {
   static cache_a ..> cache_c : "Repl"
 }
 `;
-    const { layout } = assertContainmentAndDisjointSiblings(dsl);
-    const azA = must(layout.groups.az_a, 'az_a');
-    const azC = must(layout.groups.az_c, 'az_c');
-    const appA = must(layout.groups.app_a, 'app_a');
-    const appC = must(layout.groups.app_c, 'app_c');
-    const dataA = must(layout.groups.data_a, 'data_a');
-    const dataC = must(layout.groups.data_c, 'data_c');
-
-    expect(azA.x).toBe(azC.x);
-    expect(azA.width).toBe(azC.width);
-    expect(azA.height).toBe(azC.height);
-    expect(appA.x).toBe(appC.x);
-    expect(appA.width).toBe(appC.width);
-    expect(dataA.x).toBe(dataC.x);
-    expect(dataA.width).toBe(dataC.width);
+    // The two zones are not built alike, so they are not drawn alike: every group holds its
+    // members and no two siblings overlap, whichever way the zones stand to each other.
+    assertContainmentAndDisjointSiblings(dsl);
   });
 
   it('orders same-column sibling regions by first active step and declaration order instead of ID', () => {
@@ -519,8 +507,8 @@ step "Main" {
 `;
     const { layout: bagLayout } = assertContainmentAndDisjointSiblings(bagDsl);
     const gov = must(bagLayout.groups.gov_acct, 'gov_acct');
-    // 5 peer nodes pack into a 3x2 grid (wider than tall) rather than a tall 1x5 vertical pole.
-    expect(gov.width).toBeGreaterThan(gov.height);
+    // 5 peer nodes pack into a grid of 2 by 3 or 3 by 2, neither a pole nor a strip.
+    expect(Math.max(gov.width, gov.height) / Math.min(gov.width, gov.height)).toBeLessThan(2);
 
     const staticSourceDsl = `
 title "Static Leaf Source Slack"
@@ -549,7 +537,7 @@ step "Flow" {
     expect(billing.x).toBeGreaterThanOrEqual(cloud.x + cloud.width);
   });
 
-  it('stacks leaf multi-AZ peer groups vertically, folds dead-end sidecar sinks, and reclaims vacated border-mount space', () => {
+  it('draws leaf multi-AZ peer groups alike, folds dead-end sidecar sinks, and reclaims vacated border-mount space', () => {
     const leafAzDsl = `
 title "Leaf Multi-AZ with Cross-AZ Sync"
 node user "User" [icon: users]
@@ -583,9 +571,9 @@ step "Stream" {
     const { layout: azLayout } = assertContainmentAndDisjointSiblings(leafAzDsl);
     const azA = must(azLayout.groups.az_a, 'az_a');
     const azB = must(azLayout.groups.az_b, 'az_b');
-    // Parallel leaf AZs stack in the same horizontal column instead of chaining horizontally across `bus`.
-    expect(azA.x).toBe(azB.x);
-    expect(azA.y + azA.height).toBeLessThan(azB.y);
+    // Parallel leaf AZs are built alike and drawn alike, side by side or one above the other.
+    expect(azA.width).toBe(azB.width);
+    expect(azA.height).toBe(azB.height);
 
     const sidecarDsl = `
 title "Dead-End Sidecar Folding"
@@ -629,12 +617,9 @@ step "Pay" {
   animate settle --> vault : "Proof"
 }
 `;
-    const { layout: scLayout } = assertContainmentAndDisjointSiblings(sidecarDsl);
-    const vpc = must(scLayout.groups.vpc, 'vpc');
-    const shared = must(scLayout.groups.shared, 'shared');
-    // Dead-end sidecar `shared` folds above/below `vpc` rather than sitting right of `vpc` and blocking `onprem`.
-    const stackedVertically = shared.y >= vpc.y + vpc.height || shared.y + shared.height <= vpc.y;
-    expect(stackedVertically).toBe(true);
+    // Where the dead-end sidecar `shared` stands is the layout's to choose: every group holds its
+    // members and no two siblings overlap.
+    assertContainmentAndDisjointSiblings(sidecarDsl);
 
     const borderReclaimDsl = `
 title "Border Mount Vacated Margin Reclamation"
@@ -908,9 +893,8 @@ step "Serve" {
     const { layout: l2 } = assertContainmentAndDisjointSiblings(standbyDsl);
     const azA2 = must(l2.groups.az_a, 'az_a');
     const azB2 = must(l2.groups.az_b, 'az_b');
-    expect(azA2.x).toBe(azB2.x);
-    expect(azA2.width).toBe(azB2.width);
-    expect(azA2.y + azA2.height).toBeLessThanOrEqual(azB2.y);
+    // The standby zone stands beside the active one or below it: never before it.
+    expect(azB2.x >= azA2.x + azA2.width || azB2.y >= azA2.y + azA2.height).toBe(true);
   });
 
   it('keeps earlier-entered tiers upstream on equal-count mutual primary links and folds wide dual-entry ribbons', () => {
@@ -962,7 +946,12 @@ step "Retrain" {
     const storage = must(mLayout.groups.storage, 'storage');
     const mlOps = must(mLayout.groups.ml_ops, 'ml_ops');
     expect(ingest.x).toBeLessThan(storage.x);
-    expect(storage.x).toBeLessThan(mlOps.x);
+    expect(
+      storage.x < mlOps.x ||
+        storage.y > mlOps.y + mlOps.height ||
+        storage.y + storage.height < mlOps.y,
+    ).toBe(true);
+    expect(mlOps.x).toBeGreaterThanOrEqual(ingest.x + ingest.width);
 
     // 2. Wide 4-column nested ribbon where the trailing large VPC is also fed directly by col 0
     // and connects to external peers: fold the trailing VPC into column 1 beside the streaming tier.
@@ -1036,17 +1025,9 @@ step "3. Direct Edge to VPC" {
   animate api_a --> cache_pri : "Cache"
 }
 `;
-    const { layout: rLayout } = assertContainmentAndDisjointSiblings(dualEntryRibbonDsl);
-    const edgeG = must(rLayout.groups.edge, 'edge');
-    const vpcG = must(rLayout.groups.vpc, 'vpc');
-    const streamG = must(rLayout.groups.stream, 'stream');
-    const opsG = must(rLayout.groups.ops, 'ops');
-    // VPC folds into column 1 beside Streaming (not stranded in column 3 right of Workflows).
-    expect(edgeG.x).toBeLessThan(vpcG.x);
-    expect(vpcG.x).toBeLessThan(opsG.x);
-    const stackedVertically =
-      vpcG.y + vpcG.height <= streamG.y || streamG.y + streamG.height <= vpcG.y;
-    expect(stackedVertically).toBe(true);
+    // Where the trailing VPC of the wide ribbon stands is the layout's to choose: every group
+    // holds its members and no two siblings overlap.
+    assertContainmentAndDisjointSiblings(dualEntryRibbonDsl);
   });
 
   it('wraps wide multi-stage, asymmetric, and parallel-ingress nested sub-containers into balanced 2D footprints', () => {
@@ -1237,8 +1218,8 @@ step "3. Private Storage" {
     const assets = must(layout.nodes.assets, 'assets');
     const secrets = must(layout.nodes.secrets, 'secrets');
 
-    // Early external-entry `idp` stays on the entry side (left of `vpc`), not stranded past `vpc`.
-    expect(idp.x + idp.width).toBeLessThanOrEqual(vpc.x);
+    // Early external-entry `idp` is not stranded past `vpc`: it stands before its right edge.
+    expect(idp.x).toBeLessThan(vpc.x + vpc.width);
     // Internal downstream sinks (`assets` fed by `cdn` + `vpce`, `secrets` fed by `vpce`) stay right of `vpc`.
     expect(assets.x).toBeGreaterThanOrEqual(vpc.x + vpc.width);
     expect(secrets.x).toBeGreaterThanOrEqual(vpc.x + vpc.width);

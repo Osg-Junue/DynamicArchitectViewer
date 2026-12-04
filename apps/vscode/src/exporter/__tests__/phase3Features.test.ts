@@ -135,14 +135,36 @@ describe('Phase 3 features: dashed borders, border mounts, group endpoints, new 
     const igw = must(layout.nodes.igw, 'igw');
     const vpce = must(layout.nodes.vpce, 'vpce');
 
-    const igwStation = stationRect(igw, 'router');
-    const vpceStation = stationRect(vpce, 'router');
-    const igwCx = igwStation.x + igwStation.width / 2;
-    const vpceCx = vpceStation.x + vpceStation.width / 2;
+    const center = (r: { x: number; y: number; width: number; height: number }) => ({
+      x: r.x + r.width / 2,
+      y: r.y + r.height / 2,
+    });
+    /** The side of the VPC that the station of a mounted node stands on. */
+    const sideOf = (node: typeof igw): string | undefined => {
+      const c = center(stationRect(node, 'router'));
+      const within = (a: number, lo: number, hi: number) => a >= lo - 1 && a <= hi + 1;
+      const alongX = within(c.x, vpc.x, vpc.x + vpc.width);
+      const alongY = within(c.y, vpc.y, vpc.y + vpc.height);
+      if (alongY && Math.abs(c.x - vpc.x) <= 1) return 'left';
+      if (alongY && Math.abs(c.x - (vpc.x + vpc.width)) <= 1) return 'right';
+      if (alongX && Math.abs(c.y - vpc.y) <= 1) return 'top';
+      if (alongX && Math.abs(c.y - (vpc.y + vpc.height)) <= 1) return 'bottom';
+      return undefined;
+    };
+    /** The side of the VPC that looks at what stands at `to`: fully beyond that side of it. */
+    const facing = (to: { x: number; y: number; width: number; height: number }): string[] => {
+      const sides: string[] = [];
+      if (to.x + to.width <= vpc.x) sides.push('left');
+      if (to.x >= vpc.x + vpc.width) sides.push('right');
+      if (to.y + to.height <= vpc.y) sides.push('top');
+      if (to.y >= vpc.y + vpc.height) sides.push('bottom');
+      return sides;
+    };
 
-    // IGW faces left (Shield), VPCE faces right (ECR / Secrets Manager).
-    expect(Math.abs(igwCx - vpc.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(vpceCx - (vpc.x + vpc.width))).toBeLessThanOrEqual(1);
+    // Each stands on a side of the VPC, the side that looks at what it connects to outside:
+    // IGW at AWS Shield, VPCE at the managed services (ECR / Secrets Manager).
+    expect(facing(must(layout.nodes.shield, 'shield'))).toContain(sideOf(igw));
+    expect(facing(must(layout.groups.managed, 'managed'))).toContain(sideOf(vpce));
 
     // Deterministic across runs.
     expect(computeLayout(doc)).toEqual(layout);

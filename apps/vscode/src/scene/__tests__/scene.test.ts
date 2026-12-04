@@ -841,14 +841,22 @@ describe('focus from state and static', () => {
 });
 
 describe('self-loop room', () => {
-  it('is kept for a node placed under a child group', () => {
+  it('is kept above a node that stands beside or under a child group', () => {
     const { document } = parse(
       'group o {\n  group i {\n    node b\n    node x\n    node y\n    node d\n  }\n  node c\n}\nstep "S" {\n  static b --> d\n  static x --> c\n  static y --> c\n  animate c --> c\n}\n',
     );
     const layout = computeLayout(document);
-    const inner = layout.groups.i as Rect;
+    const outer = layout.groups.o as Rect;
     const node = layout.nodes.c as Rect;
-    expect(node.y - (inner.y + inner.height)).toBeGreaterThanOrEqual(58);
+    // The loop is drawn in the 30 above the node. Nothing but the frame around the node comes
+    // into that room, wherever the node stands, and the frame leaves it beside its own padding.
+    const room: Rect = { x: node.x, y: node.y - 30, width: node.width, height: 30 };
+    const others = [
+      layout.groups.i as Rect,
+      ...Object.entries(layout.nodes).flatMap(([id, r]) => (id === 'c' ? [] : [r])),
+    ];
+    for (const other of others) expect(rectOverlaps(room, other)).toBe(false);
+    expect(node.y - outer.y).toBeGreaterThanOrEqual(30 + 16);
   });
 });
 

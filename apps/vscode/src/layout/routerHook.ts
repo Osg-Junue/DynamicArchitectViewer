@@ -8,12 +8,22 @@ export interface RailMeasure {
   railBends: number;
   railLen: number;
   railLeft: number;
+  /**
+   * How far the lines of the flow that were asked about lead to the left or upwards along their
+   * drawn rails, in px. Only measured when the evaluator is given those lines.
+   */
+  flowAgainst?: number;
   y1: number;
   /** Restores the scene router's 1-slot cache to this routed layout so `resolveView` hits cache. */
   pin?: () => void;
 }
 
-export type RailEvaluator = (doc: DavDocument, layout: Layout) => RailMeasure;
+/** `flow`: lines of the flow as [from, to], to measure how far they lead against their natural way. */
+export type RailEvaluator = (
+  doc: DavDocument,
+  layout: Layout,
+  flow?: ReadonlyArray<readonly [string, string]>,
+) => RailMeasure;
 
 /** Optional per-container diagnostic trace emitted during budgeted layout selection. */
 export interface ContainerSelectionLog {

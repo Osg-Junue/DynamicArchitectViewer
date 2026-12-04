@@ -6,6 +6,7 @@ import { optimizeExternalBoundaryGroups, reshapeSharedFoundations } from './boun
 import { computeColumnLayout, computeSingleGroupLayout } from './columns';
 import { alignExternalActors, polishBoundaryAlignment } from './externalActorAlign';
 import { analyzeFlow, findDirectedPath, flowPairKey } from './flow';
+import { computeFlowLayout } from './flow2d';
 import { alignLeafExternalPeers, flattenOrphanRowLeafGroups } from './leafPeerAlign';
 import {
   enforceLikeGroups,
@@ -108,6 +109,16 @@ function layoutCacheKey(doc: DavDocument): string {
  *   Pareto no-regression container selector (`selectBudgetedLayout`) over real overview rails.
  */
 export function computeLayout(doc: DavDocument): Layout {
+  // The placement written from zero (`flow2d.ts`) lays every diagram out. The placement of
+  // before, described above, is kept for comparison only: `globalThis.__davEngine = 'now'`, or
+  // `DAV_ENGINE=now` in a test run.
+  const trial = globalThis as { __davEngine?: string; __davFlowParams?: object };
+  const before =
+    trial.__davEngine === 'now' ||
+    (trial.__davEngine !== 'zero' &&
+      typeof process !== 'undefined' &&
+      process.env?.DAV_ENGINE === 'now');
+  if (!before) return computeFlowLayout(doc, trial.__davFlowParams ?? {});
   const evaluator = getRailEvaluator();
   const recording = getSelectionLogRecorder() !== undefined;
   const cacheKey = evaluator && doc.groups.length > 1 ? layoutCacheKey(doc) : undefined;

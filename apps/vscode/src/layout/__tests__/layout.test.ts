@@ -50,16 +50,17 @@ describe('column gaps around nested groups', () => {
     expect(gap(3, 'a', 'b')).toBe(NODE_SIZE.width + 36);
   });
 
-  it('makes room for a frame edge, however deep the nesting', () => {
-    expect(gap(1, 'c', 'd')).toBe(NODE_SIZE.width + 36 + 16);
-    expect(gap(5, 'c', 'd')).toBe(gap(1, 'c', 'd'));
+  it('makes room for every frame edge between two columns', () => {
+    // 32 between a node and a frame, and 16 of padding inside each frame.
+    expect(gap(1, 'c', 'd')).toBe(NODE_SIZE.width + 32 + 16);
+    expect(gap(5, 'c', 'd')).toBe(gap(1, 'c', 'd') + 4 * 16);
   });
 
-  it('shares the padding between frames nested along one edge', () => {
+  it('gives every nested frame its own padding', () => {
     const { nodes, groups } = nested(4);
     const left = (nodes.d?.x ?? 0) - (groups.g0?.x ?? 0);
-    expect(left).toBeCloseTo(16);
-    expect((groups.g3?.x ?? 0) - (groups.g0?.x ?? 0)).toBeCloseTo(12);
+    expect(left).toBeCloseTo(4 * 16);
+    expect((groups.g3?.x ?? 0) - (groups.g0?.x ?? 0)).toBeCloseTo(3 * 16);
   });
 });
 
@@ -186,9 +187,19 @@ step "S" {
   static login --> auth
   static catalog --> shop
 }`);
-    expect(stacked.groups.backend?.y).toBeGreaterThan(
-      (stacked.groups.frontend?.y ?? 0) + (stacked.groups.frontend?.height ?? 0),
-    );
+    // The two groups make a grid of two by two, as rows or as columns: each of the three lines
+    // runs level or straight down.
+    const at = (id: string) => stacked.nodes[id] ?? { x: Number.NaN, y: Number.NaN };
+    for (const [from, to] of [
+      ['login', 'catalog'],
+      ['login', 'auth'],
+      ['catalog', 'shop'],
+    ] as const) {
+      const a = at(from);
+      const b = at(to);
+      expect(a.x === b.x || a.y === b.y, `${from} -> ${to}`).toBe(true);
+      expect(b.x >= a.x && b.y >= a.y, `${from} -> ${to}`).toBe(true);
+    }
   });
 
   it('terminates on cycles', () => {
@@ -206,11 +217,15 @@ step "S" {
     expect(backEdgesOf(document)).toEqual([
       { from: 'a', to: 'b', loop: ['b', 'c', 'a'], root: 'x' },
     ]);
-    // Left out, the edge points back: a, declared before b, stands at the far end of the loop.
+    // One line of the loop has to point back: the other three lines of the diagram point right.
     const x = (id: string) => layout.nodes[id]?.x ?? Number.NaN;
-    expect(x('x')).toBeLessThan(x('b'));
-    expect(x('b')).toBeLessThan(x('c'));
-    expect(x('c')).toBeLessThan(x('a'));
+    const lines = [
+      ['x', 'b'],
+      ['a', 'b'],
+      ['b', 'c'],
+      ['c', 'a'],
+    ] as const;
+    expect(lines.filter(([from, to]) => x(from) < x(to))).toHaveLength(3);
     // A self-loop closes no loop of columns, and a two-way edge counts one way only.
     expect(
       backEdgesOf(

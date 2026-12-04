@@ -11,7 +11,11 @@ import type { ResolvedNode } from './resolve';
  * (avoiding `resolve.ts` / `calloutPlace.ts` overhead and side effects) and captures a
  * route-cache snapshot so the winning layout can be pinned for zero double-routing.
  */
-export function measureRoutedRails(doc: DavDocument, layout: Layout): RailMeasure {
+export function measureRoutedRails(
+  doc: DavDocument,
+  layout: Layout,
+  flow?: ReadonlyArray<readonly [string, string]>,
+): RailMeasure {
   const nodes: ResolvedNode[] = [];
   const nodeById = new Map<string, ResolvedNode>();
   for (const n of doc.nodes) {
@@ -64,8 +68,27 @@ export function measureRoutedRails(doc: DavDocument, layout: Layout): RailMeasur
     });
   }
 
+  // How far the given lines of the flow lead to the left or upwards along their drawn rails.
+  let flowAgainst: number | undefined;
+  if (flow) {
+    const asked = new Set(flow.map(([from, to]) => `${from} > ${to}`));
+    flowAgainst = 0;
+    for (const edge of edges) {
+      if (!('points' in edge.path)) continue;
+      const along = asked.has(`${edge.from} > ${edge.to}`);
+      if (!along && !asked.has(`${edge.to} > ${edge.from}`)) continue;
+      const pts = along ? edge.path.points : [...edge.path.points].reverse();
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        if (a && b) flowAgainst += Math.max(0, a.x - b.x) + Math.max(0, a.y - b.y);
+      }
+    }
+  }
+
   return {
     ...measureRailsFromEdges(edges),
+    ...(flowAgainst !== undefined ? { flowAgainst } : {}),
     pin: () => restoreRouteCaches(snap),
   };
 }

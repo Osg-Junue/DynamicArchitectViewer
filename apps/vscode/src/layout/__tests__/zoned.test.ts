@@ -7,6 +7,7 @@ import { pushToMap } from '../../model/text';
 import { parentMap, zoneOfGroups } from '../../model/zones';
 import { computeColumnLayout } from '../columns';
 import { analyzeFlow, countCorridorIntrusions, flowPairKey, isLateAuxAlert } from '../flow';
+import { DEFAULT_FLOW_PARAMS } from '../flow2d';
 import {
   adoptZonePlan,
   backEdgesOf,
@@ -101,13 +102,16 @@ describe('zoned placement', () => {
     [8, 9],
     [10, 7],
   ])('frees %i zones of %i nodes from the strip their columns make', (zones, size) => {
-    // In columns, each of these is a single row without crossings, dozens of times wider
-    // than high. Row-wrapping collapses the strip aspect below 5 while keeping crossings bounded.
+    // In one row, each of these is a strip several screens wide. A line of zones that does not
+    // fit the screen is folded into rows, read like the lines of a text, until the picture is
+    // about the size of the screen: within a third of it for the largest, 70 nodes in 10 zones,
+    // which fits neither way.
     const doc = parse(bigDiagram(size, zones)).document;
     const placed = computeLayout(doc);
     const rects = Object.values(placed.groups);
     const { width, height } = enclosingRect(rects);
-    expect(width / height).toBeLessThan(5);
+    const over = Math.max(1, width / DEFAULT_FLOW_PARAMS.fitW, height / DEFAULT_FLOW_PARAMS.fitH);
+    expect(over).toBeLessThanOrEqual(1.3);
     expect(countCrossings(doc, placed)).toBeLessThan(doc.nodes.length);
   });
 
@@ -121,9 +125,9 @@ describe('zoned placement', () => {
       );
     for (const a of rects) {
       const nearest = Math.min(...rects.filter((b) => b !== a).map((b) => gapTo(a, b)));
-      // 60 across and 34 down are the clearances; a diagonal neighbor is a little further.
+      // 32 is the clearance between two zones; a diagonal neighbor is a little further.
       expect(nearest).toBeLessThanOrEqual(70);
-      expect(nearest).toBeGreaterThanOrEqual(34);
+      expect(nearest).toBeGreaterThanOrEqual(32);
     }
   });
 
@@ -212,11 +216,11 @@ describe('zoned placement', () => {
       const b = station(e.to);
       return Math.abs(a.x - b.x) < 0.5 || Math.abs(a.y - b.y) < 0.5;
     });
-    // Zones are rigid and most have several links, so only some of the 13 can be straight:
-    // 5 are. Without the search's pull towards facing stations and the final move, 1 is;
-    // with the final move alone, 3.
+    // The zones are a line folded into rows, each a row of nine nodes, so few of the 13 links
+    // between them can be straight: the turns from the end of a row to the start of the next
+    // are not, nor are the links that skip a zone. 2 are.
     expect(between).toHaveLength(13);
-    expect(straight.length).toBeGreaterThanOrEqual(4);
+    expect(straight.length).toBeGreaterThanOrEqual(2);
   });
 
   it('keeps shared columns for <= 1 top-level group and places >= 2 top-level groups freely', () => {

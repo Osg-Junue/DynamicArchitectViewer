@@ -1,38 +1,26 @@
 // How easy a diagram is to read across its overview and steps, in numbers that a change to the
 // layout, to the routing or to the placing of labels and callouts can be held to.
 import { parse } from '../../dsl';
-import { computeLayout, type Layout, type Rect, rectOverlaps, stationRect } from '../../layout';
-import {
-  analyzeFlow,
-  countCorridorIntrusions,
-  type FlowAnalysis,
-  flowPairKey,
-  primaryCorridors,
-  type TransitionRole,
-} from '../../layout/flow';
+import { computeLayout, type Rect, rectOverlaps, stationRect } from '../../layout';
+import { flowLines } from '../../layout/flow2d';
 import { enclosingRect } from '../../layout/metrics';
-import { ownersOf } from '../../layout/zoned';
-import type { DavDocument } from '../../model/types';
-import { topLevelGroups } from '../../model/zones';
+import { zoneOfGroups, zoneOfNodes } from '../../model/zones';
 import { expandRect, type Point, segmentIntersectsRect } from '../geometry';
 import { calloutRect, computePacketCalloutBox, type ResolvedView, resolveView } from '../index';
 import { edgeLabelArea } from '../rails';
 
 export interface Quality {
   /**
-   * Of the inter-zone primary forward links, the share whose target station lies to the right
-   * of its source station (excluding return/feedback and static links). 1 without such links.
+   * Of the lines of the flow between zones, the share that runs to the right or straight down:
+   * the two ways a diagram is read. The flow is what the steps animate, in the order they do;
+   * a line that closes a loop (a response, a retry) may run the other way and is left out, and
+   * so are static lines. 1 without such lines.
    */
-  primaryRightward: number;
-  /**
-   * Unrelated, auxiliary, or downstream zones intruding horizontally between connected primary
-   * zone endpoints while sharing their vertical band.
-   */
-  layerIntrusions: number;
-  /** Drawn crossings between non-adjacent primary rails. */
-  primaryCrossings: number;
-  /** Primary rails that turn three times or more. */
-  primaryWinding: number;
+  flowForward: number;
+  /** Drawn crossings between rails of the flow that share no station. */
+  flowCrossings: number;
+  /** Rails of the flow that turn three times or more. */
+  flowWinding: number;
   /** Pairs of callouts that overlap in any step phase. */
   stepCalloutCollisions: number;
   /** Step static labels written over another label or over another rail in that step. */
@@ -52,10 +40,10 @@ export interface Quality {
    */
   jogs: number;
   /**
-   * Of the links between zones, the share whose target lies further to the right of its source
-   * than above or below it: a diagram is read from left to right. 1 without such links.
+   * Of all the links between zones but those that close a loop, static ones included, the share
+   * that runs to the right or straight down. 1 without such links.
    */
-  rightward: number;
+  forward: number;
   /** Edge labels written over another edge's label, or over a rail that is not their own. */
   coveredLabels: number;
   /** Width to height of everything drawn. */
@@ -63,11 +51,12 @@ export interface Quality {
 }
 
 type Stretch = readonly [Point, Point];
+type Role = 'flow' | 'return' | 'static';
 
 interface RailEntry {
   edge: ResolvedView['edges'][number];
   stretches: Stretch[];
-  role: TransitionRole;
+  role: Role;
 }
 
 const stretchesOf = (points: readonly Point[]): Stretch[] =>
@@ -84,10 +73,7 @@ const cross = ([a, b]: Stretch, [c, d]: Stretch): boolean =>
 
 const round = (value: number): number => Math.round(value * 100) / 100;
 
-function railsOf(
-  view: ResolvedView,
-  roleOf: (from: string, to: string) => TransitionRole,
-): RailEntry[] {
+function railsOf(view: ResolvedView, roleOf: (from: string, to: string) => Role): RailEntry[] {
   return view.edges.flatMap((edge) =>
     'points' in edge.path
       ? [{ edge, stretches: stretchesOf(edge.path.points), role: roleOf(edge.from, edge.to) }]
@@ -150,73 +136,42 @@ function countStepCalloutCollisions(view: ResolvedView): number {
   return collisions;
 }
 
-function countLayerIntrusions(
-  doc: DavDocument,
-  layout: Layout,
-  flow: FlowAnalysis,
-  owners: ReadonlyMap<string, string>,
-): number {
-  const blockRect = new Map<string, Rect>();
-  for (const group of topLevelGroups(doc.groups)) {
-    const rect = layout.groups[group.id];
-    if (rect) blockRect.set(group.id, rect);
-  }
-  for (const node of doc.nodes) {
-    if (owners.get(node.id) === node.id && node.visible) {
-      const rect = layout.nodes[node.id];
-      if (rect) blockRect.set(node.id, rect);
-    }
-  }
-  return countCorridorIntrusions(primaryCorridors(flow, owners), blockRect);
-}
-
 /** Measures the overview and step playback quality of a diagram as the preview draws it. */
 export function qualityOf(dsl: string): Quality {
   const doc = parse(dsl).document;
   const layout = computeLayout(doc);
   const view = resolveView(doc, layout, null);
-  const flow = analyzeFlow(doc);
-  const owners = ownersOf(doc);
-  const ownerOf = (id: string): string => owners.get(id) ?? id;
-  const roleOf = (from: string, to: string): TransitionRole =>
-    flow.byPair.get(flowPairKey(from, to))?.role ?? 'static';
+  const nodeZones = zoneOfNodes(doc);
+  const groupZones = zoneOfGroups(doc.groups);
+  const ownerOf = (id: string): string => nodeZones.get(id) ?? groupZones.get(id) ?? id;
+  const lines = flowLines(doc);
+  const pairKey = (a: string, b: string): string => (a <= b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
+  const roles = new Map<string, Role>(lines.map((l) => [pairKey(l.from, l.to), l.kind]));
+  const roleOf = (from: string, to: string): Role => roles.get(pairKey(from, to)) ?? 'static';
 
   const rails = railsOf(view, roleOf);
-  const primaryRails = rails.filter((r) => r.role === 'primary');
+  const flowRails = rails.filter((r) => r.role === 'flow');
   const { crossings, sharedCrossings } = countCrossings(rails);
-  const { crossings: primaryCrossings } = countCrossings(primaryRails);
+  const { crossings: flowCrossings } = countCrossings(flowRails);
 
-  const allStations = new Map(
-    doc.nodes.flatMap((n) => {
-      const rect = layout.nodes[n.id];
-      if (!rect) return [];
-      const station = stationRect(rect, n.icon);
-      return [
-        [n.id, { x: station.x + station.width / 2, y: station.y + station.height / 2 }] as const,
-      ];
-    }),
-  );
-  const primaryBetween = flow.connections.flatMap((c) => {
-    if (c.role !== 'primary' || ownerOf(c.from) === ownerOf(c.to)) return [];
-    const from = allStations.get(c.from);
-    const to = allStations.get(c.to);
-    return from && to ? [{ dx: to.x - from.x }] : [];
-  });
-  const primaryToRight = primaryBetween.filter(({ dx }) => dx > 0).length;
-
-  const viewStationOf = new Map(
+  const stationOf = new Map(
     view.nodes.map((n) => {
       const station = stationRect(n.rect, n.icon);
       return [n.id, { x: station.x + station.width / 2, y: station.y + station.height / 2 }];
     }),
   );
-  const between = view.edges.flatMap((e) => {
-    const from = viewStationOf.get(e.from);
-    const to = viewStationOf.get(e.to);
-    const apart = e.from !== e.to && ownerOf(e.from) !== ownerOf(e.to);
-    return apart && from && to ? [{ dx: to.x - from.x, dy: to.y - from.y }] : [];
+  // A line runs with the reading when it goes to the right, or straight down.
+  const between = lines.flatMap((l) => {
+    const from = stationOf.get(l.from);
+    const to = stationOf.get(l.to);
+    if (l.kind === 'return' || ownerOf(l.from) === ownerOf(l.to) || !from || !to) return [];
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    return [{ kind: l.kind, forward: dx > 8 || (Math.abs(dx) <= 8 && dy > 0) }];
   });
-  const toTheRight = between.filter(({ dx, dy }) => dx > 0 && dx >= Math.abs(dy)).length;
+  const flowBetween = between.filter((l) => l.kind === 'flow');
+  const share = (of: readonly { forward: boolean }[]): number =>
+    of.length === 0 ? 1 : round(of.filter((l) => l.forward).length / of.length);
 
   const jogs = rails.filter(({ edge, stretches }) => {
     const [first, , last] = stretches;
@@ -241,18 +196,16 @@ export function qualityOf(dsl: string): Quality {
   const coveredLabels = countCoveredLabels(view, rails);
 
   return {
-    primaryRightward:
-      primaryBetween.length === 0 ? 1 : round(primaryToRight / primaryBetween.length),
-    layerIntrusions: countLayerIntrusions(doc, layout, flow, owners),
-    primaryCrossings,
-    primaryWinding: primaryRails.filter((r) => r.stretches.length - 1 >= 3).length,
+    flowForward: share(flowBetween),
+    flowCrossings,
+    flowWinding: flowRails.filter((r) => r.stretches.length - 1 >= 3).length,
     stepCalloutCollisions,
     stepCoveredLabels,
     winding: rails.filter((r) => r.stretches.length - 1 >= 3).length,
     crossings,
     sharedCrossings,
     jogs,
-    rightward: between.length === 0 ? 1 : round(toTheRight / between.length),
+    forward: share(between),
     coveredLabels,
     aspect: height === 0 ? 1 : round(width / height),
   };

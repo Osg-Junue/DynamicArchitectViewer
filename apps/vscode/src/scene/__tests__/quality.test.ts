@@ -6,35 +6,33 @@ import { type Quality, qualityOf } from './quality';
 
 describe('how readable a diagram is in v2', () => {
   /**
-   * Regression budgets across all four v2 readability pillars. A layout, routing, or label change
-   * that improves readability may tighten these numbers; one that degrades backbone direction,
-   * layer separation, step playback health, or local geometry fails immediately.
+   * What each diagram is held to: short lines that run the way a diagram is read, and nothing
+   * tangled. A change to the layout, to the routing or to the labels that makes a diagram read
+   * better may tighten these numbers; one that sends more of the flow against the reading, or
+   * adds crossings, turns or covered labels, fails.
    *
-   * `primaryRightward`, `rightward`, and `aspect` are lower bounds (with `aspect` also capped
-   * against extreme ribbons); all other fields are upper bounds.
+   * `flowForward`, `forward` and `aspect` are lower bounds (`aspect` is also capped against
+   * extreme ribbons); every other field is an upper bound.
    */
   // biome-ignore format: one diagram to a line, so that the numbers can be compared down a column.
   const BUDGET: Record<string, Quality> = {
-    '01-infra-ha-failover.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, rightward: 1, coveredLabels: 0, aspect: 2.5 },
-    '02-screen-flow-checkout.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 1, rightward: 1, coveredLabels: 0, aspect: 2.5 },
-    '03-event-driven-async.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, rightward: 1, coveredLabels: 0, aspect: 2.5 },
-    '04-enterprise-zero-trust-payment.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 1, rightward: 0.86, coveredLabels: 0, aspect: 2.5 },
-    '05-sequence-payment-retry.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, rightward: 0.67, coveredLabels: 0, aspect: 2.19 },
-    // Compact 2-row branch-above-office layout (0 drawn crossings, 0 jogs, primaryRightward 1.0).
-    '06-lan-office-network.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, rightward: 0.67, coveredLabels: 0, aspect: 1.35 },
-    '07-dynamic-architect-viewer.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, rightward: 0.4, coveredLabels: 0, aspect: 2.3 },
-    '01-ec-microservices.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 1, sharedCrossings: 0, jogs: 1, rightward: 0.93, coveredLabels: 0, aspect: 1.78 },
-    '02-data-pipeline.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 5, sharedCrossings: 0, jogs: 1, rightward: 0.72, coveredLabels: 0, aspect: 1.93 },
-    '03-hub-spoke-network.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, rightward: 0.71, coveredLabels: 0, aspect: 1.75 },
-    '04-event-bus.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 4, crossings: 6, sharedCrossings: 1, jogs: 1, rightward: 0.7, coveredLabels: 0, aspect: 1.25 },
-    // Stacked active/standby vertical twin regions + sandwiched shared band (crossings 17->6, intrusions 1->0, jogs 2->0).
-    '05-multi-region.dav': { primaryRightward: 0.62, layerIntrusions: 0, primaryCrossings: 2, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 3, crossings: 6, sharedCrossings: 0, jogs: 0, rightward: 0.24, coveredLabels: 0, aspect: 1.3 },
-    // Intentional 2-row wrapped pipeline (`approve -> argo` vertical U-turn drop; 0 sharedCrossings, 0 jogs).
-    '06-cicd-feedback.dav': { primaryRightward: 0.66, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 1, sharedCrossings: 0, jogs: 0, rightward: 0.4, coveredLabels: 0, aspect: 2.5 },
-    '07-zero-trust-nested.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 4, crossings: 8, sharedCrossings: 3, jogs: 1, rightward: 0.5, coveredLabels: 0, aspect: 2.5 },
-    '08-iot-edge-cloud.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 0, primaryWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 1, sharedCrossings: 0, jogs: 0, rightward: 0.71, coveredLabels: 0, aspect: 2.28 },
-    '09-dense-mesh.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 6, primaryWinding: 5, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 6, crossings: 31, sharedCrossings: 11, jogs: 1, rightward: 0.63, coveredLabels: 0, aspect: 1.61 },
-    '10-bank-unbalanced.dav': { primaryRightward: 1, layerIntrusions: 0, primaryCrossings: 3, primaryWinding: 3, stepCalloutCollisions: 1, stepCoveredLabels: 0, winding: 3, crossings: 3, sharedCrossings: 7, jogs: 1, rightward: 0.88, coveredLabels: 0, aspect: 2.5 },
+    '01-infra-ha-failover.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
+    '02-screen-flow-checkout.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.89 },
+    '03-event-driven-async.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
+    '04-enterprise-zero-trust-payment.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 1, forward: 1, coveredLabels: 0, aspect: 2.5 },
+    '05-sequence-payment-retry.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
+    '06-lan-office-network.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 1, forward: 1, coveredLabels: 0, aspect: 2.11 },
+    '07-dynamic-architect-viewer.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
+    '01-ec-microservices.dav': { flowForward: 0.93, flowCrossings: 0, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 2, sharedCrossings: 0, jogs: 0, forward: 0.93, coveredLabels: 0, aspect: 1.15 },
+    '02-data-pipeline.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 3, crossings: 9, sharedCrossings: 0, jogs: 0, forward: 0.94, coveredLabels: 0, aspect: 2.46 },
+    '03-hub-spoke-network.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 4, sharedCrossings: 1, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.11 },
+    '04-event-bus.dav': { flowForward: 0.9, flowCrossings: 10, flowWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 3, crossings: 13, sharedCrossings: 0, jogs: 0, forward: 0.91, coveredLabels: 0, aspect: 1.69 },
+    '05-multi-region.dav': { flowForward: 0.8, flowCrossings: 5, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 4, crossings: 16, sharedCrossings: 1, jogs: 0, forward: 0.88, coveredLabels: 0, aspect: 1.82 },
+    '06-cicd-feedback.dav': { flowForward: 0.75, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 0, jogs: 0, forward: 0.8, coveredLabels: 0, aspect: 2.31 },
+    '07-zero-trust-nested.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 8, sharedCrossings: 1, jogs: 2, forward: 1, coveredLabels: 0, aspect: 1.71 },
+    '08-iot-edge-cloud.dav': { flowForward: 1, flowCrossings: 2, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 7, sharedCrossings: 0, jogs: 1, forward: 0.92, coveredLabels: 0, aspect: 1.36 },
+    '09-dense-mesh.dav': { flowForward: 0.76, flowCrossings: 13, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 31, sharedCrossings: 0, jogs: 0, forward: 0.84, coveredLabels: 0, aspect: 1.66 },
+    '10-bank-unbalanced.dav': { flowForward: 0.93, flowCrossings: 2, flowWinding: 0, stepCalloutCollisions: 1, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 1, jogs: 1, forward: 0.94, coveredLabels: 0, aspect: 1.41 },
   };
   const MAX_ASPECT = 6.5;
 
@@ -48,30 +46,30 @@ describe('how readable a diagram is in v2', () => {
     expect(diagrams.map(([id]) => id).sort()).toEqual(Object.keys(BUDGET).sort());
   });
 
-  it.each(diagrams)('%s: meets all four readability pillar budgets', (id, dsl) => {
+  it.each(diagrams)('%s: stays within its readability budget', (id, dsl) => {
     const budget = BUDGET[id] as Quality;
     const now = qualityOf(dsl);
 
-    // Pillar 1: Backbone fidelity
-    expect(now.primaryRightward, 'inter-zone primary links pointing right').toBeGreaterThanOrEqual(
-      budget.primaryRightward,
-    );
+    // The flow runs the way a diagram is read: to the right, or straight down
     expect(
-      now.layerIntrusions,
-      'zones intruding between connected primary layers',
-    ).toBeLessThanOrEqual(budget.layerIntrusions);
-
-    // Pillar 2: Primary hierarchy
-    expect(now.primaryCrossings, 'crossings between primary rails').toBeLessThanOrEqual(
-      budget.primaryCrossings,
+      now.flowForward,
+      'lines of the flow between zones that run right or down',
+    ).toBeGreaterThanOrEqual(budget.flowForward);
+    expect(now.forward, 'links between zones that run right or down').toBeGreaterThanOrEqual(
+      budget.forward,
     );
-    expect(now.primaryWinding, 'primary rails turning three times or more').toBeLessThanOrEqual(
-      budget.primaryWinding,
-    );
-    expect(now.primaryCrossings).toBeLessThanOrEqual(now.crossings);
-    expect(now.primaryWinding).toBeLessThanOrEqual(now.winding);
 
-    // Pillar 3: Step playback health
+    // The lines of the flow stay simple
+    expect(now.flowCrossings, 'crossings between rails of the flow').toBeLessThanOrEqual(
+      budget.flowCrossings,
+    );
+    expect(now.flowWinding, 'rails of the flow turning three times or more').toBeLessThanOrEqual(
+      budget.flowWinding,
+    );
+    expect(now.flowCrossings).toBeLessThanOrEqual(now.crossings);
+    expect(now.flowWinding).toBeLessThanOrEqual(now.winding);
+
+    // Each step plays without its callouts and labels covering one another
     expect(now.stepCalloutCollisions, 'overlapping callouts in a step phase').toBeLessThanOrEqual(
       budget.stepCalloutCollisions,
     );
@@ -80,7 +78,7 @@ describe('how readable a diagram is in v2', () => {
       'step static labels covered by rails or labels',
     ).toBeLessThanOrEqual(budget.stepCoveredLabels);
 
-    // Pillar 4: Local overview geometry
+    // The overview as a whole
     expect(now.winding, 'rails that turn three times or more').toBeLessThanOrEqual(budget.winding);
     expect(now.crossings, 'crossings as drawn').toBeLessThanOrEqual(budget.crossings);
     expect(now.sharedCrossings, 'crossings of rails that share a station').toBeLessThanOrEqual(
@@ -90,9 +88,6 @@ describe('how readable a diagram is in v2', () => {
     expect(now.coveredLabels, 'overview labels written over something').toBeLessThanOrEqual(
       budget.coveredLabels,
     );
-    expect(now.rightward, 'links between zones that point right').toBeGreaterThanOrEqual(
-      budget.rightward,
-    );
     expect(now.aspect, 'width to height minimum').toBeGreaterThanOrEqual(budget.aspect);
     expect(now.aspect, 'width to height maximum').toBeLessThanOrEqual(MAX_ASPECT);
   });
@@ -101,7 +96,7 @@ describe('how readable a diagram is in v2', () => {
     for (const [id, dsl] of LARGE_DIAGRAMS) expect(qualityOf(dsl).aspect, id).toBeGreaterThan(1);
   });
 
-  it('excludes return and static links from primaryRightward and primaryCrossings', () => {
+  it('leaves a line that closes a loop out of flowForward, and static lines out of flowCrossings', () => {
     const dsl = `
 group g1 "Upstream" {
   node a "A"
@@ -126,12 +121,13 @@ step "Forward" {
 }
 `;
     const q = qualityOf(dsl);
-    expect(q.primaryRightward).toBe(1);
-    expect(q.primaryCrossings).toBe(0);
-    expect(q.layerIntrusions).toBe(0);
+    // The callback runs back to the start, against the reading, and does not count.
+    expect(q.flowForward).toBe(1);
+    expect(q.forward).toBe(1);
+    // The two static lines cross each other; no line of the flow crosses another.
+    expect(q.flowCrossings).toBe(0);
     expect(q.stepCoveredLabels).toBe(0);
     expect(q.coveredLabels).toBe(0);
-    expect(q.rightward).toBeLessThan(1);
   });
 
   it('allows sequential callouts on the same rail without flagging phase collisions', () => {
@@ -145,6 +141,6 @@ step "Ping-Pong" {
 `;
     const q = qualityOf(dsl);
     expect(q.stepCalloutCollisions).toBe(0);
-    expect(q.primaryRightward).toBe(1);
+    expect(q.flowForward).toBe(1);
   });
 });

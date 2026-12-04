@@ -55,14 +55,17 @@ function sampleDsl(id: string): string {
 
 describe('exportSvg', () => {
   it('takes a packet round the corner of its rail instead of cutting across it', () => {
-    const dsl = 'node a\nnode b\nnode c\nstep "S" {\n  static a --> b\n  animate a --> c\n}\n';
+    // a sends to b and to c, which stand one above the other: the first line runs straight and
+    // the second, the one the second step plays, turns a corner.
+    const dsl =
+      'node a\nnode b\nnode c\nstep "One" {\n  animate a --> b\n}\nstep "Two" {\n  animate a --> c\n}\n';
     const doc = parse(dsl).document;
-    const packet = resolveView(doc, computeLayout(doc), 0).phases[0]?.[0];
+    const packet = resolveView(doc, computeLayout(doc), 1).phases[0]?.[0];
     if (!packet) throw new Error('missing packet');
     const corners = cornerShares(packet.path);
     expect(corners.length).toBeGreaterThan(0);
     const svg = exportSvg(dsl);
-    const recorded = (attrs(svg, 'animateTransform')[0]?.values ?? '')
+    const recorded = (attrs(svg, 'animateTransform')[1]?.values ?? '')
       .split(';')
       .map((value) => value.split(',').map(Number));
     // The packet's recorded positions include the start, the middle and the end of each corner.
