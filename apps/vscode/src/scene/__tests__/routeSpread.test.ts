@@ -459,4 +459,51 @@ describe('shared-endpoint same-style trunk bundling', () => {
     expect(yAh).toBeLessThan(yCh);
     expect(yCh).toBeLessThan(yBh);
   });
+
+  it('lets a rail join the trunk at its target that another rail left its source on', () => {
+    // `a` and `b` each lead to `x` and to `y`. `a -> x` runs straight along row 3, and `a -> y`
+    // leaves `a` on it; `b -> y` runs straight along row 6, and `b -> x` leaves `b` on it. Each
+    // straight rail so belongs to the trunk that leaves its source, and the rail that comes up
+    // (or down) to its target has to join it there too: one arrowhead at `x`, one at `y`.
+    const nodes = [node(1, 3), node(1, 6), node(8, 3), node(8, 6)];
+    const edges = [
+      edge('ax', 0, 2, { style: 'solid' }),
+      edge('ay', 0, 3, { style: 'solid' }),
+      edge('bx', 1, 2, { style: 'solid' }),
+      edge('by', 1, 3, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['ax', run([1, 3], [8, 3])],
+      ['ay', run([1, 3], [5, 3], [5, 6], [8, 6])],
+      ['bx', run([1, 6], [5, 6], [5, 3], [8, 3])],
+      ['by', run([1, 6], [8, 6])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
+    expect(Math.abs(last('ax') - last('bx'))).toBeLessThan(0.01);
+    expect(Math.abs(last('ay') - last('by'))).toBeLessThan(0.01);
+    // the two rails between the rows run side by side, each a rail of its own
+    const across = (id: string) => rails.get(id)?.points[1]?.x as number;
+    expect(Math.abs(across('ay') - across('bx'))).toBeGreaterThanOrEqual(7 - 0.01);
+  });
+
+  it('keeps a rail off a trunk where joining it would read as a connection that is not drawn', () => {
+    // `a -> x` runs straight along row 3 and `a -> y` leaves it upwards at column 6. `b -> x`
+    // comes up at column 3, before that branch: on one track with them it would read as if `b`
+    // led to `y` as well.
+    const nodes = [node(1, 3), node(8, 3), node(6, 1), node(3, 6)];
+    const edges = [
+      edge('ax', 0, 1, { style: 'solid' }),
+      edge('ay', 0, 2, { style: 'solid' }),
+      edge('bx', 3, 1, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['ax', run([1, 3], [8, 3])],
+      ['ay', run([1, 3], [6, 3], [6, 1])],
+      ['bx', run([3, 6], [3, 3], [8, 3])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
+    expect(Math.abs(last('ax') - last('bx'))).toBeGreaterThanOrEqual(7 - 0.01);
+  });
 });

@@ -508,6 +508,9 @@ function buildTrunkUnits(
 
   const assigned = new Uint8Array(group.length);
   const units: TrunkUnit[] = [];
+  /** The stretches of each trunk, and which trunk a stretch is in (-1: none). */
+  const comps: number[][] = [];
+  const unitOf = new Int32Array(group.length).fill(-1);
   const makeUnit = (members: Stretch[]): TrunkUnit => {
     let lo = Number.POSITIVE_INFINITY;
     let hi = Number.NEGATIVE_INFINITY;
@@ -581,18 +584,135 @@ function buildTrunkUnits(
         }
       }
       if (comp.length >= 2) {
-        const tid = allocTrunkId();
-        const members = comp.map((idx) => {
+        for (const idx of comp) {
           assigned[idx] = 1;
-          const s = group[idx] as Stretch;
-          s.trunkId = tid;
-          return s;
-        });
-        units.push(makeUnit(members));
+          unitOf[idx] = comps.length;
+        }
+        comps.push(comp);
       }
     }
   }
 
+  // A stretch that runs from one hub to another belongs to the trunk at each of them: to the
+  // rails that leave its start with it, and to the rails that come into its end with it. A trunk
+  // made at one hub so takes in what joins one of its stretches at the other hub, where every two
+  // of its stretches then either may share a track at a hub of their own, or do not lie beside
+  // each other at all. Without this, of `A --> X`, `A --> Y`, `B --> X`, `B --> Y` each target
+  // got two arrowheads side by side: the rail that had left its source in a trunk could not join
+  // the other rail into its target.
+  const poolsOf: HubPool[][] = Array.from({ length: group.length }, () => []);
+  for (const pool of ranked) for (const idx of pool.indices) (poolsOf[idx] as HubPool[]).push(pool);
+  const apartOnLine = (ia: number, ib: number): boolean => {
+    const sa = group[ia] as Stretch;
+    const sb = group[ib] as Stretch;
+    return Math.min(sa.hi, sb.hi) - Math.max(sa.lo, sb.lo) <= 0.5;
+  };
+  const shareAtSomeHub = (ia: number, ib: number): boolean =>
+    (poolsOf[ia] as HubPool[]).some(
+      (pool) => pool.indices.includes(ib) && canShareTrack(ia, ib, pool.hub, pool.roleRank),
+    );
+  // Two rails that run the same way on one track read as if the source of each led to the target
+  // of the other as well. Where both of those connections are drawn too, in the same style, that
+  // reading is true, and the two may lie on one track: `A --> Y` and `B --> X` beside `A --> X`
+  // and `B --> Y`.
+  const drawn = new Set<string>();
+  for (const e of byId.values()) {
+    if (!e.style) continue;
+    drawn.add(`${e.style}|${e.from}>${e.to}`);
+    if (e.bothWays) drawn.add(`${e.style}|${e.to}>${e.from}`);
+  }
+  const crossLinked = (ia: number, ib: number): boolean => {
+    const sa = group[ia] as Stretch;
+    const sb = group[ib] as Stretch;
+    const ea = byId.get(sa.id);
+    const eb = byId.get(sb.id);
+    if (!ea?.style || !eb || ea.style !== eb.style || sa.travelDir !== sb.travelDir) return false;
+    if (ea.bothWays || eb.bothWays) return false;
+    return (
+      drawn.has(`${ea.style}|${ea.from}>${eb.to}`) &&
+      drawn.has(`${ea.style}|${eb.from}>${ea.to}`) &&
+      noArrowCollision(sa, sb)
+    );
+  };
+  const membersOf = (idx: number): number[] =>
+    (unitOf[idx] as number) >= 0 ? (comps[unitOf[idx] as number] as number[]) : [idx];
+  /** A rail outside the two trunks that keeps to one side of one stretch and to the other side of the other. */
+  const splitBetween = (ia: number, ib: number, own: ReadonlySet<number>): boolean => {
+    const sa = group[ia] as Stretch;
+    const sb = group[ib] as Stretch;
+    for (let oi = 0; oi < group.length; oi++) {
+      if (own.has(oi)) continue;
+      const other = group[oi] as Stretch;
+      const wa = beside(sa, other);
+      if (Math.abs(wa) < WEAK) continue;
+      const wb = beside(sb, other);
+      if (Math.abs(wb) >= WEAK && Math.sign(wa) !== Math.sign(wb)) return true;
+    }
+    return false;
+  };
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const pool of ranked) {
+      for (const i of pool.indices) {
+        for (const j of pool.indices) {
+          if (j <= i) continue;
+          const ui = unitOf[i] as number;
+          const uj = unitOf[j] as number;
+          // two stretches that are in no trunk were tried at this hub already
+          if ((ui < 0 && uj < 0) || (ui >= 0 && ui === uj)) continue;
+          if (!canPair(i, j, pool.hub, pool.roleRank)) continue;
+          const a = membersOf(i);
+          const b = membersOf(j);
+          if (
+            !a.every((m) =>
+              b.every((c) => apartOnLine(m, c) || shareAtSomeHub(m, c) || crossLinked(m, c)),
+            )
+          ) {
+            continue;
+          }
+          const both = [...a, ...b];
+          // Only rails that run one way, all the same way along the line: a rail with an
+          // arrowhead at each end, or two fans that head for opposite ends of one rail, would
+          // read as leading on to the far hub.
+          const heading = (group[i] as Stretch).travelDir;
+          if (
+            !both.every((idx) => {
+              const s = group[idx] as Stretch;
+              return s.travelDir === heading && byId.get(s.id)?.bothWays !== true;
+            })
+          ) {
+            continue;
+          }
+          if (splitBetween(i, j, new Set(both))) continue;
+          let at = ui >= 0 ? ui : uj;
+          if (ui >= 0 && uj >= 0) {
+            comps[uj] = [];
+            at = ui;
+          }
+          comps[at] = both;
+          for (const idx of both) {
+            unitOf[idx] = at;
+            assigned[idx] = 1;
+          }
+          grew = true;
+        }
+      }
+    }
+  }
+
+  for (const comp of comps) {
+    if (comp.length < 2) continue;
+    const tid = allocTrunkId();
+    units.push(
+      makeUnit(
+        comp.map((idx) => {
+          const s = group[idx] as Stretch;
+          s.trunkId = tid;
+          return s;
+        }),
+      ),
+    );
+  }
   for (let i = 0; i < group.length; i++) {
     if (!assigned[i]) units.push(makeUnit([group[i] as Stretch]));
   }

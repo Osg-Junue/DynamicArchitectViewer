@@ -6859,7 +6859,7 @@ function $i(e, t, n, r, i, a) {
 	}, f = (t, n, r, i) => {
 		let a = e[t], o = e[n];
 		return Math.min(a.hi, o.hi) - Math.max(a.lo, o.lo) <= .5 ? !1 : d(t, n, r, i);
-	}, p = new Uint8Array(e.length), m = [], h = (e) => {
+	}, p = new Uint8Array(e.length), m = [], h = [], g = new Int32Array(e.length).fill(-1), _ = (e) => {
 		let t = Infinity, r = -Infinity, i = 0, a = !1, o = [];
 		for (let s of e) {
 			s.lo < t && (t = s.lo), s.hi > r && (r = s.hi), i += s.lean, s.port && (a = !0);
@@ -6878,7 +6878,7 @@ function $i(e, t, n, r, i, a) {
 	for (let t of c) {
 		let n = t.indices.filter((e) => !p[e]);
 		if (n.length < 2) continue;
-		let r = new Set(n), o = (n, a) => {
+		let r = new Set(n), a = (n, a) => {
 			let o = e[n], s = e[a];
 			for (let c = 0; c < e.length; c++) {
 				if (c === n || c === a || r.has(c) && d(n, c, t.hub, t.roleRank) && d(a, c, t.hub, t.roleRank)) continue;
@@ -6888,26 +6888,70 @@ function $i(e, t, n, r, i, a) {
 				if (Math.abs(f) >= Ji && Math.sign(u) !== Math.sign(f)) return !0;
 			}
 			return !1;
-		}, s = /* @__PURE__ */ new Set();
-		for (let r of n) {
-			if (s.has(r)) continue;
-			let i = [r];
-			s.add(r);
-			for (let e = 0; e < i.length; e++) {
-				let r = i[e];
-				for (let e of n) s.has(e) || f(r, e, t.hub, t.roleRank) && i.every((n) => d(n, e, t.hub, t.roleRank) && !o(n, e)) && (s.add(e), i.push(e));
+		}, o = /* @__PURE__ */ new Set();
+		for (let e of n) {
+			if (o.has(e)) continue;
+			let r = [e];
+			o.add(e);
+			for (let e = 0; e < r.length; e++) {
+				let i = r[e];
+				for (let e of n) o.has(e) || f(i, e, t.hub, t.roleRank) && r.every((n) => d(n, e, t.hub, t.roleRank) && !a(n, e)) && (o.add(e), r.push(e));
 			}
-			if (i.length >= 2) {
-				let t = a(), n = i.map((n) => {
-					p[n] = 1;
-					let r = e[n];
-					return r.trunkId = t, r;
-				});
-				m.push(h(n));
+			if (r.length >= 2) {
+				for (let e of r) p[e] = 1, g[e] = h.length;
+				h.push(r);
 			}
 		}
 	}
-	for (let t = 0; t < e.length; t++) p[t] || m.push(h([e[t]]));
+	let v = Array.from({ length: e.length }, () => []);
+	for (let e of c) for (let t of e.indices) v[t].push(e);
+	let y = (t, n) => {
+		let r = e[t], i = e[n];
+		return Math.min(r.hi, i.hi) - Math.max(r.lo, i.lo) <= .5;
+	}, b = (e, t) => v[e].some((n) => n.indices.includes(t) && d(e, t, n.hub, n.roleRank)), x = /* @__PURE__ */ new Set();
+	for (let e of r.values()) e.style && (x.add(`${e.style}|${e.from}>${e.to}`), e.bothWays && x.add(`${e.style}|${e.to}>${e.from}`));
+	let S = (t, n) => {
+		let i = e[t], a = e[n], o = r.get(i.id), s = r.get(a.id);
+		return !o?.style || !s || o.style !== s.style || i.travelDir !== a.travelDir || o.bothWays || s.bothWays ? !1 : x.has(`${o.style}|${o.from}>${s.to}`) && x.has(`${o.style}|${s.from}>${o.to}`) && Qi(i, a);
+	}, C = (e) => g[e] >= 0 ? h[g[e]] : [e], w = (t, n, r) => {
+		let a = e[t], o = e[n];
+		for (let t = 0; t < e.length; t++) {
+			if (r.has(t)) continue;
+			let n = e[t], s = i(a, n);
+			if (Math.abs(s) < Ji) continue;
+			let c = i(o, n);
+			if (Math.abs(c) >= Ji && Math.sign(s) !== Math.sign(c)) return !0;
+		}
+		return !1;
+	};
+	for (let t = !0; t;) {
+		t = !1;
+		for (let n of c) for (let i of n.indices) for (let a of n.indices) {
+			if (a <= i) continue;
+			let o = g[i], s = g[a];
+			if (o < 0 && s < 0 || o >= 0 && o === s || !f(i, a, n.hub, n.roleRank)) continue;
+			let c = C(i), l = C(a);
+			if (!c.every((e) => l.every((t) => y(e, t) || b(e, t) || S(e, t)))) continue;
+			let u = [...c, ...l], d = e[i].travelDir;
+			if (!u.every((t) => {
+				let n = e[t];
+				return n.travelDir === d && r.get(n.id)?.bothWays !== !0;
+			}) || w(i, a, new Set(u))) continue;
+			let m = o >= 0 ? o : s;
+			o >= 0 && s >= 0 && (h[s] = [], m = o), h[m] = u;
+			for (let e of u) g[e] = m, p[e] = 1;
+			t = !0;
+		}
+	}
+	for (let t of h) {
+		if (t.length < 2) continue;
+		let n = a();
+		m.push(_(t.map((t) => {
+			let r = e[t];
+			return r.trunkId = n, r;
+		})));
+	}
+	for (let t = 0; t < e.length; t++) p[t] || m.push(_([e[t]]));
 	return m;
 }
 function ea(e, t, n, r, i, a, o, s) {
