@@ -74,4 +74,55 @@ step "Traffic" {
     expect(entry && a).toBeTruthy();
     if (entry && a) expect(entry.x + entry.width).toBeLessThanOrEqual(a.x);
   });
+
+  // Two regions written alike inside a cloud, and services both have lines with. Between the
+  // regions the lines are a third shorter, though one of them bends once more: short lines come
+  // first.
+  const twoRegionsAndServices = `
+group cloud "Cloud" {
+  group ingress "Ingress" {
+    node edge "Edge" [icon: cdn]
+  }
+  group reg_a "Region A" [color: blue] {
+    node a_lb "LB" [icon: lb]
+    node a_app "App" [icon: container]
+    node a_db "DB" [icon: database]
+  }
+  group reg_b "Region B" [color: green, like: reg_a] {
+    node b_lb "LB" [icon: lb]
+    node b_app "App" [icon: container]
+    node b_db "DB" [icon: database]
+  }
+  group reg_shared "Shared Services" [color: gray] {
+    node sh_iam "IAM" [icon: auth]
+    node sh_kms "KMS" [icon: key]
+    node sh_obs "Obs" [icon: monitor]
+  }
+}
+step "Main" {
+  animate edge --> a_lb
+  animate edge --> b_lb
+  animate a_lb --> a_app
+  animate a_app --> a_db
+  animate b_lb --> b_app
+  animate b_app --> b_db
+  static a_app ..> sh_iam
+  static b_app ..> sh_iam
+  static a_db ..> sh_kms
+  static b_db ..> sh_kms
+  static a_app ..> sh_obs
+  static b_app ..> sh_obs
+}
+`;
+
+  it('stands between them where the lines get much shorter, even with a bend more', () => {
+    const layout = layoutOf(twoRegionsAndServices);
+    const a = layout.groups.reg_a;
+    const b = layout.groups.reg_b;
+    const shared = layout.groups.reg_shared;
+    expect(a && b && shared).toBeTruthy();
+    if (!a || !b || !shared) return;
+    expect(a.y + a.height).toBeLessThanOrEqual(shared.y);
+    expect(shared.y + shared.height).toBeLessThanOrEqual(b.y);
+  });
 });

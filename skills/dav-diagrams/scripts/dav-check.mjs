@@ -3570,6 +3570,7 @@ var q = un.width, bn = un.height, xn = 50, Sn = 16, Cn = 16 + un.width / 2, wn =
 	shared: 1e3,
 	useShared: 0,
 	sharedTries: 2,
+	bendFor: .1,
 	wFlow: 1,
 	wBack: 1,
 	wStatic: .7,
@@ -5207,9 +5208,9 @@ function Ln(e) {
 		loop: r.map((e) => t.ids[e])
 	}));
 }
-function Rn(e, t) {
-	let n = e.lines, r = t.lines;
-	return n.crossings > r.crossings || n.railBends > r.railBends || n.crossings + n.sharedCrossings > r.crossings + r.sharedCrossings || n.railLen > r.railLen * 1.01 || (n.flowAgainst ?? 0) > (r.flowAgainst ?? 0) + q + En.gapFlowX || e.over > t.over * 1.05 ? !1 : n.crossings < r.crossings || n.railBends < r.railBends || n.railLen < r.railLen * .99;
+function Rn(e, t, n) {
+	let r = e.lines, i = t.lines, a = i.railLen > 0 ? 1 - r.railLen / i.railLen : 0, o = n > 0 && a > 0 ? Math.floor(a / n + 1e-9) : 0;
+	return r.crossings > i.crossings || r.railBends > i.railBends + o || r.crossings + r.sharedCrossings > i.crossings + i.sharedCrossings || r.railLen > i.railLen * 1.01 || (r.flowAgainst ?? 0) > (i.flowAgainst ?? 0) + q + En.gapFlowX || e.over > t.over * 1.05 ? !1 : r.crossings < i.crossings || r.railBends < i.railBends || r.railLen < i.railLen * .99;
 }
 function zn(e, t = {}, n) {
 	let r = {
@@ -5251,7 +5252,7 @@ function zn(e, t = {}, n) {
 		tried: []
 	};
 	for (let e of f) {
-		let t = h(e.layout), n = Rn(t, g.drawn);
+		let t = h(e.layout), n = Rn(t, g.drawn, r.bendFor);
 		_.tried.push({
 			what: e.what,
 			box: e.box,

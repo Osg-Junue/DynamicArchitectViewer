@@ -127,6 +127,12 @@ export interface FlowParams {
   useShared: number;
   /** How many shared boxes are tried at most. */
   sharedTries: number;
+  /**
+   * Where pictures are compared on their drawn lines, short lines come first: a picture may have
+   * one bend more for each part of this size (a tenth) that its lines are shorter by. 0 lets no
+   * bend pass.
+   */
+  bendFor: number;
   wFlow: number;
   wBack: number;
   wStatic: number;
@@ -175,6 +181,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   shared: 1000,
   useShared: 0,
   sharedTries: 2,
+  bendFor: 0.1,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,
@@ -3353,11 +3360,16 @@ interface Drawn {
  * Whether one picture (b) is no worse than another (a) in any respect, and better in one: its
  * drawn lines cross and bend no more and are no longer, its flow leads no further to the left or
  * upwards (a node's pitch is not seen), and it is no larger against the screen.
+ *
+ * Short lines come first: for each `bendFor` of their length that the lines get shorter by, one
+ * more bend is let pass (0: none).
  */
-function drawnBetter(b: Drawn, a: Drawn): boolean {
+function drawnBetter(b: Drawn, a: Drawn, bendFor: number): boolean {
   const lb = b.lines;
   const la = a.lines;
-  if (lb.crossings > la.crossings || lb.railBends > la.railBends) return false;
+  const shorter = la.railLen > 0 ? 1 - lb.railLen / la.railLen : 0;
+  const bends = bendFor > 0 && shorter > 0 ? Math.floor(shorter / bendFor + 1e-9) : 0;
+  if (lb.crossings > la.crossings || lb.railBends > la.railBends + bends) return false;
   if (lb.crossings + lb.sharedCrossings > la.crossings + la.sharedCrossings) return false;
   if (lb.railLen > la.railLen * 1.01) return false;
   if ((lb.flowAgainst ?? 0) > (la.flowAgainst ?? 0) + NW + DEFAULT_FLOW_PARAMS.gapFlowX)
@@ -3449,7 +3461,7 @@ export function computeFlowLayout(
   const judged: NonNullable<FlowLayoutStats['judged']> = { first: count(best.drawn), tried: [] };
   for (const t of others) {
     const d = drawn(t.layout);
-    const taken = drawnBetter(d, best.drawn);
+    const taken = drawnBetter(d, best.drawn, prm.bendFor);
     judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
     if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
   }
