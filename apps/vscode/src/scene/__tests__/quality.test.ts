@@ -26,7 +26,7 @@ describe('how readable a diagram is in v2', () => {
     '01-ec-microservices.dav': { flowForward: 0.93, flowCrossings: 0, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 2, sharedCrossings: 0, jogs: 0, forward: 0.93, coveredLabels: 0, aspect: 1.15 },
     '02-data-pipeline.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 3, crossings: 9, sharedCrossings: 0, jogs: 0, forward: 0.94, coveredLabels: 0, aspect: 2.46 },
     '03-hub-spoke-network.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 4, sharedCrossings: 1, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.11 },
-    '04-event-bus.dav': { flowForward: 0.9, flowCrossings: 10, flowWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 3, crossings: 13, sharedCrossings: 0, jogs: 0, forward: 0.91, coveredLabels: 0, aspect: 1.69 },
+    '04-event-bus.dav': { flowForward: 0.9, flowCrossings: 9, flowWinding: 3, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 4, crossings: 12, sharedCrossings: 0, jogs: 0, forward: 0.91, coveredLabels: 0, aspect: 1.69 },
     '05-multi-region.dav': { flowForward: 0.8, flowCrossings: 5, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 4, crossings: 16, sharedCrossings: 1, jogs: 0, forward: 0.88, coveredLabels: 0, aspect: 1.82 },
     '06-cicd-feedback.dav': { flowForward: 0.75, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 0, jogs: 0, forward: 0.8, coveredLabels: 0, aspect: 2.31 },
     '07-zero-trust-nested.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 8, sharedCrossings: 1, jogs: 2, forward: 1, coveredLabels: 0, aspect: 1.71 },
@@ -142,5 +142,24 @@ step "Ping-Pong" {
     const q = qualityOf(dsl);
     expect(q.stepCalloutCollisions).toBe(0);
     expect(q.flowForward).toBe(1);
+  });
+
+  it('does not count a straddling shared-trunk inter-zone Y-fork as misalignment jogs', () => {
+    const dsl = `
+group left "Left" {
+  node hub "Hub"
+}
+group right "Right" {
+  node up "Up"
+  node down "Down"
+}
+step "Fork" {
+  animate hub --> up : "Upper"
+  animate hub --> down : "Lower" [parallel: true]
+}
+`;
+    const q = qualityOf(dsl);
+    expect(q.jogs).toBe(0);
+    expect(q.sharedCrossings).toBe(0);
   });
 });

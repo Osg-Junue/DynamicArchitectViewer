@@ -299,4 +299,235 @@ describe('shared-endpoint same-style trunk bundling', () => {
     const y2 = rails.get('e2')?.points[0]?.y as number;
     expect(Math.abs(y1 - y2)).toBeGreaterThanOrEqual(7 - 0.01);
   });
+
+  it('keeps spread rails on an off-center port clear of overhead walls and inside the station outline', () => {
+    // Node 0 centered at (200, 300) has station x in [178, 222]. An overhead wall occupies
+    // x in [100, 207], y in [220, 250]. Two different-style rails leave Node 0 upwards on an
+    // off-center grid line at x = 211: spreading must keep both clear of the wall (>= 209) and
+    // strictly inside the station arc (<= 220).
+    const offGrid = {
+      W: 6,
+      xs: [0, 100, 200, 211, 400, 500],
+      ys: [0, 100, 200, 300, 400, 500],
+    } as unknown as Grid;
+    const offAt = (x: number, y: number) => y * 6 + x;
+    const nodes: RouteNode[] = [
+      {
+        station: { x: 178, y: 278, width: 44, height: 44 },
+        area: { x: 170, y: 270, width: 60, height: 80 },
+        badge: { x: 178, y: 250, width: 44, height: 20 },
+      },
+      {
+        station: { x: 378, y: 78, width: 44, height: 44 },
+        area: { x: 370, y: 70, width: 60, height: 80 },
+        badge: { x: 378, y: 50, width: 44, height: 20 },
+      },
+      {
+        station: { x: 478, y: 178, width: 44, height: 44 },
+        area: { x: 470, y: 170, width: 60, height: 80 },
+        badge: { x: 478, y: 150, width: 44, height: 20 },
+      },
+    ];
+    const edges = [
+      edge('solid', 0, 1, { style: 'solid' }),
+      edge('dashed', 0, 2, { style: 'dashed' }),
+    ];
+    const paths = new Map([
+      ['solid', [offAt(3, 3), offAt(3, 2), offAt(3, 1), offAt(4, 1)]],
+      ['dashed', [offAt(3, 3), offAt(3, 2), offAt(5, 2)]],
+    ]);
+    const walls = [{ x: 100, y: 220, width: 107, height: 30 }];
+    const rails = apart(cornersOf(paths, offGrid), sides(paths, 6), edges, nodes, [], walls);
+    for (const id of ['solid', 'dashed']) {
+      const start = rails.get(id)?.points[0];
+      expect(start).toBeDefined();
+      expect(start?.x).toBeGreaterThanOrEqual(209 - 0.01);
+      expect(start?.x).toBeLessThanOrEqual(220 + 0.01);
+      // Must land on the top circular arc (well above center y = 300), not detached at y = 298.
+      expect(start?.y).toBeLessThan(292);
+    }
+  });
+
+  it('does not dilute a strong trunk ordering preference with a weak tie from a sibling member', () => {
+    // Dashed trunk `U = [a->d (inner UP both ends: strong -2), a->e (UP then DOWN: weak +0.1)]`
+    // runs along row 3 beside solid `b->d` (outer UP at x=1 and x=9).
+    // Averaging `-1` and `+0.1` once dropped `|w|` to `0.45 < WEAK`, allowing `keepBundles` or ties
+    // to flip `U` below `b->d`; keeping strong preferences separate ensures `U` stays above `b->d`.
+    const nodes = [node(3, 1), node(1, 2), node(9, 1), node(7, 6), node(0, 2)];
+    const edges = [
+      edge('ad', 0, 2, { style: 'dashed' }),
+      edge('ae', 0, 3, { style: 'dashed' }),
+      edge('bd', 1, 2, { style: 'solid' }),
+      edge('ob', 4, 1, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['ad', run([3, 1], [3, 3], [8, 3], [8, 1], [9, 1])],
+      ['ae', run([3, 1], [3, 3], [7, 3], [7, 6])],
+      ['bd', run([1, 2], [1, 3], [8, 3], [8, 1], [9, 1])],
+      ['ob', run([0, 2], [0, 3], [9, 3], [9, 6])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const yAd = rails.get('ad')?.points[2]?.y as number;
+    const yBd = rails.get('bd')?.points[2]?.y as number;
+    expect(yAd).toBeLessThan(yBd);
+  });
+
+  it('uses shifted perpendicular endpoints in separate() so nested trunks do not flip into a double-crossing', () => {
+    // Mirrors `ultra-complex-architecture.dav`'s `dlq` corridor:
+    // Row 3 (`y = 300`) carries `u1` (`a->d`: UP at col 2, UP at col 7) and `u2` (`a->e`: UP at
+    // col 2, DOWN at col 6), merged into one dashed trunk; row 4 (`y = 304`, < GAP apart) carries
+    // solid `outer` (`b->d`: UP at col 2, UP at col 7). Because `u1/u2` turn off earlier on col 2
+    // and col 7, `spread()` shifts them strictly inside `outer` on both vertical columns.
+    // `separate()` must read those shifted endpoints and keep `u1/u2` above `outer` (0 crossings
+    // between `u1` and `outer`).
+    const closeGrid = {
+      W: 10,
+      xs: Array.from({ length: 10 }, (_, i) => i * 100),
+      ys: [0, 100, 200, 300, 304, 500, 600, 700, 800, 900],
+    } as unknown as Grid;
+    const closeAt = (x: number, y: number) => y * 10 + x;
+    const closeRun = (...corners: Array<[number, number]>): number[] => {
+      const path = [closeAt(...(corners[0] as [number, number]))];
+      for (let k = 1; k < corners.length; k++) {
+        const [x0, y0] = corners[k - 1] as [number, number];
+        const [x1, y1] = corners[k] as [number, number];
+        const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+        for (let s = 1; s <= steps; s++) {
+          path.push(closeAt(x0 + Math.sign(x1 - x0) * s, y0 + Math.sign(y1 - y0) * s));
+        }
+      }
+      return path;
+    };
+    const nodes = [node(0, 1), node(0, 2), node(9, 2), node(6, 5)];
+    const edges = [
+      edge('u1', 0, 2, { style: 'dashed' }),
+      edge('u2', 0, 3, { style: 'dashed' }),
+      edge('outer', 1, 2, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['u1', closeRun([0, 1], [2, 1], [2, 3], [7, 3], [7, 2], [9, 2])],
+      ['u2', closeRun([0, 1], [2, 1], [2, 3], [6, 3], [6, 5])],
+      ['outer', closeRun([0, 2], [2, 2], [2, 4], [7, 4], [7, 2], [9, 2])],
+    ]);
+    const rails = apart(cornersOf(paths, closeGrid), sides(paths, 10), edges, nodes);
+    const yU1 = rails.get('u1')?.points[2]?.y as number;
+    const yOuter = rails.get('outer')?.points[2]?.y as number;
+    expect(yU1).toBeLessThan(yOuter);
+  });
+
+  it('orders nearby grid lines that turn toward opposite sides at the same endpoint without crossing', () => {
+    // `goUp` sits on the lower near-row (`y = 300.7`) and turns UP at col 6; `goDown` sits on the
+    // upper row (`y = 300`) and turns DOWN at the exact same col 6. `sideToTurnOff` must see the
+    // matched-endpoint opposite turn and place `goUp` above `goDown`.
+    const nearGrid = {
+      W,
+      xs: Array.from({ length: W }, (_, i) => i * 100),
+      ys: [0, 100, 200, 300, 300.7, 400, 500, 600, 700, 800],
+    } as unknown as Grid;
+    const nodes = [node(0, 3), node(0, 4), node(6, 1), node(6, 6)];
+    const edges = [edge('goDown', 0, 3), edge('goUp', 1, 2)];
+    const paths = new Map([
+      ['goDown', run([0, 3], [6, 3], [6, 6])],
+      ['goUp', run([0, 4], [6, 4], [6, 1])],
+    ]);
+    const rails = apart(cornersOf(paths, nearGrid), sides(paths, W), edges, nodes);
+    expect(rails.get('goUp')?.points[1]?.y as number).toBeLessThan(
+      rails.get('goDown')?.points[1]?.y as number,
+    );
+  });
+
+  it('does not merge pool members across an opposite-heading rail from the same pool', () => {
+    // `a -> h` (0->2) and `b -> h` (1->2) travel right on row 3 (`y = 300`), turning from opposite
+    // sides (UP vs DOWN). `c <-> h` (3<->2) is in the same `in:2` pool on row 3 but travels LEFT,
+    // so it cannot merge with `{a->h, b->h}` and runs straight between them. `splitByStrictOther`
+    // must treat `c <-> h` as a blocking rail and keep `a -> h` and `b -> h` on opposite sides of it.
+    const nodes = [node(1, 0), node(1, 6), node(5, 3), node(9, 3)];
+    const edges = [
+      edge('ah', 0, 2, { style: 'solid' }),
+      edge('bh', 1, 2, { style: 'solid' }),
+      edge('ch', 3, 2, { style: 'solid', bothWays: true }),
+    ];
+    const paths = new Map([
+      ['ah', run([1, 0], [1, 3], [5, 3])],
+      ['bh', run([1, 6], [1, 3], [5, 3])],
+      ['ch', run([9, 3], [0, 3], [0, 5], [5, 5], [5, 3])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const yAh = rails.get('ah')?.points[1]?.y as number;
+    const yCh = rails.get('ch')?.points[0]?.y as number;
+    const yBh = rails.get('bh')?.points[1]?.y as number;
+    expect(yAh).toBeLessThan(yCh);
+    expect(yCh).toBeLessThan(yBh);
+  });
+
+  it('lets a rail join the trunk at its target that another rail left its source on', () => {
+    // `a` and `b` each lead to `x` and to `y`. `a -> x` runs straight along row 3, and `a -> y`
+    // leaves `a` on it; `b -> y` runs straight along row 6, and `b -> x` leaves `b` on it. Each
+    // straight rail so belongs to the trunk that leaves its source, and the rail that comes up
+    // (or down) to its target has to join it there too: one arrowhead at `x`, one at `y`.
+    const nodes = [node(1, 3), node(1, 6), node(8, 3), node(8, 6)];
+    const edges = [
+      edge('ax', 0, 2, { style: 'solid' }),
+      edge('ay', 0, 3, { style: 'solid' }),
+      edge('bx', 1, 2, { style: 'solid' }),
+      edge('by', 1, 3, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['ax', run([1, 3], [8, 3])],
+      ['ay', run([1, 3], [5, 3], [5, 6], [8, 6])],
+      ['bx', run([1, 6], [5, 6], [5, 3], [8, 3])],
+      ['by', run([1, 6], [8, 6])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
+    expect(Math.abs(last('ax') - last('bx'))).toBeLessThan(0.01);
+    expect(Math.abs(last('ay') - last('by'))).toBeLessThan(0.01);
+    // the two rails between the rows run side by side, each a rail of its own
+    const across = (id: string) => rails.get(id)?.points[1]?.x as number;
+    expect(Math.abs(across('ay') - across('bx'))).toBeGreaterThanOrEqual(7 - 0.01);
+  });
+
+  it('keeps a rail off a trunk where joining it would read as a connection that is not drawn', () => {
+    // `a -> x` runs straight along row 3 and `a -> y` leaves it upwards at column 6. `b -> x`
+    // comes up at column 3, before that branch: on one track with them it would read as if `b`
+    // led to `y` as well.
+    const nodes = [node(1, 3), node(8, 3), node(6, 1), node(3, 6)];
+    const edges = [
+      edge('ax', 0, 1, { style: 'solid' }),
+      edge('ay', 0, 2, { style: 'solid' }),
+      edge('bx', 3, 1, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['ax', run([1, 3], [8, 3])],
+      ['ay', run([1, 3], [6, 3], [6, 1])],
+      ['bx', run([3, 6], [3, 3], [8, 3])],
+    ]);
+    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
+    expect(Math.abs(last('ax') - last('bx'))).toBeGreaterThanOrEqual(7 - 0.01);
+  });
+
+  it('joins a rail to a trunk only a clear way after the place where another rail left it', () => {
+    // `a -> x` runs straight along row 3 and `a -> y` leaves it upwards. `b -> x` comes up onto
+    // the row from below. At the column where `a -> y` leaves, the two corners would read as one
+    // rail from `b` up to `y`; three columns further on, `b -> x` joins the trunk into `x`.
+    const edges = [
+      edge('ax', 0, 1, { style: 'solid' }),
+      edge('ay', 0, 2, { style: 'solid' }),
+      edge('bx', 3, 1, { style: 'solid' }),
+    ];
+    const gapAtX = (leaves: number, joins: number): number => {
+      const nodes = [node(1, 3), node(8, 3), node(leaves, 1), node(joins, 6)];
+      const paths = new Map([
+        ['ax', run([1, 3], [8, 3])],
+        ['ay', run([1, 3], [leaves, 3], [leaves, 1])],
+        ['bx', run([joins, 6], [joins, 3], [8, 3])],
+      ]);
+      const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+      const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
+      return Math.abs(last('ax') - last('bx'));
+    };
+    expect(gapAtX(4, 4)).toBeGreaterThanOrEqual(7 - 0.01);
+    expect(gapAtX(3, 6)).toBeLessThan(0.01);
+  });
 });

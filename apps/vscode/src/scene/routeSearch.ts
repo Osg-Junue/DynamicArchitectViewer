@@ -40,12 +40,17 @@ const DEFAULT_TRUNK_MULT = 1.0;
 /** What crossing another unrelated route costs, as a length. */
 const CROSS = 160;
 /**
- * What crossing a route that shares one station with the link costs, as a share of `CROSS`.
- * Rails that leave one node for nodes stacked beside each other cross where they turn off in
- * the wrong order. At a quarter of `CROSS` a rail keeps clear of the others where that costs it
- * about a bend or less; counted in full, rails bent much more to keep clear.
+ * What crossing a route that shares one station with the link costs in Pass 0, as a share of
+ * `CROSS`. Kept low (`0.25`) during initial skeleton routing so rails do not take 3-turn
+ * winding detours before siblings are placed; Pass 1/2 and Layer 2 raise this via
+ * `REROUTE_SHARED_CROSS` under explicit turn/winding bounds.
  */
 export const SHARED_STATION_CROSS = 0.25;
+/**
+ * Elevated shared-station crossing share used during bounded reroute / trunk consolidation
+ * (`0.75 * 160 = 120px`, beating 1st/2nd bends `40`/`52px` and `0 -> 2` bends `92px`).
+ */
+export const REROUTE_SHARED_CROSS = 0.75;
 /** What leaving a node downwards costs: that route starts below the node's labels, away from its station. */
 const OWN_LABELS = 30;
 /** Extra cost to use the top port of a node whose self-loop sits at its upper right. */
@@ -225,6 +230,7 @@ export class RouteSearch {
   readonly #trunkHasY: Uint32Array;
   #hasTrunkSibs = false;
   #trunkMult = DEFAULT_TRUNK_MULT;
+  #sharedCrossShare = SHARED_STATION_CROSS;
   #searchBox: readonly [number, number, number, number] | undefined = undefined;
   readonly #adjEdges: number[][];
   readonly #edgePaths: Array<readonly number[] | undefined>;
@@ -401,7 +407,7 @@ export class RouteSearch {
     let mask = 0;
     for (let i = 0; i < list.length; i++) {
       const idx = list[i] as number;
-      if (friend[idx] !== 3) continue;
+      if ((friend[idx] as number) < 3) continue;
       const fp = edgePaths[idx];
       if (!fp || fp.length < 2) continue;
       const ends = edgeEnds[idx] as readonly [number, number];
@@ -528,8 +534,8 @@ export class RouteSearch {
     if (list) {
       if (checkFriends) {
         for (let i = 0; i < list.length; i++) {
-          const f = friend[list[i] as number];
-          if (f === 3) trunkFriendly++;
+          const f = friend[list[i] as number] as number;
+          if (f >= 3) trunkFriendly++;
           else if (f !== 0) friendly++;
         }
       }
@@ -591,14 +597,16 @@ export class RouteSearch {
       if (nd === otherBack || nd === otherOn) continue;
       if (back !== otherBack && back !== otherOn) {
         if (straightNd && otherOn === ((otherBack + 2) & 3)) {
-          count += shared !== 0 ? SHARED_STATION_CROSS : 1;
+          count += shared !== 0 ? this.#sharedCrossShare : 1;
           if (count > maxCount) return count;
         }
         continue;
       }
-      // Splitting off a trunk-compatible sibling (`shared === 3`) forms a collinear T-junction
-      // after `routeSpread` merges them onto one track, never a drawn crossing.
-      if (shared === 3) continue;
+      // Splitting off a trunk-compatible sibling forms a collinear T-junction only when both
+      // share the same hub travel direction (matching `routeSpread.ts:canShareTrack`):
+      // `shared === 3` (same-orientation hub match) merges on same grid direction (`back === otherBack`),
+      // `shared === 4` (reversed-orientation hub match, e.g. `A --> H` + `H <-> B`) on opposite (`back === otherOn`).
+      if ((shared === 3 && back === otherBack) || (shared === 4 && back === otherOn)) continue;
       const otherArm = otherBack === back ? otherOn : otherBack;
       const parting = ndSide - (SIDE_OF[(otherArm << 2) | d] as number);
       let forward = d;
@@ -633,7 +641,7 @@ export class RouteSearch {
         walk = cameFrom[walk] as number;
       }
       if (crossed) {
-        count += shared === 1 ? SHARED_STATION_CROSS : 1;
+        count += shared !== 0 ? this.#sharedCrossShare : 1;
         if (count > maxCount) return count;
       }
     }
@@ -681,13 +689,14 @@ export class RouteSearch {
       else if (u === eFrom || u === eTo || v === eFrom || v === eTo) {
         const sFromRole = edgeFromRole[idx] as number;
         const sToRole = edgeToRole[idx] as number;
-        const shareHub =
+        const sameDirHub =
           (u === eFrom && eFromRole !== 0 && sFromRole === eFromRole) ||
-          (u === eTo && eToRole !== 0 && sFromRole === eToRole) ||
-          (v === eFrom && eFromRole !== 0 && sToRole === eFromRole) ||
           (v === eTo && eToRole !== 0 && sToRole === eToRole);
-        const trunkCompat = eStyle !== 0 && edgeStyle[idx] === eStyle && shareHub;
-        friend[idx] = trunkCompat ? 3 : 1;
+        const revDirHub =
+          (u === eTo && eToRole !== 0 && sFromRole === eToRole) ||
+          (v === eFrom && eFromRole !== 0 && sToRole === eFromRole);
+        const trunkCompat = eStyle !== 0 && edgeStyle[idx] === eStyle && (sameDirHub || revDirHub);
+        friend[idx] = trunkCompat ? (sameDirHub ? 3 : 4) : 1;
       } else friend[idx] = 0;
     }
     const homeRun = this.#homeRun;
@@ -718,7 +727,7 @@ export class RouteSearch {
         const eIdx = list[i] as number;
         const fp = edgePaths[eIdx];
         if (!fp) continue;
-        const isTrunk = friend[eIdx] === 3;
+        const isTrunk = (friend[eIdx] as number) >= 3;
         if (isTrunk) hasTrunk = true;
         for (let k = 0; k + 1 < fp.length; k++) {
           const p = fp[k] as number;
@@ -848,23 +857,18 @@ export class RouteSearch {
             const other = vList[m] as number;
             const shared = friend[other >> 4];
             if (shared === 2) continue;
-            if (shared === 3) {
-              const otherBack = (((other >> 2) & 3) + 2) & 3;
-              const otherOn = other & 3;
-              if (
-                nd !== otherBack &&
-                nd !== otherOn &&
-                back !== otherBack &&
-                back !== otherOn &&
-                straightNd &&
-                otherOn === ((otherBack + 2) & 3)
-              ) {
-                crossCnt += SHARED_STATION_CROSS;
-              }
+            const otherBack = (((other >> 2) & 3) + 2) & 3;
+            const otherOn = other & 3;
+            if (nd === otherBack || nd === otherOn) continue;
+            if ((shared === 3 && back === otherBack) || (shared === 4 && back === otherOn)) {
               continue;
             }
-            if (pathCrossesAt(vertexRoutes, other, path, k, W, d, nd)) {
-              crossCnt += shared !== 0 ? SHARED_STATION_CROSS : 1;
+            const crossed =
+              back !== otherBack && back !== otherOn
+                ? straightNd && otherOn === ((otherBack + 2) & 3)
+                : pathCrossesAt(vertexRoutes, other, path, k, W, d, nd);
+            if (crossed) {
+              crossCnt += shared !== 0 ? this.#sharedCrossShare : 1;
             }
           }
           step += CROSS * crossCnt;
@@ -915,8 +919,10 @@ export class RouteSearch {
     trunkMult = DEFAULT_TRUNK_MULT,
     maxTurns = 255,
     searchBox?: readonly [number, number, number, number],
+    sharedCrossShare = SHARED_STATION_CROSS,
   ): { skipped: true } | { skipped: false; path: number[] | undefined; oldCost: number } {
     this.#trunkMult = trunkMult;
+    this.#sharedCrossShare = sharedCrossShare;
     this.#searchBox = searchBox;
     const ctx = this.#prepareEdgeContext(edge);
     const oldCost = this.#evalPathPrepared(
@@ -962,6 +968,7 @@ export class RouteSearch {
     trunkMult = DEFAULT_TRUNK_MULT,
   ): number[] | undefined {
     this.#trunkMult = trunkMult;
+    this.#sharedCrossShare = SHARED_STATION_CROSS;
     this.#searchBox = undefined;
     const ctx = this.#prepareEdgeContext(edge);
     if (outMask && maskWords > 0) outMask.fill(0, maskOff, maskOff + maskWords);
@@ -1242,7 +1249,7 @@ export class RouteSearch {
         const otherBack = (((other >> 2) & 3) + 2) & 3;
         const otherOn = other & 3;
         if (nd !== otherBack && nd !== otherOn && otherOn === ((otherBack + 2) & 3)) {
-          crossCnt += shared !== 0 ? SHARED_STATION_CROSS : 1;
+          crossCnt += shared !== 0 ? this.#sharedCrossShare : 1;
         }
       }
     }

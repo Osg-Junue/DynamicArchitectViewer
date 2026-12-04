@@ -19,7 +19,7 @@ import {
   stationCenter,
   unoccupy,
 } from './routeGrid';
-import { RouteSearch, SHARED_STATION_CROSS } from './routeSearch';
+import { REROUTE_SHARED_CROSS, RouteSearch, SHARED_STATION_CROSS } from './routeSearch';
 import { apart, cornersOf, sides } from './routeSpread';
 
 export interface RouteNode {
@@ -79,20 +79,73 @@ export interface RoutedRail {
 }
 
 const MAX_REROUTE_PASSES = 2;
+const EDGE_UNREL_CROSS_W = 250;
+/**
+ * A crossing of two rails that share a station weighs as much as one of unrelated rails when a
+ * reroute is judged. At less (165), two such crossings weighed less than one rail with three
+ * turns, and a rail left the trunk it shared to run across its own siblings.
+ */
+const EDGE_SHARED_CROSS_W = 250;
+const EDGE_WINDING_W = 400;
+const EDGE_TURN_W = 40;
+const EDGE_LEN_W = 0.05;
 
-function isTrunkCompat(a: RouteEdge, b: RouteEdge): boolean {
-  if (!a.style || a.style !== b.style) return false;
-  if ((a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from)) return false;
+function edgeLocalScore(
+  unrelCross: number,
+  sharedCross: number,
+  turns: number,
+  len: number,
+): number {
+  return (
+    unrelCross * EDGE_UNREL_CROSS_W +
+    sharedCross * EDGE_SHARED_CROSS_W +
+    (turns >= 3 ? EDGE_WINDING_W : 0) +
+    turns * EDGE_TURN_W +
+    len * EDGE_LEN_W
+  );
+}
+
+/**
+ * Trunk compatibility between two edges sharing a hub:
+ * - `0`: not compatible
+ * - `1`: same-orientation hub match (merges when travelling in the same grid direction)
+ * - `2`: reversed-orientation hub match (e.g. `A --> H` + `H <-> B`, merges on opposite grid dir)
+ */
+function trunkCompatMode(a: RouteEdge, b: RouteEdge): 0 | 1 | 2 {
+  if (!a.style || a.style !== b.style) return 0;
+  if ((a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from)) return 0;
   const aFrom = edgeHubRole(a, false);
   const aTo = edgeHubRole(a, true);
   const bFrom = edgeHubRole(b, false);
   const bTo = edgeHubRole(b, true);
-  return (
+  if (
     (a.from === b.from && aFrom !== 'none' && aFrom === bFrom) ||
-    (a.from === b.to && aFrom !== 'none' && aFrom === bTo) ||
-    (a.to === b.from && aTo !== 'none' && aTo === bFrom) ||
     (a.to === b.to && aTo !== 'none' && aTo === bTo)
-  );
+  ) {
+    return 1;
+  }
+  if (
+    (a.from === b.to && aFrom !== 'none' && aFrom === bTo) ||
+    (a.to === b.from && aTo !== 'none' && aTo === bFrom)
+  ) {
+    return 2;
+  }
+  return 0;
+}
+
+function isTrunkCompat(a: RouteEdge, b: RouteEdge): boolean {
+  return trunkCompatMode(a, b) !== 0;
+}
+
+function trunkMergesAt(
+  a: RouteEdge,
+  b: RouteEdge,
+  back: number,
+  otherBack: number,
+  otherOn: number,
+): boolean {
+  const mode = trunkCompatMode(a, b);
+  return (mode === 1 && back === otherBack) || (mode === 2 && back === otherOn);
 }
 
 function pathTurns(path: readonly number[]): number {
@@ -118,7 +171,8 @@ function evaluatePaths(
   let windingCount = 0;
   let totalTurns = 0;
   let totalLength = 0;
-  let gridCrossings = 0;
+  let unrelCrossings = 0;
+  let sharedCrossings = 0;
 
   for (const [id, path] of paths) {
     const idx = edgeIndex.get(id) ?? -1;
@@ -151,14 +205,15 @@ function evaluatePaths(
         const otherBack = (((entry >> 2) & 3) + 2) & 3;
         const otherOn = entry & 3;
         if (nd === otherBack || nd === otherOn) continue;
-        if ((back === otherBack || back === otherOn) && isTrunkCompat(h, v)) continue;
+        if (trunkMergesAt(h, v, back, otherBack, otherOn)) continue;
         const crossed =
           back !== otherBack && back !== otherOn
             ? straightNd && otherOn === ((otherBack + 2) & 3)
             : pathCrossesAt(vertexRoutes, entry, path, k, W, d, nd);
         if (crossed) {
           const shares = h.from === v.from || h.from === v.to || h.to === v.from || h.to === v.to;
-          gridCrossings += shares ? SHARED_STATION_CROSS : 1;
+          if (shares) sharedCrossings++;
+          else unrelCrossings++;
           crossingsByEdge[idx] = (crossingsByEdge[idx] ?? 0) + 1;
           crossingsByEdge[vi] = (crossingsByEdge[vi] ?? 0) + 1;
         }
@@ -167,8 +222,13 @@ function evaluatePaths(
   }
 
   return {
-    score: windingCount * 400 + gridCrossings * 250 + totalTurns * 40 + totalLength * 0.05,
-    gridCrossings,
+    score:
+      unrelCrossings * EDGE_UNREL_CROSS_W +
+      sharedCrossings * EDGE_SHARED_CROSS_W +
+      windingCount * EDGE_WINDING_W +
+      totalTurns * EDGE_TURN_W +
+      totalLength * EDGE_LEN_W,
+    gridCrossings: unrelCrossings + sharedCrossings * SHARED_STATION_CROSS,
     turnsByEdge,
     crossingsByEdge,
   };
@@ -210,6 +270,7 @@ export function routeEdges(
   const edgeMasks = new Uint32Array(nEdges * maskWords);
   const pathMasks = new Uint32Array(nEdges * maskWords);
   const lastCost = new Float64Array(nEdges).fill(Number.POSITIVE_INFINITY);
+  const lastCostExact = new Uint8Array(nEdges).fill(1);
 
   const markPathTilesAt = (dst: Uint32Array, off: number, p: readonly number[]): void => {
     for (let k = 0; k < p.length; k++) {
@@ -230,7 +291,7 @@ export function routeEdges(
     }
   };
 
-  let paths = new Map<string, number[]>();
+  const paths = new Map<string, number[]>();
   for (const edge of [...edges].sort((a, b) => span(a) - span(b))) {
     const idx = edgeIndex.get(edge.id) ?? -1;
     const path =
@@ -286,162 +347,49 @@ export function routeEdges(
     return false;
   };
 
-  for (let pass = 0; pass < MAX_REROUTE_PASSES; pass++) {
-    const isLastPass = pass === MAX_REROUTE_PASSES - 1;
-    const candidates = edges
-      .map((edge, idx) => {
-        const turns = current.turnsByEdge[idx] ?? 0;
-        const crosses = current.crossingsByEdge[idx] ?? 0;
-        return { edge, idx, turns, crosses };
-      })
-      .filter(
-        ({ edge, turns, crosses }) =>
-          paths.has(edge.id) && (isLastPass ? crosses > 0 : turns >= 3 || crosses > 0),
-      )
-      .sort((a, b) => {
-        const pa = (a.turns >= 3 ? 1000 : 0) + a.crosses * 300 + a.turns * 40 + span(a.edge);
-        const pb = (b.turns >= 3 ? 1000 : 0) + b.crosses * 300 + b.turns * 40 + span(b.edge);
-        return pb - pa || a.idx - b.idx;
-      });
-    if (candidates.length === 0) break;
-
-    const snapshot = new Map(paths);
-    for (const { edge, idx } of candidates) {
-      const oldPath = paths.get(edge.id);
-      if (!oldPath) continue;
-      const lastV = searchedAt[idx] as number;
-      if (lastV === changes) continue;
-
-      const eOff = idx * maskWords;
-      const ef = edge.from;
-      const et = edge.to;
-
-      // Pass-2 path-touched skip: only re-search crossing edges whose actual path or endpoints
-      // overlap a Pass-1 mutation since `lastV`.
-      if (lastV >= 0) {
-        const maskSrc = isLastPass ? pathMasks : edgeMasks;
-        if (!isAffected(maskSrc, eOff, ef, et, lastV, mutMasks)) {
-          searchedAt[idx] = changes;
-          continue;
-        }
-      }
-
-      const canSkipMono = !isAffected(edgeMasks, eOff, ef, et, Math.max(lastV, 0), remMasks);
-
-      unoccupy(grid, oldPath, idx);
-      search.removePorts(edge, oldPath, idx);
-
-      const res = search.reroute(
-        edge,
-        oldPath,
-        lastCost[idx] as number,
-        canSkipMono,
-        isLastPass ? undefined : edgeMasks,
-        eOff,
-        tilesW,
-        maskWords,
-        isLastPass,
-      );
-      if (res.skipped) {
-        occupy(grid, oldPath, idx);
-        search.recordPorts(edge, oldPath, idx);
-        searchedAt[idx] = changes;
-        continue;
-      }
-
-      const nextPath = res.path ?? oldPath;
-      occupy(grid, nextPath, idx);
-      search.recordPorts(edge, nextPath, idx);
-      paths.set(edge.id, nextPath);
-      lastCost[idx] = res.path ? search.lastOptimalCost : res.oldCost;
-
-      if (nextPath.length !== oldPath.length || nextPath.some((p, k) => p !== oldPath[k])) {
-        const rm = new Uint32Array(maskWords);
-        markPathTilesAt(rm, 0, oldPath);
-        const mm = new Uint32Array(rm);
-        markPathTilesAt(mm, 0, nextPath);
-        remMasks.push(rm);
-        mutMasks.push(mm);
-        mutFrom.push(ef);
-        mutTo.push(et);
-        pathMasks.fill(0, eOff, eOff + maskWords);
-        markPathTilesAt(pathMasks, eOff, nextPath);
-        changes++;
-      }
-      searchedAt[idx] = changes;
-    }
-    const nextEval = evaluatePaths(paths, grid, edges, edgeIndex);
-    if (nextEval.score < current.score) {
-      const crossDropped = nextEval.gridCrossings < current.gridCrossings - 1e-9;
-      current = nextEval;
-      if (!isLastPass && !crossDropped) break;
-    } else {
-      for (let i = 0; i < nEdges; i++) {
-        const e = edges[i] as RouteEdge;
-        const curP = paths.get(e.id);
-        const snapP = snapshot.get(e.id);
-        if (curP !== snapP) {
-          if (curP) {
-            unoccupy(grid, curP, i);
-            search.removePorts(e, curP, i);
-          }
-          if (snapP) {
-            occupy(grid, snapP, i);
-            search.recordPorts(e, snapP, i);
-          }
-        }
-      }
-      paths = snapshot;
-      break;
-    }
-  }
-
-  // Layer 2: bounded single-pass trunk consolidation for edges belonging to a hub-style star
-  // of size >= 2 whose Pass-0 order ran before longer siblings laid down their shared trunk.
-  const trunkSibs: number[][] = Array.from({ length: nEdges }, () => []);
-  for (let i = 0; i < nEdges; i++) {
-    const ei = edges[i] as RouteEdge;
-    if (!ei.style) continue;
-    for (let j = i + 1; j < nEdges; j++) {
-      if (isTrunkCompat(ei, edges[j] as RouteEdge)) {
-        trunkSibs[i]?.push(j);
-        trunkSibs[j]?.push(i);
-      }
-    }
-  }
-
-  const measurePathTrunk = (
+  const measurePathStats = (
     edge: RouteEdge,
     edgeIdx: number,
     path: readonly number[],
-  ): { sharedLen: number; unsharedLen: number; unrelCross: number; sharedCross: number } => {
+    withTrunkLen: boolean,
+  ): {
+    sharedLen: number;
+    unsharedLen: number;
+    unrelCross: number;
+    sharedCross: number;
+    turns: number;
+  } => {
     const { xs, ys, vertexRoutes, level, upright } = grid;
     let sharedLen = 0;
     let unsharedLen = 0;
     let unrelCross = 0;
     let sharedCross = 0;
+    let turns = 0;
     for (let k = 0; k + 1 < path.length; k++) {
       const p = path[k] as number;
       const q = path[k + 1] as number;
       const isLevel = Math.abs(p - q) === 1;
-      const stretch = Math.min(p, q);
       const len = isLevel
         ? Math.abs((xs[q % W] as number) - (xs[p % W] as number))
         : Math.abs((ys[(q / W) | 0] as number) - (ys[(p / W) | 0] as number));
-      const rList = (isLevel ? level : upright).routes[stretch];
       let shared = false;
-      if (rList) {
-        for (let m = 0; m < rList.length; m++) {
-          const oi = rList[m] as number;
-          if (oi !== edgeIdx && isTrunkCompat(edge, edges[oi] as RouteEdge)) {
-            shared = true;
-            break;
+      if (withTrunkLen) {
+        const stretch = Math.min(p, q);
+        const rList = (isLevel ? level : upright).routes[stretch];
+        if (rList) {
+          for (let m = 0; m < rList.length; m++) {
+            const oi = rList[m] as number;
+            if (oi !== edgeIdx && isTrunkCompat(edge, edges[oi] as RouteEdge)) {
+              shared = true;
+              break;
+            }
           }
         }
       }
       if (shared) sharedLen += len;
       else unsharedLen += len;
       if (k > 0) {
+        if (p - (path[k - 1] as number) !== q - p) turns++;
         const vList = vertexRoutes[p];
         if (vList) {
           const d = headingOf(path[k - 1] as number, p, W);
@@ -462,7 +410,7 @@ export function routeEdges(
             const otherBack = (((entry >> 2) & 3) + 2) & 3;
             const otherOn = entry & 3;
             if (nd === otherBack || nd === otherOn) continue;
-            if ((back === otherBack || back === otherOn) && isTrunkCompat(edge, v)) continue;
+            if (trunkMergesAt(edge, v, back, otherBack, otherOn)) continue;
             const crossed =
               back !== otherBack && back !== otherOn
                 ? straightNd && otherOn === ((otherBack + 2) & 3)
@@ -480,8 +428,168 @@ export function routeEdges(
         }
       }
     }
-    return { sharedLen, unsharedLen, unrelCross, sharedCross };
+    return { sharedLen, unsharedLen, unrelCross, sharedCross, turns };
   };
+
+  for (let pass = 0; pass < MAX_REROUTE_PASSES; pass++) {
+    const isLastPass = pass === MAX_REROUTE_PASSES - 1;
+    const candidates = edges
+      .map((edge, idx) => {
+        const turns = current.turnsByEdge[idx] ?? 0;
+        const crosses = current.crossingsByEdge[idx] ?? 0;
+        return { edge, idx, turns, crosses };
+      })
+      .filter(
+        ({ edge, turns, crosses }) =>
+          paths.has(edge.id) && (isLastPass ? crosses > 0 : turns >= 3 || crosses > 0),
+      )
+      .sort((a, b) => {
+        const pa = (a.turns >= 3 ? 1000 : 0) + a.crosses * 300 + a.turns * 40 + span(a.edge);
+        const pb = (b.turns >= 3 ? 1000 : 0) + b.crosses * 300 + b.turns * 40 + span(b.edge);
+        return pb - pa || a.idx - b.idx;
+      });
+    if (candidates.length === 0) break;
+
+    let passAccepted = 0;
+    let passCrossDropped = false;
+    for (const { edge, idx } of candidates) {
+      const oldPath = paths.get(edge.id);
+      if (!oldPath) continue;
+      const lastV = searchedAt[idx] as number;
+      if (lastV === changes) continue;
+
+      const eOff = idx * maskWords;
+      const ef = edge.from;
+      const et = edge.to;
+
+      // Pass-2 path-touched skip: only re-search crossing edges whose actual path or endpoints
+      // overlap a Pass-1 mutation since `lastV`.
+      if (lastV >= 0) {
+        const maskSrc = isLastPass ? pathMasks : edgeMasks;
+        if (!isAffected(maskSrc, eOff, ef, et, lastV, mutMasks)) {
+          searchedAt[idx] = changes;
+          continue;
+        }
+      }
+
+      const before = measurePathStats(edge, idx, oldPath, false);
+      const maxCrossSave =
+        before.unrelCross * EDGE_UNREL_CROSS_W + before.sharedCross * EDGE_SHARED_CROSS_W;
+      const rerouteMaxTurns =
+        before.turns <= 2 && maxCrossSave <= EDGE_WINDING_W + EDGE_TURN_W ? 2 : 255;
+      const canSkipMono =
+        lastCostExact[idx] === 1 &&
+        !isAffected(edgeMasks, eOff, ef, et, Math.max(lastV, 0), remMasks);
+
+      unoccupy(grid, oldPath, idx);
+      search.removePorts(edge, oldPath, idx);
+
+      const res = search.reroute(
+        edge,
+        oldPath,
+        lastCost[idx] as number,
+        canSkipMono,
+        isLastPass ? undefined : edgeMasks,
+        eOff,
+        tilesW,
+        maskWords,
+        isLastPass,
+        1.0,
+        rerouteMaxTurns,
+        undefined,
+        REROUTE_SHARED_CROSS,
+      );
+      if (res.skipped) {
+        occupy(grid, oldPath, idx);
+        search.recordPorts(edge, oldPath, idx);
+        searchedAt[idx] = changes;
+        continue;
+      }
+
+      const candPath = res.path;
+      const differs =
+        candPath !== undefined &&
+        (candPath.length !== oldPath.length || candPath.some((p, k) => p !== oldPath[k]));
+      let chosen = oldPath;
+      if (differs) {
+        const after = measurePathStats(edge, idx, candPath, false);
+        const beforeScore = edgeLocalScore(
+          before.unrelCross,
+          before.sharedCross,
+          before.turns,
+          before.unsharedLen,
+        );
+        const afterScore = edgeLocalScore(
+          after.unrelCross,
+          after.sharedCross,
+          after.turns,
+          after.unsharedLen,
+        );
+        const sameTopologyCleaner =
+          after.unrelCross === before.unrelCross &&
+          after.sharedCross === before.sharedCross &&
+          after.turns <= before.turns &&
+          after.unsharedLen <= before.unsharedLen + 1e-6 &&
+          search.lastOptimalCost < res.oldCost - 1e-6;
+        if (
+          after.unrelCross <= before.unrelCross &&
+          (after.unrelCross < before.unrelCross || after.sharedCross <= before.sharedCross) &&
+          (afterScore < beforeScore - 1e-6 || sameTopologyCleaner)
+        ) {
+          chosen = candPath;
+          if (after.unrelCross < before.unrelCross || after.sharedCross < before.sharedCross) {
+            passCrossDropped = true;
+          }
+        }
+      }
+
+      occupy(grid, chosen, idx);
+      search.recordPorts(edge, chosen, idx);
+      paths.set(edge.id, chosen);
+      if (rerouteMaxTurns === 255) {
+        lastCost[idx] = candPath ? search.lastOptimalCost : res.oldCost;
+        lastCostExact[idx] = 1;
+      } else {
+        lastCostExact[idx] = 0;
+      }
+
+      if (chosen !== oldPath) {
+        const rm = new Uint32Array(maskWords);
+        markPathTilesAt(rm, 0, oldPath);
+        const mm = new Uint32Array(rm);
+        markPathTilesAt(mm, 0, chosen);
+        remMasks.push(rm);
+        mutMasks.push(mm);
+        mutFrom.push(ef);
+        mutTo.push(et);
+        pathMasks.fill(0, eOff, eOff + maskWords);
+        markPathTilesAt(pathMasks, eOff, chosen);
+        changes++;
+        passAccepted++;
+      }
+      searchedAt[idx] = changes;
+    }
+    if (passAccepted === 0) break;
+    current = evaluatePaths(paths, grid, edges, edgeIndex);
+    if (!isLastPass && !passCrossDropped) break;
+  }
+
+  // Layer 2: bounded single-pass trunk consolidation for edges belonging to a hub-style star
+  // of size >= 2 whose Pass-0 order ran before longer siblings laid down their shared trunk.
+  const trunkSibs: number[][] = Array.from({ length: nEdges }, () => []);
+  for (let i = 0; i < nEdges; i++) {
+    const ei = edges[i] as RouteEdge;
+    if (!ei.style) continue;
+    for (let j = i + 1; j < nEdges; j++) {
+      if (isTrunkCompat(ei, edges[j] as RouteEdge)) {
+        trunkSibs[i]?.push(j);
+        trunkSibs[j]?.push(i);
+      }
+    }
+  }
+
+  const measurePathTrunk = (edge: RouteEdge, edgeIdx: number, path: readonly number[]) =>
+    measurePathStats(edge, edgeIdx, path, true);
 
   interface PathSpanInfo {
     minX: number;
@@ -650,7 +758,8 @@ export function routeEdges(
       if (oldTurns === 0 && before.unrelCross === 0 && before.sharedCross === 0) continue;
       if (!hasNearbyUnsharedTrunk(idx, oldInfo)) continue;
       const hasAnyCross = before.unrelCross > 0 || before.sharedCross > 0;
-      const searchMaxTurns = hasAnyCross ? Math.max(oldTurns, 3) : oldTurns;
+      const canWind = before.unrelCross > 0 || before.sharedCross >= 3;
+      const searchMaxTurns = hasAnyCross ? Math.max(oldTurns, canWind ? 3 : 2) : oldTurns;
       const fromSt = (nodes[edge.from] as RouteNode).station;
       const toSt = (nodes[edge.to] as RouteNode).station;
       const searchBox: readonly [number, number, number, number] = [
@@ -682,6 +791,7 @@ export function routeEdges(
         CONSOLIDATE_TRUNK_MULT,
         searchMaxTurns,
         searchBox,
+        REROUTE_SHARED_CROSS,
       );
       let chosen = oldPath;
       if (!res.skipped && res.path) {
@@ -692,12 +802,15 @@ export function routeEdges(
         const improvedCross =
           after.unrelCross < before.unrelCross ||
           (after.unrelCross === before.unrelCross && after.sharedCross < before.sharedCross);
-        const maxTurns =
-          improvedCross &&
-          after.sharedLen > before.sharedLen + 100 &&
-          after.sharedLen >= afterLen * 0.45
+        const maxTurns = improvedCross
+          ? (after.unrelCross < before.unrelCross || before.sharedCross - after.sharedCross >= 3) &&
+            after.sharedLen > before.sharedLen + 100 &&
+            after.sharedLen >= afterLen * 0.45
             ? Math.max(oldTurns, 3)
-            : oldTurns;
+            : after.sharedLen > before.sharedLen + 1
+              ? Math.max(oldTurns, 2)
+              : oldTurns
+          : oldTurns;
         if (
           (improvedTrunk || improvedCross) &&
           after.unrelCross <= before.unrelCross &&
@@ -715,5 +828,5 @@ export function routeEdges(
     }
   }
 
-  return apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups);
+  return apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups, walls);
 }

@@ -278,6 +278,40 @@ describe('finding routes', () => {
     const dist = Math.hypot((s1?.x ?? 0) - (d1?.x ?? 0), (s1?.y ?? 0) - (d1?.y ?? 0));
     expect(dist).toBeGreaterThanOrEqual(3.5);
   });
+
+  it('resolves adjacent-face hub fan-out crossings onto a shared trunk without introducing winding detours', () => {
+    // Hub 0 at (100, 300) fans out to an upper neighbor (380, 160), a level neighbor (380, 300),
+    // and two distant stacked targets (700, 244) and (700, 376). An earlier-routed upper-face exit
+    // to (700, 244) would cross the right-then-up branch to (380, 160); bounded rerouting + Layer 2
+    // consolidate it onto the right-hand trunk with zero crossings and at most 2 bends per rail.
+    const nodes = [node(100, 300), node(380, 160), node(380, 300), node(700, 244), node(700, 376)];
+    const edges: RouteEdge[] = [
+      { ...edge('toUpper', 0, 1), style: 'solid', bothWays: true },
+      { ...edge('toLevel', 0, 2), style: 'solid', bothWays: true },
+      { ...edge('toFarUp', 0, 3), style: 'solid', bothWays: true },
+      { ...edge('toFarDown', 0, 4), style: 'solid', bothWays: true },
+    ];
+    const found = routeEdges(nodes, [], [], edges);
+    const routes = edges.map((e) => found.get(e.id)?.points ?? []);
+    for (const pts of routes) {
+      expect(pts.length - 2).toBeLessThanOrEqual(2);
+    }
+    const side = (p: Point, q: Point, r: Point) =>
+      (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const rails = routes.map(stretches);
+    const crossings = rails.flatMap((a, i) =>
+      rails
+        .slice(i + 1)
+        .flatMap((b) =>
+          a.flatMap(([p, q]) =>
+            b.filter(
+              ([r, s]) => side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0,
+            ),
+          ),
+        ),
+    );
+    expect(crossings).toEqual([]);
+  });
 });
 
 describe('a line beside another', () => {
@@ -366,6 +400,110 @@ describe('a line beside another', () => {
       ) ?? [];
     const separateOn100 = separate.filter((p) => grid.ys[(p / grid.W) | 0] === 100).length;
     expect(separateOn100).toBeGreaterThanOrEqual(3);
+  });
+
+  it('penalizes splitting across an opposite-heading trunk sibling that routeSpread cannot merge', () => {
+    // Edge 1 (`1 -> 2`, solid) travels RIGHT along y = 300 from x = 100 to hub 2 at x = 900.
+    // On the exact same corridor y = 300:
+    // - `eSame` (`0 <-> 2`, solid) enters from UP at x = 300, travels RIGHT to x = 700 (matching
+    //   `hubTravelDir`), and exits DOWN -> merges on one track, so raising `sharedCrossShare` adds 0.
+    // - `eOpp` (`3 <-> 2`, solid) enters from UP at x = 700, travels LEFT to x = 300 (opposite
+    //   `hubTravelDir`), and exits DOWN -> `routeSpread` cannot merge them, so raising
+    //   `sharedCrossShare` from 0.25 to 0.75 adds exactly `0.5 * CROSS = 80`.
+    const nodes = [node(300, 100), node(100, 300), node(900, 300), node(700, 100), node(100, 500)];
+    const edges: RouteEdge[] = [
+      { ...edge('eSame', 0, 2), style: 'solid', bothWays: true },
+      { ...edge('e1', 1, 2), style: 'solid', bothWays: false },
+      { ...edge('eOpp', 3, 2), style: 'solid', bothWays: true },
+    ];
+    const grid = buildGrid(nodes, [], [], edges);
+    const x100 = grid.xIndex.get(100) as number;
+    const x300 = grid.xIndex.get(300) as number;
+    const x700 = grid.xIndex.get(700) as number;
+    const x900 = grid.xIndex.get(900) as number;
+    const y100 = grid.yIndex.get(100) as number;
+    const y300 = grid.yIndex.get(300) as number;
+    const y500 = grid.yIndex.get(500) as number;
+    const W = grid.W;
+    const linePath = (pts: Array<[number, number]>) => {
+      const out = [(pts[0] as [number, number])[1] * W + (pts[0] as [number, number])[0]];
+      for (let i = 1; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1] as [number, number];
+        const [x1, y1] = pts[i] as [number, number];
+        const dx = Math.sign(x1 - x0);
+        const dy = Math.sign(y1 - y0);
+        let cx = x0;
+        let cy = y0;
+        while (cx !== x1 || cy !== y1) {
+          cx += dx;
+          cy += dy;
+          out.push(cy * W + cx);
+        }
+      }
+      return out;
+    };
+    const e1Path = linePath([
+      [x100, y300],
+      [x900, y300],
+    ]);
+    occupy(grid, e1Path, 1);
+
+    const search = new RouteSearch(
+      grid,
+      nodes,
+      edges.map((e) => [e.from, e.to] as const),
+      undefined,
+      [
+        { style: 'solid', bothWays: true },
+        { style: 'solid', bothWays: false },
+        { style: 'solid', bothWays: true },
+      ],
+    );
+    search.recordPorts(edges[1] as RouteEdge, e1Path, 1);
+
+    const sameDirPath = linePath([
+      [x300, y100],
+      [x300, y300],
+      [x700, y300],
+      [x700, y500],
+      [x900, y500],
+      [x900, y300],
+    ]);
+    const oppDirPath = linePath([
+      [x700, y100],
+      [x700, y300],
+      [x300, y300],
+      [x300, y500],
+      [x900, y500],
+      [x900, y300],
+    ]);
+    const evalCost = (e: RouteEdge, p: number[], share: number): number => {
+      const r = search.reroute(
+        e,
+        p,
+        0,
+        false,
+        undefined,
+        0,
+        0,
+        0,
+        false,
+        1.0,
+        255,
+        undefined,
+        share,
+      );
+      expect(r.skipped).toBe(false);
+      return r.skipped ? Number.NaN : r.oldCost;
+    };
+    const sameDelta =
+      evalCost(edges[0] as RouteEdge, sameDirPath, 0.75) -
+      evalCost(edges[0] as RouteEdge, sameDirPath, 0.25);
+    const oppDelta =
+      evalCost(edges[2] as RouteEdge, oppDirPath, 0.75) -
+      evalCost(edges[2] as RouteEdge, oppDirPath, 0.25);
+    expect(sameDelta).toBeCloseTo(0, 5);
+    expect(oppDelta).toBeCloseTo(80, 5);
   });
 });
 
