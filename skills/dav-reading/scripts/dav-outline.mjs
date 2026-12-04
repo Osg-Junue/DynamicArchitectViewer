@@ -144,7 +144,7 @@ function S(e, t) {
 	}
 	return n[t.length] ?? 0;
 }
-// ../../../../../../DynamicArchitectViewer/node_modules/@lezer/common/dist/index.js
+// ../../node_modules/@lezer/common/dist/index.js
 var C = 1024, w = 0, T = class {
 	constructor(e, t) {
 		this.from = e, this.to = t;
@@ -984,7 +984,7 @@ var ue = class {
 	}
 };
 new E({ perNode: !0 });
-// ../../../../../../DynamicArchitectViewer/node_modules/@lezer/lr/dist/index.js
+// ../../node_modules/@lezer/lr/dist/index.js
 var fe = class e {
 	constructor(e, t, n, r, i, a, o, s, c, l = 0, u) {
 		this.p = e, this.stack = t, this.state = n, this.reducePos = r, this.pos = i, this.score = a, this.buffer = o, this.bufferBase = s, this.curContext = c, this.lookAhead = l, this.parent = u;
