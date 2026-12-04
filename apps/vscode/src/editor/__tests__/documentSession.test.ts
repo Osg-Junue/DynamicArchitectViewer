@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasFatalError, parse } from '../../dsl';
-import { adoptZonePlan } from '../../layout';
+import { adoptLayout } from '../../layout';
 import { DocumentSession, type SessionView } from '../documentSession';
 import { SETTLE_MS, ZonePlanner } from '../zonePlanner';
 import { FakeWorker } from './fakeWorker';
@@ -41,7 +41,7 @@ function setup() {
 
 describe('DocumentSession', () => {
   // The layout remembers its last plan; each test starts without one.
-  beforeEach(() => adoptZonePlan('', undefined));
+  beforeEach(() => adoptLayout('', undefined));
 
   it('uses a text that cannot be drawn, or the tests below prove nothing', () => {
     expect(hasFatalError(parse(BROKEN))).toBe(true);

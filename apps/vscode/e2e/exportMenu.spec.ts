@@ -52,15 +52,21 @@ test.describe('the export menu', () => {
       { type: 'exportSvg', animate: true, camera: 'whole', step: 1, dsl },
     ]);
 
-    // Undeclared node or group endpoints resolve 0 phases, keeping animated items disabled
-    for (const stepValue of ['2', '3']) {
-      await choose(page, 'select-step', stepValue);
-      await exportBtn.click();
-      await page.getByTestId('export-scope-step').click();
-      await expect(page.getByTestId('export-svg-animated')).toBeDisabled();
-      await expect(page.getByTestId('export-svg-whole')).toBeDisabled();
-      await page.keyboard.press('Escape');
-    }
+    // An undeclared endpoint resolves no motion, keeping the animated items disabled.
+    await choose(page, 'select-step', '2');
+    await exportBtn.click();
+    await page.getByTestId('export-scope-step').click();
+    await expect(page.getByTestId('export-svg-animated')).toBeDisabled();
+    await expect(page.getByTestId('export-svg-whole')).toBeDisabled();
+    await page.keyboard.press('Escape');
+
+    // A group is an endpoint like a node: the step has motion.
+    await choose(page, 'select-step', '3');
+    await exportBtn.click();
+    await page.getByTestId('export-scope-step').click();
+    await expect(page.getByTestId('export-svg-animated')).toBeEnabled();
+    await expect(page.getByTestId('export-svg-whole')).toBeEnabled();
+    await page.keyboard.press('Escape');
 
     expect(errors).toEqual([]);
   });

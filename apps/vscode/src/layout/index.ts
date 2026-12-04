@@ -118,7 +118,11 @@ export function computeLayout(doc: DavDocument): Layout {
     (trial.__davEngine !== 'zero' &&
       typeof process !== 'undefined' &&
       process.env?.DAV_ENGINE === 'now');
-  if (!before) return computeFlowLayout(doc, trial.__davFlowParams ?? {});
+  if (!before) {
+    const key = layoutKey(doc);
+    if (known?.key !== key) known = { key, layout: planLayout(doc) };
+    return known.layout;
+  }
   const evaluator = getRailEvaluator();
   const recording = getSelectionLogRecorder() !== undefined;
   const cacheKey = evaluator && doc.groups.length > 1 ? layoutCacheKey(doc) : undefined;
@@ -493,6 +497,60 @@ export function backEdgesOf(doc: DavDocument): BackEdge[] {
       zDocFlow.forwardEdges,
     );
   });
+}
+
+/**
+ * Everything of a diagram that its layout depends on: the groups, the nodes without their names,
+ * and which lines there are. Typing a description, a caption or a node's name changes none of it.
+ */
+function layoutKey(doc: DavDocument): string {
+  const trial = globalThis as { __davFlowParams?: object };
+  return JSON.stringify([
+    doc.groups,
+    doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, n.visible]),
+    doc.steps.map((step) => [
+      step.animations.map((a) => [a.from, a.to, a.direction]),
+      step.statics.map((s) => [s.from, s.to, s.label]),
+    ]),
+    trial.__davFlowParams,
+  ]);
+}
+
+/** The last layout: most edits do not change what the layout depends on. */
+let known: { key: string; layout: Layout } | undefined;
+
+/** A layout to work out, to hand to `planLayout`. */
+export interface LayoutJob {
+  key: string;
+  doc: DavDocument;
+  /** How many lines the diagram has: the time the layout takes grows with them. */
+  links: number;
+}
+
+/** A diagram with fewer nodes is laid out at once: it takes less time than asking elsewhere. */
+const AT_ONCE_BELOW = 8;
+
+/**
+ * The layout `computeLayout` would have to work out for this diagram before it can answer, which
+ * takes a noticeable moment on a large one; `undefined` when it answers at once. A caller that
+ * must not wait runs `planLayout` elsewhere and hands the result to `adoptLayout`.
+ */
+export function pendingLayout(doc: DavDocument): LayoutJob | undefined {
+  if (doc.nodes.length < AT_ONCE_BELOW) return undefined;
+  const key = layoutKey(doc);
+  if (known?.key === key) return undefined;
+  return { key, doc, links: synthesizedConnections(doc).length };
+}
+
+/** Works the layout of a diagram out: what `computeLayout` answers with, wherever it is run. */
+export function planLayout(doc: DavDocument): Layout {
+  const trial = globalThis as { __davFlowParams?: object };
+  return computeFlowLayout(doc, trial.__davFlowParams ?? {});
+}
+
+/** Takes a layout worked out elsewhere; without one, or without a key, forgets the last. */
+export function adoptLayout(key: string, layout: Layout | undefined): void {
+  known = layout && key !== '' ? { key, layout } : undefined;
 }
 
 /** The last answer: most edits do not change the structure the placement depends on. */

@@ -1,4 +1,4 @@
-import { adoptZonePlan, pendingZoneSearch, searchZones, type ZoneSearch } from '../layout';
+import { adoptLayout, type LayoutJob, pendingLayout, planLayout } from '../layout';
 import type { DavDocument } from '../model/types';
 import type { ZoneSearchRequest, ZoneSearchResult } from './zoneSearch.worker';
 
@@ -10,23 +10,23 @@ export interface SearchWorker {
   terminate(): void;
 }
 
-/** From this many links between zones on, a non-urgent search waits for typing to settle. */
+/** From this many lines on, a layout that is not urgent waits for typing to settle. */
 const SETTLE_FROM_LINKS = 50;
 /** How long the text has to stay as it is before a large non-urgent search starts, while a diagram is shown. */
 export const SETTLE_MS = 200;
 
 interface Job {
-  search: ZoneSearch;
+  search: LayoutJob;
   /** `null` once nobody waits for the answer any more. */
   ready: (() => void) | null;
 }
 
 /**
- * Keeps the search for where the zones go off the main thread in a single background worker.
+ * Keeps working the layout out off the main thread, in a single background worker.
  *
- * `whenPlanned` calls back once `computeLayout` answers for the diagram without searching: at
- * once for `<= 1` top-level group or cached diagrams, and otherwise after the worker has
- * searched. Only the latest diagram matters: an earlier one that is still waiting is dropped,
+ * `whenPlanned` calls back once `computeLayout` answers for the diagram at once: straight away
+ * for a small diagram or one whose layout is known, and otherwise after the worker has worked
+ * it out. Only the latest diagram matters: an earlier one that is still waiting is dropped,
  * and never called back. Without a worker the search runs here, as it did before.
  *
  * For large diagrams (`links >= 50`), non-urgent edits wait `SETTLE_MS` so typing does not
@@ -48,7 +48,7 @@ export class ZonePlanner {
 
   /** `urgent` when nothing is on screen until this diagram is: its search then starts at once. */
   whenPlanned(doc: DavDocument, ready: () => void, urgent = false): void {
-    const search = pendingZoneSearch(doc);
+    const search = pendingLayout(doc);
     // An edit that left the structure alone: the search under way answers this one too.
     const same = search ? this.#underWay(search.key) : null;
     this.#drop(same);
@@ -153,7 +153,7 @@ export class ZonePlanner {
     if (next && this.#worker) this.#start(this.#worker, next);
     // The layout remembers one plan: one that nobody waits for would push out the one in use.
     if (!job?.ready || job.search.key !== result.key) return;
-    adoptZonePlan(result.key, result.placement);
+    adoptLayout(result.key, result.layout);
     job.ready();
   }
 
@@ -168,7 +168,7 @@ export class ZonePlanner {
   }
 
   #searchHere(job: Job): void {
-    adoptZonePlan(job.search.key, searchZones(job.search.doc));
+    adoptLayout(job.search.key, planLayout(job.search.doc));
     job.ready?.();
   }
 }

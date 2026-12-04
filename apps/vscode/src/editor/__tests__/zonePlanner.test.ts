@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from '../../dsl';
-import { adoptZonePlan, computeLayout, pendingZoneSearch, type ZonePlacement } from '../../layout';
+import { adoptLayout, computeLayout, type Layout, pendingLayout } from '../../layout';
 import type { DavDocument } from '../../model/types';
 import { SETTLE_MS, ZonePlanner } from '../zonePlanner';
 import { FakeWorker } from './fakeWorker';
@@ -26,12 +26,12 @@ const setup = () => {
 
 describe('ZonePlanner', () => {
   // The layout remembers its last plan; each test starts without one.
-  beforeEach(() => adoptZonePlan('', undefined));
+  beforeEach(() => adoptLayout('', undefined));
 
   it('uses a diagram that needs a search, or the tests below prove nothing', () => {
     // A small one, which starts immediately without waiting for typing to settle.
-    expect(pendingZoneSearch(searched())?.links).toBeLessThan(50);
-    expect(pendingZoneSearch(plain)).toBeUndefined();
+    expect(pendingLayout(searched())?.links).toBeLessThan(50);
+    expect(pendingLayout(plain)).toBeUndefined();
   });
 
   it('answers at once, without a worker, when the layout needs no search', () => {
@@ -45,7 +45,7 @@ describe('ZonePlanner', () => {
   it('answers after the worker has searched, with the layout a search here gives', () => {
     const doc = searched();
     const expected = computeLayout(doc);
-    adoptZonePlan('', undefined);
+    adoptLayout('', undefined);
 
     const { planner, worker } = setup();
     let ready = 0;
@@ -53,11 +53,11 @@ describe('ZonePlanner', () => {
     expect(worker.posted).toHaveLength(1);
     expect(ready).toBe(0);
     // Nothing was searched on this thread meanwhile.
-    expect(pendingZoneSearch(doc)).toBeDefined();
+    expect(pendingLayout(doc)).toBeDefined();
 
     worker.answer();
     expect(ready).toBe(1);
-    expect(pendingZoneSearch(doc)).toBeUndefined();
+    expect(pendingLayout(doc)).toBeUndefined();
     expect(computeLayout(doc)).toEqual(expected);
   });
 
@@ -76,11 +76,11 @@ describe('ZonePlanner', () => {
     worker.answer();
     expect(called).toEqual([]);
     expect(worker.posted).toHaveLength(2);
-    expect(worker.posted[1]?.key).toBe(pendingZoneSearch(third)?.key);
+    expect(worker.posted[1]?.key).toBe(pendingLayout(third)?.key);
 
     worker.answer();
     expect(called).toEqual(['third']);
-    expect(pendingZoneSearch(third)).toBeUndefined();
+    expect(pendingLayout(third)).toBeUndefined();
   });
 
   it('does not let an answer nobody waits for replace the plan in use', () => {
@@ -90,10 +90,10 @@ describe('ZonePlanner', () => {
     planner.whenPlanned(plain, () => called.push('plain'));
     expect(called).toEqual(['plain']);
 
-    const before = pendingZoneSearch(searched('node extra_d "D"'));
+    const before = pendingLayout(searched('node extra_d "D"'));
     worker.answer();
     expect(called).toEqual(['plain']);
-    expect(pendingZoneSearch(searched('node extra_d "D"'))).toEqual(before);
+    expect(pendingLayout(searched('node extra_d "D"'))).toEqual(before);
   });
 
   it('answers an edit that keeps the structure with the search already under way', () => {
@@ -114,7 +114,7 @@ describe('ZonePlanner', () => {
     planner.cancel();
     worker.answer();
     expect(ready).toBe(0);
-    expect(pendingZoneSearch(doc)).toBeDefined();
+    expect(pendingLayout(doc)).toBeDefined();
   });
 
   it('searches here when no worker can be made', () => {
@@ -125,7 +125,7 @@ describe('ZonePlanner', () => {
     let ready = 0;
     planner.whenPlanned(doc, () => ready++);
     expect(ready).toBe(1);
-    expect(pendingZoneSearch(doc)).toBeUndefined();
+    expect(pendingLayout(doc)).toBeUndefined();
   });
 
   it('searches here, and stops using the worker, when the worker fails', () => {
@@ -137,7 +137,7 @@ describe('ZonePlanner', () => {
     worker.onerror?.(new Error('blocked'));
     expect(ready).toBe(1);
     expect(worker.terminated).toBe(true);
-    expect(pendingZoneSearch(doc)).toBeUndefined();
+    expect(pendingLayout(doc)).toBeUndefined();
 
     planner.whenPlanned(searched('node extra_i "I"'), () => ready++);
     expect(ready).toBe(2);
@@ -155,19 +155,19 @@ describe('ZonePlanner', () => {
     worker.onmessage?.({
       data: {
         key: 'stale-old-key',
-        placement: new Map([['__bogus__', { x: 1, y: 2, flip: 0 }]]),
+        layout: { nodes: { __bogus__: { x: 1, y: 2, width: 3, height: 4 } }, groups: {} },
       },
     });
     expect(ready).toBe(0);
-    expect(pendingZoneSearch(doc)).toBeDefined();
+    expect(pendingLayout(doc)).toBeDefined();
   });
 
   it('zoneSearch.worker entrypoint computes and posts placement matching computeLayout', async () => {
     const doc = searched('node worker_entry "W"');
     const expected = computeLayout(doc);
-    adoptZonePlan('', undefined);
+    adoptLayout('', undefined);
 
-    const search = pendingZoneSearch(doc);
+    const search = pendingLayout(doc);
     expect(search).toBeDefined();
     if (!search) return;
 
@@ -185,9 +185,9 @@ describe('ZonePlanner', () => {
       expect(handler).toBeDefined();
       handler?.({ data: search } as MessageEvent);
       expect(posted).toHaveLength(1);
-      const result = posted[0] as { key: string; placement: ZonePlacement | undefined };
+      const result = posted[0] as { key: string; layout: Layout | undefined };
       expect(result.key).toBe(search.key);
-      adoptZonePlan(result.key, result.placement);
+      adoptLayout(result.key, result.layout);
       expect(computeLayout(doc)).toEqual(expected);
     } finally {
       vi.unstubAllGlobals();
@@ -214,19 +214,19 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
   };
 
   beforeEach(() => {
-    adoptZonePlan('', undefined);
+    adoptLayout('', undefined);
     vi.useFakeTimers();
   });
   afterEach(() => vi.useRealTimers());
 
   it('uses a diagram with >= 50 links between zones', () => {
-    expect(pendingZoneSearch(large())?.links).toBeGreaterThanOrEqual(50);
+    expect(pendingLayout(large())?.links).toBeGreaterThanOrEqual(50);
   });
 
   it('runs a large diagram in a single worker and matches computeLayout', () => {
     const doc = large();
     const expected = computeLayout(doc);
-    adoptZonePlan('', undefined);
+    adoptLayout('', undefined);
 
     const { planner, workers } = setupLarge(true);
     let ready = 0;
@@ -235,7 +235,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
 
     answerAll(workers);
     expect(ready).toBe(1);
-    expect(pendingZoneSearch(doc)).toBeUndefined();
+    expect(pendingLayout(doc)).toBeUndefined();
     expect(computeLayout(doc)).toEqual(expected);
   });
 
@@ -251,7 +251,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
 
     vi.advanceTimersByTime(1);
     expect(workers).toHaveLength(1);
-    expect(workers[0]?.posted[0]?.key).toBe(pendingZoneSearch(large('node extra_b'))?.key);
+    expect(workers[0]?.posted[0]?.key).toBe(pendingLayout(large('node extra_b'))?.key);
     answerAll(workers);
     expect(called).toEqual(['second']);
   });
@@ -301,7 +301,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
     workers[0]?.onerror?.(new Error('blocked'));
     expect(ready).toBe(1);
     expect(workers[0]?.terminated).toBe(true);
-    expect(pendingZoneSearch(doc)).toBeUndefined();
+    expect(pendingLayout(doc)).toBeUndefined();
 
     planner.whenPlanned(searched('node extra_k "K"'), () => ready++);
     expect(ready).toBe(2);
@@ -341,7 +341,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
       planner.whenPlanned(doc, () => ready++);
       expect(ready).toBe(1);
       expect(workers).toHaveLength(1);
-      expect(pendingZoneSearch(doc)).toBeUndefined();
+      expect(pendingLayout(doc)).toBeUndefined();
     });
 
     it('searches here, when its time comes, what was waiting as the worker failed', () => {
@@ -358,7 +358,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
       vi.advanceTimersByTime(SETTLE_MS);
       expect(ready).toBe(2);
       expect(workers).toHaveLength(1);
-      expect(pendingZoneSearch(doc)).toBeUndefined();
+      expect(pendingLayout(doc)).toBeUndefined();
     });
 
     it('ignores stale answers after cancel', () => {
@@ -372,7 +372,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
       // First answer is for the cancelled first job; second is for the queued second job.
       workers[0]?.answer();
       expect(ready).toBe(0);
-      expect(pendingZoneSearch(second)).toBeDefined();
+      expect(pendingLayout(second)).toBeDefined();
 
       answerAll(workers);
       expect(ready).toBe(1);

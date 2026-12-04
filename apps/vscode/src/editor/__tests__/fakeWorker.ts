@@ -1,4 +1,4 @@
-import { searchZones } from '../../layout';
+import { planLayout } from '../../layout';
 import type { SearchWorker } from '../zonePlanner';
 import type { ZoneSearchRequest } from '../zoneSearch.worker';
 
@@ -12,7 +12,7 @@ export class FakeWorker implements SearchWorker {
   terminated = false;
   readonly #searches: boolean;
 
-  /** Without `searches` it answers that the zones stay, at once: for tests of who is asked what. */
+  /** Without `searches` it answers without a layout, at once: for tests of who is asked what. */
   constructor(searches = true) {
     this.#searches = searches;
   }
@@ -33,7 +33,7 @@ export class FakeWorker implements SearchWorker {
     this.answered = this.posted.length;
     const { key, doc } = request;
     this.onmessage?.({
-      data: { key, placement: this.#searches ? searchZones(doc) : undefined },
+      data: { key, layout: this.#searches ? planLayout(doc) : undefined },
     });
   }
 
