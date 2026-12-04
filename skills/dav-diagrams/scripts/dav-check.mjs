@@ -4077,38 +4077,38 @@ var Mn = class {
 		{
 			let r = Array.from({ length: n }, () => []), i = new Uint8Array(n), a = (e) => e.cu !== e.cv && e.cu !== e.lca && e.cv !== e.lca;
 			for (let t of e.edges) t.kind === 0 && a(t) && (i[t.cv] = 1);
-			let o = Array.from({ length: n }, () => /* @__PURE__ */ new Set());
-			for (let t of e.edges) t.kind !== 1 && a(t) && (o[t.cv].add(t.cu), t.kind === 2 && i[t.cv] || r[t.cv].push(t.cu));
-			let s = new Int32Array(n).fill(-1), c = (e) => {
-				if (s[e] >= 0) return s[e];
-				s[e] = 0;
+			let o = Array.from({ length: n }, () => /* @__PURE__ */ new Set()), s = Array.from({ length: n }, () => []);
+			for (let t of e.edges) t.kind !== 1 && a(t) && (o[t.cv].add(t.cu), t.kind === 0 && s[t.cv].push(t.cu), t.kind === 2 && i[t.cv] || r[t.cv].push(t.cu));
+			let c = new Int32Array(n).fill(-1), l = (e) => {
+				if (c[e] >= 0) return c[e];
+				c[e] = 0;
 				let t = 0;
-				for (let n of r[e]) t = Math.max(t, c(n) + 1);
-				return s[e] = t, t;
-			}, l = (e, t) => {
-				let n = /* @__PURE__ */ new Set([e]), i = [e];
-				for (let e = 0; e < i.length; e++) for (let a of r[i[e]]) {
-					if (a === t) return !0;
-					n.has(a) || (n.add(a), i.push(a));
+				for (let n of r[e]) t = Math.max(t, l(n) + 1);
+				return c[e] = t, t;
+			}, u = (e, t) => {
+				let n = /* @__PURE__ */ new Set([e]), r = [e];
+				for (let e = 0; e < r.length; e++) for (let i of s[r[e]]) {
+					if (i === t) return !0;
+					n.has(i) || (n.add(i), r.push(i));
 				}
 				return !1;
 			};
 			this.isShared = new Int32Array(n), this.sharedLine = new Int32Array(Math.max(1, e.edges.length));
-			let u = /* @__PURE__ */ new Map(), d = /* @__PURE__ */ new Set(), f = [];
+			let d = /* @__PURE__ */ new Map(), f = /* @__PURE__ */ new Set(), p = [];
 			for (let t of e.twinPairs) {
 				if (!t.siblings) continue;
-				let e = u.get(t.a) ?? [t.a];
-				e.push(t.b), u.set(t.a, e), t.written && d.add(t.a);
+				let e = d.get(t.a) ?? [t.a];
+				e.push(t.b), d.set(t.a, e), t.written && f.add(t.a);
 			}
-			for (let [n, r] of u) {
+			for (let [n, r] of d) {
 				r.sort((e, t) => e - t);
 				let i = !1;
 				for (let e = 0; e < r.length; e++) for (let a = e + 1; a < r.length; a++) {
-					let s = r[e], u = r[a], f = [...o[s]].some((e) => e !== u && o[u].has(e)), p = !f && (l(s, u) || l(u, s));
-					d.has(n) && t.likeStack > 0 && !p ? (this.alike.push([s, u]), i = !0) : (f || c(s) === c(u)) && (this.copies.push([s, u]), i = !0);
+					let s = r[e], c = r[a], d = [...o[s]].some((e) => e !== c && o[c].has(e)), p = !d && (u(s, c) || u(c, s));
+					f.has(n) && t.likeStack > 0 && !p ? (this.alike.push([s, c]), i = !0) : (d || l(s) === l(c)) && (this.copies.push([s, c]), i = !0);
 				}
 				if (!i || t.shared <= 0) continue;
-				let s = new Set(r), u = /* @__PURE__ */ new Map(), p = /* @__PURE__ */ new Set(), m = (e) => {
+				let s = new Set(r), c = /* @__PURE__ */ new Map(), d = /* @__PURE__ */ new Set(), m = (e) => {
 					if (a(e)) {
 						if (s.has(e.cu) && !s.has(e.cv)) return [e.cv, e.cu];
 						if (s.has(e.cv) && !s.has(e.cu)) return [e.cu, e.cv];
@@ -4117,24 +4117,24 @@ var Mn = class {
 				for (let t of e.edges) {
 					let e = m(t);
 					if (!e) continue;
-					let n = u.get(e[0]) ?? /* @__PURE__ */ new Set();
-					n.add(e[1]), u.set(e[0], n), t.kind === 0 && t.cu === e[0] && p.add(e[0]);
+					let n = c.get(e[0]) ?? /* @__PURE__ */ new Set();
+					n.add(e[1]), c.set(e[0], n), t.kind === 0 && t.cu === e[0] && d.add(e[0]);
 				}
 				for (let t = 0; t < e.edges.length; t++) {
 					let n = m(e.edges[t]);
-					if (!n || p.has(n[0])) continue;
-					let [r] = n, i = u.get(r);
+					if (!n || d.has(n[0])) continue;
+					let [r] = n, i = c.get(r);
 					if (i.size < 2) continue;
-					let a = f.find((e) => e.box === r);
+					let a = p.find((e) => e.box === r);
 					a || (a = {
 						box: r,
 						users: [...i].sort((e, t) => e - t),
 						lines: []
-					}, f.push(a)), a.users.includes(n[1]) && a.lines.push(t);
+					}, p.push(a)), a.users.includes(n[1]) && a.lines.push(t);
 				}
 			}
-			f.sort((e, t) => t.lines.length - e.lines.length || e.box - t.box);
-			for (let e of f.slice(0, t.sharedTries)) {
+			p.sort((e, t) => t.lines.length - e.lines.length || e.box - t.box);
+			for (let e of p.slice(0, t.sharedTries)) {
 				this.sharedBoxes.push({
 					box: e.box,
 					users: e.users

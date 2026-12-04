@@ -1100,9 +1100,12 @@ export class Engine {
       // Every sibling a line comes from, whatever the line: two copies fed from the same place
       // stand at the same stage, even when a line also runs from one copy to the other.
       const sources: Array<Set<number>> = Array.from({ length: n }, () => new Set<number>());
+      // The siblings a line of the flow comes from: a static line makes no stage of a pipeline.
+      const flowFrom: number[][] = Array.from({ length: n }, () => []);
       for (const e of m.edges) {
         if (e.kind === 1 || !between(e)) continue;
         (sources[e.cv] as Set<number>).add(e.cu);
+        if (e.kind === 0) (flowFrom[e.cv] as number[]).push(e.cu);
         if (e.kind === 2 && reached[e.cv]) continue;
         (fedBy[e.cv] as number[]).push(e.cu);
       }
@@ -1115,12 +1118,12 @@ export class Engine {
         stage[c] = d;
         return d;
       };
-      /** Whether the siblings that feed `later`, and those that feed them, include `earlier`. */
+      /** Whether the flow leads from `earlier` to `later`, straight or by way of other siblings. */
       const follows = (later: number, earlier: number): boolean => {
         const seen = new Set<number>([later]);
         const queue = [later];
         for (let h = 0; h < queue.length; h++) {
-          for (const f of fedBy[queue[h] as number] as number[]) {
+          for (const f of flowFrom[queue[h] as number] as number[]) {
             if (f === earlier) return true;
             if (!seen.has(f)) {
               seen.add(f);

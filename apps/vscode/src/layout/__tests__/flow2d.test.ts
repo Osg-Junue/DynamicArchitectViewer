@@ -236,4 +236,47 @@ step "Multi-AZ Traffic" {
     expect(at('az_b', 'app_b')).toEqual(at('az_a', 'app_a'));
     expect(at('az_b', 'db_b')).toEqual(at('az_a', 'db_a'));
   });
+
+  // A zone and its replica: the scheduler outside the network starts both, and the only lines
+  // from the first to the second are static ones that keep the replica in step. Such a line is a
+  // relation, not a step of the flow: the two are no stages of a pipeline.
+  const replica = `
+node sched "Scheduler" [icon: runtime]
+group vpc "VPC" {
+  node gw "Attachment" [icon: gateway]
+  group az_a "Zone A" {
+    node train_a "Training" [icon: container]
+    node db_a "Features" [icon: database]
+    node cache_a "Cache" [icon: cache]
+  }
+  group az_c "Zone C" [like: az_a] {
+    node train_c "Evaluation" [icon: container]
+    node db_c "Replica" [icon: database]
+    node cache_c "Cache" [icon: cache]
+  }
+  node out "Artifacts" [icon: storage]
+}
+step "Train" {
+  animate gw --> db_a
+  animate sched --> train_a
+  animate sched --> train_c
+  animate train_a --> db_a
+  animate train_a --> cache_a
+  animate train_c --> db_c
+  static db_a ..> db_c : "Sync"
+  static cache_a ..> cache_c : "Repl"
+  animate train_c --> out
+}
+`;
+
+  it('stand so when only static lines lead from one to the other', () => {
+    const layout = layoutOf(replica);
+    const a = layout.groups.az_a;
+    const c = layout.groups.az_c;
+    expect(a && c).toBeTruthy();
+    if (a && c) {
+      expect(a.y + a.height).toBeLessThanOrEqual(c.y);
+      expect(c.x).toBe(a.x);
+    }
+  });
 });
