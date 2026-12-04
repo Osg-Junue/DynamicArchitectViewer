@@ -401,7 +401,11 @@ function markBorders(grid: Grid, groups: readonly RouteGroup[]): void {
     const parLim = par.length - 1;
     for (let bi = 0; bi < 2; bi++) {
       const bCoord = bi === 0 ? b0 : b1;
-      for (let ip = Math.max(0, firstAbove(perp, bCoord - BORDER_CLEARANCE - 1)); ip < perpLen; ip++) {
+      for (
+        let ip = Math.max(0, firstAbove(perp, bCoord - BORDER_CLEARANCE - 1));
+        ip < perpLen;
+        ip++
+      ) {
         const pv = perp[ip] as number;
         if (pv >= bCoord + BORDER_CLEARANCE) break;
         if (Math.abs(pv - bCoord) >= BORDER_CLEARANCE) continue;
@@ -761,7 +765,16 @@ function touchStretchUse(
 
 /** Notes that a route runs on every stretch of `path`, which makes them dearer for the next. */
 export function occupy(grid: Grid, path: readonly number[], edgeIndex = -1): void {
-  const { W, vertexUse, vertexDirs, vertexStraightH, vertexStraightV, vertexRoutes, nearRow, nearCol } = grid;
+  const {
+    W,
+    vertexUse,
+    vertexDirs,
+    vertexStraightH,
+    vertexStraightV,
+    vertexRoutes,
+    nearRow,
+    nearCol,
+  } = grid;
   for (let i = 0; i + 1 < path.length; i++) {
     const p = path[i] as number;
     const q = path[i + 1] as number;
@@ -793,7 +806,16 @@ export function occupy(grid: Grid, path: readonly number[], edgeIndex = -1): voi
 
 /** Removes a route from every stretch of `path` before re-routing it. */
 export function unoccupy(grid: Grid, path: readonly number[], edgeIndex: number): void {
-  const { W, vertexUse, vertexDirs, vertexStraightH, vertexStraightV, vertexRoutes, nearRow, nearCol } = grid;
+  const {
+    W,
+    vertexUse,
+    vertexDirs,
+    vertexStraightH,
+    vertexStraightV,
+    vertexRoutes,
+    nearRow,
+    nearCol,
+  } = grid;
   for (let i = 0; i + 1 < path.length; i++) {
     const p = path[i] as number;
     const q = path[i + 1] as number;

@@ -116,6 +116,15 @@ export interface FlowParams {
    */
   likeStack: number;
   /**
+   * A rule changes where the search for an arrangement ends, for the whole diagram. So a diagram
+   * with such groups is also arranged for its lines alone first, with the rule applied to that
+   * arrangement, and that picture is taken where its drawn lines are no worse in any respect.
+   * 0 never tries.
+   */
+  likeLate: number;
+  /** 1 while the diagram is being arranged for its lines alone. */
+  likeOff: number;
+  /**
    * A box that two or more sibling groups drawn alike have lines with, and that feeds none of
    * them, is shared by them: it is no stage of the flow. So the diagram is also laid out with
    * such a box between two of the groups, its lines free of any direction (this is what it costs
@@ -133,6 +142,13 @@ export interface FlowParams {
    * bend pass.
    */
   bendFor: number;
+  /**
+   * What is not seen when two pictures are compared: this part more (a tenth) of the way the flow
+   * leads against its natural direction, and of the size against the screen, and a tenth of it
+   * (a hundredth) more of the crossings counted with the crossed bundles. 0: a node's pitch, a
+   * twentieth and nothing, as it was.
+   */
+  unseen: number;
   wFlow: number;
   wBack: number;
   wStatic: number;
@@ -178,10 +194,13 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   peerCost: 12,
   usePeers: 0,
   likeStack: 1000,
+  likeLate: 1,
+  likeOff: 0,
   shared: 1000,
   useShared: 0,
   sharedTries: 2,
   bendFor: 0.1,
+  unseen: 0.1,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,
@@ -1038,12 +1057,18 @@ export class Engine {
   lastList: number[] = [];
   byY: number[] = [];
   byX: number[] = [];
+  /** Which nodes were in the last solution. */
+  readonly nodeMark: Int32Array;
+  nodeStamp = 0;
+  /** True while a solution is only searched for: rules are then written without what `finish` reads. */
+  lean = false;
   evals = 0;
 
   constructor(m: Model, prm: FlowParams) {
     this.m = m;
     this.prm = prm;
     const n = m.n;
+    this.nodeMark = new Int32Array(n);
     this.P = Array.from({ length: n }, () => []);
     this.M = Array.from({ length: n }, () => []);
     this.pp = new Int32Array(n);
@@ -1613,10 +1638,12 @@ export class Engine {
   consX(list: number[]): Cons {
     const m = this.m;
     const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
+    const lean = this.lean;
     const add = (t: number, h: number, l: number, nb = 0, ex = 0): void => {
       c.tail.push(t);
       c.head.push(h);
       c.len.push(l);
+      if (lean) return;
       c.nearBorder.push(nb);
       c.extent.push(ex);
       c.soft.push(0);
@@ -1672,10 +1699,12 @@ export class Engine {
   consY(list: number[], left: Float64Array, right: Float64Array): Cons {
     const m = this.m;
     const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
+    const lean = this.lean;
     const add = (t: number, h: number, l: number, nb = 0, ex = 0): void => {
       c.tail.push(t);
       c.head.push(h);
       c.len.push(l);
+      if (lean) return;
       c.nearBorder.push(nb);
       c.extent.push(ex);
       c.soft.push(0);
@@ -1733,10 +1762,12 @@ export class Engine {
   rulesX(s: number, list: number[], surround: boolean): { cons: Cons; x: Float64Array } {
     const m = this.m;
     const c = this.consX(list);
+    const lean = this.lean;
     const push = (t: number, h: number, l: number): void => {
       c.tail.push(t);
       c.head.push(h);
       c.len.push(l);
+      if (lean) return;
       c.nearBorder.push(0);
       c.extent.push(0);
       c.soft.push(0);
@@ -1844,10 +1875,14 @@ export class Engine {
       const extra: Array<number[] | undefined> = [];
       const mark = new Int32Array(nv);
       let stamp = 0;
+      const st: number[] = [];
       const reach = (a: number, b: number): boolean => {
         stamp++;
-        const st = [a];
+        st.length = 0;
+        st.push(a);
         mark[a] = stamp;
+        // x is the packing under all the rules so far: what leads to b stands no further right
+        const limit = x[b] as number;
         while (st.length > 0) {
           const v = st.pop() as number;
           for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
@@ -1855,7 +1890,7 @@ export class Engine {
             if (h === b) return true;
             if (mark[h] !== stamp) {
               mark[h] = stamp;
-              st.push(h);
+              if ((x[h] as number) <= limit) st.push(h);
             }
           }
           const ex = extra[v];
@@ -1864,7 +1899,7 @@ export class Engine {
               if (h === b) return true;
               if (mark[h] !== stamp) {
                 mark[h] = stamp;
-                st.push(h);
+                if ((x[h] as number) <= limit) st.push(h);
               }
             }
           }
@@ -1902,7 +1937,7 @@ export class Engine {
         // A way from b back to a would mean x[a] >= x[b]; only then it has to be searched for.
         if ((x[b] as number) <= (x[a] as number) && reach(b, a)) continue;
         push(a, b, 0);
-        c.soft[c.soft.length - 1] = 1;
+        if (!lean) c.soft[c.soft.length - 1] = 1;
         let l = extra[a];
         if (!l) {
           l = [];
@@ -1963,6 +1998,8 @@ export class Engine {
     const m = this.m;
     const list = this.boxesOf(s);
     this.lastList = list;
+    // Only the places are wanted here: what the final coordinates read of a rule is left out.
+    this.lean = true;
     const x = this.rulesX(s, list, surround).x;
     const x0 = x[2 * s] as number;
     for (const b of list) {
@@ -1970,16 +2007,31 @@ export class Engine {
       this.gr[b] = m.isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
     }
     const cy = this.consY(list, this.gx, this.gr);
+    this.lean = false;
     const y = this.longest(cy);
     const y0 = y[2 * s] as number;
     const nodes: number[] = [];
+    this.nodeStamp++;
     for (const b of list) {
       this.gy[b] = (y[2 * b] as number) - y0;
       this.gb[b] = m.isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
-      if (!m.isGroup[b] && !m.phantom[b]) nodes.push(b);
+      if (!m.isGroup[b] && !m.phantom[b]) {
+        nodes.push(b);
+        this.nodeMark[b] = this.nodeStamp;
+      }
     }
-    this.byY = nodes.slice().sort((a, b) => (this.gy[a] as number) - (this.gy[b] as number));
-    this.byX = nodes.sort((a, b) => (this.gx[a] as number) - (this.gx[b] as number));
+    // The nodes by their tops and by their left edges, for `blocked`. Where they are the nodes of
+    // the last solution, that order is nearly right, and is put right by insertion.
+    let same = nodes.length === this.byY.length;
+    for (let i = 0; same && i < this.byY.length; i++)
+      same = this.nodeMark[this.byY[i] as number] === this.nodeStamp;
+    if (same) {
+      insertionSort(this.byY, this.gy);
+      insertionSort(this.byX, this.gx);
+    } else {
+      this.byY = nodes.slice().sort((a, b) => (this.gy[a] as number) - (this.gy[b] as number));
+      this.byX = nodes.sort((a, b) => (this.gx[a] as number) - (this.gx[b] as number));
+    }
     this.evals++;
   }
 
@@ -2186,6 +2238,7 @@ export class Engine {
     }
     // Groups written `like` one another stand one above the other, the first on top.
     for (const [a, b] of this.alike) {
+      if (prm.likeOff > 0) break;
       if (!this.has(a) || !this.has(b)) continue;
       if (this.rel(a, b) !== ABOVE) total += prm.likeStack;
       // They are set in line afterwards: what stands beside one of them only pushes all aside.
@@ -2249,61 +2302,67 @@ export class Engine {
   }
 
   /** How many nodes stand in the way of the straight (or once-bent) line from u to v. */
-  blocked(u: number, v: number, ux: number, uy: number, vx: number, vy: number): number {
+  /** How many nodes a line across at height y, from x1 to x2, runs through; u and v are its ends. */
+  hitH(u: number, v: number, y: number, x1: number, x2: number): number {
     const byY = this.byY;
+    const gx = this.gx;
+    const gy = this.gy;
+    const lo = Math.min(x1, x2);
+    const hi = Math.max(x1, x2);
+    // nodes whose top is in (y - NH + 8, y - 8)
+    const from = y - NH + 8;
+    let a = 0;
+    let b = byY.length;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if ((gy[byY[mid] as number] as number) <= from) a = mid + 1;
+      else b = mid;
+    }
+    let c = 0;
+    for (let i = a; i < byY.length; i++) {
+      const nd = byY[i] as number;
+      if ((gy[nd] as number) >= y - 8) break;
+      if (nd === u || nd === v) continue;
+      const bx = gx[nd] as number;
+      if (hi <= bx + 40 || lo >= bx + NW - 40) continue;
+      c++;
+    }
+    return c;
+  }
+
+  /** How many nodes a line down at x, from y1 to y2, runs through; u and v are its ends. */
+  hitV(u: number, v: number, x: number, y1: number, y2: number): number {
     const byX = this.byX;
     const gx = this.gx;
     const gy = this.gy;
-    const hitH = (y: number, x1: number, x2: number): number => {
-      const lo = Math.min(x1, x2);
-      const hi = Math.max(x1, x2);
-      // nodes whose top is in (y - NH + 8, y - 8)
-      const from = y - NH + 8;
-      let a = 0;
-      let b = byY.length;
-      while (a < b) {
-        const mid = (a + b) >> 1;
-        if ((gy[byY[mid] as number] as number) <= from) a = mid + 1;
-        else b = mid;
-      }
-      let c = 0;
-      for (let i = a; i < byY.length; i++) {
-        const nd = byY[i] as number;
-        if ((gy[nd] as number) >= y - 8) break;
-        if (nd === u || nd === v) continue;
-        const bx = gx[nd] as number;
-        if (hi <= bx + 40 || lo >= bx + NW - 40) continue;
-        c++;
-      }
-      return c;
-    };
-    const hitV = (x: number, y1: number, y2: number): number => {
-      const lo = Math.min(y1, y2);
-      const hi = Math.max(y1, y2);
-      const from = x - NW + 40;
-      let a = 0;
-      let b = byX.length;
-      while (a < b) {
-        const mid = (a + b) >> 1;
-        if ((gx[byX[mid] as number] as number) <= from) a = mid + 1;
-        else b = mid;
-      }
-      let c = 0;
-      for (let i = a; i < byX.length; i++) {
-        const nd = byX[i] as number;
-        if ((gx[nd] as number) >= x - 40) break;
-        if (nd === u || nd === v) continue;
-        const by = gy[nd] as number;
-        if (hi <= by + 8 || lo >= by + NH - 8) continue;
-        c++;
-      }
-      return c;
-    };
-    if (Math.abs(uy - vy) <= 8) return hitH(uy, ux, vx);
-    if (Math.abs(ux - vx) <= 8) return hitV(ux, uy, vy);
-    const a = hitH(uy, ux, vx) + hitV(vx, uy, vy);
+    const lo = Math.min(y1, y2);
+    const hi = Math.max(y1, y2);
+    const from = x - NW + 40;
+    let a = 0;
+    let b = byX.length;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if ((gx[byX[mid] as number] as number) <= from) a = mid + 1;
+      else b = mid;
+    }
+    let c = 0;
+    for (let i = a; i < byX.length; i++) {
+      const nd = byX[i] as number;
+      if ((gx[nd] as number) >= x - 40) break;
+      if (nd === u || nd === v) continue;
+      const by = gy[nd] as number;
+      if (hi <= by + 8 || lo >= by + NH - 8) continue;
+      c++;
+    }
+    return c;
+  }
+
+  blocked(u: number, v: number, ux: number, uy: number, vx: number, vy: number): number {
+    if (Math.abs(uy - vy) <= 8) return this.hitH(u, v, uy, ux, vx);
+    if (Math.abs(ux - vx) <= 8) return this.hitV(u, v, ux, uy, vy);
+    const a = this.hitH(u, v, uy, ux, vx) + this.hitV(u, v, vx, uy, vy);
     if (a === 0) return 0;
-    const b = hitV(ux, uy, vy) + hitH(vy, ux, vx);
+    const b = this.hitV(u, v, ux, uy, vy) + this.hitH(u, v, vy, ux, vx);
     return Math.min(a, b);
   }
 
@@ -3260,6 +3319,20 @@ export class Engine {
 }
 
 /** Cuts stages that run from left to right into rows of nearly the same number of stages. */
+/** Sorts a list of boxes by a key in place; fast where the list is nearly in order. */
+function insertionSort(list: number[], key: Float64Array): void {
+  for (let i = 1; i < list.length; i++) {
+    const b = list[i] as number;
+    const k = key[b] as number;
+    let j = i - 1;
+    while (j >= 0 && (key[list[j] as number] as number) > k) {
+      list[j + 1] = list[j] as number;
+      j--;
+    }
+    list[j + 1] = b;
+  }
+}
+
 function foldRows(stages: number[][], rows: number): number[][][] {
   const count = Math.max(1, Math.min(rows, stages.length));
   const out: number[][][] = [];
@@ -3339,6 +3412,8 @@ export interface FlowLayoutStats {
   copies?: number;
   /** How many boxes are shared by sibling groups drawn alike. */
   shared?: number;
+  /** How many pairs of sibling groups are written `like` one another and stand one above the other. */
+  alike?: number;
   /**
    * What was counted on the pictures, where the diagram was also laid out another way: with copies
    * one above the other (`stacked`), or with a shared box between the groups that share it
@@ -3367,17 +3442,21 @@ interface Drawn {
  * Short lines come first: for each `bendFor` of their length that the lines get shorter by, one
  * more bend is let pass (0: none).
  */
-function drawnBetter(b: Drawn, a: Drawn, bendFor: number): boolean {
+function drawnBetter(b: Drawn, a: Drawn, bendFor: number, slack: number): boolean {
   const lb = b.lines;
   const la = a.lines;
   const shorter = la.railLen > 0 ? 1 - lb.railLen / la.railLen : 0;
   const bends = bendFor > 0 && shorter > 0 ? Math.floor(shorter / bendFor + 1e-9) : 0;
   if (lb.crossings > la.crossings || lb.railBends > la.railBends + bends) return false;
-  if (lb.crossings + lb.sharedCrossings > la.crossings + la.sharedCrossings) return false;
-  if (lb.railLen > la.railLen * 1.01) return false;
-  if ((lb.flowAgainst ?? 0) > (la.flowAgainst ?? 0) + NW + DEFAULT_FLOW_PARAMS.gapFlowX)
+  // with the places where a bundle of lines is crossed: a hundredth more is not seen, as for length
+  if (lb.crossings + lb.sharedCrossings > (la.crossings + la.sharedCrossings) * (1 + slack / 10))
     return false;
-  if (b.over > a.over * 1.05) return false;
+  if (lb.railLen > la.railLen * 1.01) return false;
+  // against the natural way, and against the screen: a tenth more is not seen, nor a node's pitch
+  const against = la.flowAgainst ?? 0;
+  const pitch = NW + DEFAULT_FLOW_PARAMS.gapFlowX;
+  if ((lb.flowAgainst ?? 0) > against + Math.max(pitch, slack * against)) return false;
+  if (b.over > a.over * (1 + Math.max(0.05, slack))) return false;
   return (
     lb.crossings < la.crossings || lb.railBends < la.railBends || lb.railLen < la.railLen * 0.99
   );
@@ -3435,7 +3514,10 @@ export function computeFlowLayout(
     if (stats) Object.assign(stats, from);
     return layout;
   };
-  const compare = (prm.peerCost > 0 && prm.usePeers <= 0) || (prm.shared > 0 && prm.useShared <= 0);
+  const compare =
+    (prm.peerCost > 0 && prm.usePeers <= 0) ||
+    (prm.shared > 0 && prm.useShared <= 0) ||
+    prm.likeLate > 0;
   const draw = compare ? getRailEvaluator() : undefined;
   const firstStats: FlowLayoutStats = {};
   const tried: Tried[] = [];
@@ -3464,7 +3546,7 @@ export function computeFlowLayout(
   const judged: NonNullable<FlowLayoutStats['judged']> = { first: count(best.drawn), tried: [] };
   for (const t of others) {
     const d = drawn(t.layout);
-    const taken = drawnBetter(d, best.drawn, prm.bendFor);
+    const taken = drawnBetter(d, best.drawn, prm.bendFor, prm.unseen);
     judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
     if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
   }
@@ -3474,7 +3556,7 @@ export function computeFlowLayout(
 
 /** The same diagram laid out another way, to be compared on its drawn lines. */
 interface Tried {
-  what: 'stacked' | 'shared';
+  what: 'stacked' | 'shared' | 'late';
   /** The shared box that was stood between its groups; empty for copies one above the other. */
   box: string;
   layout: Layout;
@@ -3484,6 +3566,37 @@ interface Tried {
 function layoutOnce(
   doc: DavDocument,
   prm: FlowParams,
+  stats?: FlowLayoutStats,
+  others?: Tried[],
+): Layout {
+  const own: FlowLayoutStats = {};
+  const layout = layoutWith(doc, prm, false, own, others);
+  if (stats) Object.assign(stats, own);
+  if (others && prm.likeLate > 0 && (own.alike ?? 0) > 0) {
+    // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
+    const lateStats: FlowLayoutStats = {};
+    const more: Tried[] = [];
+    const late = layoutWith(doc, prm, true, lateStats, more);
+    const sides = lateStats.mountSides;
+    others.unshift({
+      what: 'late',
+      box: '',
+      layout: late,
+      stats: sides ? { mountSides: sides } : {},
+    });
+    others.push(...more);
+  }
+  return layout;
+}
+
+/**
+ * Lays the diagram out once. With `lineFirst`, groups written `like` are first arranged for the
+ * lines alone, and the rule that they stand one above the other is applied to that arrangement.
+ */
+function layoutWith(
+  doc: DavDocument,
+  prm: FlowParams,
+  lineFirst: boolean,
   stats?: FlowLayoutStats,
   others?: Tried[],
 ): Layout {
@@ -3502,7 +3615,18 @@ function layoutOnce(
     }
     return map;
   };
+  const late = lineFirst && eng.alike.length > 0;
+  /** Arranges with `first`, then, where groups are written `like`, applies that rule to the arrangement. */
+  const settle = (first: () => void): void => {
+    if (late) eng.prm.likeOff = 1;
+    first();
+    if (!late) return;
+    eng.prm.likeOff = 0;
+    eng.improveAll(0);
+  };
+  if (late) eng.prm.likeOff = 1;
   eng.arrangeAll();
+  eng.prm.likeOff = 0;
   // The diagram is the first piece with lines. Every other piece is laid out on its own and put in
   // rows below, so that adding one moves nothing else.
   const mainFirst = eng.pieceLined[0] === true;
@@ -3510,7 +3634,7 @@ function layoutOnce(
   let mainSides = eng.pinSide.slice();
   const again: Array<{ what: Tried['what']; box: string; layout: Layout; sides: Int8Array }> = [];
   if (mainFirst) {
-    eng.improveAll(0);
+    settle(() => eng.improveAll(0));
     main = eng.finish();
     mainSides = eng.pinSide.slice();
     const stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
@@ -3536,8 +3660,10 @@ function layoutOnce(
   const parts: Layout[] = [];
   for (let i = mainFirst ? 1 : 0; i < eng.pieces.length; i++) {
     eng.usePiece(i);
-    eng.arrangeRoot();
-    eng.improveAll(0);
+    settle(() => {
+      eng.arrangeRoot();
+      eng.improveAll(0);
+    });
     parts.push(eng.finish());
   }
   /** Puts the other pieces in rows below the diagram. */
@@ -3594,6 +3720,7 @@ function layoutOnce(
     stats.lines = eng.lines;
     stats.copies = eng.copies.length;
     stats.shared = eng.sharedBoxes.length;
+    stats.alike = eng.alike.length;
     stats.mountSides = sides(mainSides);
   }
   return layout;
