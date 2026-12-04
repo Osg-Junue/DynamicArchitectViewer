@@ -195,47 +195,45 @@ function packetCodeElement(
       'stroke-width': 1,
       class: 'dav-packet-code-box',
     }),
-    headerHeight > 0
-      ? h('path', {
-          d: [
-            `M ${n(hx + hr)} ${n(hy)}`,
-            `H ${n(hx + hw - hr)}`,
-            `Q ${n(hx + hw)} ${n(hy)} ${n(hx + hw)} ${n(hy + hr)}`,
-            `V ${n(bodyTop)}`,
-            `H ${n(hx)}`,
-            `V ${n(hy + hr)}`,
-            `Q ${n(hx)} ${n(hy)} ${n(hx + hr)} ${n(hy)}`,
-            'Z',
-          ].join(' '),
-          fill: THEME_COLOR.codeHeadBg,
-          class: 'dav-packet-code-head-bg',
-        })
-      : null,
-    headerHeight > 0
-      ? h('line', {
-          x1: n(x),
-          y1: n(bodyTop),
-          x2: n(x + width),
-          y2: n(bodyTop),
-          stroke: THEME_COLOR.border,
-          'stroke-width': 1,
-        })
-      : null,
-    headerHeight > 0
-      ? h(
-          'text',
-          {
-            x: n(x + CALLOUT_CODE_PAD_X),
-            y: n(y + 20),
-            'font-size': CALLOUT_CODE_HEAD_SIZE,
-            fill: THEME_COLOR.muted,
-            'xml:space': 'preserve',
-            class: 'dav-mono dav-packet-code-head',
-          },
-          h('tspan', { fill: activeLabelFill(packet.color), 'font-weight': 700 }, '{ } '),
-          header,
-        )
-      : null,
+    ...(headerHeight > 0
+      ? [
+          h('path', {
+            d: [
+              `M ${n(hx + hr)} ${n(hy)}`,
+              `H ${n(hx + hw - hr)}`,
+              `Q ${n(hx + hw)} ${n(hy)} ${n(hx + hw)} ${n(hy + hr)}`,
+              `V ${n(bodyTop)}`,
+              `H ${n(hx)}`,
+              `V ${n(hy + hr)}`,
+              `Q ${n(hx)} ${n(hy)} ${n(hx + hr)} ${n(hy)}`,
+              'Z',
+            ].join(' '),
+            fill: THEME_COLOR.codeHeadBg,
+            class: 'dav-packet-code-head-bg',
+          }),
+          h('line', {
+            x1: n(x),
+            y1: n(bodyTop),
+            x2: n(x + width),
+            y2: n(bodyTop),
+            stroke: THEME_COLOR.border,
+            'stroke-width': 1,
+          }),
+          h(
+            'text',
+            {
+              x: n(x + CALLOUT_CODE_PAD_X),
+              y: n(y + 20),
+              'font-size': CALLOUT_CODE_HEAD_SIZE,
+              fill: THEME_COLOR.muted,
+              'xml:space': 'preserve',
+              class: 'dav-mono dav-packet-code-head',
+            },
+            h('tspan', { fill: activeLabelFill(packet.color), 'font-weight': 700 }, '{ } '),
+            header,
+          ),
+        ]
+      : []),
     ...lines.map((line, i) =>
       line.length === 0
         ? null

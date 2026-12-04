@@ -1,3 +1,13 @@
+import { selfLoopNodeIds } from '../model/connections';
+import {
+  textWidth,
+  ZONE_HEADER_MAX_EXPAND,
+  ZONE_ICON_OFFSET,
+  ZONE_LABEL_END_GAP,
+  ZONE_LABEL_FONT_SIZE,
+  ZONE_LABEL_INSET,
+  ZONE_LABEL_LINE_HEIGHT,
+} from '../model/text';
 import type { DavDocument, IconName } from '../model/types';
 
 export interface Rect {
@@ -24,9 +34,35 @@ export const GROUP_PADDING = 16;
 export const GROUP_HEADER = 18;
 export const ORIGIN = { x: 40, y: 40 };
 export const EMPTY_GROUP_CONTENT = { width: 160, height: 40 };
-/** Space above a node for its self-loop and that loop's label; further loops nest outside. */
+/** Space above a node for its self-loop and that loop's label. */
 const SELF_LOOP_ROOM = 30;
-const SELF_LOOP_EXTRA_ROOM = 18;
+
+/** Width required for a group's header label (and optional icon) to fit cleanly on one line. */
+export function zoneNeededWidth(label: string, hasIcon = false): number {
+  return Math.ceil(
+    textWidth(label, ZONE_LABEL_FONT_SIZE) +
+      ZONE_LABEL_INSET +
+      (hasIcon ? ZONE_ICON_OFFSET : 0) +
+      12,
+  );
+}
+
+/** Minimum zone width guaranteed for header legibility, capped at `ZONE_HEADER_MAX_EXPAND` (even-aligned to avoid 0.5px centering drift). */
+export function zoneMinWidth(label: string, hasIcon = false): number {
+  const clamped = Math.min(ZONE_HEADER_MAX_EXPAND, zoneNeededWidth(label, hasIcon));
+  return Math.ceil(clamped / 2) * 2;
+}
+
+/** Header height reserved above a group's padding: expands to 2 lines when `label` exceeds 1 line. */
+export function groupHeaderHeight(label: string, width: number, hasIcon = false): number {
+  const room = Math.max(
+    40,
+    width - ZONE_LABEL_INSET - (hasIcon ? ZONE_ICON_OFFSET : 0) - ZONE_LABEL_END_GAP,
+  );
+  return textWidth(label, ZONE_LABEL_FONT_SIZE) > room
+    ? GROUP_HEADER + ZONE_LABEL_LINE_HEIGHT
+    : GROUP_HEADER;
+}
 
 /** The station symbol within a node's rectangle. */
 export function stationRect(node: Rect, icon: IconName): Rect {
@@ -42,14 +78,8 @@ export function stationRect(node: Rect, icon: IconName): Rect {
 }
 
 /** Vertical space each node with self-loops needs above its rectangle. */
-export function selfLoopRoom(doc: Pick<DavDocument, 'edges'>): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const e of doc.edges) {
-    if (e.from === e.to) counts.set(e.from, (counts.get(e.from) ?? 0) + 1);
-  }
-  return new Map(
-    [...counts].map(([id, n]) => [id, SELF_LOOP_ROOM + (n - 1) * SELF_LOOP_EXTRA_ROOM]),
-  );
+export function selfLoopRoom(doc: Pick<DavDocument, 'steps'>): Map<string, number> {
+  return new Map([...selfLoopNodeIds(doc)].map((id) => [id, SELF_LOOP_ROOM]));
 }
 
 /** Prototype-less map: IDs such as `__proto__` or `constructor` must behave as plain keys. */
@@ -57,8 +87,20 @@ export function rectRecord(): Record<string, Rect> {
   return Object.create(null);
 }
 
+export const rightOf = (r: Rect): number => r.x + r.width;
+export const bottomOf = (r: Rect): number => r.y + r.height;
+
 export function rectOverlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+export function overlapsGap(a: Rect, b: Rect, gap: number): boolean {
+  return (
+    a.x < b.x + b.width + gap &&
+    b.x < a.x + a.width + gap &&
+    a.y < b.y + b.height + gap &&
+    b.y < a.y + a.height + gap
+  );
 }
 
 export function rectContains(outer: Rect, inner: Rect): boolean {

@@ -19,6 +19,7 @@ import {
   type ResolvedView,
   resolveView,
   round,
+  stepFrame,
   type VElement,
   wrapText,
 } from '../index';
@@ -28,29 +29,24 @@ import { collectAttrs, collectText, findAll, overlap } from './helpers';
 const buildScene = (view: ResolvedView) => buildSceneWith(view, ICON_SHAPES);
 const buildPacket = (packet: Packet, t?: number) => buildPacketWith(packet, ICON_SHAPES, t);
 
-const DSL = `dav 1
-title "T"
+const DSL = `title "T"
 group vpc {
   node api
   node db [badge: "STANDBY"]
 }
 node client [icon: browser]
 node hidden [visible: false]
-client --> api : "HTTPS"
-api --> db
-api ..> hidden [id: failover, visible: false]
-client <-> db
 
 step "one" {
   focus client
   state db [badge: "DOWN"]
+  static db <-> client : "REPL"
   animate client --> api : "GET"
   animate api --> db [parallel: true]
   animate db --> client : "back"
 }
 step "two" {
-  state failover [visible: true]
-  animate api --> hidden
+  animate api ..> hidden : "Failover"
 }
 step "three" {
   focus vpc
@@ -64,13 +60,14 @@ const node = (i: number | null, id: string) => view(i).nodes.find((n) => n.id ==
 const edge = (i: number | null, id: string) => view(i).edges.find((e) => e.id === id);
 
 describe('resolveView', () => {
-  it('shows the base state in overview without dimming', () => {
+  it('shows the base state in overview without dimming or edge labels', () => {
     const v = view(null);
     expect(v.stepIndex).toBeNull();
     expect(v.phases).toEqual([]);
     expect(v.nodes.every((n) => !n.dimmed && !n.focused)).toBe(true);
     expect(node(null, 'db')).toMatchObject({ badge: 'STANDBY' });
     expect(node(null, 'hidden')).toBeUndefined();
+    expect(v.edges.every((e) => e.label === undefined && e.labelAt === undefined)).toBe(true);
   });
 
   it('applies state overrides and focus for the step', () => {
@@ -78,12 +75,121 @@ describe('resolveView', () => {
     expect(node(0, 'client')).toMatchObject({ focused: true, dimmed: false });
   });
 
-  it('accumulates state overrides across steps', () => {
-    expect(node(1, 'db')).toMatchObject({ badge: 'DOWN' });
-    expect(node(2, 'db')).toMatchObject({ badge: 'DOWN' });
-    expect(edge(1, 'failover')).toBeDefined();
-    // Still overridden to visible, but hidden because its endpoint is hidden again.
-    expect(edge(2, 'failover')).toBeUndefined();
+  it('does not carry state overrides across steps', () => {
+    expect(node(0, 'db')).toMatchObject({ badge: 'DOWN' });
+    expect(node(1, 'db')).toMatchObject({ badge: 'STANDBY' });
+    expect(node(2, 'db')).toMatchObject({ badge: 'STANDBY' });
+  });
+
+  it('renders static labels only in the step that declares them, not on overview', () => {
+    expect(edge(0, 'db->client')).toMatchObject({
+      label: 'REPL',
+      direction: 'bidirectional',
+      active: true,
+    });
+    expect(edge(0, 'db->client')?.labelAt).toBeDefined();
+    expect(edge(null, 'db->client')).toMatchObject({
+      direction: 'bidirectional',
+      style: 'solid',
+      active: false,
+    });
+    expect(edge(null, 'db->client')?.label).toBeUndefined();
+    expect(edge(2, 'db->client')).toBeUndefined();
+  });
+
+  it('renders all overview edges in neutral color while preserving active step flow and static colors', () => {
+    const colorDsl = `
+node a
+node b
+node c
+node d
+step "Normal" {
+  animate a --> b : "Main"
+  animate a ..> c : "Auth" [color: purple]
+  static b ..> d : "Repl" [color: blue]
+}
+step "Failure" {
+  animate a --> b : "503" [color: red]
+  animate a ..> c : "Verify" [color: purple]
+  static b ..> d : "Repl" [color: blue]
+}
+`;
+    const colorDoc = parse(colorDsl).document;
+    const layout = computeLayout(colorDoc);
+    const overview = resolveView(colorDoc, layout, null);
+    const byId = new Map(overview.edges.map((e) => [e.id, e]));
+    // Overview / still rails are always neutral; style alone (`solid` vs `dashed`) distinguishes them.
+    expect(byId.get('a->b')?.color).toBe('var(--dav-edge)');
+    expect(byId.get('a->c')?.color).toBe('var(--dav-edge)');
+    expect(byId.get('b->d')?.color).toBe('var(--dav-edge)');
+
+    // Step playback retains active animate flow colors and step-specific static colors.
+    const step0 = resolveView(colorDoc, layout, 0);
+    const stepById = new Map(step0.edges.map((e) => [e.id, e]));
+    expect(stepById.get('a->c')?.flowColor).toBe('purple');
+    expect(stepById.get('b->d')?.color).toBe('blue');
+    expect(step0.phases.flat().find((p) => p.to === 'c')?.color).toBe('purple');
+  });
+
+  it('resolves animate packets with group endpoints (node->group, group->node, nested group->group)', () => {
+    const groupAnimDsl = `
+node user "User" [icon: user]
+group vpc "Cloud VPC" [color: blue] {
+  group app "App Tier" {
+    node api "API" [icon: api]
+  }
+}
+group ops "Observability" [color: gray] {
+  node logs "Logs" [icon: monitor]
+}
+step "Ingress and telemetry" {
+  animate user --> vpc : "HTTPS" [color: green]
+  animate app ..> ops : "Metrics" [color: purple]
+  animate ops --> user : "Alert" [color: red]
+}
+`;
+    const parsed = parse(groupAnimDsl);
+    expect(parsed.diagnostics).toEqual([]);
+    const layout = computeLayout(parsed.document);
+    const step0 = resolveView(parsed.document, layout, 0);
+
+    expect(step0.phases).toHaveLength(3);
+    const [p1, p2, p3] = step0.phases.map((ph) => ph[0]);
+    expect(p1).toMatchObject({
+      from: 'user',
+      to: 'vpc',
+      fromLabel: 'User',
+      toLabel: 'Cloud VPC',
+      toZone: 'vpc',
+      color: 'green',
+      edgeId: 'user->vpc',
+    });
+    expect(p1?.fromZone).toBeUndefined();
+    // Nested subgroup `app` resolves `fromZone` to its top-level ancestor `vpc`.
+    expect(p2).toMatchObject({
+      from: 'app',
+      to: 'ops',
+      fromLabel: 'App Tier',
+      toLabel: 'Observability',
+      fromZone: 'vpc',
+      toZone: 'ops',
+      color: 'purple',
+      edgeId: 'app->ops',
+    });
+    expect(p3).toMatchObject({
+      from: 'ops',
+      to: 'user',
+      fromLabel: 'Observability',
+      toLabel: 'User',
+      fromZone: 'ops',
+      color: 'red',
+      edgeId: 'ops->user',
+    });
+    // Every group-endpoint packet gets a valid routed path and non-crashing callout placement.
+    for (const pkt of [p1, p2, p3]) {
+      expect(pkt?.path && 'points' in pkt.path && pkt.path.points.length).toBeGreaterThanOrEqual(2);
+      expect(pkt?.calloutAt).toBeDefined();
+    }
   });
 
   it('does not carry focus or animations to later steps', () => {
@@ -99,17 +205,25 @@ describe('resolveView', () => {
     ]);
   });
 
-  it('reverses the path when a packet travels against a bidirectional edge', () => {
-    const packet = view(0).phases[1]?.[0];
-    const e = edge(0, 'client->db');
+  it('reverses the path when a packet travels against a bidirectional connection', () => {
+    const bidiDoc = parse(
+      'node a\nnode b\nstep "S" {\n  animate a --> b\n  animate b --> a\n}\n',
+    ).document;
+    const bidiView = resolveView(bidiDoc, computeLayout(bidiDoc), 0);
+    const packet = bidiView.phases[1]?.[0];
+    const e = bidiView.edges.find((item) => item.id === 'a->b');
+    expect(e?.direction).toBe('bidirectional');
     expect(packet && railEnds(packet.path).start).toEqual(e && railEnds(e.path).end);
     expect(e?.active).toBe(true);
   });
 
   it('makes animated endpoints and their edges visible for that step only', () => {
+    expect(node(null, 'hidden')).toBeUndefined();
+    expect(edge(null, 'api->hidden')).toBeUndefined();
     expect(node(1, 'hidden')).toBeDefined();
-    expect(edge(1, 'failover')?.active).toBe(true);
+    expect(edge(1, 'api->hidden')).toMatchObject({ active: true, style: 'dashed' });
     expect(node(2, 'hidden')).toBeUndefined();
+    expect(edge(2, 'api->hidden')).toBeUndefined();
   });
 
   it('focusing a group keeps its subtree undimmed', () => {
@@ -128,10 +242,10 @@ describe('resolveView', () => {
 
   it('draws every edge on the overview and in a step that focuses on nothing', () => {
     const dsl =
-      'dav 1\nnode a\nnode b\nnode c\na --> b\nb --> c\nstep "S" {\n  desc "Nothing"\n}\n';
+      'node a\nnode b\nnode c\nstep "1" {\n  animate a --> b\n  animate b --> c\n}\nstep "2" {\n  desc "Nothing"\n}\n';
     const { document } = parse(dsl);
     const layout = computeLayout(document);
-    expect(resolveView(document, layout, 0).edges.map((e) => e.id)).toEqual(['a->b', 'b->c']);
+    expect(resolveView(document, layout, 1).edges.map((e) => e.id)).toEqual(['a->b', 'b->c']);
     expect(resolveView(document, layout, null).edges).toHaveLength(2);
   });
 
@@ -151,12 +265,15 @@ describe('buildScene', () => {
     const scene = buildScene(view(0));
     const ids = findAll(scene, (e) => 'data-id' in e.attrs).map((e) => e.attrs['data-id']);
     expect(ids).toEqual(expect.arrayContaining(['vpc', 'api', 'db', 'client', 'client->api']));
-    expect(collectText(scene)).toEqual(expect.arrayContaining(['HTTPS', 'DOWN']));
+    expect(collectText(scene)).toEqual(expect.arrayContaining(['REPL', 'DOWN']));
+
+    const overviewScene = buildScene(view(null));
+    expect(collectText(overviewScene)).not.toContain('REPL');
   });
 
   it('carries user text only as text nodes, never as markup', () => {
     const evil = parse(
-      'dav 1\nnode x "<img src=x onerror=alert(1)>" [sub: "</text><script>", badge: "\\"><b>"]',
+      'node x "<img src=x onerror=alert(1)>" [sub: "</text><script>", badge: "\\"><b>"]\nstep "S" {}',
     ).document;
     const scene = buildScene(resolveView(evil, computeLayout(evil), null));
     const texts = collectText(scene).join('|');
@@ -168,7 +285,7 @@ describe('buildScene', () => {
 
   it('draws an icon chip on a packet only when the animate names an icon', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\na --> b\nstep "S" {\n  animate a --> b [icon: key, color: red]\n  animate a --> b\n}\n',
+      'node a\nnode b\nstep "S" {\n  animate a --> b [icon: key, color: red]\n  animate a --> b\n}\n',
     ).document;
     const phases = resolveView(doc, computeLayout(doc), 0).phases;
     const [withIcon, plain] = [phases[0]?.[0], phases[1]?.[0]];
@@ -188,7 +305,7 @@ describe('buildScene', () => {
 
   it('renders a callout that stays still while only the marker moves', () => {
     const doc = parse(
-      'dav 1\nnode a "A"\nnode b "B"\na --> b\nstep "S" {\n  animate a --> b : "POST /v1/charges" [desc: "Edge WAF inspects payload and verifies mTLS before forwarding"]\n}\n',
+      'node a "A"\nnode b "B"\nstep "S" {\n  animate a --> b : "POST /v1/charges" [desc: "Edge WAF inspects payload and verifies mTLS before forwarding"]\n}\n',
     ).document;
     const pkt = resolveView(doc, computeLayout(doc), 0).phases[0]?.[0];
     expect(pkt).toBeDefined();
@@ -217,7 +334,7 @@ describe('buildScene', () => {
 
   it('keeps the accent independent of author colors', () => {
     const doc = parse(
-      'dav 1\nnode a [color: orange]\nnode b [color: yellow]\na --> b [color: orange]\nstep "S" {\n  focus a\n  animate a --> b\n}\n',
+      'node a [color: orange]\nnode b [color: yellow]\nstep "S" {\n  focus a\n  static a --> b [color: orange]\n  animate a --> b\n}\n',
     ).document;
     const scene = buildScene(resolveView(doc, computeLayout(doc), 0));
 
@@ -231,7 +348,7 @@ describe('buildScene', () => {
 
   it('shows an authored color on the station, icon and badge', () => {
     const doc = parse(
-      'dav 1\nnode a [icon: database, badge: "A"]\nnode b [color: Red, badge: "B"]\nnode c [badge: "C"]\n',
+      'node a [icon: database, badge: "A"]\nnode b [color: Red, badge: "B"]\nnode c [badge: "C"]\nstep "S" {}\n',
     ).document;
     const scene = buildScene(resolveView(doc, computeLayout(doc), null));
     const fills = findAll(scene, (e) => e.attrs.class === 'dav-badge').map(
@@ -246,21 +363,21 @@ describe('buildScene', () => {
     expect(strokes.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('restores the declared color after color: none', () => {
+  it('clears a declared color with color: none in that step only', () => {
     const doc = parse(
-      'dav 1\nnode a [color: blue]\nnode b\nstep "1" {\n  state a [color: red]\n  state b [color: red]\n}\nstep "2" {\n  state a [color: none]\n  state b [color: none]\n}\nstep "3" {\n  focus a\n}\n',
+      'node a [color: blue]\nnode b\nstep "1" {\n  state a [color: red]\n  state b [color: red]\n}\nstep "2" {\n  state a [color: none]\n  state b [color: none]\n}\nstep "3" {\n  focus a\n}\n',
     ).document;
     const layout = computeLayout(doc);
     const accent = (step: number, id: string) =>
       resolveView(doc, layout, step).nodes.find((n) => n.id === id)?.accent;
     expect([accent(0, 'a'), accent(0, 'b')]).toEqual(['red', 'red']);
-    expect([accent(1, 'a'), accent(1, 'b')]).toEqual(['blue', undefined]);
+    expect([accent(1, 'a'), accent(1, 'b')]).toEqual([undefined, undefined]);
     expect([accent(2, 'a'), accent(2, 'b')]).toEqual(['blue', undefined]);
   });
 
   it('routes a rail around stations in its way', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\nnode c\nnode d\na --> b\nb --> c\na --> d\nd --> c\na --> c\n',
+      'node a\nnode b\nnode c\nnode d\nstep "S" {\n  static a --> b\n  static b --> c\n  static a --> d\n  static d --> c\n  static a --> c\n}\n',
     ).document;
     const layout = computeLayout(doc);
     const v = resolveView(doc, layout, null);
@@ -279,7 +396,7 @@ describe('buildScene', () => {
 
   it('draws active flows above every rail', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\nnode c\na --> c\nb --> c\nstep "S" {\n  animate a --> c\n}\n',
+      'node a\nnode b\nnode c\nstep "S" {\n  static b --> c\n  animate a --> c\n}\n',
     ).document;
     const scene = buildScene(resolveView(doc, computeLayout(doc), 0));
     const layers = scene.children.map((c) => (typeof c === 'string' ? '' : c.attrs.class));
@@ -290,7 +407,9 @@ describe('buildScene', () => {
   });
 
   it('draws zone names above the rails', () => {
-    const doc = parse('dav 1\ngroup g "Zone" {\n  node a\n}\nnode b\na --> b\n').document;
+    const doc = parse(
+      'group g "Zone" {\n  node a\n}\nnode b\nstep "S" {\n  animate a --> b\n}\n',
+    ).document;
     const scene = buildScene(resolveView(doc, computeLayout(doc), null));
     const layerOf = (name: string) =>
       scene.children.findIndex((c) => typeof c !== 'string' && c.attrs.class === name);
@@ -301,9 +420,7 @@ describe('buildScene', () => {
 
   it('makes a round trip only when the animate arrow is bidirectional', () => {
     const packetFor = (arrow: string) => {
-      const doc = parse(
-        `dav 1\nnode a\nnode b\na <-> b\nstep "S" {\n  animate a ${arrow} b\n}\n`,
-      ).document;
+      const doc = parse(`node a\nnode b\nstep "S" {\n  animate a ${arrow} b\n}\n`).document;
       const packet = resolveView(doc, computeLayout(doc), 0).phases[0]?.[0];
       if (!packet) throw new Error('missing packet');
       return packet;
@@ -331,7 +448,7 @@ describe('buildScene', () => {
           if (!box) continue;
           // Where each zone's name is written.
           for (const group of view.groups) {
-            const header = zoneNameArea(group.label, group.rect);
+            const header = zoneNameArea(group.label, group.rect, Boolean(group.icon));
             const overlaps =
               box.cx - box.halfW < header.x + header.width &&
               box.cx + box.halfW > header.x &&
@@ -344,12 +461,9 @@ describe('buildScene', () => {
     },
   );
 
-  const CLOSE_PARALLEL = `dav 1
-node a
+  const CLOSE_PARALLEL = `node a
 node b
 node c
-a --> b
-a --> c
 step "S" {
   animate a --> b : "First" [desc: "A description long enough to make this callout wide"]
   animate a --> c : "Second" [parallel: true, desc: "Another description of a similar width"]
@@ -377,7 +491,7 @@ step "S" {
 
   it('marks only active edge labels for emphasis', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\nnode c\na --> b : "on"\nb --> c : "off"\nstep "S" {\n  animate a --> b\n}\n',
+      'node a\nnode b\nnode c\nstep "S" {\n  static a --> b : "on"\n  static b --> c : "off"\n  animate a --> b\n}\n',
     ).document;
     const scene = buildScene(resolveView(doc, computeLayout(doc), 0));
     const [on, off] = findAll(scene, (e) => String(e.attrs.class).startsWith('dav-edge-label')).map(
@@ -389,7 +503,7 @@ step "S" {
 
   it('gives an edge animated twice the color of each phase', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\na --> b\nstep "S" {\n  animate a --> b [color: red]\n  animate a --> b [color: blue]\n}\n',
+      'node a\nnode b\nstep "S" {\n  animate a --> b [color: red]\n  animate a --> b [color: blue]\n}\n',
     ).document;
     const { phases } = resolveView(doc, computeLayout(doc), 0);
     expect(phases.map((packets) => [...flowColors(packets)])).toEqual([
@@ -402,7 +516,7 @@ step "S" {
 
   it('keeps the line breaks of a callout description', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\na --> b\nstep "S" {\n  animate a --> b [desc: "first\\n\\n  second\\nthird"]\n}\n',
+      'node a\nnode b\nstep "S" {\n  animate a --> b [desc: "first\\n\\n  second\\nthird"]\n}\n',
     ).document;
     const packet = resolveView(doc, computeLayout(doc), 0).phases[0]?.[0];
     expect(packet && computePacketCalloutBox(packet)?.descLines).toEqual([
@@ -436,7 +550,7 @@ step "S" {
 
   it('keeps the child groups of a focused group undimmed', () => {
     const doc = parse(
-      'dav 1\ngroup parent {\n  group child {}\n}\ngroup other {}\nnode a\nstep "S" {\n  focus parent\n}\n',
+      'group parent {\n  group child {}\n}\ngroup other {}\nnode a\nstep "S" {\n  focus parent\n}\n',
     ).document;
     const dimmed = (id: string) =>
       resolveView(doc, computeLayout(doc), 0).groups.find((g) => g.id === id)?.dimmed;
@@ -447,7 +561,7 @@ step "S" {
 
   it('colors a running stop like its flow', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\nnode c\nstep "S" {\n  animate a --> b\n  animate b --> c [color: red]\n}\n',
+      'node a\nnode b\nnode c\nstep "S" {\n  animate a --> b\n  animate b --> c [color: red]\n}\n',
     ).document;
     const stops = findAll(
       buildScene(resolveView(doc, computeLayout(doc), 0)),
@@ -464,25 +578,26 @@ step "S" {
   });
 
   it('starts two rails of one station at different points', () => {
-    const doc = parse('dav 1\nnode a\nnode b\nnode c\na --> b\na --> c\n').document;
+    const doc = parse(
+      'node a\nnode b\nnode c\nstep "S" {\n  static a --> b\n  static a --> c\n}\n',
+    ).document;
     const v = resolveView(doc, computeLayout(doc), null);
     const [first, second] = v.edges;
     expect(first && railEnds(first.path).start).not.toEqual(second && railEnds(second.path).start);
   });
 
-  it('runs opposite directions on parallel tracks', () => {
+  it('runs opposite directions in reverse along the shared merged rail', () => {
     const doc = parse(
-      'dav 1\nnode a\nnode b\na --> b\nb --> a\nstep "S" {\n  animate a --> b\n  animate b --> a\n}\n',
+      'node a\nnode b\nstep "S" {\n  animate a --> b\n  animate b --> a\n}\n',
     ).document;
     const v = resolveView(doc, computeLayout(doc), 0);
-    const y = (id: string) => {
-      const edge = v.edges.find((e) => e.id === id);
-      return edge ? railEnds(edge.path).start.y : 0;
-    };
-    // Each keeps to the left of its own direction: left to right above, the way back below.
-    expect(y('a->b')).toBeLessThan(y('b->a'));
+    expect(v.edges).toHaveLength(1);
+    const edge = v.edges[0];
+    expect(edge).toMatchObject({ id: 'a->b', direction: 'bidirectional', active: true });
+    const fwd = v.phases[0]?.[0];
     const back = v.phases[1]?.[0];
-    expect(back && railEnds(back.path).start.y).toBe(y('b->a'));
+    expect(fwd && edge && railEnds(fwd.path).start).toEqual(edge && railEnds(edge.path).start);
+    expect(back && edge && railEnds(back.path).start).toEqual(edge && railEnds(edge.path).end);
   });
 
   it('numbers the phases of a multi-phase step', () => {
@@ -494,7 +609,7 @@ step "S" {
 
   it('puts a callout next to its rail, off the stations and labels at its ends', () => {
     const doc = parse(
-      'dav 1\nnode a "A"\nnode b [icon: modal]\na --> b\nstep "S" {\n  animate a --> b : "x" [desc: "long description"]\n}\n',
+      'node a "A"\nnode b [icon: modal]\nstep "S" {\n  animate a --> b : "x" [desc: "long description"]\n}\n',
     ).document;
     const layout = computeLayout(doc);
     const stepView = resolveView(doc, layout, 0);
@@ -527,7 +642,9 @@ step "S" {
   );
 
   it('renders every built-in icon', () => {
-    const dsl = ['dav 1', ...ICON_NAMES.map((icon, i) => `node n${i} [icon: ${icon}]`)].join('\n');
+    const dsl = [...ICON_NAMES.map((icon, i) => `node n${i} [icon: ${icon}]`), 'step "S" {}'].join(
+      '\n',
+    );
     const { document, diagnostics } = parse(dsl);
     expect(diagnostics).toEqual([]);
     const scene = buildScene(resolveView(document, computeLayout(document), null));
@@ -543,7 +660,9 @@ describe('self-loops', () => {
   };
 
   it('draws a loop above and to the right of the station, without shifting tracks', () => {
-    const { document, layout } = sourced('dav 1\nnode a\nnode b\na --> a\na --> b');
+    const { document, layout } = sourced(
+      'node a\nnode b\nstep "S" {\n  animate a --> a\n  static a --> b\n}',
+    );
     const view = resolveView(document, layout, null);
     const rect = layout.nodes.a as Rect;
     const station = stationRect(rect, 'server');
@@ -560,24 +679,27 @@ describe('self-loops', () => {
     expect(Math.hypot(p0.x - cx, p0.y - cy)).toBeCloseTo(station.width / 2);
   });
 
-  it('runs a packet around the loop and nests later loops outside', () => {
+  it('runs a packet around the loop and shares the self-loop rail with static', () => {
     const { document, layout } = sourced(
-      'dav 1\nnode a\na --> a\na ..> a [id: e2]\nstep "s" { animate a --> a : "tick" }',
+      'node a\nstep "s" {\n  static a ..> a : "check"\n  animate a --> a : "tick"\n}',
     );
     const view = resolveView(document, layout, 0);
-    const [first, second] = view.edges;
-    expect(view.phases[0]?.[0]?.path).toEqual(first?.path);
-    if (!first || !second) throw new Error('missing loop');
-    expect((second.path as Bezier).p1.y).toBeLessThan((first.path as Bezier).p1.y);
+    expect(view.edges).toHaveLength(1);
+    const [loop] = view.edges;
+    expect(loop).toMatchObject({ id: 'a->a', style: 'solid', active: true, label: 'check' });
+    expect(loop?.labelAt).toBeDefined();
+    expect(view.phases[0]?.[0]?.path).toEqual(loop?.path);
   });
 
   it('reserves room above the node, and keeps rows level and groups around the loop', () => {
-    const plain = sourced('dav 1\nnode a\nnode b\na --> b').layout;
-    const looped = sourced('dav 1\nnode a\nnode b\na --> a\na --> b').layout;
+    const plain = sourced('node a\nnode b\nstep "S" {\n  animate a --> b\n}').layout;
+    const looped = sourced(
+      'node a\nnode b\nstep "S" {\n  animate a --> a\n  animate a --> b\n}',
+    ).layout;
     expect((looped.nodes.a as Rect).y).toBeGreaterThan((plain.nodes.a as Rect).y);
     expect((looped.nodes.a as Rect).y).toBe((looped.nodes.b as Rect).y);
 
-    const grouped = sourced('dav 1\ngroup g { node a }\na --> a').layout;
+    const grouped = sourced('group g { node a }\nstep "S" {\n  animate a --> a\n}').layout;
     expect((grouped.groups.g as Rect).y).toBeLessThanOrEqual((grouped.nodes.a as Rect).y - 30 - 34);
   });
 });
@@ -597,18 +719,18 @@ describe('numbered stops on a shared rail', () => {
     );
 
   it.each([
-    ['one direction', 'a --> b', 'animate a --> b\n  animate a --> b\n  animate a --> b'],
-    ['both directions of a shared rail', 'a <-> b', 'animate a --> b\n  animate b --> a'],
-    ['a self-loop', 'a --> a', 'animate a --> a\n  animate a --> a\n  animate a --> a'],
-  ])('keeps the numbers apart on %s', (_name, edge, animations) => {
-    const stops = stopCenters(`dav 1\nnode a\nnode b\n${edge}\nstep "S" {\n  ${animations}\n}\n`);
+    ['one direction', 'animate a --> b\n  animate a --> b\n  animate a --> b'],
+    ['both directions of a shared rail', 'animate a --> b\n  animate b --> a'],
+    ['a self-loop', 'animate a --> a\n  animate a --> a\n  animate a --> a'],
+  ])('keeps the numbers apart on %s', (_name, animations) => {
+    const stops = stopCenters(`node a\nnode b\nstep "S" {\n  ${animations}\n}\n`);
     expect(stops.length).toBeGreaterThanOrEqual(2);
     expect(closestPair(stops)).toBeGreaterThanOrEqual(22);
   });
 
   it('keeps a lone number at the middle of its rail', () => {
     const { document } = parse(
-      'dav 1\nnode a\nnode b\nnode c\na --> b\nb --> c\nstep "S" {\n  animate a --> b\n  animate b --> c\n}\n',
+      'node a\nnode b\nnode c\nstep "S" {\n  animate a --> b\n  animate b --> c\n}\n',
     );
     const view = resolveView(document, computeLayout(document), 0);
     const circle = findAll(buildScene(view), (e) => e.attrs.class === 'dav-stop')[0]?.children[0];
@@ -618,43 +740,56 @@ describe('numbered stops on a shared rail', () => {
   });
 });
 
-describe('edges between the same stations', () => {
+describe('connections between stations', () => {
   const build = (dsl: string, step: number | null = null) => {
     const { document } = parse(dsl);
     return resolveView(document, computeLayout(document), step);
   };
 
-  it('prefers the edge on screen when a step hides the first one', () => {
-    const view = build(
-      'dav 1\nnode a\nnode b\na --> b [id: primary]\na ..> b [id: failover, visible: false]\nstep "S" {\n  state primary [visible: false]\n  state failover [visible: true]\n  animate a --> b\n}\n',
-      0,
-    );
-    expect(view.edges.map((e) => [e.id, e.active])).toEqual([['failover', true]]);
-  });
+  it('collapses multiple statements on the same pair into one merged overview rail', () => {
+    const dsl = `node a
+node b
+step "1" {
+  animate a ..> b
+}
+step "2" {
+  animate b --> a
+}
+`;
+    const overview = build(dsl, null);
+    expect(overview.edges).toHaveLength(1);
+    expect(overview.edges[0]).toMatchObject({
+      id: 'a->b',
+      style: 'solid',
+      direction: 'bidirectional',
+      active: false,
+    });
+    expect(overview.edges[0]?.label).toBeUndefined();
 
-  it.each([
-    ['same direction', 'a --> b [id: x]\na ..> b [id: y]'],
-    ['a bidirectional edge first', 'a <-> b\nb --> a [id: y]'],
-    ['a bidirectional edge last', 'b --> a [id: x]\na <-> b'],
-  ])('keeps them apart with %s', (_name, edges) => {
-    const [first, second] = build(`dav 1\nnode a\nnode b\n${edges}\n`).edges;
-    const a = pointAt(first?.path as Rail, 0.5);
-    const b = pointAt(second?.path as Rail, 0.5);
-    // Side by side, a line's width and more apart.
-    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(6);
-  });
-
-  it('runs a packet along the edge it belongs to', () => {
-    const view = build(
-      'dav 1\nnode a\nnode b\na --> b [id: x, visible: false]\na ..> b [id: y]\nstep "S" {\n  animate a --> b\n}\n',
-      0,
-    );
-    expect(view.phases[0]?.[0]?.path).toEqual(view.edges.find((e) => e.id === 'y')?.path);
+    const step0 = build(dsl, 0);
+    expect(step0.edges[0]).toMatchObject({
+      id: 'a->b',
+      from: 'a',
+      to: 'b',
+      style: 'dashed',
+      direction: 'forward',
+      active: true,
+    });
+    const step1 = build(dsl, 1);
+    expect(step1.edges[0]).toMatchObject({
+      id: 'a->b',
+      from: 'b',
+      to: 'a',
+      style: 'solid',
+      direction: 'forward',
+      active: true,
+    });
+    expect(step1.phases[0]?.[0]?.path).toEqual(step1.edges[0]?.path);
   });
 
   it('leaves a station level or upright, and meets the next one the same way', () => {
     const { document } = parse(
-      'dav 1\nnode a\nnode x\nnode y\nnode z\na --> x\na --> y\na --> z\n',
+      'node a\nnode x\nnode y\nnode z\nstep "S" {\n  animate a --> x\n  animate a --> y\n  animate a --> z\n}\n',
     );
     const view = resolveView(document, computeLayout(document), null);
     expect(view.edges).toHaveLength(3);
@@ -669,15 +804,16 @@ describe('edges between the same stations', () => {
   });
 });
 
-describe('focus from state', () => {
-  const stepView = (dsl: string) => {
+describe('focus from state and static', () => {
+  const stepView = (dsl: string, step = 0) => {
     const { document } = parse(dsl);
-    return resolveView(document, computeLayout(document), 0);
+    return resolveView(document, computeLayout(document), step);
   };
 
   it('does not dim the diagram for a step that only hides something', () => {
     const view = stepView(
-      'dav 1\nnode a\nnode b\nnode c\na --> b\nstep "S" {\n  state c [visible: false]\n}\n',
+      'node a\nnode b\nnode c\nstep "0" {\n  animate a --> b\n}\nstep "1" {\n  state c [visible: false]\n}\n',
+      1,
     );
     expect(view.nodes.map((n) => [n.id, n.dimmed])).toEqual([
       ['a', false],
@@ -685,20 +821,18 @@ describe('focus from state', () => {
     ]);
   });
 
-  it('lights both nodes of a state on an edge', () => {
-    const view = stepView(
-      'dav 1\nnode a\nnode b\nnode c\na --> b [id: e]\nstep "S" {\n  state e [color: red]\n}\n',
-    );
+  it('lights both nodes of a static connection and colors its line', () => {
+    const view = stepView('node a\nnode b\nnode c\nstep "S" {\n  static a --> b [color: red]\n}\n');
     expect(view.nodes.map((n) => [n.id, n.dimmed])).toEqual([
       ['a', false],
       ['b', false],
       ['c', true],
     ]);
-    expect(view.edges.map((e) => e.id)).toEqual(['e']);
+    expect(view.edges.map((e) => [e.id, e.color])).toEqual([['a->b', 'red']]);
   });
 
   it('still focuses an ordinary state target', () => {
-    const view = stepView('dav 1\nnode a\nnode b\nstep "S" {\n  state a [badge: "x"]\n}\n');
+    const view = stepView('node a\nnode b\nstep "S" {\n  state a [badge: "x"]\n}\n');
     expect(view.nodes.map((n) => [n.id, n.focused, n.dimmed])).toEqual([
       ['a', true, false],
       ['b', false, true],
@@ -707,13 +841,465 @@ describe('focus from state', () => {
 });
 
 describe('self-loop room', () => {
-  it('is kept for a node placed under a child group', () => {
+  it('is kept above a node that stands beside or under a child group', () => {
     const { document } = parse(
-      'dav 1\ngroup o {\n  group i {\n    node b\n    node x\n    node y\n    node d\n  }\n  node c\n}\nb --> d\nx --> c\ny --> c\nc --> c\n',
+      'group o {\n  group i {\n    node b\n    node x\n    node y\n    node d\n  }\n  node c\n}\nstep "S" {\n  static b --> d\n  static x --> c\n  static y --> c\n  animate c --> c\n}\n',
     );
     const layout = computeLayout(document);
-    const inner = layout.groups.i as Rect;
+    const outer = layout.groups.o as Rect;
     const node = layout.nodes.c as Rect;
-    expect(node.y - (inner.y + inner.height)).toBeGreaterThanOrEqual(58);
+    // The loop is drawn in the 30 above the node. Nothing but the frame around the node comes
+    // into that room, wherever the node stands, and the frame leaves it beside its own padding.
+    const room: Rect = { x: node.x, y: node.y - 30, width: node.width, height: 30 };
+    const others = [
+      layout.groups.i as Rect,
+      ...Object.entries(layout.nodes).flatMap(([id, r]) => (id === 'c' ? [] : [r])),
+    ];
+    for (const other of others) expect(rectOverlaps(room, other)).toBe(false);
+    expect(node.y - outer.y).toBeGreaterThanOrEqual(30 + 16);
+  });
+});
+
+describe('bundled trunk deduplication in buildScene', () => {
+  it('deduplicates overlapping dashed trunk segments and coincident arrowheads into crisp non-overlapping paths', () => {
+    const dsl = `
+node a "A"
+node b "B"
+node c "C"
+node log "Audit Log"
+step "Fan-in" {
+  static a ..> log
+  static b ..> log
+  static c ..> log
+}
+`;
+    const doc = parse(dsl).document;
+    // Place a, b, c along a top row and `log` down-right so all 3 dashed rails converge along
+    // one shared horizontal trunk into the left side of `log`.
+    const layout = {
+      nodes: {
+        a: { x: 40, y: 40, width: 176, height: 112 },
+        b: { x: 260, y: 40, width: 176, height: 112 },
+        c: { x: 480, y: 40, width: 176, height: 112 },
+        log: { x: 740, y: 260, width: 176, height: 112 },
+      },
+      groups: {},
+    };
+    const view = resolveView(doc, layout, null);
+    const scene = buildScene(view);
+    const edgeLayer = scene.children.find(
+      (ch) => typeof ch !== 'string' && ch.attrs.class === 'dav-layer-edges',
+    );
+    expect(edgeLayer).toBeDefined();
+    if (!edgeLayer || typeof edgeLayer === 'string') return;
+
+    const trunks = findAll(edgeLayer, (e) => String(e.attrs.class).includes('dav-edge-trunk'));
+    expect(trunks.length).toBeGreaterThanOrEqual(1);
+
+    const dashedPaths = findAll(
+      edgeLayer,
+      (e) => e.attrs.class === 'dav-rail' && e.attrs['stroke-dasharray'] === '1 9',
+    );
+    expect(dashedPaths.length).toBeGreaterThan(0);
+    for (const p of dashedPaths) {
+      expect(p.attrs.stroke).toBe('var(--dav-edge)');
+    }
+    // Merged dashed fan-in trunk shares a single arrowhead on the bundled corridor.
+    const trunkDashedArrows = trunks
+      .flatMap((t) =>
+        findAll(t, (e) => e.attrs.class === 'dav-rail' && e.attrs['stroke-dasharray'] === '1 9'),
+      )
+      .filter((p) => p.attrs['marker-end'] || p.attrs['marker-start']);
+    expect(trunkDashedArrows).toHaveLength(1);
+
+    // Zero collinear overlapping straight segments (> 0.25 px) remain across all dashed paths.
+    const segs: Array<[number, number, number, number]> = [];
+    for (const p of dashedPaths) {
+      const tokens = String(p.attrs.d).match(/[MLQ]|-?\d+(?:\.\d+)?/g) ?? [];
+      let i = 0;
+      let cx = 0;
+      let cy = 0;
+      while (i < tokens.length) {
+        const cmd = tokens[i++];
+        if (cmd === 'M') {
+          cx = Number(tokens[i++]);
+          cy = Number(tokens[i++]);
+        } else if (cmd === 'L') {
+          const nx = Number(tokens[i++]);
+          const ny = Number(tokens[i++]);
+          if (Math.hypot(nx - cx, ny - cy) > 0.2) segs.push([cx, cy, nx, ny]);
+          cx = nx;
+          cy = ny;
+        } else if (cmd === 'Q') {
+          i += 2;
+          cx = Number(tokens[i++]);
+          cy = Number(tokens[i++]);
+        }
+      }
+    }
+    for (let i = 0; i < segs.length; i++) {
+      const [ax0, ay0, ax1, ay1] = segs[i] as [number, number, number, number];
+      for (let j = i + 1; j < segs.length; j++) {
+        const [bx0, by0, bx1, by1] = segs[j] as [number, number, number, number];
+        if (
+          Math.abs(ay0 - ay1) <= 0.15 &&
+          Math.abs(by0 - by1) <= 0.15 &&
+          Math.abs(ay0 - by0) <= 0.15
+        ) {
+          const ov =
+            Math.min(Math.max(ax0, ax1), Math.max(bx0, bx1)) -
+            Math.max(Math.min(ax0, ax1), Math.min(bx0, bx1));
+          expect(ov).toBeLessThanOrEqual(0.25);
+        }
+        if (
+          Math.abs(ax0 - ax1) <= 0.15 &&
+          Math.abs(bx0 - bx1) <= 0.15 &&
+          Math.abs(ax0 - bx0) <= 0.15
+        ) {
+          const ov =
+            Math.min(Math.max(ay0, ay1), Math.max(by0, by1)) -
+            Math.max(Math.min(ay0, ay1), Math.min(by0, by1));
+          expect(ov).toBeLessThanOrEqual(0.25);
+        }
+      }
+    }
+  });
+
+  it('places labels and self-loop rails for labeled group self-loops without blocking internal rails', () => {
+    const dsl = [
+      'dav 2',
+      'title "Group Self-Loop Labels"',
+      'group g "Workers" {',
+      '  node a "Worker A"',
+      '  node b "Worker B"',
+      '}',
+      'node ext "Client"',
+      'step "Retry loop" {',
+      '  animate ext --> g : "Submit"',
+      '  animate a --> b : "Handoff"',
+      '  animate g --> g : "Retry"',
+      '}',
+      'step "Static retry" {',
+      '  static g --> g : "Static Retry"',
+      '}',
+    ].join('\n');
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    const groupRect = layout.groups.g;
+    expect(groupRect).toBeDefined();
+
+    // Animated step with showLabels: true (still export) gets defined labelAt and Bezier self-loop.
+    const animStep = resolveView(doc, layout, 0, { showLabels: true });
+    const animLoop = animStep.edges.find((e) => e.from === 'g' && e.to === 'g');
+    expect(animLoop).toBeDefined();
+    expect(animLoop?.label).toBe('Retry');
+    expect(animLoop?.labelAt).toBeDefined();
+    expect(Number.isFinite(animLoop?.labelAt?.x)).toBe(true);
+    expect(Number.isFinite(animLoop?.labelAt?.y)).toBe(true);
+    expect(animLoop && 'p0' in animLoop.path).toBe(true);
+
+    // Packet rides the group self-loop curve cleanly.
+    const loopPacket = animStep.phases.flat().find((p) => p.from === 'g' && p.to === 'g');
+    expect(loopPacket).toBeDefined();
+    expect(loopPacket && 'p0' in loopPacket.path).toBe(true);
+
+    // Overview with showLabels: true also labels the group self-loop.
+    const overview = resolveView(doc, layout, null, { showLabels: true });
+    const overviewLoop = overview.edges.find((e) => e.from === 'g' && e.to === 'g');
+    expect(overviewLoop?.label).toBe('Retry');
+    expect(overviewLoop?.labelAt).toBeDefined();
+
+    // Static group self-loop gets labelAt even without showLabels.
+    const staticStep = resolveView(doc, layout, 1);
+    const staticLoop = staticStep.edges.find((e) => e.from === 'g' && e.to === 'g');
+    expect(staticLoop?.label).toBe('Static Retry');
+    expect(staticLoop?.labelAt).toBeDefined();
+    expect(staticLoop && 'p0' in staticLoop.path).toBe(true);
+
+    // Internal edge inside `g` routes cleanly as a polyline (not blocked by group loop clearance).
+    const internal = animStep.edges.find((e) => e.from === 'a' && e.to === 'b');
+    expect(internal && 'points' in internal.path).toBe(true);
+  });
+});
+
+describe('orthogonal crossing gaps in buildScene', () => {
+  const emptyView = (edges: ResolvedView['edges']): ResolvedView => ({
+    title: '',
+    stepIndex: null,
+    nodes: [],
+    groups: [],
+    edges,
+    phases: [],
+    phaseDurations: [],
+  });
+
+  const makeEdge = (
+    id: string,
+    points: readonly { x: number; y: number }[],
+    style: 'solid' | 'dashed' = 'solid',
+    direction: 'forward' | 'bidirectional' = 'forward',
+  ): ResolvedView['edges'][number] => ({
+    id,
+    from: id.split('->')[0] ?? 'a',
+    to: id.split('->')[1] ?? 'b',
+    path: { points },
+    color: 'var(--dav-edge)',
+    style,
+    direction,
+    active: false,
+  });
+
+  const railPathById = (scene: VElement, id: string): string => {
+    const group = findAll(scene, (e) => e.attrs['data-id'] === id)[0];
+    const path = group ? findAll(group, (e) => e.attrs.class === 'dav-rail')[0] : undefined;
+    return String(path?.attrs.d ?? '');
+  };
+
+  it('keeps horizontal solid continuous and cuts a clean gap in crossing vertical solid', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 200 100');
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 0 L 100 94 M 100 106 L 100 200');
+  });
+
+  it('always keeps solid continuous over dashed regardless of axis', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge(
+          'hd1->hd2',
+          [
+            { x: 0, y: 100 },
+            { x: 200, y: 100 },
+          ],
+          'dashed',
+        ),
+        makeEdge(
+          'vs1->vs2',
+          [
+            { x: 100, y: 0 },
+            { x: 100, y: 200 },
+          ],
+          'solid',
+        ),
+      ]),
+    );
+    expect(railPathById(scene, 'vs1->vs2')).toBe('M 100 0 L 100 200');
+    expect(railPathById(scene, 'hd1->hd2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
+  });
+
+  it('merges nearby parallel crossings into one tunnel gap while separating wider crossings', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 80 },
+          { x: 200, y: 80 },
+        ]),
+        makeEdge('h3->h4', [
+          { x: 0, y: 94 },
+          { x: 200, y: 94 },
+        ]),
+        makeEdge('h5->h6', [
+          { x: 0, y: 130 },
+          { x: 200, y: 130 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    // Crossings at y=80 ([74,86]) and y=94 ([88,100]) are only 2 px apart -> merge into [74,100].
+    // Crossing at y=130 ([124,136]) leaves a clean 24 px solid stretch [100,124] before breaking.
+    expect(railPathById(scene, 'v1->v2')).toBe(
+      'M 100 0 L 100 74 M 100 100 L 100 124 M 100 136 L 100 220',
+    );
+  });
+
+  it('never breaks T-junction endpoints or clips arrowhead stems near crossings', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // T-junction ending directly on h1->h2 (not an interior crossing).
+        makeEdge('t1->t2', [
+          { x: 80, y: 0 },
+          { x: 80, y: 100 },
+        ]),
+        // Crossing only 10 px before the arrowhead at y=110 (< 11 + 6 px clearance).
+        makeEdge('a1->a2', [
+          { x: 140, y: 0 },
+          { x: 140, y: 110 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 't1->t2')).toBe('M 80 0 L 80 100');
+    expect(railPathById(scene, 'a1->a2')).toBe('M 140 0 L 140 110');
+  });
+
+  it('breaks under-passing merged trunk chains cleanly without affecting corners or arrowheads', () => {
+    const scene = buildScene(
+      emptyView([
+        // Two edges sharing a vertical trunk at x=100 from y=100..220 (merged trunk component).
+        makeEdge('s1->hub', [
+          { x: 40, y: 40 },
+          { x: 100, y: 40 },
+          { x: 100, y: 220 },
+        ]),
+        makeEdge('s2->hub', [
+          { x: 160, y: 80 },
+          { x: 100, y: 80 },
+          { x: 100, y: 220 },
+        ]),
+        // Horizontal solid rail crossing the shared vertical trunk at y=150.
+        makeEdge('x1->x2', [
+          { x: 20, y: 150 },
+          { x: 200, y: 150 },
+        ]),
+      ]),
+    );
+    const trunk = findAll(scene, (e) => String(e.attrs.class).includes('dav-edge-trunk'))[0];
+    expect(trunk).toBeDefined();
+    const trunkPaths = trunk ? findAll(trunk, (e) => e.attrs.class === 'dav-rail') : [];
+    const gapped = trunkPaths.filter((p) => String(p.attrs.d).includes('L 100 144 M 100 156'));
+    expect(gapped).toHaveLength(1);
+    expect(railPathById(scene, 'x1->x2')).toBe('M 20 150 L 200 150');
+  });
+
+  it('protects interior merged-trunk branch attachment points from nearby crossing gaps and gap merges', () => {
+    // `s2->hub` joins the vertical trunk at (100, 89) via Q (100, 80) (100, 89).
+    const baseTrunk = [
+      makeEdge('s1->hub', [
+        { x: 40, y: 40 },
+        { x: 100, y: 40 },
+        { x: 100, y: 220 },
+      ]),
+      makeEdge('s2->hub', [
+        { x: 160, y: 80 },
+        { x: 100, y: 80 },
+        { x: 100, y: 220 },
+      ]),
+    ];
+    // Crossing at y=90 (gap [84, 96]) overlaps branch tangent y=89 -> must NOT sever it.
+    const nearJoin = buildScene(
+      emptyView([
+        ...baseTrunk,
+        makeEdge('x1->x2', [
+          { x: 20, y: 90 },
+          { x: 200, y: 90 },
+        ]),
+      ]),
+    );
+    const trunk1 = findAll(nearJoin, (e) => String(e.attrs.class).includes('dav-edge-trunk'))[0];
+    const paths1 = trunk1 ? findAll(trunk1, (e) => e.attrs.class === 'dav-rail') : [];
+    expect(paths1.some((p) => String(p.attrs.d).includes('M 100 96'))).toBe(false);
+
+    // Crossings at y=78 ([72,84]) and y=96 ([90,102]) sit 6 px apart across y=89 -> must keep
+    // solid stretch [84,90] intact instead of merging into [72,102] across the branch attachment.
+    const straddleJoin = buildScene(
+      emptyView([
+        ...baseTrunk,
+        makeEdge('u1->u2', [
+          { x: 20, y: 78 },
+          { x: 200, y: 78 },
+        ]),
+        makeEdge('d1->d2', [
+          { x: 20, y: 96 },
+          { x: 200, y: 96 },
+        ]),
+      ]),
+    );
+    const trunk2 = findAll(straddleJoin, (e) =>
+      String(e.attrs.class).includes('dav-edge-trunk'),
+    )[0];
+    const paths2 = trunk2 ? findAll(trunk2, (e) => e.attrs.class === 'dav-rail') : [];
+    expect(
+      paths2.some((p) => String(p.attrs.d).includes('L 100 72 M 100 84 L 100 90 M 100 102')),
+    ).toBe(true);
+  });
+
+  it('detects crossings along over-passing rounded corners (RAIL_GAP = 7 px from turn vertex)', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 100, y: 100 },
+          { x: 100, y: 200 },
+        ]),
+        // 7 px left of turn vertex x=100, crossing the Q (91,100) (100,100) (100,109) arc.
+        makeEdge('v1->v2', [
+          { x: 93, y: 0 },
+          { x: 93, y: 200 },
+        ]),
+      ]),
+    );
+    const vd = railPathById(scene, 'v1->v2');
+    expect(vd.match(/\bM /g)?.length ?? 0).toBe(2);
+  });
+
+  it('keeps colored static rails continuous over neutral rails, and handles reversed segments & bidirectional marker-start clearance', () => {
+    const coloredVert = {
+      ...makeEdge('vc1->vc2', [
+        { x: 100, y: 200 },
+        { x: 100, y: 0 },
+      ]),
+      color: 'red',
+    };
+    const neutralHoriz = makeEdge('hn1->hn2', [
+      { x: 200, y: 100 },
+      { x: 0, y: 100 },
+    ]);
+    const scene1 = buildScene(emptyView([coloredVert, neutralHoriz]));
+    expect(railPathById(scene1, 'vc1->vc2')).toBe('M 100 200 L 100 0');
+    expect(railPathById(scene1, 'hn1->hn2')).toBe('M 200 100 L 106 100 M 94 100 L 0 100');
+
+    // Bidirectional vertical rail starting at y=90 (marker-start at y=90) crossed at y=100
+    // (only 10 px from marker-start < 11 + 6 px) must not clip its start arrowhead stem.
+    const scene2 = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        makeEdge(
+          'bi1->bi2',
+          [
+            { x: 100, y: 90 },
+            { x: 100, y: 220 },
+          ],
+          'solid',
+          'bidirectional',
+        ),
+      ]),
+    );
+    expect(railPathById(scene2, 'bi1->bi2')).toBe('M 100 90 L 100 220');
+  });
+
+  it('includes focused or animated empty-group endpoints inside stepFrame', () => {
+    const dsl = [
+      'node client "Client"',
+      'group ext "External System" {}',
+      'step "Call group" {',
+      '  animate client --> ext : "Webhook"',
+      '}',
+    ].join('\n');
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    const view = resolveView(doc, layout, 0);
+    const frame = stepFrame({ width: 960, height: 540 }, layout, view);
+    const extRect = layout.groups.ext as Rect;
+    expect(frame.rect.x + frame.rect.width).toBeGreaterThanOrEqual(extRect.x + extRect.width);
+    expect(frame.rect.y + frame.rect.height).toBeGreaterThanOrEqual(extRect.y + extRect.height);
   });
 });

@@ -1,5 +1,5 @@
 import { ICON_META } from '../model/icons';
-import { COLOR_NAMES, COLOR_RESET, ICON_NAMES } from '../model/types';
+import { BORDER_STYLES, COLOR_NAMES, COLOR_RESET, ICON_NAMES, MOUNT_MODES } from '../model/types';
 import { parse } from './analyze';
 import type { Locale } from './diagnostics';
 import { ARROW_TOKENS, ATTRIBUTE_SCHEMA, type AttrOwner } from './schema';
@@ -67,6 +67,11 @@ const STATEMENT_KEYWORDS: readonly LocalizedItem[] = [
     kind: 'keyword',
     detail: ['パケットアニメーション (animate a --> b)', 'Packet animation (animate a --> b)'],
   },
+  {
+    label: 'static',
+    kind: 'keyword',
+    detail: ['静的接続 (static a ..> b)', 'Static connection (static a ..> b)'],
+  },
 ];
 
 const ANIMATE_BODY_KEYWORDS: readonly LocalizedItem[] = [
@@ -96,6 +101,24 @@ const ATTRIBUTE_KEYS: readonly LocalizedItem[] = [
   },
   { label: 'color', kind: 'property', insertText: 'color: ', detail: ['色の名前', 'Color name'] },
   {
+    label: 'border',
+    kind: 'property',
+    insertText: 'border: ',
+    detail: ['枠線の種類 (solid | dashed)', 'Border style (solid | dashed)'],
+  },
+  {
+    label: 'mount',
+    kind: 'property',
+    insertText: 'mount: border',
+    detail: ['親グループ枠線上に配置', 'Mount node on parent group border'],
+  },
+  {
+    label: 'like',
+    kind: 'property',
+    insertText: 'like: ',
+    detail: ['同じ組み方で並べる相手グループ', 'Group whose layout arrangement to match'],
+  },
+  {
     label: 'visible',
     kind: 'property',
     insertText: 'visible: true',
@@ -119,12 +142,6 @@ const ATTRIBUTE_KEYS: readonly LocalizedItem[] = [
     insertText: 'code: ""',
     detail: ['アニメーションのコード片', 'Animation code snippet'],
   },
-  {
-    label: 'id',
-    kind: 'property',
-    insertText: 'id: ',
-    detail: ['エッジの明示 ID', 'Explicit edge ID'],
-  },
 ];
 
 const COLOR_DETAIL = ['テーマに合わせて変わる色', 'Color (adapts to the theme)'] as const;
@@ -142,23 +159,21 @@ const BOOL_COMPLETIONS: readonly DslCompletionItem[] = [
 ];
 
 const ARROW_PATTERN = ARROW_TOKENS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-const ANY_ARROW_RE = new RegExp(ARROW_PATTERN);
 const AFTER_ARROW_RE = new RegExp(`(?:${ARROW_PATTERN})\\s*\\w*$`);
-const ARROW_OR_ANIMATE_RE = new RegExp(`${ARROW_PATTERN}|^\\s*animate\\b`);
+const CONNECTION_STMT_RE = new RegExp(`${ARROW_PATTERN}|^\\s*(?:animate|static)\\b`);
 
 const STATEMENT_OWNER: Readonly<Record<string, AttrOwner>> = {
   node: 'node',
   group: 'group',
   state: 'state',
   animate: 'animate',
+  static: 'static',
 };
 
 /** The statement kind owning an attribute block, from the line text before its `[`. */
 function attributeOwner(statementHead: string): AttrOwner | null {
-  const keyword = /^\s*(node|group|state|animate)\b/.exec(statementHead)?.[1];
-  const owner = keyword ? STATEMENT_OWNER[keyword] : undefined;
-  if (owner) return owner;
-  return ANY_ARROW_RE.test(statementHead) ? 'edge' : null;
+  const keyword = /^\s*(node|group|state|animate|static)\b/.exec(statementHead)?.[1];
+  return keyword ? (STATEMENT_OWNER[keyword] ?? null) : null;
 }
 
 /**
@@ -184,8 +199,11 @@ export function computeCompletions(
   const open = ctx.openBracket;
   if (open >= 0) {
     const inside = text.slice(open + 1, pos);
-    const owner = attributeOwner(text.slice(text.lastIndexOf('\n', open) + 1, open));
-    const value = /\b(icon|color|visible|parallel)\s*:\s*([A-Za-z_]*)$/.exec(inside);
+    const headBeforeBracket = text.slice(text.lastIndexOf('\n', open) + 1, open);
+    const owner = attributeOwner(headBeforeBracket);
+    const value = /\b(icon|color|border|mount|like|visible|parallel)\s*:\s*([A-Za-z0-9_]*)$/.exec(
+      inside,
+    );
     if (value) {
       const key = value[1];
       const valFrom = pos - (value[2]?.length ?? 0);
@@ -215,6 +233,48 @@ export function computeCompletions(
           });
         }
         return { from: valFrom, to: pos, items };
+      }
+      if (key === 'border') {
+        return {
+          from: valFrom,
+          to: pos,
+          items: BORDER_STYLES.map((style) => ({ label: style, kind: 'constant' })),
+        };
+      }
+      if (key === 'mount') {
+        return {
+          from: valFrom,
+          to: pos,
+          items: MOUNT_MODES.map((mode) => ({ label: mode, kind: 'constant' })),
+        };
+      }
+      if (key === 'like') {
+        const selfId = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(headBeforeBracket)?.[1];
+        const { document } = parse(text);
+        const parentById = new Map(document.groups.map((g) => [g.id, g.parentId]));
+        const isAncestorOf = (ancestor: string, target: string): boolean => {
+          let cur = parentById.get(target);
+          while (cur !== undefined) {
+            if (cur === ancestor) return true;
+            cur = parentById.get(cur);
+          }
+          return false;
+        };
+        return {
+          from: valFrom,
+          to: pos,
+          items: document.groups
+            .filter(
+              (g) =>
+                g.id !== selfId &&
+                (!selfId || (!isAncestorOf(g.id, selfId) && !isAncestorOf(selfId, g.id))),
+            )
+            .map((g) => ({
+              label: g.id,
+              kind: 'class',
+              detail: `group "${g.label}"`,
+            })),
+        };
       }
       return { from: valFrom, to: pos, items: [...BOOL_COMPLETIONS] };
     }
@@ -254,19 +314,15 @@ export function computeCompletions(
     kind: 'class',
     detail: `group "${g.label}"`,
   }));
-  const edges: DslCompletionItem[] = document.edges
-    .filter((e) => e.explicitId)
-    .map((e) => ({ label: e.id, kind: 'variable', detail: `edge ${e.from} -> ${e.to}` }));
 
   // 3. Each statement references only the kinds of element the analyzer accepts there.
   if (/^\s*focus\b/.test(code)) return { from, to: pos, items: [...nodes, ...groups] };
-  if (/^\s*state\s+\w*$/.test(code))
-    return { from, to: pos, items: [...nodes, ...groups, ...edges] };
+  if (/^\s*state\s+\w*$/.test(code)) return { from, to: pos, items: [...nodes, ...groups] };
   if (/^\s*state\b/.test(code)) return null;
-  if (AFTER_ARROW_RE.test(code) || /^\s*animate\s+\w*$/.test(code)) {
-    return { from, to: pos, items: nodes };
+  if (AFTER_ARROW_RE.test(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {
+    return { from, to: pos, items: [...nodes, ...groups] };
   }
-  if (ARROW_OR_ANIMATE_RE.test(code)) return null;
+  if (CONNECTION_STMT_RE.test(code)) return null;
 
   if (!wordMatch && !explicit) return null;
 

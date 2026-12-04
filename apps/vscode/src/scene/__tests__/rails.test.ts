@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectOverlaps } from '../../layout';
+import { selfLoopNodeIds } from '../../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../../model/text';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import {
@@ -212,6 +213,71 @@ describe('finding routes', () => {
     );
     expect(crossings).toEqual([]);
   });
+
+  it('converges same-hub same-style fan-in rails onto one shared trunk', () => {
+    const nodes = [node(100, 100), node(300, 100), node(500, 100), node(800, 340)];
+    const edges: RouteEdge[] = [
+      { ...edge('a', 0, 3), style: 'dashed', bothWays: false },
+      { ...edge('b', 1, 3), style: 'dashed', bothWays: false },
+      { ...edge('c', 2, 3), style: 'dashed', bothWays: false },
+    ];
+    const found = routeEdges(nodes, [], [], edges);
+    const routes = edges.map((e) => found.get(e.id)?.points ?? []);
+    const lastSegs = routes.map((pts) => [pts[pts.length - 2], pts[pts.length - 1]] as const);
+
+    // All three dashed rails enter the target on the exact same horizontal trunk line.
+    const y0 = lastSegs[0]?.[1]?.y ?? Number.NaN;
+    for (const [p, q] of lastSegs) {
+      expect(p?.y).toBeCloseTo(q?.y ?? Number.NaN, 2);
+      expect(q?.y).toBeCloseTo(y0, 2);
+    }
+
+    // Zero strict crossings between the bundled rails.
+    const side = (p: Point, q: Point, r: Point) =>
+      (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const rails = routes.map(stretches);
+    const crossings = rails.flatMap((a, i) =>
+      rails
+        .slice(i + 1)
+        .flatMap((b) =>
+          a.flatMap(([p, q]) =>
+            b.filter(
+              ([r, s]) => side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0,
+            ),
+          ),
+        ),
+    );
+    expect(crossings).toEqual([]);
+  });
+
+  it('keeps solid and dashed fan-in trunks separate even when sharing a hub', () => {
+    const nodes = [node(100, 100), node(280, 100), node(460, 100), node(640, 100), node(900, 340)];
+    const edges: RouteEdge[] = [
+      { ...edge('s1', 0, 4), style: 'solid', bothWays: false },
+      { ...edge('s2', 1, 4), style: 'solid', bothWays: false },
+      { ...edge('d1', 2, 4), style: 'dashed', bothWays: false },
+      { ...edge('d2', 3, 4), style: 'dashed', bothWays: false },
+    ];
+    const found = routeEdges(nodes, [], [], edges);
+    const endOf = (id: string) => {
+      const pts = found.get(id)?.points ?? [];
+      return pts[pts.length - 1];
+    };
+    const s1 = endOf('s1');
+    const s2 = endOf('s2');
+    const d1 = endOf('d1');
+    const d2 = endOf('d2');
+
+    // Solid siblings share a trunk port; dashed siblings share a trunk port.
+    expect(s1?.x).toBeCloseTo(s2?.x ?? Number.NaN, 2);
+    expect(s1?.y).toBeCloseTo(s2?.y ?? Number.NaN, 2);
+    expect(d1?.x).toBeCloseTo(d2?.x ?? Number.NaN, 2);
+    expect(d1?.y).toBeCloseTo(d2?.y ?? Number.NaN, 2);
+
+    // Solid and dashed trunks never share the same collinear segment/port.
+    const dist = Math.hypot((s1?.x ?? 0) - (d1?.x ?? 0), (s1?.y ?? 0) - (d1?.y ?? 0));
+    expect(dist).toBeGreaterThanOrEqual(3.5);
+  });
 });
 
 describe('a line beside another', () => {
@@ -237,6 +303,69 @@ describe('a line beside another', () => {
     const path = search.find(edges[0] as RouteEdge) ?? [];
     const ys = new Set(path.map((p) => grid.ys[(p / grid.W) | 0]));
     expect([...ys]).toEqual([300]);
+  });
+
+  it('attracts a trunk-compatible sibling onto an occupied corridor while keeping other styles off it', () => {
+    // Node 0 at (240, 100), Node 1 at (100, 300), Node 2 at (900, 300).
+    // Edge 1 (1 -> 2) already runs straight along y = 300.
+    // Edge 0 (0 -> 2) has two equal-length 1-bend L-paths:
+    //   upper: right along y = 100, then down into Node 2
+    //   lower: down at x = 240, then right along y = 300 (sharing edge 1's trunk)
+    const nodes = [node(240, 100), node(100, 300), node(900, 300)];
+    const edges = [edge('e0', 0, 2), edge('e1', 1, 2)];
+    const grid = buildGrid(nodes, [], [], edges);
+    const row300 = grid.yIndex.get(300) as number;
+    const trunkCells: number[] = [];
+    grid.xs.forEach((x, ix) => {
+      if (x >= 100 && x <= 900) trunkCells.push(row300 * grid.W + ix);
+    });
+    occupy(grid, trunkCells, 1);
+
+    const sameStyle = new RouteSearch(
+      grid,
+      nodes,
+      edges.map((e) => [e.from, e.to] as const),
+      undefined,
+      [
+        { style: 'dashed', bothWays: false },
+        { style: 'dashed', bothWays: false },
+      ],
+    );
+    sameStyle.recordPorts(edges[1] as RouteEdge, trunkCells, 1);
+    const merged =
+      sameStyle.find(
+        { ...(edges[0] as RouteEdge), style: 'dashed', bothWays: false },
+        undefined,
+        0,
+        0,
+        0,
+        0.62,
+      ) ?? [];
+    const mergedOn300 = merged.filter((p) => grid.ys[(p / grid.W) | 0] === 300).length;
+    expect(mergedOn300).toBeGreaterThanOrEqual(3);
+
+    const diffStyle = new RouteSearch(
+      grid,
+      nodes,
+      edges.map((e) => [e.from, e.to] as const),
+      undefined,
+      [
+        { style: 'solid', bothWays: false },
+        { style: 'dashed', bothWays: false },
+      ],
+    );
+    diffStyle.recordPorts(edges[1] as RouteEdge, trunkCells, 1);
+    const separate =
+      diffStyle.find(
+        { ...(edges[0] as RouteEdge), style: 'solid', bothWays: false },
+        undefined,
+        0,
+        0,
+        0,
+        0.62,
+      ) ?? [];
+    const separateOn100 = separate.filter((p) => grid.ys[(p / grid.W) | 0] === 100).length;
+    expect(separateOn100).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -298,49 +427,66 @@ describe('the rails of a diagram', () => {
     return resolveView(doc, computeLayout(doc), step);
   };
 
-  it('gives a packet that travels where no edge runs a rail of its own', () => {
-    const view = viewOf('dav 1\nnode a\nnode b\na --> b\nstep "S" {\n  animate b --> a\n}\n', 0);
+  it('reuses a merged bidirectional overview rail in reverse when a step travels back', () => {
+    const view = viewOf(
+      'node a\nnode b\nstep "S1" {\n  animate a --> b\n}\nstep "S2" {\n  animate b --> a\n}\n',
+      1,
+    );
+    const overview = viewOf(
+      'node a\nnode b\nstep "S1" {\n  animate a --> b\n}\nstep "S2" {\n  animate b --> a\n}\n',
+      null,
+    );
+    const overviewEdge = overview.edges[0];
     const edge = view.edges[0];
     const packet = view.phases[0]?.[0];
-    if (!edge || !packet) throw new Error('missing edge or packet');
-    expect(packet.edgeId).toBeUndefined();
-    // Beside the edge, the other way.
-    expect(railEnds(packet.path).start.x).toBeGreaterThan(railEnds(packet.path).end.x);
-    expect(railEnds(packet.path).start.y).not.toBe(railEnds(edge.path).start.y);
-    expect(Math.abs(railEnds(packet.path).start.y - railEnds(edge.path).start.y)).toBeLessThan(10);
+    if (!overviewEdge || !edge || !packet) throw new Error('missing edge or packet');
+    expect(overviewEdge.direction).toBe('bidirectional');
+    expect(packet.edgeId).toBe(overviewEdge.id);
+    expect(packet.path).toEqual(edge.path);
+    expect(edge.path).toEqual(reverse(overviewEdge.path as Route));
   });
 
   it('runs a rail level from a node outside a zone to one inside it', () => {
-    const view = viewOf('dav 1\nnode a\ngroup g {\n  node b\n}\na --> b\n');
+    const view = viewOf('node a\ngroup g {\n  node b\n}\nstep "S" {\n  animate a --> b\n}\n');
     const rail = view.edges[0]?.path;
     expect(rail && 'points' in rail && rail.points.length).toBe(2);
   });
 
   it('keeps that rail level when a node in the zone has a loop, which needs room above it', () => {
-    const view = viewOf('dav 1\nnode a\ngroup g {\n  node b\n}\na --> b\nb --> b\n');
+    const view = viewOf(
+      'node a\ngroup g {\n  node b\n}\nstep "S" {\n  static b --> b\n  animate a --> b\n}\n',
+    );
     const rail = view.edges.find((e) => e.from === 'a')?.path;
     expect(rail && 'points' in rail && rail.points.length).toBe(2);
   });
 
-  it.each(
-    LARGE_DIAGRAMS.filter(([, dsl]) => parse(dsl).document.edges.some((e) => e.from === e.to)),
-  )('%s: no label of another edge is written over the label of a loop', (_, dsl) => {
-    // A loop's label has a place of its own, above its curve, where the rails that leave the
-    // same station run past: their labels must keep clear of it.
-    const view = viewOf(dsl);
-    const areaOf = (e: ResolvedView['edges'][number]): Rect[] =>
-      e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [];
-    const ofLoops = view.edges.filter((e) => e.from === e.to).flatMap(areaOf);
-    expect(ofLoops.length).toBeGreaterThan(0);
-    for (const e of view.edges.filter((e) => e.from !== e.to)) {
-      for (const area of areaOf(e)) {
-        expect(
-          ofLoops.some((loop) => rectOverlaps(area, loop)),
-          `label of ${e.id} over the label of a loop`,
-        ).toBe(false);
+  it.each(LARGE_DIAGRAMS.filter(([, dsl]) => selfLoopNodeIds(parse(dsl).document).size > 0))(
+    '%s: no label of another edge is written over the label of a loop',
+    (_, dsl) => {
+      // A loop's label has a place of its own, above its curve, where the rails that leave the
+      // same station run past: their labels must keep clear of it.
+      const doc = parse(dsl).document;
+      const layout = computeLayout(doc);
+      let checked = 0;
+      for (let i = 0; i < doc.steps.length; i++) {
+        const view = resolveView(doc, layout, i);
+        const areaOf = (e: ResolvedView['edges'][number]): Rect[] =>
+          e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [];
+        const ofLoops = view.edges.filter((e) => e.from === e.to).flatMap(areaOf);
+        if (ofLoops.length === 0) continue;
+        checked++;
+        for (const e of view.edges.filter((e) => e.from !== e.to)) {
+          for (const area of areaOf(e)) {
+            expect(
+              ofLoops.some((loop) => rectOverlaps(area, loop)),
+              `label of ${e.id} over the label of a loop`,
+            ).toBe(false);
+          }
+        }
       }
-    }
-  });
+      expect(checked).toBeGreaterThan(0);
+    },
+  );
 
   it('is drawn as wide as the routing takes a rail to be', () => {
     // The width is in the stylesheet, and the least distance between two rails is worked
@@ -351,16 +497,36 @@ describe('the rails of a diagram', () => {
   });
 
   it.each(LARGE_DIAGRAMS)('%s: no rail is drawn on another one', (_, dsl) => {
-    // Lines of the grid stood nearer to each other than rails are set apart, and each line
-    // spread its rails on its own: two rails ran half a unit apart for hundreds of units, as
-    // one thick line. A station that many rails meet on one side still sets them nearer than
-    // the 7 they keep elsewhere, but never so near that they touch.
+    // Unrelated or different-style rails must stay cleanly separated (`>= RAIL_WIDTH + 0.5`).
+    // Same-style rails sharing a hub with matching arrowhead presence at that hub (`out:H` for
+    // unidirectional outgoing, `in:H` for incoming or bidirectional touching `H`) may collapse
+    // onto an exact shared trunk (`apart < 0.01`, deduplicated in `buildScene`), never smudged
+    // in `(0.01, 3.5)`.
     const rails = viewOf(dsl).edges.flatMap((e) =>
-      'points' in e.path ? [{ id: e.id, parts: stretches(e.path.points) }] : [],
+      'points' in e.path
+        ? [
+            {
+              id: e.id,
+              from: e.from,
+              to: e.to,
+              style: e.style,
+              direction: e.direction,
+              parts: stretches(e.path.points),
+            },
+          ]
+        : [],
     );
     const span = (a: number, b: number) => [Math.min(a, b), Math.max(a, b)] as const;
     for (const [i, a] of rails.entries()) {
       for (const b of rails.slice(i + 1)) {
+        const aBi = a.direction === 'bidirectional';
+        const bBi = b.direction === 'bidirectional';
+        const canBundle =
+          a.style === b.style &&
+          ((!aBi && !bBi && a.from === b.from) ||
+            a.to === b.to ||
+            (aBi && (a.from === b.to || (bBi && a.from === b.from))) ||
+            (bBi && b.from === a.to));
         for (const [p, q] of a.parts) {
           for (const [r, s] of b.parts) {
             const upright = p.x === q.x;
@@ -369,6 +535,7 @@ describe('the rails of a diagram', () => {
             const [from, to] = upright ? span(r.y, s.y) : span(r.x, s.x);
             if (Math.min(hi, to) - Math.max(lo, from) < 20) continue;
             const apart = Math.abs(upright ? p.x - r.x : p.y - r.y);
+            if (canBundle && apart < 0.01) continue;
             expect(apart, `${a.id} beside ${b.id}`).toBeGreaterThanOrEqual(RAIL_WIDTH + 0.5);
           }
         }
@@ -376,11 +543,48 @@ describe('the rails of a diagram', () => {
     }
   });
 
+  it('does not merge a multi-step bidirectional-promoted exit with an incoming rail in a step where it leaves without an arrowhead', () => {
+    const dsl = [
+      'node client "Client"',
+      'node api "API"',
+      'node db "DB"',
+      'step "Request" {',
+      '  animate client --> api',
+      '  animate api --> db',
+      '}',
+      'step "Response" {',
+      '  animate db --> api',
+      '}',
+    ].join('\n');
+    const doc = parse(dsl).document;
+    // Place client and db both to the left of api so both rails approach api's left face.
+    const layout = {
+      nodes: {
+        client: { x: 40, y: 40, width: 176, height: 112 },
+        db: { x: 40, y: 220, width: 176, height: 112 },
+        api: { x: 360, y: 130, width: 176, height: 112 },
+      },
+      groups: {},
+    };
+    const step0 = resolveView(doc, layout, 0);
+    const eIn = step0.edges.find((e) => e.from === 'client' && e.to === 'api');
+    const eOut = step0.edges.find((e) => e.from === 'api' && e.to === 'db');
+    expect(eIn && 'points' in eIn.path).toBe(true);
+    expect(eOut && 'points' in eOut.path).toBe(true);
+    if (eIn && 'points' in eIn.path && eOut && 'points' in eOut.path) {
+      const endIn = eIn.path.points[eIn.path.points.length - 1] as { x: number; y: number };
+      const startOut = eOut.path.points[0] as { x: number; y: number };
+      expect(Math.hypot(endIn.x - startOut.x, endIn.y - startOut.y)).toBeGreaterThanOrEqual(
+        RAIL_WIDTH + 0.5,
+      );
+    }
+  });
+
   it('routes a rail that passes a station with a loop round the loop and its label', () => {
     // The rails beside a node took the room its loop is drawn in for a way through: the rail
     // from `job` down to `latest` ran through the loop of `svc`, and the one from `idp` over it.
-    const view = viewOf(`dav 1
-node sched "Scheduler"
+    const view = viewOf(
+      `node sched "Scheduler"
 node dev "Developer"
 group app "Jobs" {
   node job "Sync job"
@@ -396,20 +600,24 @@ group ext "External" {
   node idp "Identity"
   node audit "Audit log"
 }
-sched ..> job : "Scheduled"
-dev --> svc : "Request"
-job --> latest : "SELECT"
-job --> raw : "Append to raw"
-job --> audit : "Code / log"
-latest --> svc : "Read"
-idp --> svc : "Token"
-svc ..> svc : "Re-check grant"
-svc --> members : "Add member"
-svc --> gitlab : "Invite"
-raw --> members : "Merge"
-gitlab --> audit : "Webhook"
-job --> idp : "Service account"
-`);
+step "Sync" {
+  static svc ..> svc : "Re-check grant"
+  animate sched ..> job : "Scheduled"
+  animate dev --> svc : "Request"
+  animate job --> latest : "SELECT"
+  animate job --> raw : "Append to raw"
+  animate job --> audit : "Code / log"
+  animate latest --> svc : "Read"
+  animate idp --> svc : "Token"
+  animate svc --> members : "Add member"
+  animate svc --> gitlab : "Invite"
+  animate raw --> members : "Merge"
+  animate gitlab --> audit : "Webhook"
+  animate job --> idp : "Service account"
+}
+`,
+      0,
+    );
     const loop = view.edges.find((e) => e.from === e.to);
     if (!loop?.label || !loop.labelAt) throw new Error('no loop with a label');
     const curve = Array.from({ length: 25 }, (_, i) => pointAt(loop.path, i / 24));
@@ -446,8 +654,13 @@ job --> idp : "Service account"
       doc.steps.forEach((_step, index) => {
         for (const edge of resolveView(doc, layout, index).edges) {
           const before = overview.get(edge.id);
-          // An edge that a step reveals has no course on the overview to compare with.
-          if (before) expect(edge.path).toEqual(before);
+          // A connection whose endpoint was hidden in overview has no overview rail to compare with.
+          if (!before) continue;
+          const same =
+            JSON.stringify(edge.path) === JSON.stringify(before) ||
+            ('points' in before &&
+              JSON.stringify(edge.path) === JSON.stringify(reverse(before as Route)));
+          expect(same, `step ${index} edge ${edge.id}`).toBe(true);
         }
       });
     },

@@ -1,23 +1,19 @@
-import { searchZones, searchZonesFrom, type ZonePlacement, type ZoneSearch } from '../layout';
+// The layout draws lines to compare two pictures: the router has to be known here too.
+import '../scene/registerLayoutEvaluator';
+import { type Layout, type LayoutJob, planLayout } from '../layout';
 
-/** What the worker is asked for: the whole search, or with `seed` the part that one seed does. */
-export type ZoneSearchRequest = ZoneSearch & { seed?: number };
+/** What the worker is asked for: the job produced by `pendingLayout`. */
+export type ZoneSearchRequest = LayoutJob;
 
-/** What the worker answers: the search it was given, by its key, and where the zones go. */
+/** What the worker answers: the job it was given, by its key, and the layout. */
 export interface ZoneSearchResult {
   key: string;
-  placement: ZonePlacement | undefined;
-  /** For the part of one seed: which seed, and how good what it found is. */
-  seed?: number;
-  score?: number;
+  layout: Layout | undefined;
 }
 
-// The search is the one part of the layout that takes long enough to stall the preview.
+// The layout is the one part of drawing that takes long enough to stall the preview.
 addEventListener('message', (event: MessageEvent<ZoneSearchRequest>) => {
-  const { key, doc, seed } = event.data;
-  const result: ZoneSearchResult =
-    seed === undefined
-      ? { key, placement: searchZones(doc) }
-      : { key, seed, ...searchZonesFrom(doc, seed) };
+  const { key, doc } = event.data;
+  const result: ZoneSearchResult = { key, layout: planLayout(doc) };
   (postMessage as (message: ZoneSearchResult) => void)(result);
 });

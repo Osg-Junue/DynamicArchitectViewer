@@ -6,6 +6,8 @@ import type { RouteEdge, RouteGroup, RouteNode } from './route';
 const NODE_MARGIN = 8;
 const LABEL_MARGIN = 12;
 const ZONE_MARGIN = 12;
+/** Parallel distance below which a track is treated as hugging a zone border. */
+const BORDER_CLEARANCE = 5;
 /** How wide a rail is drawn: `.dav-rail` in `runtime/scene.css` has to say the same. */
 export const RAIL_WIDTH = 3;
 /** Distance between two routes that run on one line. */
@@ -20,6 +22,10 @@ const MERGE = RAIL_GAP;
  * that is almost level with it or almost straight above it.
  */
 export const PORT_REACH = 12;
+/** A length running parallel to and within clearance of a zone border counts this many times. */
+export const ALONG_BORDER = 2.5;
+/** A level length through the room of a node's badge counts this many times. */
+export const UNDER_BADGE = 1.25;
 
 /** The lines a node's links may meet it on. */
 export interface Ports {
@@ -44,10 +50,22 @@ export interface Lane {
   zone: Int16Array;
   /** How many routes run on the stretch so far. */
   use: Uint8Array;
+  /** Total occupancy on this stretch plus adjacent stretches within `RAIL_GAP` (O(1) crowding check). */
+  nearUse: Uint16Array;
   /** Indices of the routes currently using each stretch (lazily created per occupied stretch). */
   routes: Array<number[] | undefined>;
   /** 1 where a level stretch runs through the room above a station that its badge is written in. */
   badge: Uint8Array;
+  /** 1 where a stretch runs parallel to and within `BORDER_CLEARANCE` of any zone border segment. */
+  border: Uint8Array;
+  /** Precomputed `length * (badge ? UNDER_BADGE : 1)` per stretch (static across all searches). */
+  plainBase: Float64Array;
+  /** Precomputed `plainBase * (border ? ALONG_BORDER : 1)` per stretch (static across all searches). */
+  fullBase: Float64Array;
+  /** Cached crowding cost assuming all routes on stretch/neighbors are unrelated (`friendly === 0`). */
+  unrelCrowd: Float64Array;
+  /** 1 when `unrelCrowd[stretch]` needs recomputation after occupancy changed on stretch or ±1 neighbor. */
+  unrelCrowdDirty: Uint8Array;
 }
 
 /**
@@ -61,8 +79,19 @@ export interface Grid {
   H: number;
   level: Lane;
   upright: Lane;
+  /** 1 for a row (column) whose next row (column) is nearer than `RAIL_GAP`. */
+  nearRow: Uint8Array;
+  nearCol: Uint8Array;
   /** How many routes pass each crossing: asked before `vertexRoutes`, which is slow to read where empty. */
   vertexUse: Uint8Array;
+  /** 4-bit mask of headings (`1 << otherBack | 1 << otherOn`) present in `vertexRoutes[p]` for O(1) crossing skip. */
+  vertexDirs: Uint8Array;
+  /** Count of straight horizontal (LEFT/RIGHT) and straight vertical (UP/DOWN) passages at `p`. */
+  vertexStraightH: Uint8Array;
+  vertexStraightV: Uint8Array;
+  /** Precomputed `p % W` and `(p / W) | 0` lookup tables (eliminates millions of divisions in A*). */
+  pToX: Uint16Array;
+  pToY: Uint16Array;
   /**
    * The routes that pass each crossing, one number each: the route, the heading it came
    * with and the heading it left with, as `passage` packs them. A route's two ends are not in it.
@@ -130,6 +159,13 @@ function linesOf(
   const xMarks: Mark[] = [];
   const yMarks: Mark[] = [];
   nodes.forEach((n, k) => {
+    if (n.groupBorder) {
+      const r = n.groupBorder;
+      // Keep the group endpoint's exact border coordinates as guaranteed grid lines for border doors.
+      xMarks.push([r.x, true], [r.x + r.width, true], [r.x + r.width / 2, false]);
+      yMarks.push([r.y, true], [r.y + r.height, true], [r.y + r.height / 2, false]);
+      return;
+    }
     const c = stationCenter(n);
     for (const x of ports[k]?.xs ?? [c.x]) xMarks.push([x, true]);
     for (const y of ports[k]?.ys ?? [c.y]) yMarks.push([y, true]);
@@ -152,6 +188,27 @@ function linesOf(
       yMarks.push([g.rect.y + side, false], [g.rect.y + g.rect.height + side, false]);
     }
   }
+  // Add midpoints between nested parallel borders (12..24px apart, e.g. GROUP_PADDING = 16)
+  // so corridors between nested frames have a centered border-clear track.
+  const addBorderMidpoints = (coords: number[], marks: Mark[]) => {
+    const uniq = [...new Set(coords)].sort((a, b) => a - b);
+    for (let i = 0; i + 1 < uniq.length; i++) {
+      const a = uniq[i] as number;
+      const b = uniq[i + 1] as number;
+      const d = b - a;
+      if (d >= BORDER_CLEARANCE * 2 + 2 && d <= ZONE_MARGIN * 2) {
+        marks.push([(a + b) / 2, false]);
+      }
+    }
+  };
+  addBorderMidpoints(
+    groups.flatMap((g) => [g.rect.x, g.rect.x + g.rect.width]),
+    xMarks,
+  );
+  addBorderMidpoints(
+    groups.flatMap((g) => [g.rect.y, g.rect.y + g.rect.height]),
+    yMarks,
+  );
   for (const w of walls) {
     xMarks.push([w.x - 6, false], [w.x + w.width + 6, false]);
     yMarks.push([w.y - 6, false], [w.y + w.height + 6, false]);
@@ -170,6 +227,7 @@ function portsOf(
   walls: readonly Rect[],
 ): Ports[] {
   const ports: Ports[] = nodes.map((n) => {
+    if (n.groupBorder) return { xs: new Set(), ys: new Set() };
     const c = stationCenter(n);
     const xs = new Set([c.x]);
     const overhead = walls.filter(
@@ -192,8 +250,11 @@ function portsOf(
     return { xs, ys: new Set([c.y]) };
   });
   for (const e of edges) {
-    const a = stationCenter(nodes[e.from] as RouteNode);
-    const b = stationCenter(nodes[e.to] as RouteNode);
+    const na = nodes[e.from] as RouteNode;
+    const nb = nodes[e.to] as RouteNode;
+    if (na.groupBorder || nb.groupBorder) continue;
+    const a = stationCenter(na);
+    const b = stationCenter(nb);
     if (a.y !== b.y && Math.abs(a.y - b.y) <= PORT_REACH) {
       ports[e.from]?.ys.add(b.y);
       ports[e.to]?.ys.add(a.y);
@@ -304,7 +365,8 @@ function markZones(grid: Grid, groups: readonly RouteGroup[]): void {
 /** Notes the level stretches a badge would be written over. */
 function markBadges(grid: Grid, nodes: readonly RouteNode[]): void {
   const { xs, ys, W, H } = grid;
-  for (const { badge } of nodes) {
+  for (const { badge, groupBorder } of nodes) {
+    if (groupBorder) continue;
     const right = badge.x + badge.width;
     const bottom = badge.y + badge.height;
     const firstX = Math.max(0, firstAbove(xs, badge.x) - 1);
@@ -321,14 +383,175 @@ function markBadges(grid: Grid, nodes: readonly RouteNode[]): void {
   }
 }
 
+/** Marks stretches running parallel to and within `BORDER_CLEARANCE` of any group's border. */
+function markBorders(grid: Grid, groups: readonly RouteGroup[]): void {
+  const { xs, ys, W } = grid;
+  const markAxis = (
+    laneBorder: Uint8Array,
+    perp: readonly number[],
+    par: readonly number[],
+    b0: number,
+    b1: number,
+    lo: number,
+    hi: number,
+    isLevel: boolean,
+  ): void => {
+    const firstPar = Math.max(0, firstAbove(par, lo) - 1);
+    const perpLen = perp.length;
+    const parLim = par.length - 1;
+    for (let bi = 0; bi < 2; bi++) {
+      const bCoord = bi === 0 ? b0 : b1;
+      for (
+        let ip = Math.max(0, firstAbove(perp, bCoord - BORDER_CLEARANCE - 1));
+        ip < perpLen;
+        ip++
+      ) {
+        const pv = perp[ip] as number;
+        if (pv >= bCoord + BORDER_CLEARANCE) break;
+        if (Math.abs(pv - bCoord) >= BORDER_CLEARANCE) continue;
+        for (let ia = firstPar; ia < parLim; ia++) {
+          if ((par[ia] as number) >= hi) break;
+          if ((par[ia + 1] as number) > lo) {
+            laneBorder[isLevel ? ip * W + ia : ia * W + ip] = 1;
+          }
+        }
+      }
+    }
+  };
+  for (const { rect } of groups) {
+    const right = rect.x + rect.width;
+    const bottom = rect.y + rect.height;
+    markAxis(grid.level.border, ys, xs, rect.y, bottom, rect.x, right, true);
+    markAxis(grid.upright.border, xs, ys, rect.x, right, rect.y, bottom, false);
+  }
+}
+
 const lane = (size: number): Lane => ({
   block: new Int32Array(size).fill(-1),
   door: new Uint8Array(size),
   zone: new Int16Array(size).fill(-1),
   use: new Uint8Array(size),
+  nearUse: new Uint16Array(size),
   routes: new Array(size),
   badge: new Uint8Array(size),
+  border: new Uint8Array(size),
+  plainBase: new Float64Array(size),
+  fullBase: new Float64Array(size),
+  unrelCrowd: new Float64Array(size),
+  unrelCrowdDirty: new Uint8Array(size),
 });
+
+interface GridBufferPool {
+  cap: number;
+  prevSize: number;
+  level: Lane;
+  upright: Lane;
+  vertexUse: Uint8Array;
+  vertexDirs: Uint8Array;
+  vertexStraightH: Uint8Array;
+  vertexStraightV: Uint8Array;
+  pToX: Uint16Array;
+  pToY: Uint16Array;
+  vertexRoutes: Array<number[] | undefined>;
+}
+
+const gridPoolBox: { current: GridBufferPool | undefined } = { current: undefined };
+
+function slicePooledLane(p: Lane, size: number, reset: boolean, clearRoutesLen: number): Lane {
+  const block = p.block.subarray(0, size);
+  const door = p.door.subarray(0, size);
+  const zone = p.zone.subarray(0, size);
+  const use = p.use.subarray(0, size);
+  const nearUse = p.nearUse.subarray(0, size);
+  const badge = p.badge.subarray(0, size);
+  const border = p.border.subarray(0, size);
+  const unrelCrowdDirty = p.unrelCrowdDirty.subarray(0, size);
+  if (reset) {
+    block.fill(-1);
+    door.fill(0);
+    zone.fill(-1);
+    use.fill(0);
+    nearUse.fill(0);
+    badge.fill(0);
+    border.fill(0);
+    unrelCrowdDirty.fill(0);
+    if (clearRoutesLen > 0) p.routes.fill(undefined, 0, clearRoutesLen);
+  }
+  return {
+    block,
+    door,
+    zone,
+    use,
+    nearUse,
+    routes: p.routes,
+    badge,
+    border,
+    plainBase: p.plainBase.subarray(0, size),
+    fullBase: p.fullBase.subarray(0, size),
+    unrelCrowd: p.unrelCrowd.subarray(0, size),
+    unrelCrowdDirty,
+  };
+}
+
+function allocGridBuffers(cap: number) {
+  return {
+    level: lane(cap),
+    upright: lane(cap),
+    vertexUse: new Uint8Array(cap),
+    vertexDirs: new Uint8Array(cap),
+    vertexStraightH: new Uint8Array(cap),
+    vertexStraightV: new Uint8Array(cap),
+    pToX: new Uint16Array(cap),
+    pToY: new Uint16Array(cap),
+    vertexRoutes: new Array<number[] | undefined>(cap),
+  };
+}
+
+function makeGridBuffers(size: number, reusePool: boolean) {
+  if (!reusePool) return allocGridBuffers(size);
+  let pool = gridPoolBox.current;
+  let reset = true;
+  let clearLen = 0;
+  if (!pool || size > pool.cap) {
+    const cap = Math.max(size, pool ? pool.cap * 2 : 32768);
+    pool = { cap, prevSize: size, ...allocGridBuffers(cap) };
+    gridPoolBox.current = pool;
+    reset = false;
+  } else {
+    clearLen = pool.prevSize;
+    pool.prevSize = size;
+  }
+  const vertexUse = pool.vertexUse.subarray(0, size);
+  const vertexDirs = pool.vertexDirs.subarray(0, size);
+  const vertexStraightH = pool.vertexStraightH.subarray(0, size);
+  const vertexStraightV = pool.vertexStraightV.subarray(0, size);
+  if (reset) {
+    vertexUse.fill(0);
+    vertexDirs.fill(0);
+    vertexStraightH.fill(0);
+    vertexStraightV.fill(0);
+    if (clearLen > 0) pool.vertexRoutes.fill(undefined, 0, clearLen);
+  }
+  return {
+    level: slicePooledLane(pool.level, size, reset, clearLen),
+    upright: slicePooledLane(pool.upright, size, reset, clearLen),
+    vertexUse,
+    vertexDirs,
+    vertexStraightH,
+    vertexStraightV,
+    pToX: pool.pToX.subarray(0, size),
+    pToY: pool.pToY.subarray(0, size),
+    vertexRoutes: pool.vertexRoutes,
+  };
+}
+
+function buildNearMask(coords: readonly number[]): Uint8Array {
+  const mask = new Uint8Array(coords.length);
+  for (let i = 0; i + 1 < coords.length; i++) {
+    if ((coords[i + 1] as number) - (coords[i] as number) < RAIL_GAP) mask[i] = 1;
+  }
+  return mask;
+}
 
 /** The grid for a diagram, with what closes each stretch and which zone it lies in. */
 export function buildGrid(
@@ -336,30 +559,52 @@ export function buildGrid(
   groups: readonly RouteGroup[],
   walls: readonly Rect[],
   edges: readonly RouteEdge[],
+  reusePool = false,
 ): Grid {
   const ports = portsOf(nodes, edges, walls);
   const { xs, ys } = linesOf(nodes, groups, walls, ports);
   const size = xs.length * ys.length;
+  const nearRow = buildNearMask(ys);
+  const nearCol = buildNearMask(xs);
+  const bufs = makeGridBuffers(size, reusePool);
+  const { pToX, pToY } = bufs;
+  const xLen = xs.length;
+  const yLen = ys.length;
+  for (let iy = 0; iy < yLen; iy++) {
+    const off = iy * xLen;
+    for (let ix = 0; ix < xLen; ix++) {
+      pToX[off + ix] = ix;
+      pToY[off + ix] = iy;
+    }
+  }
   const grid: Grid = {
     xs,
     ys,
-    W: xs.length,
-    H: ys.length,
-    level: lane(size),
-    upright: lane(size),
-    vertexUse: new Uint8Array(size),
-    vertexRoutes: new Array(size),
+    W: xLen,
+    H: yLen,
+    level: bufs.level,
+    upright: bufs.upright,
+    nearRow,
+    nearCol,
+    vertexUse: bufs.vertexUse,
+    vertexDirs: bufs.vertexDirs,
+    vertexStraightH: bufs.vertexStraightH,
+    vertexStraightV: bufs.vertexStraightV,
+    pToX,
+    pToY,
+    vertexRoutes: bufs.vertexRoutes,
     ports,
     xIndex: new Map(xs.map((x, i) => [x, i])),
     yIndex: new Map(ys.map((y, i) => [y, i])),
   };
   nodes.forEach((n, k) => {
+    if (n.groupBorder) return;
     close(grid, n.area, k, grid.ports[k]);
     if (n.labelArea) close(grid, n.labelArea, k, grid.ports[k]);
   });
   const stationLines = {
-    xs: new Set(nodes.map((n) => stationCenter(n).x)),
-    ys: new Set(nodes.map((n) => stationCenter(n).y)),
+    xs: new Set(nodes.filter((n) => !n.groupBorder).map((n) => stationCenter(n).x)),
+    ys: new Set(nodes.filter((n) => !n.groupBorder).map((n) => stationCenter(n).y)),
   };
   for (const w of walls) {
     close(grid, w, -2);
@@ -373,6 +618,35 @@ export function buildGrid(
   }
   markZones(grid, groups);
   markBadges(grid, nodes);
+  markBorders(grid, groups);
+  // Precompute static per-stretch base costs (length * badge * border) once per grid.
+  const { W, H } = grid;
+  const lvlBadge = grid.level.badge;
+  const lvlBorder = grid.level.border;
+  const lvlPlain = grid.level.plainBase;
+  const lvlFull = grid.level.fullBase;
+  for (let iy = 0; iy < H; iy++) {
+    const rowOff = iy * W;
+    for (let ix = 0; ix < W - 1; ix++) {
+      const s = rowOff + ix;
+      const len = (xs[ix + 1] as number) - (xs[ix] as number);
+      const pb = lvlBadge[s] === 1 ? len * UNDER_BADGE : len;
+      lvlPlain[s] = pb;
+      lvlFull[s] = lvlBorder[s] === 1 ? pb * ALONG_BORDER : pb;
+    }
+  }
+  const upBorder = grid.upright.border;
+  const upPlain = grid.upright.plainBase;
+  const upFull = grid.upright.fullBase;
+  for (let iy = 0; iy < H - 1; iy++) {
+    const len = (ys[iy + 1] as number) - (ys[iy] as number);
+    const rowOff = iy * W;
+    for (let ix = 0; ix < W; ix++) {
+      const s = rowOff + ix;
+      upPlain[s] = len;
+      upFull[s] = upBorder[s] === 1 ? len * ALONG_BORDER : len;
+    }
+  }
   return grid;
 }
 
@@ -446,26 +720,85 @@ export function crossesAt(
   return false;
 }
 
+/** Checks whether a materialized grid path crosses `other` at vertex index `k`. */
+export function pathCrossesAt(
+  vertexRoutes: Grid['vertexRoutes'],
+  other: number,
+  path: readonly number[],
+  k: number,
+  W: number,
+  d: number,
+  nd: number,
+): boolean {
+  let j = k;
+  return crossesAt(vertexRoutes, other, d, nd, () => {
+    j--;
+    return j >= 1
+      ? (path[j] as number) * 4 + headingOf(path[j - 1] as number, path[j] as number, W)
+      : -1;
+  });
+}
+
+function touchStretchUse(
+  l: Lane,
+  stretch: number,
+  isLevel: boolean,
+  W: number,
+  nearRow: Uint8Array,
+  nearCol: Uint8Array,
+  delta: 1 | -1,
+): void {
+  const bump = (idx: number): void => {
+    if (delta > 0) l.nearUse[idx] = (l.nearUse[idx] as number) + 1;
+    else if ((l.nearUse[idx] as number) > 0) l.nearUse[idx] = (l.nearUse[idx] as number) - 1;
+    l.unrelCrowdDirty[idx] = 1;
+  };
+  if (delta > 0) l.use[stretch] = Math.min(255, (l.use[stretch] as number) + 1);
+  else if ((l.use[stretch] as number) > 0) l.use[stretch] = (l.use[stretch] as number) - 1;
+  bump(stretch);
+  const at = isLevel ? (stretch / W) | 0 : stretch % W;
+  const step = isLevel ? W : 1;
+  const near = isLevel ? nearRow : nearCol;
+  if (at > 0 && near[at - 1] === 1) bump(stretch - step);
+  if (near[at] === 1) bump(stretch + step);
+}
+
 /** Notes that a route runs on every stretch of `path`, which makes them dearer for the next. */
 export function occupy(grid: Grid, path: readonly number[], edgeIndex = -1): void {
-  const { W, vertexUse, vertexRoutes } = grid;
+  const {
+    W,
+    vertexUse,
+    vertexDirs,
+    vertexStraightH,
+    vertexStraightV,
+    vertexRoutes,
+    nearRow,
+    nearCol,
+  } = grid;
   for (let i = 0; i + 1 < path.length; i++) {
     const p = path[i] as number;
     const q = path[i + 1] as number;
-    const l = Math.abs(p - q) === 1 ? grid.level : grid.upright;
+    const isLevel = Math.abs(p - q) === 1;
+    const l = isLevel ? grid.level : grid.upright;
     const stretch = Math.min(p, q);
-    l.use[stretch] = Math.min(255, (l.use[stretch] as number) + 1);
+    touchStretchUse(l, stretch, isLevel, W, nearRow, nearCol, 1);
     if (edgeIndex >= 0) {
       const list = l.routes[stretch];
       if (list) list.push(edgeIndex);
       else l.routes[stretch] = [edgeIndex];
       if (i > 0) {
-        const prev = path[i - 1] as number;
-        const packed = passage(edgeIndex, headingOf(prev, p, W), headingOf(p, q, W));
+        const into = headingOf(path[i - 1] as number, p, W);
+        const out = headingOf(p, q, W);
+        const packed = passage(edgeIndex, into, out);
         const vList = vertexRoutes[p];
         if (vList) vList.push(packed);
         else vertexRoutes[p] = [packed];
         vertexUse[p] = Math.min(255, (vertexUse[p] as number) + 1);
+        vertexDirs[p] = (vertexDirs[p] as number) | (1 << ((into + 2) & 3)) | (1 << out);
+        if (into === out) {
+          const arr = (into & 1) === 0 ? vertexStraightH : vertexStraightV;
+          arr[p] = Math.min(255, (arr[p] as number) + 1);
+        }
       }
     }
   }
@@ -473,11 +806,21 @@ export function occupy(grid: Grid, path: readonly number[], edgeIndex = -1): voi
 
 /** Removes a route from every stretch of `path` before re-routing it. */
 export function unoccupy(grid: Grid, path: readonly number[], edgeIndex: number): void {
-  const { vertexUse, vertexRoutes } = grid;
+  const {
+    W,
+    vertexUse,
+    vertexDirs,
+    vertexStraightH,
+    vertexStraightV,
+    vertexRoutes,
+    nearRow,
+    nearCol,
+  } = grid;
   for (let i = 0; i + 1 < path.length; i++) {
     const p = path[i] as number;
     const q = path[i + 1] as number;
-    const l = Math.abs(p - q) === 1 ? grid.level : grid.upright;
+    const isLevel = Math.abs(p - q) === 1;
+    const l = isLevel ? grid.level : grid.upright;
     const stretch = Math.min(p, q);
     const list = l.routes[stretch];
     if (list) {
@@ -485,16 +828,30 @@ export function unoccupy(grid: Grid, path: readonly number[], edgeIndex: number)
       if (idx !== -1) list.splice(idx, 1);
       if (list.length === 0) l.routes[stretch] = undefined;
     }
-    if ((l.use[stretch] as number) > 0) {
-      l.use[stretch] = (l.use[stretch] as number) - 1;
-    }
+    touchStretchUse(l, stretch, isLevel, W, nearRow, nearCol, -1);
     if (i > 0) {
       const vList = vertexRoutes[p];
       if (vList) {
+        let mask = 0;
+        let sh = 0;
+        let sv = 0;
         for (let m = vList.length - 1; m >= 0; m--) {
-          if ((vList[m] as number) >> 4 === edgeIndex) vList.splice(m, 1);
+          const entry = vList[m] as number;
+          if (entry >> 4 === edgeIndex) vList.splice(m, 1);
+          else {
+            const into = (entry >> 2) & 3;
+            const out = entry & 3;
+            mask |= (1 << ((into + 2) & 3)) | (1 << out);
+            if (into === out) {
+              if ((into & 1) === 0) sh++;
+              else sv++;
+            }
+          }
         }
         vertexUse[p] = Math.min(255, vList.length);
+        vertexDirs[p] = mask;
+        vertexStraightH[p] = sh;
+        vertexStraightV[p] = sv;
         if (vList.length === 0) vertexRoutes[p] = undefined;
       }
     }

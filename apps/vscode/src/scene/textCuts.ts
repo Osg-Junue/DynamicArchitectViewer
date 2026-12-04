@@ -1,4 +1,4 @@
-import { NODE_SIZE } from '../layout';
+import { type Layout, NODE_SIZE } from '../layout';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../model/text';
 import type { DavDocument } from '../model/types';
 import { calloutCuts } from './calloutMeasure';
@@ -9,7 +9,9 @@ import {
   NODE_LABEL_SIZE,
   NODE_SUB_SIZE,
   type TextStyle,
+  textTruncated,
 } from './text';
+import { ZONE_LABEL, zoneLabelRoom } from './zones';
 
 /**
  * A text of a diagram that does not fit where it is drawn, and is shown cut off with an
@@ -17,7 +19,8 @@ import {
  */
 export type TextCut =
   | { kind: 'node-label' | 'node-sub' | 'node-badge'; node: string; text: string }
-  | { kind: 'edge-label'; id: string; from: string; to: string; text: string }
+  | { kind: 'zone-label'; group: string; text: string }
+  | { kind: 'static-label'; step: number; from: string; to: string; text: string }
   | { kind: 'state-badge'; step: number; target: string; text: string }
   | { kind: 'packet-label' | 'packet-desc'; step: number; from: string; to: string; text: string }
   | { kind: 'code-lines'; step: number; from: string; to: string; lines: number }
@@ -29,12 +32,12 @@ export { CALLOUT_CODE_MAX_LINES } from './calloutMeasure';
 const isCut = (text: string, size: number, width: number, style?: TextStyle): boolean =>
   fitText(text, size, width, style) !== text;
 
-/** Every text of the document that is drawn cut off. Zone names are left out: their room depends on the layout. */
-export function textCuts(doc: DavDocument): TextCut[] {
+/** Every text of the document that is drawn cut off. Zone names are checked when `layout` is given. */
+export function textCuts(doc: DavDocument, layout?: Layout): TextCut[] {
   const cuts: TextCut[] = [];
   const nodeText = NODE_SIZE.width;
   for (const n of doc.nodes) {
-    if (isCut(n.label, NODE_LABEL_SIZE, nodeText, 'bold')) {
+    if (textTruncated(n.label, NODE_LABEL_SIZE, nodeText, 2, 'bold')) {
       cuts.push({ kind: 'node-label', node: n.id, text: n.label });
     }
     if (n.sub && isCut(n.sub, NODE_SUB_SIZE, nodeText)) {
@@ -44,9 +47,13 @@ export function textCuts(doc: DavDocument): TextCut[] {
       cuts.push({ kind: 'node-badge', node: n.id, text: n.badge });
     }
   }
-  for (const e of doc.edges) {
-    if (e.label && isCut(e.label, EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH)) {
-      cuts.push({ kind: 'edge-label', id: e.id, from: e.from, to: e.to, text: e.label });
+  if (layout) {
+    for (const g of doc.groups) {
+      const rect = layout.groups[g.id];
+      if (!rect) continue;
+      if (textTruncated(g.label, ZONE_LABEL.size, zoneLabelRoom(rect.width, Boolean(g.icon)), 2)) {
+        cuts.push({ kind: 'zone-label', group: g.id, text: g.label });
+      }
     }
   }
   for (const step of doc.steps) {
@@ -57,6 +64,17 @@ export function textCuts(doc: DavDocument): TextCut[] {
           step: step.index,
           target: state.target,
           text: state.badge,
+        });
+      }
+    }
+    for (const s of step.statics) {
+      if (s.label && isCut(s.label, EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH)) {
+        cuts.push({
+          kind: 'static-label',
+          step: step.index,
+          from: s.from,
+          to: s.to,
+          text: s.label,
         });
       }
     }

@@ -1,99 +1,40 @@
 # How diagrams are laid out
 
-`.dav` files have no coordinates. You describe what connects to what, and the layout follows. This guide explains what to write to get the arrangement you want. The [exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md#exact-rules) are for contributors: writing a diagram needs none of them.
+`.dav` files have no coordinates. You describe what connects to what, and the layout follows. This guide explains what the layout does with what you write. The [exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md#exact-rules) are for contributors: writing a diagram needs none of them.
 
 ## The short version
 
-- **Edges decide the column.** Things flow from left to right.
-- **Groups decide what stays together.**
-- **Declaration order breaks ties**, from top to bottom.
-- **Steps never move anything.** A node stays in the same place for the whole diagram, and writing steps never rearranges it.
+- **The layout looks for short lines and a natural flow.** It arranges the diagram so that the lines are short, the flow runs from left to right or from top to bottom, and as little as possible crosses or stands in the way.
+- **The steps say which way is forward.** `animate` statements, in the order of the steps, are the flow. A reply or a way back does not turn it round, and a `static` relation pulls less and does not lead it.
+- **Groups decide what stays together.** Nested groups (such as Cloud ⊃ Region ⊃ VPC ⊃ AZ ⊃ Subnet) are laid out inside their own frames.
+- **Switching steps never moves anything.** A node stays in the same place for the whole diagram: the steps decide where it stands once, for all of them.
 
 The same file always produces the same layout.
 
-To keep them short, the examples below leave out the `dav 1` header and most `node` declarations.
+To keep them short, the examples below omit most `node` declarations and show minimal `step` blocks.
 
-## Columns: follow the arrows
+## Following the arrows
 
-A node sits one column to the right of whatever points at it.
+A node stands after whatever leads to it in the flow: to its right, or below it where that keeps the lines shorter.
 
 ```dav
-a --> b
-b --> c
+step "Request" {
+  animate a --> b : "call"
+  animate b --> c : "query"
+}
 ```
 
 ```text
 a ─── b ─── c
 ```
 
-When several paths reach a node, the **longest** one wins:
+Nodes that stand at the same place in the flow are stacked in one column:
 
 ```dav
-a --> b
-b --> c
-a --> c
-```
-
-```text
-a ─── b ─── c
- ╲_________╱
-```
-
-`c` is in the third column, not the second, because the path through `b` is longer.
-
-Nodes that share a column are aligned across the whole diagram, even in different groups. A node with no edges goes in the first column.
-
-### Which way should an arrow point?
-
-From the caller to what it calls, as the facts give it: `client --> api` says that `client` calls `api`, and puts `client` on the left of `api`. Through a queue, a topic or a stream, it goes the way the messages go: from the producer, and to whatever takes them, pushed or pulled. Do not turn an arrow round to move a node: it would then say that the other node calls. For a call and its answer, use a single two-way edge (`client <-> api`): the first node named goes on the left, which for a request and its response is the caller. [Cycles](#cycles) says what to do with a call that runs back.
-
-### Cycles
-
-If edges form a loop, one of them has to point back, and that one does not count. Which one depends on where the layout first reaches the loop: it searches depth first from the nodes in the order they are declared, following edges in the order they are written, and the node where it enters the loop goes on the left.
-
-A loop that nothing else leads into is entered at its node declared first:
-
-```dav
-node a
-node b
-a --> b : "request"
-b --> a : "response"
-```
-
-```text
-a ⇄ b
-```
-
-To swap them, declare `b` first. A self-loop (`a --> a`) never changes the column.
-
-A loop is entered at the first of its nodes the search reaches, which can be a node that another node leads into, as here, where `x` is declared first:
-
-```dav
-node x
-node a
-node b
-x --> b
-a --> b
-b --> a
-```
-
-```text
-x ─── b ⇄ a
-```
-
-`a` is declared before `b` but stands to its right, because the search reaches `b` from `x` first. Most loops of a large diagram are entered like this. A one-way edge that points back without making a loop does the same to its target, unless it runs between zones [placed freely](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md#placing-zones-freely): `worker --> console` puts `console` to the right of `worker`, wherever `console` is declared.
-
-To keep a pair in the order you want, write it as one two-way edge, `a <-> b`. A two-way edge counts only in the direction it is written, so it makes no loop, and a packet can still run along it either way.
-
-`dav check --detail` names the edges left out like this in notes `back-edge`, one for each pair of nodes and direction: the loop as the search went round it, where the layout came into the loop, and the columns its two ends took. Where that loop has two nodes, it is named only when the node declared later stands on the left. Where the zones of a large diagram are [placed freely](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md#placing-zones-freely), each zone is laid out on its own, so only a loop inside one zone leaves an edge out: a link between zones sets no column there.
-
-## Rows: use groups and order
-
-Nodes in the same column stack from top to bottom. A node goes near the nodes it connects to, and declaration order settles anything left over.
-
-```dav
-a --> b
-a --> c
+step "Fan out" {
+  animate a --> b : "branch 1"
+  animate a --> c : "branch 2" [parallel: true]
+}
 ```
 
 ```text
@@ -101,14 +42,41 @@ a ─┬─ b
    └─ c
 ```
 
-To swap `b` and `c`, swap the order in which they are declared.
+### Which way should an arrow point?
 
-A group keeps its members together inside a box. Blocks that use different columns sit side by side, and blocks that share a column stack.
+From the caller to what it calls, as the facts give it: `animate client --> api` says that `client` calls `api`, and puts `client` before `api`. Through a queue, a topic, or a stream, point the way messages travel: from the producer to whatever consumes them. Do not turn an arrow round just to move a node. For a request and its reply, use a single two-way arrow (`animate client <-> api`): the first node named is the caller. [Loops](#loops) explains how ways back are handled.
+
+### Loops
+
+When a connection leads back to a node that the steps before it already led away from, it closes a loop. Such a connection is a way back: it is drawn against the flow, and it does not set where its two ends stand. The connections written before it do.
+
+```dav
+step "Order" {
+  animate a --> b : "1"
+  animate b --> c : "2"
+  animate c --> a : "done"
+}
+```
+
+```text
+a ─── b ─── c
+ ╲_________╱
+```
+
+So the order of the steps decides where a loop starts: the node the steps reach first stands first. A request and its response between the same two nodes are one line, whichever is written first, and close no loop. A two-way arrow (`a <-> b` or `a <.> b`) counts in the direction it is written, unless earlier steps already lead from `b` to `a`: then it counts the other way. A `static` connection that would close a loop is laid out as if it led the other way. A self-loop (`a --> a`) moves nothing.
+
+`dav check --detail` reports the connections that close a loop as `back-edge` notes.
+
+## Groups
+
+A `group` keeps its members together inside a frame, and is laid out inside it like a small diagram of its own.
 
 ```dav
 group web { node lb }
 group data { node db }
-lb --> db
+step "Read" {
+  animate lb --> db : "SQL"
+}
 ```
 
 ```text
@@ -117,34 +85,47 @@ lb --> db
 └─────┘    └──────┘
 ```
 
+- **Nested groups** (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones ⊃ Subnets) are laid out from the inside out: each group arranges the groups and nodes directly inside it.
+- **A group written `[like: other]`** is arranged inside exactly as the other group is, nested groups included, with an empty place where it lacks a node the other has. Where both stand under the same parent, they stand one above the other in the order they are written, with the same outer size. Stages of a pipeline, where one only follows the other in the flow, stay in a line.
+- **Groups that are built exactly alike** (the same icons in the same nesting) are arranged alike inside without `like`. Where they stand at the same place in the flow, the layout also tries them one above the other, and keeps that picture if its drawn lines are no worse in any respect (short lines come first: a bend more is let pass where the lines get a tenth shorter).
+- **A group or node shared by groups drawn alike** (two or more of them have lines with it, and it feeds none of them: a bus, a hub, shared services) is no stage of the flow. The layout also tries it between two of those groups, its nodes in one row or column beside the nodes they have lines with, and keeps that picture on the same terms.
+- **A node written `[mount: border]`** stands on the border of its group, on the side its connections leave by.
+- **A group can be an endpoint** of `static` or `animate`, for a connection of the whole group.
+
+## Long and unconnected parts
+
+- **A single line of nodes or zones that is too long for a screen** (2400 x 1500) is folded into rows, read like the lines of a text: from the end of one row to the start of the next. A diagram that branches is not folded.
+- **A part with no connection to the rest** stands in a row below the diagram. Adding one moves nothing else.
+
 ## Recipes
 
-| To get this | Do this |
+| To | Do this |
 | :--- | :--- |
-| Move a node to the right | Add an edge into it from a node further right, or lengthen the path that reaches it |
-| Move a node to the left | Remove an edge that points into it, or make it two-way, naming this node first. A one-way edge turned round does the same, but its arrow then says that the other node calls |
-| Swap two nodes in a column | Swap their declarations |
-| Keep nodes together | Put them in a `group` |
-| Keep zones next to each other | Nest them in one `group`, then compare `--map`: the other zones can move as well |
-| Show a path that appears later | Declare it with `visible: false`, then show it with `state` |
-| Widen the gap between two columns | Use a longer label on an edge between them |
-| Connect nodes without affecting layout | No edge does that: every edge counts. A packet can go between two nodes without an edge, but it then has no line to follow, and `dav check --detail` reports it |
+| Have the main flow read forward | Write the normal forward `animate` flow in the earliest steps |
+| Keep background, telemetry and replication lines from pulling the flow | Declare them with `static` (for example `static primary ..> replica` or `static vpc ..> cloudwatch`) |
+| Keep related components together | Put them in a `group`, nesting groups to mirror real architectural boundaries |
+| Show a gateway or endpoint on a group's border | Declare it inside the group with `[mount: border]`: the layout picks the side that faces its connections |
+| Distinguish logical or HA boundaries (such as AZs) from strong boundaries (such as VPCs) | Add `[border: dashed]` on the `group` |
+| Draw two groups alike, one above the other (even when one omits nodes) | Add `[like: <group_id>]` on the second `group` (for example `group osaka [like: tokyo]`) |
+| Connect an entire group to another endpoint without picking an arbitrary inner node | Use the group ID as an endpoint of `static` or `animate` (for example `static vpc ..> cloudwatch : "Flow Logs"` or `animate client --> ext_group`) |
+| Reveal a node only in a later step without shifting the layout | Declare it with `[visible: false]`, then show it via `state` (or use it in that step's `animate` / `static`) |
+| Widen the gap between two neighbouring nodes | Use a longer `static` label on the connection between them |
 
 ## Things that surprise people
 
-**A hidden node still takes up space.** A node with `visible: false` is placed like any other, so nothing moves when a step reveals it.
+**The layout is chosen as a whole.** One more connection, even one far away, can move nodes and zones to other places, because the arrangement with the shortest lines and the most natural flow is then another one. The text of labels, descriptions, `focus` and `state` moves nothing; a longer name of a group, or a longer label of a `static` connection, can widen what it belongs to.
 
-**A hidden edge still counts.** An edge with `visible: false` sets columns and pulls zones like any other, and its rail keeps its course while hidden, so nothing moves when a step reveals it. That also makes it no clean way to pull two zones together: it sets a column as well, and its rail takes room among the others while hidden.
+**A hidden node still takes up space.** A node with `visible: false` is laid out like any other, so nothing shifts when a step reveals it.
 
-**The zones of a large diagram are not in the order they are declared.** Where links in columns would run longer than 700 units or cross, the layout [places the top-level zones freely](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md#placing-zones-freely) wherever that leaves less of both, and their order then follows their links. The search starts from the order of the declarations and counts a link that points left against an arrangement, so moving a declaration or turning an edge can move zones as well, though not into the declared order. Zones nested in one zone stay together inside its frame, so nest the zones that belong together. That changes what the search places, so the other zones can move as well: compare `--map` before and after. Do not nest everything: with one top-level zone there is nothing to place freely, and a large diagram stands in shared columns, which can make it much taller and give it more crossings.
+**Both `animate` and `static` across all steps make the diagram, with different weights.** `animate` statements set the flow; ways back and `static` links (such as monitoring, secrets, audit logs) are drawn in the same picture without turning the flow round.
 
-**`animate` adds no connection.** Nodes joined only by `animate` are placed as if unconnected. Add an edge if the position matters.
+**Top-level zones follow the flow, not the order of their declarations.** The zone the steps enter first stands first.
 
-**A self-loop adds room above every row.** Each node gets the room the tallest loop of the diagram needs, so stations stay level from one zone to the next and the rails between them stay straight.
+**A self-loop reserves room above its node.** Enough headroom is kept above a node with a self-loop for the loop curve and its label.
 
-**A node outside a zone stands lower than the zone's top.** The first row of a group starts as far down as the first row of the deepest group nested in it. A zone's frame pushes its stations down by its header and by the room for loops, and without this a rail from a station outside a zone to one inside it would have to step down.
+**`mount: border` picks its side by itself.** You do not specify left, right, top or bottom: the node stands on the side that faces what it connects to.
 
 **There is no syntax to pin a node.** This is deliberate. See [Design decisions](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/design-decisions.md).
 
-**Lines run level and upright, and keep clear of nodes.** A rail is made of straight stretches with rounded corners. It never runs through another node or over the name of a zone, and it goes round a zone it has nothing to do with unless the way round is much longer. Rails that share a line run side by side, so several rails can enter a node next to each other. Two stations that are 12 units or less off level are joined by one straight line that meets them a little off their middle.
+**Lines run level and upright, keep clear of nodes, and avoid hugging borders.** A rail is made of straight stretches with rounded corners. It avoids running through unrelated nodes, zone titles, or tightly alongside group borders, and routes group-endpoint `static` and `animate` lines straight into the group's outer perimeter without entering the interior. Two stations 12 units or less off level are joined by one straight line.
 

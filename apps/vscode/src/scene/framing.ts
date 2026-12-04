@@ -2,6 +2,7 @@ import { type Layout, type Rect, rectContains } from '../layout';
 import { boundsOf } from './bounds';
 import { calloutRect, computePacketCalloutBox } from './callout';
 import { clamp, railBox } from './geometry';
+import { badgeArea, edgeLabelArea } from './rails';
 import type { Packet, ResolvedView } from './resolve';
 
 /**
@@ -91,17 +92,35 @@ function withCalloutBounds(base: Rect, packets: readonly Packet[], calloutPad: n
 
 /** Everything the diagram draws, including packet callouts that reach past its edge. */
 export function wholeDiagramFrame(layout: Layout, view: ResolvedView): Frame {
-  const base = boundsOf([...Object.values(layout.nodes), ...Object.values(layout.groups)]);
+  const base =
+    view.phases.length === 0
+      ? boundsOf(
+          [
+            ...Object.values(layout.nodes),
+            ...Object.values(layout.groups),
+            ...view.nodes.flatMap(badgeArea),
+            ...view.edges.map((e) => railBox(e.path)),
+            ...view.edges.flatMap((e) =>
+              e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [],
+            ),
+          ],
+          undefined,
+          0,
+        )
+      : boundsOf([...Object.values(layout.nodes), ...Object.values(layout.groups)]);
   return {
     rect: withCalloutBounds(base, view.phases.flat(), CALLOUT_FRAME_PAD),
     maxZoom: MAX_FIT_ZOOM,
   };
 }
 
-/** The rectangles of the nodes some packets move between. */
+/** The rectangles of the nodes or groups some packets move between. */
 function spotsOf(layout: Layout, packets: readonly Packet[]): Rect[] {
   return packets
-    .flatMap((p) => [layout.nodes[p.from], layout.nodes[p.to]])
+    .flatMap((p) => [
+      layout.nodes[p.from] ?? layout.groups[p.from],
+      layout.nodes[p.to] ?? layout.groups[p.to],
+    ])
     .filter((r) => r !== undefined);
 }
 
@@ -147,7 +166,10 @@ export function stepFrame(
   view: ResolvedView,
   options: { fixed?: boolean; follow?: readonly Packet[] } = {},
 ): Frame {
-  const rects = view.nodes.filter((n) => n.focused).map((n) => n.rect);
+  const rects = [
+    ...view.nodes.filter((n) => n.focused).map((n) => n.rect),
+    ...view.groups.filter((g) => g.focused).map((g) => g.rect),
+  ];
   if (rects.length === 0 || options.fixed) return wholeDiagramFrame(layout, view);
   rects.push(...calloutsOf(view.phases.flat()));
   const bounds = boundsOf(rects);

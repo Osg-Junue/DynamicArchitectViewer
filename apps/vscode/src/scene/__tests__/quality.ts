@@ -1,14 +1,30 @@
-// How easy the overview of a diagram is to read, in numbers that a change to the layout, to
-// the routing or to the placing of labels can be held to.
+// How easy a diagram is to read across its overview and steps, in numbers that a change to the
+// layout, to the routing or to the placing of labels and callouts can be held to.
 import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectOverlaps, stationRect } from '../../layout';
+import { flowLines } from '../../layout/flow2d';
 import { enclosingRect } from '../../layout/metrics';
-import { zoneOfNodes } from '../../model/zones';
+import { zoneOfGroups, zoneOfNodes } from '../../model/zones';
 import { expandRect, type Point, segmentIntersectsRect } from '../geometry';
-import { resolveView } from '../index';
+import { calloutRect, computePacketCalloutBox, type ResolvedView, resolveView } from '../index';
 import { edgeLabelArea } from '../rails';
 
 export interface Quality {
+  /**
+   * Of the lines of the flow between zones, the share that runs to the right or straight down:
+   * the two ways a diagram is read. The flow is what the steps animate, in the order they do;
+   * a line that closes a loop (a response, a retry) may run the other way and is left out, and
+   * so are static lines. 1 without such lines.
+   */
+  flowForward: number;
+  /** Drawn crossings between rails of the flow that share no station. */
+  flowCrossings: number;
+  /** Rails of the flow that turn three times or more. */
+  flowWinding: number;
+  /** Pairs of callouts that overlap in any step phase. */
+  stepCalloutCollisions: number;
+  /** Step static labels written over another label or over another rail in that step. */
+  stepCoveredLabels: number;
   /** Rails that turn three times or more. */
   winding: number;
   /** Places where two rails cross as they are drawn; rails that share a station do not count. */
@@ -24,10 +40,10 @@ export interface Quality {
    */
   jogs: number;
   /**
-   * Of the links between zones, the share whose target lies further to the right of its source
-   * than above or below it: a diagram is read from left to right. 1 without such links.
+   * Of all the links between zones but those that close a loop, static ones included, the share
+   * that runs to the right or straight down. 1 without such links.
    */
-  rightward: number;
+  forward: number;
   /** Edge labels written over another edge's label, or over a rail that is not their own. */
   coveredLabels: number;
   /** Width to height of everything drawn. */
@@ -35,6 +51,13 @@ export interface Quality {
 }
 
 type Stretch = readonly [Point, Point];
+type Role = 'flow' | 'return' | 'static';
+
+interface RailEntry {
+  edge: ResolvedView['edges'][number];
+  stretches: Stretch[];
+  role: Role;
+}
 
 const stretchesOf = (points: readonly Point[]): Stretch[] =>
   points.slice(0, -1).flatMap((p, i) => {
@@ -50,15 +73,18 @@ const cross = ([a, b]: Stretch, [c, d]: Stretch): boolean =>
 
 const round = (value: number): number => Math.round(value * 100) / 100;
 
-/** Measures the overview of a diagram as the preview draws it. */
-export function qualityOf(dsl: string): Quality {
-  const doc = parse(dsl).document;
-  const layout = computeLayout(doc);
-  const view = resolveView(doc, layout, null);
-
-  const rails = view.edges.flatMap((e) =>
-    'points' in e.path ? [{ edge: e, stretches: stretchesOf(e.path.points) }] : [],
+function railsOf(view: ResolvedView, roleOf: (from: string, to: string) => Role): RailEntry[] {
+  return view.edges.flatMap((edge) =>
+    'points' in edge.path
+      ? [{ edge, stretches: stretchesOf(edge.path.points), role: roleOf(edge.from, edge.to) }]
+      : [],
   );
+}
+
+function countCrossings(rails: readonly RailEntry[]): {
+  crossings: number;
+  sharedCrossings: number;
+} {
   let crossings = 0;
   let sharedCrossings = 0;
   rails.forEach((a, i) => {
@@ -72,37 +98,16 @@ export function qualityOf(dsl: string): Quality {
       else sharedCrossings += count;
     }
   });
+  return { crossings, sharedCrossings };
+}
 
-  const zoneOf = zoneOfNodes(doc);
-  const stationOf = new Map(
-    view.nodes.map((n) => {
-      const station = stationRect(n.rect, n.icon);
-      return [n.id, { x: station.x + station.width / 2, y: station.y + station.height / 2 }];
-    }),
-  );
-  const between = view.edges.flatMap((e) => {
-    const from = stationOf.get(e.from);
-    const to = stationOf.get(e.to);
-    const apart = e.from !== e.to && (zoneOf.get(e.from) ?? e.from) !== (zoneOf.get(e.to) ?? e.to);
-    return apart && from && to ? [{ dx: to.x - from.x, dy: to.y - from.y }] : [];
-  });
-  const toTheRight = between.filter(({ dx, dy }) => dx > 0 && dx >= Math.abs(dy)).length;
-  const jogs = rails.filter(({ edge, stretches }) => {
-    const [first, , last] = stretches;
-    if (stretches.length !== 3 || !first || !last) return false;
-    if ((zoneOf.get(edge.from) ?? edge.from) === (zoneOf.get(edge.to) ?? edge.to)) return false;
-    const level = (s: Stretch) => Math.abs(s[0].y - s[1].y) < 0.5;
-    if (level(first) !== level(last)) return false;
-    const apart = level(first) ? first[0].y - last[1].y : first[0].x - last[1].x;
-    return Math.abs(apart) <= 120;
-  }).length;
-
-  const labels = view.edges.flatMap((e) =>
-    e.label && e.labelAt
-      ? [{ edge: e, area: expandRect(edgeLabelArea(e.label, e.labelAt), -1) }]
+function countCoveredLabels(view: ResolvedView, rails: readonly RailEntry[]): number {
+  const labels = view.edges.flatMap((edge) =>
+    edge.label && edge.labelAt
+      ? [{ edge, area: expandRect(edgeLabelArea(edge.label, edge.labelAt), -1) }]
       : [],
   );
-  const coveredLabels = labels.filter(
+  return labels.filter(
     ({ edge, area }) =>
       labels.some((other) => other.edge !== edge && rectOverlaps(area, other.area)) ||
       rails.some(
@@ -110,17 +115,98 @@ export function qualityOf(dsl: string): Quality {
           rail.edge !== edge && rail.stretches.some(([p, q]) => segmentIntersectsRect(p, q, area)),
       ),
   ).length;
+}
+
+function countStepCalloutCollisions(view: ResolvedView): number {
+  let collisions = 0;
+  for (const phase of view.phases) {
+    const boxes = phase.flatMap((packet) => {
+      const box = computePacketCalloutBox(packet);
+      return box ? [calloutRect(box)] : [];
+    });
+    for (let i = 0; i < boxes.length; i++) {
+      const a = boxes[i];
+      if (!a) continue;
+      for (let j = i + 1; j < boxes.length; j++) {
+        const b = boxes[j];
+        if (b && rectOverlaps(a, b)) collisions++;
+      }
+    }
+  }
+  return collisions;
+}
+
+/** Measures the overview and step playback quality of a diagram as the preview draws it. */
+export function qualityOf(dsl: string): Quality {
+  const doc = parse(dsl).document;
+  const layout = computeLayout(doc);
+  const view = resolveView(doc, layout, null);
+  const nodeZones = zoneOfNodes(doc);
+  const groupZones = zoneOfGroups(doc.groups);
+  const ownerOf = (id: string): string => nodeZones.get(id) ?? groupZones.get(id) ?? id;
+  const lines = flowLines(doc);
+  const pairKey = (a: string, b: string): string => (a <= b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
+  const roles = new Map<string, Role>(lines.map((l) => [pairKey(l.from, l.to), l.kind]));
+  const roleOf = (from: string, to: string): Role => roles.get(pairKey(from, to)) ?? 'static';
+
+  const rails = railsOf(view, roleOf);
+  const flowRails = rails.filter((r) => r.role === 'flow');
+  const { crossings, sharedCrossings } = countCrossings(rails);
+  const { crossings: flowCrossings } = countCrossings(flowRails);
+
+  const stationOf = new Map(
+    view.nodes.map((n) => {
+      const station = stationRect(n.rect, n.icon);
+      return [n.id, { x: station.x + station.width / 2, y: station.y + station.height / 2 }];
+    }),
+  );
+  // A line runs with the reading when it goes to the right, or straight down.
+  const between = lines.flatMap((l) => {
+    const from = stationOf.get(l.from);
+    const to = stationOf.get(l.to);
+    if (l.kind === 'return' || ownerOf(l.from) === ownerOf(l.to) || !from || !to) return [];
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    return [{ kind: l.kind, forward: dx > 8 || (Math.abs(dx) <= 8 && dy > 0) }];
+  });
+  const flowBetween = between.filter((l) => l.kind === 'flow');
+  const share = (of: readonly { forward: boolean }[]): number =>
+    of.length === 0 ? 1 : round(of.filter((l) => l.forward).length / of.length);
+
+  const jogs = rails.filter(({ edge, stretches }) => {
+    const [first, , last] = stretches;
+    if (stretches.length !== 3 || !first || !last) return false;
+    if (ownerOf(edge.from) === ownerOf(edge.to)) return false;
+    const level = (s: Stretch) => Math.abs(s[0].y - s[1].y) < 0.5;
+    if (level(first) !== level(last)) return false;
+    const apart = level(first) ? first[0].y - last[1].y : first[0].x - last[1].x;
+    return Math.abs(apart) <= 120;
+  }).length;
+
+  let stepCalloutCollisions = 0;
+  let stepCoveredLabels = 0;
+  for (let s = 0; s < doc.steps.length; s++) {
+    const stepView = resolveView(doc, layout, s);
+    stepCalloutCollisions += countStepCalloutCollisions(stepView);
+    stepCoveredLabels += countCoveredLabels(stepView, railsOf(stepView, roleOf));
+  }
 
   const drawn: Rect[] = [...Object.values(layout.nodes), ...Object.values(layout.groups)];
   const { width, height } = enclosingRect(drawn);
+  const coveredLabels = countCoveredLabels(view, rails);
 
   return {
+    flowForward: share(flowBetween),
+    flowCrossings,
+    flowWinding: flowRails.filter((r) => r.stretches.length - 1 >= 3).length,
+    stepCalloutCollisions,
+    stepCoveredLabels,
     winding: rails.filter((r) => r.stretches.length - 1 >= 3).length,
     crossings,
     sharedCrossings,
     jogs,
-    rightward: between.length === 0 ? 1 : round(toTheRight / between.length),
+    forward: share(between),
     coveredLabels,
-    aspect: round(width / height),
+    aspect: height === 0 ? 1 : round(width / height),
   };
 }

@@ -1,5 +1,6 @@
 import type { SyntaxNode } from '@lezer/common';
 import {
+  BORDER_STYLES,
   COLOR_NAMES,
   COLOR_RESET,
   type ColorName,
@@ -7,6 +8,9 @@ import {
   type IconName,
   isColorName,
   isIconName,
+  isLineStyle,
+  isNodeMount,
+  MOUNT_MODES,
 } from '../model/types';
 import type { DiagnosticCode, Severity } from './diagnostics';
 import {
@@ -44,7 +48,9 @@ const EXPECTED_BY_TYPE: Record<AttrType, string> = {
   color: COLOR_NAMES.join(' | '),
   stateColor: [...COLOR_NAMES, COLOR_RESET].join(' | '),
   icon: ICON_NAMES.join(' | '),
-  ident: 'identifier',
+  border: BORDER_STYLES.join(' | '),
+  mount: MOUNT_MODES.join(' | '),
+  group: 'group id',
 };
 
 /** Decodes a `"..."` syntax node and reports any invalid escape sequences. */
@@ -128,8 +134,6 @@ function convertValue(
       return node.name === 'String' ? readStringLiteral(text, node, report) : invalid();
     case 'bool':
       return node.name === 'Boolean' ? raw === 'true' : invalid();
-    case 'ident':
-      return node.name === 'Identifier' ? raw : invalid();
     case 'color':
     case 'stateColor':
       if (node.name !== 'Identifier' && node.name !== 'Color') return invalid();
@@ -137,6 +141,18 @@ function convertValue(
     case 'icon':
       if (node.name !== 'Identifier') return invalid();
       return coerceIcon(raw, node, report);
+    case 'border': {
+      if (node.name !== 'Identifier') return invalid();
+      const lower = raw.toLowerCase();
+      return isLineStyle(lower) ? lower : invalid();
+    }
+    case 'mount': {
+      if (node.name !== 'Identifier') return invalid();
+      const lower = raw.toLowerCase();
+      return isNodeMount(lower) ? lower : invalid();
+    }
+    case 'group':
+      return node.name === 'Identifier' ? raw : invalid();
   }
 }
 

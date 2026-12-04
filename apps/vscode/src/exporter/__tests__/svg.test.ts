@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout } from '../../layout';
@@ -53,15 +55,17 @@ function sampleDsl(id: string): string {
 
 describe('exportSvg', () => {
   it('takes a packet round the corner of its rail instead of cutting across it', () => {
+    // a sends to b and to c, which stand one above the other: the first line runs straight and
+    // the second, the one the second step plays, turns a corner.
     const dsl =
-      'dav 1\nnode a\nnode b\nnode c\na --> b\na --> c\nstep "S" {\n  animate a --> c\n}\n';
+      'node a\nnode b\nnode c\nstep "One" {\n  animate a --> b\n}\nstep "Two" {\n  animate a --> c\n}\n';
     const doc = parse(dsl).document;
-    const packet = resolveView(doc, computeLayout(doc), 0).phases[0]?.[0];
+    const packet = resolveView(doc, computeLayout(doc), 1).phases[0]?.[0];
     if (!packet) throw new Error('missing packet');
     const corners = cornerShares(packet.path);
     expect(corners.length).toBeGreaterThan(0);
     const svg = exportSvg(dsl);
-    const recorded = (attrs(svg, 'animateTransform')[0]?.values ?? '')
+    const recorded = (attrs(svg, 'animateTransform')[1]?.values ?? '')
       .split(';')
       .map((value) => value.split(',').map(Number));
     // The packet's recorded positions include the start, the middle and the end of each corner.
@@ -361,13 +365,12 @@ describe("exportSvg with camera: 'whole'", () => {
 
   it('fits every node of a >6400px wide diagram without clamping zoom or showing a minimap', () => {
     const veryWide = [
-      'dav 1',
       'group z "Zone" {',
       ...Array.from({ length: 65 }, (_, i) => `  node n${i} "Node ${i}"`),
       '}',
-      ...Array.from({ length: 64 }, (_, i) => `n${i} --> n${i + 1}`),
       'step "Traverse" {',
       '  animate n0 --> n1 : "Hop"',
+      ...Array.from({ length: 63 }, (_, i) => `  static n${i + 1} --> n${i + 2}`),
       '}',
     ].join('\n');
 
@@ -699,6 +702,85 @@ describe('planCamera', () => {
         expect(r.x + r.width).toBeLessThanOrEqual(vx + vw);
         expect(r.y + r.height).toBeLessThanOrEqual(vy + vh);
       }
+    }
+  });
+
+  it('keeps all overview still rails neutral (solid/dashed only) while preserving animated flow colors', () => {
+    const dsl = sampleDsl('enterprise-zero-trust-10anim');
+    const still = exportSvg(dsl, { animate: false });
+    const railAttrs = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
+    expect(railAttrs.length).toBeGreaterThan(0);
+    for (const rail of railAttrs) {
+      expect(rail.stroke).toBe('var(--dav-edge)');
+    }
+
+    // Animated SVG still renders colored active flow overlays and packets.
+    const animated = exportSvg(dsl);
+    const flowStrokes = new Set(
+      attrs(animated, 'path')
+        .filter((a) => a.class === 'dav-flow')
+        .map((a) => a.stroke),
+    );
+    expect([...flowStrokes].some((s) => s && s !== 'var(--dav-edge)')).toBe(true);
+  });
+
+  it('deduplicates mixed incoming one-way (A-->H) and bidirectional (B<->H) onto one shared trunk with exact arrowheads', () => {
+    // `a` (row 0) and `b` (row 1) both sit above `h` (row 2, aligned with `c`), so `a --> h`
+    // and `b <-> h` converge onto a shared incoming trunk into `h`.
+    const dsl = [
+      'group src "Sources" {',
+      '  node a "A"',
+      '  node b "B"',
+      '  node c "C"',
+      '}',
+      'group dst "Hub" {',
+      '  node x "X"',
+      '  node y "Y"',
+      '  node h "H"',
+      '}',
+      'step "Traffic" {',
+      '  animate a --> h',
+      '  animate b <-> h',
+      '  animate c --> h',
+      '  static x --> y',
+      '}',
+    ].join('\n');
+    const still = exportSvg(dsl, { animate: false });
+    const trunkGroups = attrs(still, 'g').filter((a) => a.class === 'dav-edge dav-edge-trunk');
+    expect(trunkGroups.length).toBe(1);
+    const trunkIds = (trunkGroups[0]?.['data-ids'] ?? '').replace(/&gt;/g, '>').split(',');
+    // Bidirectional `b->h` merges with incoming one-way `a->h` / `c->h` into one shared trunk.
+    expect(trunkIds).toContain('b->h');
+    expect(trunkIds.some((id) => id === 'a->h' || id === 'c->h')).toBe(true);
+    // Unmerged `a->h` (1) + `b<->h` (2) + `c->h` (1) + `x->y` (1) would emit 5 arrowheads;
+    // deduplicating the shared arrowhead at `h` reduces total arrowheads cleanly while keeping
+    // the reverse arrowhead at `b`.
+    const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
+    const markerCount = rails.reduce(
+      (n, r) => n + (r['marker-end'] ? 1 : 0) + (r['marker-start'] ? 1 : 0),
+      0,
+    );
+    expect(markerCount).toBe(5 - (trunkIds.length - 1));
+  });
+
+  it('inserts clean pass-under path gaps at orthogonal rail crossings while keeping active flow overlays continuous', () => {
+    const dsl = readFileSync(
+      join(__dirname, '../../scene/__tests__/fixtures/09-dense-mesh.dav'),
+      'utf8',
+    );
+    const still = exportSvg(dsl, { animate: false });
+    const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
+    expect(rails.length).toBeGreaterThan(0);
+    // Real orthogonal crossings split the under-passing rail via a second `M` subpath.
+    const gappedRails = rails.filter((r) => (r.d?.match(/\bM /g)?.length ?? 0) >= 2);
+    expect(gappedRails.length).toBeGreaterThanOrEqual(1);
+
+    // Active `.dav-flow` overlays remain continuous above rails (single `M` subpath).
+    const animated = exportSvg(dsl);
+    const flows = attrs(animated, 'path').filter((a) => a.class === 'dav-flow');
+    expect(flows.length).toBeGreaterThan(0);
+    for (const flow of flows) {
+      expect(flow.d?.match(/\bM /g)?.length ?? 0).toBe(1);
     }
   });
 });

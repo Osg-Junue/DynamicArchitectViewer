@@ -12,10 +12,10 @@ import type { Rect } from '../layout';
 import type { Point } from './geometry';
 import {
   buildGrid,
-  crossesAt,
   type Grid,
   headingOf,
   occupy,
+  pathCrossesAt,
   stationCenter,
   unoccupy,
 } from './routeGrid';
@@ -33,19 +33,42 @@ export interface RouteNode {
   hasLoop?: boolean;
   /** The room above the station that its badge is written in, whenever a step gives it one. */
   badge: Rect;
+  /** When present, this endpoint is a group's outer boundary rather than a station node. */
+  groupBorder?: Rect;
+  /** Axis on which a border-mounted node's centerline coincides with its parent group border. */
+  mountedAxis?: 'x' | 'y';
 }
 export interface RouteGroup {
   rect: Rect;
   depth: number;
 }
+export type HubRole = 'in' | 'out' | 'none';
+
 export interface RouteEdge {
   id: string;
   from: number;
   to: number;
   /** The zones around either end: passing through any other zone costs extra. */
   home: ReadonlySet<number>;
+  /** Both ends share an enclosing zone (the LCA in `home`): leaving it for open canvas also costs extra. */
+  contained?: boolean;
   /** The rail has an arrowhead at its start too. */
   bothWays?: boolean;
+  /** Visual rail style used for same-style trunk bundling; omit to keep all rails separate. */
+  style?: 'solid' | 'dashed';
+  /**
+   * Optional per-endpoint hub-bundling role override (`'none'` suppresses bundling at an endpoint
+   * whose arrowhead presence varies across individual steps, preventing step-view misreads).
+   */
+  bundleFrom?: HubRole;
+  bundleTo?: HubRole;
+}
+
+export function edgeHubRole(
+  edge: Pick<RouteEdge, 'bothWays' | 'bundleFrom' | 'bundleTo'>,
+  isTo: boolean,
+): HubRole {
+  return isTo ? (edge.bundleTo ?? 'in') : (edge.bundleFrom ?? (edge.bothWays ? 'in' : 'out'));
 }
 
 export interface RoutedRail {
@@ -56,6 +79,21 @@ export interface RoutedRail {
 }
 
 const MAX_REROUTE_PASSES = 2;
+
+function isTrunkCompat(a: RouteEdge, b: RouteEdge): boolean {
+  if (!a.style || a.style !== b.style) return false;
+  if ((a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from)) return false;
+  const aFrom = edgeHubRole(a, false);
+  const aTo = edgeHubRole(a, true);
+  const bFrom = edgeHubRole(b, false);
+  const bTo = edgeHubRole(b, true);
+  return (
+    (a.from === b.from && aFrom !== 'none' && aFrom === bFrom) ||
+    (a.from === b.to && aFrom !== 'none' && aFrom === bTo) ||
+    (a.to === b.from && aTo !== 'none' && aTo === bFrom) ||
+    (a.to === b.to && aTo !== 'none' && aTo === bTo)
+  );
+}
 
 function pathTurns(path: readonly number[]): number {
   let turns = 0;
@@ -73,7 +111,7 @@ function evaluatePaths(
   grid: Grid,
   edges: readonly RouteEdge[],
   edgeIndex: ReadonlyMap<string, number>,
-): { score: number; turnsByEdge: Int32Array; crossingsByEdge: Int32Array } {
+): { score: number; gridCrossings: number; turnsByEdge: Int32Array; crossingsByEdge: Int32Array } {
   const { xs, ys, W, vertexRoutes } = grid;
   const turnsByEdge = new Int32Array(edges.length);
   const crossingsByEdge = new Int32Array(edges.length);
@@ -101,28 +139,25 @@ function evaluatePaths(
       if (!vList) continue;
       const d = headingOf(path[k - 1] as number, p, W);
       const nd = headingOf(p, q, W);
-      // The way back from `p`, for `crossesAt`: the first of the path has no heading it was
-      // reached with, and no other route passes it.
-      let j = k;
-      const earlier = (): number => {
-        j--;
-        return j >= 1
-          ? (path[j] as number) * 4 + headingOf(path[j - 1] as number, path[j] as number, W)
-          : -1;
-      };
+      const back = (d + 2) & 3;
+      const straightNd = nd === ((back + 2) & 3);
       for (let m = 0; m < vList.length; m++) {
         const entry = vList[m] as number;
         const vi = entry >> 4;
         // A pair is counted once, from the route that comes first.
         if (vi <= idx) continue;
         const v = edges[vi] as RouteEdge;
-        // A route between the same two stations runs beside this one, and one that shares a
-        // station with it counts for less: see `SHARED_STATION_CROSS`.
         if ((h.from === v.from && h.to === v.to) || (h.from === v.to && h.to === v.from)) continue;
-        const shares = h.from === v.from || h.from === v.to || h.to === v.from || h.to === v.to;
-        j = k;
-        const crossed = crossesAt(vertexRoutes, entry, d, nd, earlier);
+        const otherBack = (((entry >> 2) & 3) + 2) & 3;
+        const otherOn = entry & 3;
+        if (nd === otherBack || nd === otherOn) continue;
+        if ((back === otherBack || back === otherOn) && isTrunkCompat(h, v)) continue;
+        const crossed =
+          back !== otherBack && back !== otherOn
+            ? straightNd && otherOn === ((otherBack + 2) & 3)
+            : pathCrossesAt(vertexRoutes, entry, path, k, W, d, nd);
         if (crossed) {
+          const shares = h.from === v.from || h.from === v.to || h.to === v.from || h.to === v.to;
           gridCrossings += shares ? SHARED_STATION_CROSS : 1;
           crossingsByEdge[idx] = (crossingsByEdge[idx] ?? 0) + 1;
           crossingsByEdge[vi] = (crossingsByEdge[vi] ?? 0) + 1;
@@ -133,6 +168,7 @@ function evaluatePaths(
 
   return {
     score: windingCount * 400 + gridCrossings * 250 + totalTurns * 40 + totalLength * 0.05,
+    gridCrossings,
     turnsByEdge,
     crossingsByEdge,
   };
@@ -144,12 +180,19 @@ export function routeEdges(
   walls: readonly Rect[],
   edges: readonly RouteEdge[],
 ): Map<string, RoutedRail> {
-  const grid = buildGrid(nodes, groups, walls, edges);
+  const grid = buildGrid(nodes, groups, walls, edges, true);
   const edgeIndex = new Map(edges.map((e, i) => [e.id, i]));
   const search = new RouteSearch(
     grid,
     nodes,
     edges.map((e) => [e.from, e.to] as const),
+    groups.length,
+    edges.map((e) => ({
+      ...(e.style ? { style: e.style } : {}),
+      ...(e.bothWays ? { bothWays: true } : {}),
+      ...(e.bundleFrom ? { bundleFrom: e.bundleFrom } : {}),
+      ...(e.bundleTo ? { bundleTo: e.bundleTo } : {}),
+    })),
   );
   const span = (e: RouteEdge): number => {
     const a = stationCenter(nodes[e.from] as RouteNode);
@@ -158,27 +201,103 @@ export function routeEdges(
   };
   // Short links first: they have the least room to give way. A link with no way at all gets
   // no route, and is drawn straight.
+  const nEdges = edges.length;
+  const W = grid.W;
+  const H = grid.H;
+  const tilesW = (W + 3) >> 2;
+  const tilesH = (H + 3) >> 2;
+  const maskWords = Math.max(1, (tilesW * tilesH + 31) >> 5);
+  const edgeMasks = new Uint32Array(nEdges * maskWords);
+  const pathMasks = new Uint32Array(nEdges * maskWords);
+  const lastCost = new Float64Array(nEdges).fill(Number.POSITIVE_INFINITY);
+
+  const markPathTilesAt = (dst: Uint32Array, off: number, p: readonly number[]): void => {
+    for (let k = 0; k < p.length; k++) {
+      const c = p[k] as number;
+      const cy = (c / W) | 0;
+      const cx = c - cy * W;
+      const tx0 = cx >= 2 ? (cx - 2) >> 2 : 0;
+      const tx1 = cx + 2 < W ? (cx + 2) >> 2 : tilesW - 1;
+      const ty0 = cy >= 2 ? (cy - 2) >> 2 : 0;
+      const ty1 = cy + 2 < H ? (cy + 2) >> 2 : tilesH - 1;
+      for (let ty = ty0; ty <= ty1; ty++) {
+        const rowT = ty * tilesW;
+        for (let tx = tx0; tx <= tx1; tx++) {
+          const t = rowT + tx;
+          dst[off + (t >> 5)] = (dst[off + (t >> 5)] as number) | (1 << (t & 31));
+        }
+      }
+    }
+  };
+
   let paths = new Map<string, number[]>();
   for (const edge of [...edges].sort((a, b) => span(a) - span(b))) {
-    const path = search.find(edge);
+    const idx = edgeIndex.get(edge.id) ?? -1;
+    const path =
+      idx >= 0
+        ? search.find(edge, edgeMasks, idx * maskWords, tilesW, maskWords)
+        : search.find(edge);
     if (!path) continue;
-    occupy(grid, path, edgeIndex.get(edge.id) ?? -1);
+    occupy(grid, path, idx);
+    search.recordPorts(edge, path, idx);
     paths.set(edge.id, path);
+    if (idx >= 0) {
+      lastCost[idx] = search.lastOptimalCost;
+      markPathTilesAt(pathMasks, idx * maskWords, path);
+    }
   }
 
   let current = evaluatePaths(paths, grid, edges, edgeIndex);
-  // A search answers the same for as long as no route has changed: `changes` counts the
-  // routes that have, and `searchedAt` holds what it was when each link was last searched for.
   let changes = 0;
-  const searchedAt = new Int32Array(edges.length).fill(-1);
+  const searchedAt = new Int32Array(nEdges).fill(-1);
+  const mutMasks: Uint32Array[] = [];
+  const remMasks: Uint32Array[] = [];
+  const mutFrom: number[] = [];
+  const mutTo: number[] = [];
+
+  const masksOverlap = (src: Uint32Array, eOff: number, m: Uint32Array): boolean => {
+    for (let w = 0; w < maskWords; w++) {
+      if (((src[eOff + w] as number) & (m[w] as number)) !== 0) return true;
+    }
+    return false;
+  };
+
+  const isAffected = (
+    src: Uint32Array,
+    eOff: number,
+    ef: number,
+    et: number,
+    startChange: number,
+    list: readonly Uint32Array[],
+  ): boolean => {
+    for (let c = startChange; c < changes; c++) {
+      const mf = mutFrom[c] as number;
+      const mt = mutTo[c] as number;
+      if (
+        mf === ef ||
+        mf === et ||
+        mt === ef ||
+        mt === et ||
+        masksOverlap(src, eOff, list[c] as Uint32Array)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   for (let pass = 0; pass < MAX_REROUTE_PASSES; pass++) {
+    const isLastPass = pass === MAX_REROUTE_PASSES - 1;
     const candidates = edges
       .map((edge, idx) => {
         const turns = current.turnsByEdge[idx] ?? 0;
         const crosses = current.crossingsByEdge[idx] ?? 0;
         return { edge, idx, turns, crosses };
       })
-      .filter(({ edge, turns, crosses }) => paths.has(edge.id) && (turns >= 3 || crosses > 0))
+      .filter(
+        ({ edge, turns, crosses }) =>
+          paths.has(edge.id) && (isLastPass ? crosses > 0 : turns >= 3 || crosses > 0),
+      )
       .sort((a, b) => {
         const pa = (a.turns >= 3 ? 1000 : 0) + a.crosses * 300 + a.turns * 40 + span(a.edge);
         const pb = (b.turns >= 3 ? 1000 : 0) + b.crosses * 300 + b.turns * 40 + span(b.edge);
@@ -189,24 +308,412 @@ export function routeEdges(
     const snapshot = new Map(paths);
     for (const { edge, idx } of candidates) {
       const oldPath = paths.get(edge.id);
-      if (!oldPath || searchedAt[idx] === changes) continue;
+      if (!oldPath) continue;
+      const lastV = searchedAt[idx] as number;
+      if (lastV === changes) continue;
+
+      const eOff = idx * maskWords;
+      const ef = edge.from;
+      const et = edge.to;
+
+      // Pass-2 path-touched skip: only re-search crossing edges whose actual path or endpoints
+      // overlap a Pass-1 mutation since `lastV`.
+      if (lastV >= 0) {
+        const maskSrc = isLastPass ? pathMasks : edgeMasks;
+        if (!isAffected(maskSrc, eOff, ef, et, lastV, mutMasks)) {
+          searchedAt[idx] = changes;
+          continue;
+        }
+      }
+
+      const canSkipMono = !isAffected(edgeMasks, eOff, ef, et, Math.max(lastV, 0), remMasks);
+
       unoccupy(grid, oldPath, idx);
-      const nextPath = search.find(edge) ?? oldPath;
+      search.removePorts(edge, oldPath, idx);
+
+      const res = search.reroute(
+        edge,
+        oldPath,
+        lastCost[idx] as number,
+        canSkipMono,
+        isLastPass ? undefined : edgeMasks,
+        eOff,
+        tilesW,
+        maskWords,
+        isLastPass,
+      );
+      if (res.skipped) {
+        occupy(grid, oldPath, idx);
+        search.recordPorts(edge, oldPath, idx);
+        searchedAt[idx] = changes;
+        continue;
+      }
+
+      const nextPath = res.path ?? oldPath;
       occupy(grid, nextPath, idx);
+      search.recordPorts(edge, nextPath, idx);
       paths.set(edge.id, nextPath);
+      lastCost[idx] = res.path ? search.lastOptimalCost : res.oldCost;
+
       if (nextPath.length !== oldPath.length || nextPath.some((p, k) => p !== oldPath[k])) {
+        const rm = new Uint32Array(maskWords);
+        markPathTilesAt(rm, 0, oldPath);
+        const mm = new Uint32Array(rm);
+        markPathTilesAt(mm, 0, nextPath);
+        remMasks.push(rm);
+        mutMasks.push(mm);
+        mutFrom.push(ef);
+        mutTo.push(et);
+        pathMasks.fill(0, eOff, eOff + maskWords);
+        markPathTilesAt(pathMasks, eOff, nextPath);
         changes++;
       }
       searchedAt[idx] = changes;
     }
     const nextEval = evaluatePaths(paths, grid, edges, edgeIndex);
     if (nextEval.score < current.score) {
+      const crossDropped = nextEval.gridCrossings < current.gridCrossings - 1e-9;
       current = nextEval;
+      if (!isLastPass && !crossDropped) break;
     } else {
+      for (let i = 0; i < nEdges; i++) {
+        const e = edges[i] as RouteEdge;
+        const curP = paths.get(e.id);
+        const snapP = snapshot.get(e.id);
+        if (curP !== snapP) {
+          if (curP) {
+            unoccupy(grid, curP, i);
+            search.removePorts(e, curP, i);
+          }
+          if (snapP) {
+            occupy(grid, snapP, i);
+            search.recordPorts(e, snapP, i);
+          }
+        }
+      }
       paths = snapshot;
       break;
     }
   }
 
-  return apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes);
+  // Layer 2: bounded single-pass trunk consolidation for edges belonging to a hub-style star
+  // of size >= 2 whose Pass-0 order ran before longer siblings laid down their shared trunk.
+  const trunkSibs: number[][] = Array.from({ length: nEdges }, () => []);
+  for (let i = 0; i < nEdges; i++) {
+    const ei = edges[i] as RouteEdge;
+    if (!ei.style) continue;
+    for (let j = i + 1; j < nEdges; j++) {
+      if (isTrunkCompat(ei, edges[j] as RouteEdge)) {
+        trunkSibs[i]?.push(j);
+        trunkSibs[j]?.push(i);
+      }
+    }
+  }
+
+  const measurePathTrunk = (
+    edge: RouteEdge,
+    edgeIdx: number,
+    path: readonly number[],
+  ): { sharedLen: number; unsharedLen: number; unrelCross: number; sharedCross: number } => {
+    const { xs, ys, vertexRoutes, level, upright } = grid;
+    let sharedLen = 0;
+    let unsharedLen = 0;
+    let unrelCross = 0;
+    let sharedCross = 0;
+    for (let k = 0; k + 1 < path.length; k++) {
+      const p = path[k] as number;
+      const q = path[k + 1] as number;
+      const isLevel = Math.abs(p - q) === 1;
+      const stretch = Math.min(p, q);
+      const len = isLevel
+        ? Math.abs((xs[q % W] as number) - (xs[p % W] as number))
+        : Math.abs((ys[(q / W) | 0] as number) - (ys[(p / W) | 0] as number));
+      const rList = (isLevel ? level : upright).routes[stretch];
+      let shared = false;
+      if (rList) {
+        for (let m = 0; m < rList.length; m++) {
+          const oi = rList[m] as number;
+          if (oi !== edgeIdx && isTrunkCompat(edge, edges[oi] as RouteEdge)) {
+            shared = true;
+            break;
+          }
+        }
+      }
+      if (shared) sharedLen += len;
+      else unsharedLen += len;
+      if (k > 0) {
+        const vList = vertexRoutes[p];
+        if (vList) {
+          const d = headingOf(path[k - 1] as number, p, W);
+          const nd = headingOf(p, q, W);
+          const back = (d + 2) & 3;
+          const straightNd = nd === d;
+          for (let m = 0; m < vList.length; m++) {
+            const entry = vList[m] as number;
+            const vi = entry >> 4;
+            if (vi === edgeIdx) continue;
+            const v = edges[vi] as RouteEdge;
+            if (
+              (edge.from === v.from && edge.to === v.to) ||
+              (edge.from === v.to && edge.to === v.from)
+            ) {
+              continue;
+            }
+            const otherBack = (((entry >> 2) & 3) + 2) & 3;
+            const otherOn = entry & 3;
+            if (nd === otherBack || nd === otherOn) continue;
+            if ((back === otherBack || back === otherOn) && isTrunkCompat(edge, v)) continue;
+            const crossed =
+              back !== otherBack && back !== otherOn
+                ? straightNd && otherOn === ((otherBack + 2) & 3)
+                : pathCrossesAt(vertexRoutes, entry, path, k, W, d, nd);
+            if (crossed) {
+              const shares =
+                edge.from === v.from ||
+                edge.from === v.to ||
+                edge.to === v.from ||
+                edge.to === v.to;
+              if (shares) sharedCross++;
+              else unrelCross++;
+            }
+          }
+        }
+      }
+    }
+    return { sharedLen, unsharedLen, unrelCross, sharedCross };
+  };
+
+  interface PathSpanInfo {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    /** Maximal horizontal stretches of length >= 16: [y, xLo, xHi]. */
+    hSegs: Array<readonly [number, number, number]>;
+    /** Maximal vertical stretches of length >= 16: [x, yLo, yHi]. */
+    vSegs: Array<readonly [number, number, number]>;
+  }
+
+  const MIN_TRUNK_SEG = 16;
+  const CORRIDOR_MARGIN = 140;
+
+  const computePathSpan = (path: readonly number[]): PathSpanInfo => {
+    const { xs, ys } = grid;
+    let minX = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    const hSegs: Array<readonly [number, number, number]> = [];
+    const vSegs: Array<readonly [number, number, number]> = [];
+
+    let runAxis: 0 | 1 | -1 = -1;
+    let runFixed = 0;
+    let runLo = 0;
+    let runHi = 0;
+    const flushRun = (): void => {
+      if (runAxis === 0 && runHi - runLo >= MIN_TRUNK_SEG) hSegs.push([runFixed, runLo, runHi]);
+      else if (runAxis === 1 && runHi - runLo >= MIN_TRUNK_SEG)
+        vSegs.push([runFixed, runLo, runHi]);
+      runAxis = -1;
+    };
+
+    let prevX = 0;
+    let prevY = 0;
+    for (let k = 0; k < path.length; k++) {
+      const p = path[k] as number;
+      const x = xs[p % W] as number;
+      const y = ys[(p / W) | 0] as number;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (k > 0) {
+        const axis: 0 | 1 = y === prevY ? 0 : 1;
+        const fixed = axis === 0 ? y : x;
+        const a = axis === 0 ? prevX : prevY;
+        const b = axis === 0 ? x : y;
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        if (runAxis === axis && runFixed === fixed && lo <= runHi + 1e-6 && hi >= runLo - 1e-6) {
+          if (lo < runLo) runLo = lo;
+          if (hi > runHi) runHi = hi;
+        } else {
+          flushRun();
+          runAxis = axis;
+          runFixed = fixed;
+          runLo = lo;
+          runHi = hi;
+        }
+      }
+      prevX = x;
+      prevY = y;
+    }
+    flushRun();
+    return { minX, maxX, minY, maxY, hSegs, vSegs };
+  };
+
+  const hasUncoveredSpan = (
+    fixed: number,
+    oLo: number,
+    oHi: number,
+    ownSegs: readonly (readonly [number, number, number])[],
+  ): boolean => {
+    let rem = oHi - oLo;
+    if (rem < MIN_TRUNK_SEG) return false;
+    for (let m = 0; m < ownSegs.length; m++) {
+      const seg = ownSegs[m] as readonly [number, number, number];
+      if (seg[0] !== fixed) continue;
+      const cLo = Math.max(oLo, seg[1]);
+      const cHi = Math.min(oHi, seg[2]);
+      if (cHi > cLo) {
+        rem -= cHi - cLo;
+        if (rem < MIN_TRUNK_SEG) return false;
+      }
+    }
+    return rem >= MIN_TRUNK_SEG;
+  };
+
+  const spanInfo: Array<PathSpanInfo | undefined> = new Array(nEdges);
+  const starCands: Array<{ edge: RouteEdge; idx: number }> = [];
+  for (let i = 0; i < nEdges; i++) {
+    const e = edges[i] as RouteEdge;
+    if ((trunkSibs[i]?.length ?? 0) > 0) {
+      const p = paths.get(e.id);
+      if (p) {
+        spanInfo[i] = computePathSpan(p);
+        starCands.push({ edge: e, idx: i });
+      }
+    }
+  }
+
+  const hasNearbyUnsharedTrunk = (idx: number, info: PathSpanInfo): boolean => {
+    const sibs = trunkSibs[idx];
+    if (!sibs) return false;
+    const xLo = info.minX - CORRIDOR_MARGIN;
+    const xHi = info.maxX + CORRIDOR_MARGIN;
+    const yLo = info.minY - CORRIDOR_MARGIN;
+    const yHi = info.maxY + CORRIDOR_MARGIN;
+    for (let s = 0; s < sibs.length; s++) {
+      const sib = spanInfo[sibs[s] as number];
+      if (!sib) continue;
+      if (sib.maxX < xLo || sib.minX > xHi || sib.maxY < yLo || sib.minY > yHi) continue;
+      for (let m = 0; m < sib.hSegs.length; m++) {
+        const [sy, sx0, sx1] = sib.hSegs[m] as readonly [number, number, number];
+        if (sy < yLo || sy > yHi) continue;
+        const oLo = Math.max(info.minX, sx0);
+        const oHi = Math.min(info.maxX, sx1);
+        if (hasUncoveredSpan(sy, oLo, oHi, info.hSegs)) return true;
+      }
+      for (let m = 0; m < sib.vSegs.length; m++) {
+        const [sx, sy0, sy1] = sib.vSegs[m] as readonly [number, number, number];
+        if (sx < xLo || sx > xHi) continue;
+        const oLo = Math.max(info.minY, sy0);
+        const oHi = Math.min(info.maxY, sy1);
+        if (hasUncoveredSpan(sx, oLo, oHi, info.vSegs)) return true;
+      }
+    }
+    return false;
+  };
+
+  const findLo = (arr: readonly number[], v: number): number => {
+    let lo = 0;
+    let hi = arr.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((arr[mid] as number) < v) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && (arr[lo] as number) > v ? lo - 1 : lo;
+  };
+  const findHi = (arr: readonly number[], v: number): number => {
+    let lo = 0;
+    let hi = arr.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((arr[mid] as number) > v) hi = mid - 1;
+      else lo = mid;
+    }
+    return lo + 1 < arr.length && (arr[lo] as number) < v ? lo + 1 : lo;
+  };
+
+  const CONSOLIDATE_TRUNK_MULT = 0.62;
+  if (starCands.length > 0) {
+    starCands.sort((a, b) => span(a.edge) - span(b.edge) || a.idx - b.idx);
+    for (const { edge, idx } of starCands) {
+      const oldPath = paths.get(edge.id);
+      const oldInfo = spanInfo[idx];
+      if (!oldPath || !oldInfo) continue;
+      const before = measurePathTrunk(edge, idx, oldPath);
+      const beforeLen = before.sharedLen + before.unsharedLen;
+      if (before.unsharedLen < Math.max(24, beforeLen * 0.12)) continue;
+      const oldTurns = pathTurns(oldPath);
+      if (oldTurns === 0 && before.unrelCross === 0 && before.sharedCross === 0) continue;
+      if (!hasNearbyUnsharedTrunk(idx, oldInfo)) continue;
+      const hasAnyCross = before.unrelCross > 0 || before.sharedCross > 0;
+      const searchMaxTurns = hasAnyCross ? Math.max(oldTurns, 3) : oldTurns;
+      const fromSt = (nodes[edge.from] as RouteNode).station;
+      const toSt = (nodes[edge.to] as RouteNode).station;
+      const searchBox: readonly [number, number, number, number] = [
+        findLo(grid.xs, Math.min(oldInfo.minX - CORRIDOR_MARGIN, fromSt.x, toSt.x)),
+        findHi(
+          grid.xs,
+          Math.max(oldInfo.maxX + CORRIDOR_MARGIN, fromSt.x + fromSt.width, toSt.x + toSt.width),
+        ),
+        findLo(grid.ys, Math.min(oldInfo.minY - CORRIDOR_MARGIN, fromSt.y, toSt.y)),
+        findHi(
+          grid.ys,
+          Math.max(oldInfo.maxY + CORRIDOR_MARGIN, fromSt.y + fromSt.height, toSt.y + toSt.height),
+        ),
+      ];
+
+      unoccupy(grid, oldPath, idx);
+      search.removePorts(edge, oldPath, idx);
+
+      const res = search.reroute(
+        edge,
+        oldPath,
+        lastCost[idx] as number,
+        false,
+        undefined,
+        0,
+        0,
+        0,
+        true,
+        CONSOLIDATE_TRUNK_MULT,
+        searchMaxTurns,
+        searchBox,
+      );
+      let chosen = oldPath;
+      if (!res.skipped && res.path) {
+        const nextTurns = pathTurns(res.path);
+        const after = measurePathTrunk(edge, idx, res.path);
+        const afterLen = after.sharedLen + after.unsharedLen;
+        const improvedTrunk = after.sharedLen > before.sharedLen + 1;
+        const improvedCross =
+          after.unrelCross < before.unrelCross ||
+          (after.unrelCross === before.unrelCross && after.sharedCross < before.sharedCross);
+        const maxTurns =
+          improvedCross &&
+          after.sharedLen > before.sharedLen + 100 &&
+          after.sharedLen >= afterLen * 0.45
+            ? Math.max(oldTurns, 3)
+            : oldTurns;
+        if (
+          (improvedTrunk || improvedCross) &&
+          after.unrelCross <= before.unrelCross &&
+          after.sharedCross <= before.sharedCross &&
+          nextTurns <= maxTurns &&
+          afterLen <= beforeLen * 1.25 + 100
+        ) {
+          chosen = res.path;
+        }
+      }
+      occupy(grid, chosen, idx);
+      search.recordPorts(edge, chosen, idx);
+      paths.set(edge.id, chosen);
+      if (chosen !== oldPath) spanInfo[idx] = computePathSpan(chosen);
+    }
+  }
+
+  return apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups);
 }

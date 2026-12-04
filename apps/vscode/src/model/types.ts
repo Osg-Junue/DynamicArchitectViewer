@@ -1,5 +1,5 @@
 /**
- * Semantic model of a DSL v1 document.
+ * Semantic model of a DSL v2 document.
  * Pure data: no DOM, no source positions (those live in the parser's SourceMap).
  */
 
@@ -32,6 +32,24 @@ export const ICON_NAMES = [
   'webhook',
   'payment',
   'key',
+  'dns',
+  'shield',
+  'stream',
+  'event',
+  'nat',
+  'registry',
+  'warehouse',
+  'vault',
+  'audit',
+  'gateway',
+  'endpoint',
+  'nosql',
+  'workflow',
+  'pipeline',
+  'alert',
+  'region',
+  'network',
+  'account',
   'screen',
   'modal',
   'browser',
@@ -71,12 +89,11 @@ export function isColorName(v: string): v is ColorName {
   return (COLOR_NAMES as readonly string[]).includes(v);
 }
 
-/** In a `state`, removes the color set by earlier steps and restores the declared one. */
+/** In a `state`, removes a color for that step, clearing any declared color as well. */
 export const COLOR_RESET = 'none';
 
 /** Reserved words of the DSL, which cannot be used as element identifiers. */
 export const KEYWORD_NAMES = [
-  'dav',
   'title',
   'group',
   'node',
@@ -85,11 +102,23 @@ export const KEYWORD_NAMES = [
   'focus',
   'state',
   'animate',
+  'static',
   'true',
   'false',
 ] as const;
 
-export type LineStyle = 'solid' | 'dashed';
+export const BORDER_STYLES = ['solid', 'dashed'] as const;
+export type LineStyle = (typeof BORDER_STYLES)[number];
+export function isLineStyle(v: string): v is LineStyle {
+  return (BORDER_STYLES as readonly string[]).includes(v);
+}
+
+export const MOUNT_MODES = ['border'] as const;
+export type NodeMount = (typeof MOUNT_MODES)[number];
+export function isNodeMount(v: string): v is NodeMount {
+  return (MOUNT_MODES as readonly string[]).includes(v);
+}
+
 export type Direction = 'forward' | 'bidirectional';
 export type DavLocale = 'ja' | 'en';
 
@@ -101,7 +130,13 @@ export interface Point {
 export interface DavGroup {
   id: string;
   label: string;
+  /** Optional header icon shown beside the zone label. */
+  icon?: IconName;
   color?: ColorName;
+  /** Border stroke style (`solid` by default). */
+  border?: LineStyle;
+  /** ID of another group whose layout arrangement this group matches. */
+  like?: string;
   /** Enclosing group ID (nested groups). */
   parentId?: string;
 }
@@ -114,21 +149,10 @@ export interface DavNode {
   badge?: string;
   visible: boolean;
   color?: ColorName;
+  /** Mounts the node onto its parent group's boundary (`border`). */
+  mount?: NodeMount;
   /** Enclosing group ID. */
   parentId?: string;
-}
-
-export interface DavEdge {
-  /** Explicit `[id: ...]` or the implicit `from->to`. */
-  id: string;
-  explicitId: boolean;
-  from: string;
-  to: string;
-  style: LineStyle;
-  direction: Direction;
-  label?: string;
-  color?: ColorName;
-  visible: boolean;
 }
 
 export interface StateOverride {
@@ -147,6 +171,7 @@ export interface CodeBlock {
 export interface Animation {
   from: string;
   to: string;
+  style: LineStyle;
   direction: Direction;
   label?: string;
   description?: string;
@@ -155,6 +180,15 @@ export interface Animation {
   /** What the packet carries; a plain dot when absent. */
   icon?: IconName;
   parallel: boolean;
+}
+
+export interface StaticLink {
+  from: string;
+  to: string;
+  style: LineStyle;
+  direction: Direction;
+  label?: string;
+  color?: ColorName;
 }
 
 export interface DavStep {
@@ -166,19 +200,27 @@ export interface DavStep {
   focus: string[];
   states: StateOverride[];
   animations: Animation[];
+  statics: StaticLink[];
 }
 
 export interface DavDocument {
-  version: number;
   title: string;
   /** Document order; parents always precede their children. */
   groups: DavGroup[];
   nodes: DavNode[];
-  edges: DavEdge[];
   steps: DavStep[];
 }
 
-export const CURRENT_DSL_VERSION = 1;
+/** Synthesized connection across all steps (one entry per unordered pair or self-loop). */
+export interface DavConnection {
+  id: string;
+  from: string;
+  to: string;
+  style: LineStyle;
+  direction: Direction;
+  /** True when at least one `animate` statement traverses this connection. */
+  animated: boolean;
+}
 
 export function implicitEdgeId(from: string, to: string): string {
   return `${from}->${to}`;

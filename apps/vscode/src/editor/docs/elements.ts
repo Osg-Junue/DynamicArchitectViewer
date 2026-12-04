@@ -108,11 +108,13 @@ function galleryItem(diagram: SVGSVGElement, caption: Node): HTMLElement {
   );
 }
 
-export function gallery(prelude: string, examples: readonly string[]): HTMLElement {
+export function gallery(prelude: string, examples: readonly string[], suffix = ''): HTMLElement {
   return html(
     'div',
     { class: 'doc-gallery' },
-    ...examples.map((code) => galleryItem(staticDiagram(prelude + code, code), codeBlock(code))),
+    ...examples.map((code) =>
+      galleryItem(staticDiagram(prelude + code + suffix, code), codeBlock(code)),
+    ),
   );
 }
 
@@ -206,6 +208,7 @@ export function attributeMatrix(ctx: DocContext): HTMLElement {
     color: ctx.t('色名', 'color'),
     stateColor: `${ctx.t('色名', 'color')} | ${COLOR_RESET}`,
     icon: ctx.t('アイコン名', 'icon'),
+    group: ctx.t('グループID', 'group'),
     ident: 'id',
   };
   return table(

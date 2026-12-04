@@ -1,26 +1,34 @@
 import type { Layout, Rect } from '../layout';
+import {
+  connectionIdMap,
+  connectionLabels,
+  stepConnections,
+  synthesizedConnections,
+  unorderedPairKey,
+} from '../model/connections';
 import { isBlank } from '../model/text';
 import {
   COLOR_RESET,
   type CodeBlock,
   type ColorName,
   type DavDocument,
-  type DavEdge,
   type DavStep,
   type Direction,
   type IconName,
   type LineStyle,
 } from '../model/types';
-import { ancestorIds, parentMap, zoneOfNodes } from '../model/zones';
+import { ancestorIds, parentMap, zoneOfGroups, zoneOfNodes } from '../model/zones';
 import { placePhaseCallouts } from './calloutPlace';
-import { expandRect, type Point, type Rail, reverse } from './geometry';
+import { expandRect, type Point, type Rail } from './geometry';
 import { THEME_COLOR } from './paint';
 import {
   badgeArea,
   type EdgeLabelSpot,
   edgeLabelArea,
   nodeBody,
+  type RailEndpoint,
   RailRouter,
+  stopPlacements,
   zoneNameArea,
 } from './rails';
 import { PHASE_MS, pacePhases } from './timing';
@@ -37,6 +45,8 @@ export interface ResolvedNode {
   /** Author-specified color; absent when the station follows the theme. */
   accent?: ColorName;
   rect: Rect;
+  /** True when the node straddles its parent group's boundary (`mount: border`). */
+  mounted?: boolean;
   visible: boolean;
   focused: boolean;
   dimmed: boolean;
@@ -45,9 +55,13 @@ export interface ResolvedNode {
 export interface ResolvedGroup {
   id: string;
   label: string;
+  icon?: IconName;
   color?: ColorName;
+  border?: LineStyle;
   rect: Rect;
   depth: number;
+  /** True when the step explicitly focuses or targets this group as an endpoint. */
+  focused?: boolean;
   dimmed: boolean;
 }
 
@@ -62,7 +76,7 @@ export interface ResolvedEdge {
   /** Color of the flow overlay; present when `active`. */
   flowColor?: string;
   path: Rail;
-  /** Where the label is written; present when the edge has one. */
+  /** Where the label is written; present for `static` links with labels in a step. */
   labelAt?: EdgeLabelSpot;
   /** Packets flow along this edge in the current step. */
   active: boolean;
@@ -71,7 +85,7 @@ export interface ResolvedEdge {
 export interface Packet {
   from: string;
   to: string;
-  /** The edge this packet rides, when the diagram has one between its endpoints. */
+  /** The synthesized connection ID this packet rides. */
   edgeId?: string;
   fromLabel: string;
   toLabel: string;
@@ -89,7 +103,7 @@ export interface Packet {
    */
   stopLabel?: string;
   path: Rail;
-  /** Written as `<->` in the `animate`: the packet goes to the end and comes back. */
+  /** Written as `<->` or `<.>` in the `animate`: the packet goes to the end and comes back. */
   roundTrip: boolean;
   /** How long this packet travels at 1x. */
   durationMs: number;
@@ -132,7 +146,7 @@ export function flowColors(packets: readonly Packet[]): Map<string, string> {
 type Override = Partial<{
   badge: string;
   visible: boolean;
-  color: ColorName;
+  color: ColorName | typeof COLOR_RESET;
 }>;
 
 /** What every stage of resolving a step needs to know. */
@@ -148,23 +162,17 @@ interface StepContext {
   nodeParent: ReadonlyMap<string, string | undefined>;
 }
 
-/** `state` applies to its step and all later ones. */
-function accumulateOverrides(doc: DavDocument, index: number | null): Map<string, Override> {
+/** In v2, `state` applies to its own step only (never accumulates from earlier steps). */
+function stepOverrides(step: DavStep | undefined): Map<string, Override> {
   const overrides = new Map<string, Override>();
-  if (index === null) return overrides;
-  for (const s of doc.steps.slice(0, index + 1)) {
-    for (const st of s.states) {
-      const { target, color, ...rest } = st;
-      const next: Override = { ...overrides.get(target), ...rest };
-      if (color === COLOR_RESET) delete next.color;
-      else if (color !== undefined) next.color = color;
-      overrides.set(target, next);
-    }
+  if (!step) return overrides;
+  for (const st of step.states) {
+    overrides.set(st.target, { ...overrides.get(st.target), ...st });
   }
   return overrides;
 }
 
-function focusOf(doc: DavDocument, step: DavStep | undefined): Set<string> {
+function focusOf(step: DavStep | undefined): Set<string> {
   const focus = new Set<string>();
   if (!step) return focus;
   for (const id of step.focus) focus.add(id);
@@ -172,15 +180,14 @@ function focusOf(doc: DavDocument, step: DavStep | undefined): Set<string> {
     // Hiding something leaves nothing to look at, so it does not draw attention.
     if (st.visible === false) continue;
     focus.add(st.target);
-    const edge = doc.edges.find((e) => e.id === st.target);
-    if (edge) {
-      focus.add(edge.from);
-      focus.add(edge.to);
-    }
   }
   for (const a of step.animations) {
     focus.add(a.from);
     focus.add(a.to);
+  }
+  for (const s of step.statics) {
+    focus.add(s.from);
+    focus.add(s.to);
   }
   return focus;
 }
@@ -192,7 +199,10 @@ function inFocusedGroup(ctx: StepContext, parentId: string | undefined): boolean
 
 function resolveNodes(ctx: StepContext): ResolvedNode[] {
   const { doc, layout, step, overrides, focus, filtering } = ctx;
-  const animatedEndpoints = new Set(step?.animations.flatMap((a) => [a.from, a.to]) ?? []);
+  const stepEndpoints = new Set([
+    ...(step?.animations.flatMap((a) => [a.from, a.to]) ?? []),
+    ...(step?.statics.flatMap((s) => [s.from, s.to]) ?? []),
+  ]);
   return doc.nodes.flatMap((n) => {
     const rect = layout.nodes[n.id];
     if (!rect) return [];
@@ -203,14 +213,15 @@ function resolveNodes(ctx: StepContext): ResolvedNode[] {
       label: n.label,
       icon: n.icon,
       rect,
-      visible: animatedEndpoints.has(n.id) || (ov.visible ?? n.visible),
+      visible: stepEndpoints.has(n.id) || (ov.visible ?? n.visible),
       focused: step !== undefined && focused,
       dimmed: filtering && !focused,
     };
-    const accent = ov.color ?? n.color;
+    const accent = ov.color === COLOR_RESET ? undefined : (ov.color ?? n.color);
     if (accent) node.accent = accent;
+    if (n.mount === 'border') node.mounted = true;
     if (n.sub) node.sub = n.sub;
-    const badge = ov.badge ?? n.badge;
+    const badge = ov.badge !== undefined ? ov.badge : n.badge;
     if (badge) node.badge = badge;
     return [node];
   });
@@ -237,61 +248,61 @@ function resolveGroups(ctx: StepContext, nodes: readonly ResolvedNode[]): Resolv
       label: g.label,
       rect,
       depth: ancestorIds(groupParent, g.parentId).length,
+      ...(ctx.step !== undefined && focus.has(g.id) ? { focused: true } : {}),
       dimmed: filtering && !focusedGroups.has(g.id) && !inFocusedGroup(ctx, g.parentId),
     };
-    const color = ov.color ?? g.color;
+    if (g.icon) group.icon = g.icon;
+    const color = ov.color === COLOR_RESET ? undefined : (ov.color ?? g.color);
     if (color) group.color = color;
+    if (g.border) group.border = g.border;
     return [group];
   });
-}
-
-/** Between parallel edges, a packet prefers one that is on screen. */
-function edgeForPacket(ctx: StepContext, from: string, to: string): DavEdge | undefined {
-  const candidates = ctx.doc.edges.filter(
-    (e) =>
-      (e.from === from && e.to === to) ||
-      (e.direction === 'bidirectional' && e.from === to && e.to === from),
-  );
-  return candidates.find((e) => ctx.overrides.get(e.id)?.visible ?? e.visible) ?? candidates[0];
 }
 
 function createPhasePackets(
   ctx: StepContext,
   nodeById: ReadonlyMap<string, ResolvedNode>,
+  groupById: ReadonlyMap<string, ResolvedGroup>,
   rails: RailRouter,
+  canonicalIds: ReadonlyMap<string, string>,
 ): Packet[][] {
-  const zoneOf = zoneOfNodes(ctx.doc);
+  const zoneOfNode = zoneOfNodes(ctx.doc);
+  const zoneOfGroup = zoneOfGroups(ctx.doc.groups);
+  const endpointOf = (
+    id: string,
+  ): { endpoint: RailEndpoint; label: string; zone: string | undefined } | undefined => {
+    const n = nodeById.get(id);
+    if (n) return { endpoint: n, label: n.label, zone: zoneOfNode.get(id) };
+    const g = groupById.get(id);
+    if (g) {
+      return {
+        endpoint: { id: g.id, rect: g.rect },
+        label: g.label,
+        zone: zoneOfGroup.get(id) ?? g.id,
+      };
+    }
+    return undefined;
+  };
   const phases: Packet[][] = [];
   for (const a of ctx.step?.animations ?? []) {
-    const fromNode = nodeById.get(a.from);
-    const toNode = nodeById.get(a.to);
-    if (!fromNode || !toNode) continue;
+    const fromEnd = endpointOf(a.from);
+    const toEnd = endpointOf(a.to);
+    if (!fromEnd || !toEnd) continue;
 
-    const edge = edgeForPacket(ctx, a.from, a.to);
-    const edgeFrom = edge && nodeById.get(edge.from);
-    const edgeTo = edge && nodeById.get(edge.to);
-    let path: Rail;
-    if (edge && edgeFrom && edgeTo) {
-      const edgePath = rails.ofEdge(edge, edgeFrom, edgeTo);
-      path = edge.from === a.from ? edgePath : reverse(edgePath);
-    } else {
-      path = rails.between(fromNode, toNode);
-    }
+    const edgeId = canonicalIds.get(unorderedPairKey(a.from, a.to));
     const packet: Packet = {
       from: a.from,
       to: a.to,
-      fromLabel: fromNode.label,
-      toLabel: toNode.label,
+      fromLabel: fromEnd.label,
+      toLabel: toEnd.label,
       color: a.color ?? DEFAULT_FLOW_COLOR,
-      path,
+      path: rails.railOf(fromEnd.endpoint, toEnd.endpoint),
       roundTrip: a.direction === 'bidirectional',
       durationMs: PHASE_MS,
     };
-    const fromZone = zoneOf.get(a.from);
-    const toZone = zoneOf.get(a.to);
-    if (fromZone !== undefined) packet.fromZone = fromZone;
-    if (toZone !== undefined) packet.toZone = toZone;
-    if (edge) packet.edgeId = edge.id;
+    if (fromEnd.zone !== undefined) packet.fromZone = fromEnd.zone;
+    if (toEnd.zone !== undefined) packet.toZone = toEnd.zone;
+    if (edgeId !== undefined) packet.edgeId = edgeId;
     if (a.label !== undefined) packet.label = a.label;
     if (a.description !== undefined) packet.description = a.description;
     if (a.code !== undefined && !isBlank(a.code.body)) packet.code = a.code;
@@ -314,9 +325,11 @@ interface ResolvedPhases {
 function resolvePhases(
   ctx: StepContext,
   nodeById: ReadonlyMap<string, ResolvedNode>,
+  groupById: ReadonlyMap<string, ResolvedGroup>,
   rails: RailRouter,
+  canonicalIds: ReadonlyMap<string, string>,
 ): ResolvedPhases {
-  const phases = createPhasePackets(ctx, nodeById, rails);
+  const phases = createPhasePackets(ctx, nodeById, groupById, rails, canonicalIds);
   if (phases.length > 1) {
     phases.forEach((phase, index) => {
       phase.forEach((packet, i) => {
@@ -334,40 +347,65 @@ function resolvePhases(
 
 function resolveEdges(
   ctx: StepContext,
+  nodes: readonly ResolvedNode[],
   nodeById: ReadonlyMap<string, ResolvedNode>,
+  groupById: ReadonlyMap<string, ResolvedGroup>,
   rails: RailRouter,
   activeEdges: ReadonlyMap<string, string>,
+  overview: ReturnType<typeof synthesizedConnections>,
+  canonicalIds: ReadonlyMap<string, string>,
+  showLabels: boolean,
+  stopPoints: readonly Point[],
 ): ResolvedEdge[] {
-  return ctx.doc.edges.flatMap((e) => {
-    const from = nodeById.get(e.from);
-    const to = nodeById.get(e.to);
-    if (!from || !to) return [];
-    const ov = ctx.overrides.get(e.id) ?? {};
-    const activeColor = activeEdges.get(e.id);
-    const visible = activeColor !== undefined || (ov.visible ?? e.visible);
-    if (!visible || !from.visible || !to.visible) return [];
-    // A step that focuses on something draws only the edges it is about: the ones it runs
-    // packets on or sets the state of, and those between two focused nodes. The rest would
-    // only be a tangle behind them.
-    const focused =
-      activeColor !== undefined || ctx.focus.has(e.id) || (from.focused && to.focused);
-    if (ctx.filtering && !focused) return [];
-    const edge: ResolvedEdge = {
-      id: e.id,
-      from: e.from,
-      to: e.to,
-      style: e.style,
-      direction: e.direction,
-      color: ov.color ?? e.color ?? DEFAULT_EDGE_COLOR,
-      path: rails.ofEdge(e, from, to),
+  const edges: ResolvedEdge[] = [];
+  const stepPairs = new Set<string>();
+  const endpointOf = (id: string) => {
+    const n = nodeById.get(id);
+    if (n) return { endpoint: n, visible: n.visible, focused: n.focused };
+    const g = groupById.get(id);
+    if (g) return { endpoint: { id: g.id, rect: g.rect }, visible: true, focused: !g.dimmed };
+    return undefined;
+  };
+  const overviewLabels = showLabels && !ctx.step ? connectionLabels(ctx.doc) : undefined;
+
+  const pushEdge = (
+    spec: Pick<ResolvedEdge, 'id' | 'from' | 'to' | 'style' | 'direction'>,
+    color: string,
+    activeColor: string | undefined,
+    label: string | undefined,
+    checkFocus: boolean,
+  ): boolean => {
+    const from = endpointOf(spec.from);
+    const to = endpointOf(spec.to);
+    if (!from?.visible || !to?.visible) return false;
+    if (checkFocus && ctx.filtering && !(from.focused && to.focused)) return false;
+    edges.push({
+      ...spec,
+      color,
+      path: rails.railOf(from.endpoint, to.endpoint),
       active: activeColor !== undefined,
-    };
-    if (activeColor !== undefined) edge.flowColor = activeColor;
-    if (e.label) edge.label = e.label;
-    const labelAt = rails.labelOf(e, from, to);
-    if (labelAt) edge.labelAt = labelAt;
-    return [edge];
-  });
+      ...(activeColor !== undefined ? { flowColor: activeColor } : {}),
+      ...(label !== undefined ? { label } : {}),
+    });
+    return true;
+  };
+  for (const sc of ctx.step ? stepConnections(ctx.step, canonicalIds) : []) {
+    const label = sc.staticLabel ?? (showLabels ? sc.animateLabel : undefined);
+    if (pushEdge(sc, sc.staticColor ?? DEFAULT_EDGE_COLOR, activeEdges.get(sc.id), label, false)) {
+      stepPairs.add(unorderedPairKey(sc.from, sc.to));
+    }
+  }
+  for (const conn of overview) {
+    const pk = unorderedPairKey(conn.from, conn.to);
+    if (!stepPairs.has(pk)) {
+      pushEdge(conn, DEFAULT_EDGE_COLOR, undefined, overviewLabels?.get(pk), true);
+    }
+  }
+
+  if (ctx.step || showLabels) {
+    rails.attachLabels(edges, nodes, stopPoints);
+  }
+  return edges;
 }
 
 /**
@@ -384,27 +422,33 @@ function railsOf(doc: DavDocument, layout: Layout, nodes: readonly ResolvedNode[
   return rails;
 }
 
+export interface ResolveViewOptions {
+  /** Draws representative edge labels on the overview or active `animate` labels on a still step. */
+  showLabels?: boolean;
+}
+
 /**
- * Resolves what the diagram looks like at a step (spec §4.5).
- * `state` overrides accumulate over steps 1..k; `focus` and `animate` apply to step k only.
+ * Resolves what the diagram looks like at a step (`dav 2`).
+ * Every step is self-contained: `state`, `static`, `focus`, and `animate` apply to step k only.
  * Pure and deterministic: jumping to any step gives the same result.
  */
 export function resolveView(
   doc: DavDocument,
   layout: Layout,
   stepIndex: number | null,
+  options?: ResolveViewOptions,
 ): ResolvedView {
   const step =
     stepIndex !== null && stepIndex >= 0 && stepIndex < doc.steps.length
       ? doc.steps[stepIndex]
       : undefined;
   const index = step !== undefined && stepIndex !== null ? stepIndex : null;
-  const focus = focusOf(doc, step);
+  const focus = focusOf(step);
   const ctx: StepContext = {
     doc,
     layout,
     step,
-    overrides: accumulateOverrides(doc, index),
+    overrides: stepOverrides(step),
     focus,
     filtering: step !== undefined && focus.size > 0,
     groupParent: parentMap(doc.groups),
@@ -414,11 +458,32 @@ export function resolveView(
   const nodes = resolveNodes(ctx);
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const groups = resolveGroups(ctx, nodes);
+  const groupById = new Map(groups.map((g) => [g.id, g]));
   const rails = railsOf(doc, layout, nodes);
-  const { phases, phaseDurations, activeEdges } = resolvePhases(ctx, nodeById, rails);
+  const overview = synthesizedConnections(doc);
+  const canonicalIds = connectionIdMap(overview);
+  const { phases, phaseDurations, activeEdges } = resolvePhases(
+    ctx,
+    nodeById,
+    groupById,
+    rails,
+    canonicalIds,
+  );
 
   const visibleNodes = nodes.filter((n) => n.visible);
-  const edges = resolveEdges(ctx, nodeById, rails, activeEdges);
+  const stopPoints = stopPlacements(phases).map((s) => s.at);
+  const edges = resolveEdges(
+    ctx,
+    nodes,
+    nodeById,
+    groupById,
+    rails,
+    activeEdges,
+    overview,
+    canonicalIds,
+    options?.showLabels ?? false,
+    stopPoints,
+  );
   if (phases.length > 0) {
     const stepRails = edges.map((e) => e.path);
     const closed = [
@@ -427,7 +492,9 @@ export function resolveView(
         .flatMap((n) => [...(n.dimmed ? [] : nodeBody(n)), ...badgeArea(n)])
         .map((part) => expandRect(part, CALLOUT_NODE_CLEARANCE)),
       // A zone's name; the rest of the strip across the top of the zone is free.
-      ...groups.map((g) => expandRect(zoneNameArea(g.label, g.rect), CALLOUT_ZONE_NAME_CLEARANCE)),
+      ...groups.map((g) =>
+        expandRect(zoneNameArea(g.label, g.rect, Boolean(g.icon)), CALLOUT_ZONE_NAME_CLEARANCE),
+      ),
       ...edges.flatMap((e) => (e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [])),
     ];
     const cells = visibleNodes
@@ -435,11 +502,16 @@ export function resolveView(
       .map((n) => expandRect(n.rect, CALLOUT_NODE_CELL_CLEARANCE));
     // A dimmed zone's border may be crossed freely.
     const zones = groups.filter((g) => !g.dimmed).map((g) => g.rect);
+    const dimmedBodies = visibleNodes
+      .filter((n) => n.dimmed)
+      .flatMap((n) => nodeBody(n))
+      .map((part) => expandRect(part, CALLOUT_NODE_CLEARANCE));
     for (const phase of phases) {
       placePhaseCallouts(phase, {
         closed,
         cells,
         zones,
+        dimmedBodies,
         rails: [...stepRails, ...phase.map((p) => p.path)],
       });
     }
