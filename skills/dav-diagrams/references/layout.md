@@ -113,7 +113,7 @@ step "Read" {
 
 ## Things that surprise people
 
-**The layout is chosen as a whole.** One more connection, even one far away, can move nodes and zones to other places, because the arrangement with the shortest lines and the most natural flow is then another one. The text of labels, descriptions, `focus` and `state` moves nothing; a longer name of a group, or a longer label of a `static` connection, can widen what it belongs to.
+**The layout is chosen as a whole.** One more connection, even one far away, can move nodes and zones to other places, because the arrangement with the shortest lines and the most natural flow is then another one. Descriptions, the labels of packets, `focus` and `state` move nothing. The name and `sub` of a node, the style of a line and the direction of a `static` one can move nodes, though seldom: arrangements are compared by the rails drawn for them, which keep clear of the names under the nodes and run together only with rails of their own style. A longer name of a group, or a longer label of a `static` connection, can widen what it belongs to.
 
 **A hidden node still takes up space.** A node with `visible: false` is laid out like any other, so nothing shifts when a step reveals it.
 

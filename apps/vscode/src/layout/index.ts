@@ -30,10 +30,11 @@ function trialParams(): Partial<FlowParams> {
 }
 
 /**
- * Everything of a diagram that its layout depends on: the groups, the nodes without their names,
- * and which lines there are. Typing a description, a caption or a node's name changes none of it.
+ * What of a diagram decides the room its layout gives everything: the groups, the nodes, which
+ * lines there are, and the labels of the `static` ones. Any layout of a diagram with the same
+ * shape places every node and group of this one.
  */
-function layoutKey(doc: DavDocument): string {
+function shapeKey(doc: DavDocument): string {
   return JSON.stringify([
     doc.groups,
     doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, n.visible]),
@@ -45,13 +46,30 @@ function layoutKey(doc: DavDocument): string {
   ]);
 }
 
+/**
+ * Everything of a diagram that its layout depends on: its shape, and what changes the rails the
+ * layout draws to compare arrangements: the names and `sub` under the nodes, which the rails keep
+ * clear of, and the style and direction of each line. Typing a description, a caption, a badge
+ * or a color changes none of it. The shape comes first, up to a line feed, which JSON never holds.
+ */
+function layoutKey(doc: DavDocument): string {
+  const drawn = JSON.stringify([
+    doc.nodes.map((n) => [n.label, n.sub]),
+    doc.steps.map((step) => [
+      step.animations.map((a) => a.style),
+      step.statics.map((s) => [s.style, s.direction]),
+    ]),
+  ]);
+  return `${shapeKey(doc)}\n${drawn}`;
+}
+
 /** The last layout: most edits do not change what the layout depends on. */
 let known: { key: string; layout: Layout } | undefined;
 
 /**
  * Computes automatic positions and sizes for every node and group (`flow2d.ts`). The same
  * diagram always gets the same layout. The last one is remembered, so asking again for a diagram
- * that differs only in its texts costs nothing.
+ * that differs only in texts the layout does not depend on costs nothing.
  */
 export function computeLayout(doc: DavDocument): Layout {
   const key = layoutKey(doc);
@@ -80,6 +98,18 @@ export function pendingLayout(doc: DavDocument): LayoutJob | undefined {
   const key = layoutKey(doc);
   if (known?.key === key) return undefined;
   return { key, doc, links: synthesizedConnections(doc).length };
+}
+
+/**
+ * A layout to draw a diagram with while its own is worked out (`pendingLayout`): the last layout,
+ * if it was worked out for a diagram of the same shape, such as this one before a node was renamed
+ * or a line made dashed. It places every node and group of this diagram, though its own layout may
+ * place some of them elsewhere.
+ */
+export function provisionalLayout(doc: DavDocument): Layout | undefined {
+  if (!known || !pendingLayout(doc)) return undefined;
+  const shape = known.key.slice(0, known.key.indexOf('\n'));
+  return shape === shapeKey(doc) ? known.layout : undefined;
 }
 
 /** Works the layout of a diagram out: what `computeLayout` answers with, wherever it is run. */

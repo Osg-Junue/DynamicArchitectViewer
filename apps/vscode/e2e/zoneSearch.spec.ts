@@ -9,6 +9,37 @@ const SEARCHED_DSL = readFileSync(
   'utf8',
 );
 
+/** A diagram whose nodes move when its `animate` lines are given the other style. */
+const MESH_DSL = readFileSync(
+  new URL('../src/scene/__tests__/fixtures/09-dense-mesh.dav', import.meta.url),
+  'utf8',
+);
+const OTHER_STYLE: Record<string, string> = {
+  '-->': '..>',
+  '..>': '-->',
+  '<->': '<.>',
+  '<.>': '<->',
+};
+const MESH_TURNED = MESH_DSL.split('\n')
+  .map((line) =>
+    /^\s*animate /.test(line)
+      ? line.replace(/-->|\.\.>|<->|<\.>/, (arrow) => OTHER_STYLE[arrow] ?? arrow)
+      : line,
+  )
+  .join('\n');
+
+/** Where each node is drawn, in the coordinates of the diagram, whatever the camera does. */
+function placesOf(page: Page): Promise<Record<string, string>> {
+  return page.locator('.dav-node').evaluateAll((nodes) =>
+    Object.fromEntries(
+      nodes.map((node) => {
+        const box = (node as SVGGraphicsElement).getBBox();
+        return [node.getAttribute('data-id') ?? '', `${Math.round(box.x)},${Math.round(box.y)}`];
+      }),
+    ),
+  );
+}
+
 /** Serves the page under the policy the extension gives its webview, with or without workers. */
 async function underWebviewPolicy(page: Page, workers: boolean): Promise<void> {
   const policy = [
@@ -94,6 +125,33 @@ test.describe('searching for where the zones go', () => {
     await sendDsl(page, largeDiagram('node more'), 'file:///other.dav');
     await expect(page.locator('.dav-node')).toHaveCount(41);
     expect(page.workers()).toHaveLength(1);
+  });
+
+  test('lays a diagram edited in the preview out as it is laid out when opened', async ({
+    browser,
+  }) => {
+    const opened = async (text: string) => {
+      const page = await browser.newPage();
+      await underWebviewPolicy(page, true);
+      await openWebview(page, text);
+      await expect(page.locator('.dav-node')).toHaveCount(22);
+      const where = await placesOf(page);
+      await page.close();
+      return where;
+    };
+    const before = await opened(MESH_DSL);
+    const after = await opened(MESH_TURNED);
+    // The style of the lines moves nodes in this diagram, or this test proves nothing.
+    expect(after).not.toEqual(before);
+
+    // The edit is drawn at once on the layout the diagram had, and then on its own.
+    const page = await browser.newPage();
+    await underWebviewPolicy(page, true);
+    await openWebview(page, MESH_DSL);
+    await expect.poll(() => placesOf(page)).toEqual(before);
+    await sendDsl(page, MESH_TURNED);
+    await expect.poll(() => placesOf(page)).toEqual(after);
+    await page.close();
   });
 
   test('runs on the page itself where workers are not allowed', async ({ page }) => {

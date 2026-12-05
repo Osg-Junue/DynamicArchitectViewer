@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasFatalError, parse } from '../../dsl';
-import { adoptLayout } from '../../layout';
+import { adoptLayout, planLayout } from '../../layout';
 import { DocumentSession, type SessionView } from '../documentSession';
 import { SETTLE_MS, ZonePlanner } from '../zonePlanner';
 import { FakeWorker } from './fakeWorker';
@@ -24,6 +24,9 @@ step "Two" {
 `;
 /** A text with an error and nothing to draw. */
 const BROKEN = 'dav 1\nnode\n';
+/** The text with something added to the name of its first node. */
+const renameFirst = (text: string, more: string): string =>
+  text.replace(/(node \w+ ")([^"]*)(")/, `$1$2${more}$3`);
 
 /** Everything the session told the page, in order. */
 function setup() {
@@ -135,6 +138,45 @@ describe('DocumentSession', () => {
     told.length = 0;
     session.cursorMoved(offset);
     expect(told).toEqual(['cursor null step 1']);
+  });
+
+  it('draws a renamed node at once on the layout it had, and again only where its own differs', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED });
+    worker.answer();
+    told.length = 0;
+
+    const renamed = renameFirst(SEARCHED, ' 2');
+    session.docChanged({ dsl: renamed });
+    expect(told).toEqual(['text ok', 'show 9 nodes']);
+    expect(session.valid.dsl).toBe(renamed);
+    // Its own layout is still worked out. It places every node as before, so nothing is drawn again.
+    expect(worker.posted).toHaveLength(2);
+    worker.answer();
+    expect(told).toEqual(['text ok', 'show 9 nodes']);
+
+    session.docChanged({ dsl: renameFirst(SEARCHED, ' 3') });
+    const request = worker.posted.at(-1);
+    if (!request) throw new Error('nothing was posted');
+    const own = planLayout(request.doc);
+    const [id, rect] = Object.entries(own.nodes)[0] ?? [];
+    if (!id || !rect) throw new Error('no node');
+    own.nodes[id] = { ...rect, y: rect.y + 1000 };
+    worker.onmessage?.({ data: { key: request.key, layout: own } });
+    expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok', 'show 9 nodes', 'show 9 nodes']);
+    expect(session.valid.layout).toBe(own);
+  });
+
+  it('places a cursor at once in a text drawn on the layout it had', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED });
+    worker.answer();
+    told.length = 0;
+
+    const renamed = renameFirst(SEARCHED, ' 2');
+    session.docChanged({ dsl: renamed });
+    session.cursorMoved(renamed.indexOf('step "Reserve stock"') + 8);
+    expect(told).toEqual(['text ok', 'show 9 nodes', 'cursor null step 1']);
   });
 
   it('shows the last diagram again when a broken text arrives during the search', () => {
