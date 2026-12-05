@@ -157,19 +157,19 @@
     "test": "npm run build:runtime && npm run build:skill && npm run build:cli && vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@lezer/common": "^1.5.5",
-    "@lezer/lr": "^1.4.12"
+    "@lezer/common": "^1.5.7",
+    "@lezer/lr": "^1.4.13"
   },
   "devDependencies": {
     "@lezer/generator": "^1.8.1",
-    "@playwright/test": "^1.65.0",
-    "@types/node": "^26.6.6",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
     "@types/vscode": "^1.96.0",
     "@vscode/vsce": "^4.1.0",
-    "fast-check": "^4.10.2",
-    "monaco-editor": "^0.57.0",
+    "fast-check": "^4.11.0",
+    "monaco-editor": "^0.58.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.6",
-    "vitest": "^5.1.0"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }
