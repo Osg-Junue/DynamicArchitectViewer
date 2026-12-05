@@ -290,7 +290,9 @@ describe('nested cloud architecture layout', () => {
     const { doc, layout } = assertContainmentAndDisjointSiblings(MULTI_ACCOUNT_ENTERPRISE);
     const elapsedMs = performance.now() - t0;
 
-    expect(elapsedMs).toBeLessThan(500);
+    // the layout draws the lines of the picture it takes, which the view then uses as they are,
+    // and tries swaps of two nodes on them
+    expect(elapsedMs).toBeLessThan(800);
 
     const netHub = must(layout.groups.net_hub, 'net_hub');
     const workloads = must(layout.groups.workloads, 'workloads');

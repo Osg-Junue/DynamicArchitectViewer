@@ -13,6 +13,10 @@ export interface RailMeasure {
    * drawn rails, in px. Only measured when the evaluator is given those lines.
    */
   flowAgainst?: number;
+  /** Two nodes, as `a|b` with `a < b`, rails of which cross each other: how many times. */
+  tangled?: ReadonlyMap<string, number>;
+  /** How many rail ends stand less than two rail widths from the next on the same face of a node. */
+  crowdedEnds?: number;
   y1: number;
   /** Restores the scene router's 1-slot cache to this routed layout so `resolveView` hits cache. */
   pin?: () => void;
@@ -38,4 +42,25 @@ export function registerRailEvaluator(evaluator: RailEvaluator | undefined): voi
 /** Returns the currently registered rail evaluator, if any. */
 export function getRailEvaluator(): RailEvaluator | undefined {
   return railEvaluator;
+}
+
+/**
+ * Measures a layout quickly, against the layout last measured in full by the rail evaluator:
+ * only the links at the `moved` nodes are routed again.
+ */
+export type QuickRailEvaluator = (
+  doc: DavDocument,
+  layout: Layout,
+  moved: readonly string[],
+  flow?: ReadonlyArray<readonly [string, string]>,
+) => RailMeasure;
+
+let quickRailEvaluator: QuickRailEvaluator | undefined;
+
+export function registerQuickRailEvaluator(evaluator: QuickRailEvaluator | undefined): void {
+  quickRailEvaluator = evaluator;
+}
+
+export function getQuickRailEvaluator(): QuickRailEvaluator | undefined {
+  return quickRailEvaluator;
 }

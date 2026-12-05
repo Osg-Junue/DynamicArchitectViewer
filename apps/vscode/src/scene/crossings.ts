@@ -39,9 +39,23 @@ export function measureRailsFromEdges(edges: readonly RoutedEdgeLike[]): Omit<Ra
   let railBends = 0;
   let length = 0;
   let left = 0;
+  const tangled = new Map<string, number>();
+  // the ends of the rails on each face of a node, by where they stand along the face
+  const ends = new Map<string, number[]>();
+  const end = (id: string, at: Pt | undefined, next: Pt | undefined): void => {
+    if (!at || !next) return;
+    const level = Math.abs(next[0] - at[0]) > Math.abs(next[1] - at[1]);
+    const side = level ? (next[0] > at[0] ? 'r' : 'l') : next[1] > at[1] ? 'b' : 't';
+    const key = `${id}|${side}`;
+    const list = ends.get(key) ?? [];
+    list.push(level ? at[1] : at[0]);
+    ends.set(key, list);
+  };
   for (const rail of rails) {
     const { pts } = rail;
     railBends += Math.max(0, pts.length - 2);
+    end(rail.from, pts[0], pts[1]);
+    end(rail.to, pts[pts.length - 1], pts[pts.length - 2]);
     for (let i = 1; i < pts.length; i++) {
       const p0 = pts[i - 1];
       const p1 = pts[i];
@@ -78,13 +92,32 @@ export function measureRailsFromEdges(edges: readonly RoutedEdgeLike[]): Omit<Ra
       }
       if (shared === 0) crossings += count;
       else sharedCrossings += count;
+      if (count > 0) {
+        // each end of the one with each end of the other: two nodes whose rails cross
+        for (const x of [a.from, a.to])
+          for (const y of [b.from, b.to])
+            if (x !== y) {
+              const key = x < y ? `${x}|${y}` : `${y}|${x}`;
+              tangled.set(key, (tangled.get(key) ?? 0) + count);
+            }
+      }
     }
+  }
+
+  // two ends at one point are one arrowhead of a shared trunk; closer than two rail widths, they nearly touch
+  let crowdedEnds = 0;
+  for (const list of ends.values()) {
+    const at = [...new Set(list.map((v) => Math.round(v * 10) / 10))].sort((a, b) => a - b);
+    for (let i = 1; i < at.length; i++)
+      if ((at[i] as number) - (at[i - 1] as number) < 6) crowdedEnds++;
   }
 
   return {
     crossings,
     sharedCrossings,
     railBends,
+    tangled,
+    crowdedEnds,
     railLen: Math.round(length * 1000) / 1000,
     railLeft: Math.round(left * 1000) / 1000,
     y1: Math.log(crossings + 1) + Math.log(railBends + 1),
