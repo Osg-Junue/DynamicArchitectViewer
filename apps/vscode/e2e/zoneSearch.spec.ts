@@ -23,7 +23,10 @@ const OTHER_STYLE: Record<string, string> = {
 const MESH_TURNED = MESH_DSL.split('\n')
   .map((line) =>
     /^\s*animate /.test(line)
-      ? line.replace(/-->|\.\.>|<->|<\.>/, (arrow) => OTHER_STYLE[arrow] ?? arrow)
+      ? line
+          .split(' ')
+          .map((word) => OTHER_STYLE[word] ?? word)
+          .join(' ')
       : line,
   )
   .join('\n');
