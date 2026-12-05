@@ -88,101 +88,131 @@ for (let fwd = 0; fwd < 4; fwd++) {
 }
 
 /** Module-level grow-only typed-array pool to eliminate multi-MB allocations & GC pauses per search. */
-const searchPool = {
-  run: 0,
-  states: 0,
-  best: new Float64Array(0),
-  cameFrom: new Int32Array(0),
-  stamp: new Uint16Array(0),
-  size: 0,
-  straightCrossVal: new Float32Array(0),
-  straightCrossRun: new Uint32Array(0),
-  friendCrowdRun0: new Uint32Array(0),
-  friendCrowdRun1: new Uint32Array(0),
-  friendVertexRun: new Uint32Array(0),
-  trunkRun0: new Uint32Array(0),
-  trunkRun1: new Uint32Array(0),
-  crowd0: new Float64Array(0),
-  crowd1: new Float64Array(0),
-  crowdRun0: new Uint32Array(0),
-  crowdRun1: new Uint32Array(0),
-  goalRun: new Uint32Array(0),
-  goalCost: new Float64Array(0),
-  zones: 0,
-  homeRun: new Uint32Array(0),
-  w: 0,
-  uprightDoor: new Uint8Array(0),
-  hDistX: new Float64Array(0),
-  trunkHasX: new Uint32Array(0),
-  h: 0,
-  levelDoor: new Uint8Array(0),
-  hDistY: new Float64Array(0),
-  trunkHasY: new Uint32Array(0),
-};
-const heapPool = {
-  cost: new Float64Array(32768),
-  state: new Int32Array(32768),
-};
+let poolRun = 0;
+let poolStampTag = 0;
+let poolStates = 0;
+let poolBest = new Float64Array(0);
+let poolCameFrom = new Int32Array(0);
+let poolStamp = new Uint8Array(0);
+let poolSize = 0;
+let poolStraightCrossVal = new Float32Array(0);
+let poolStraightCrossRun = new Uint32Array(0);
+let poolFriendCrowdRun0 = new Uint32Array(0);
+let poolFriendCrowdRun1 = new Uint32Array(0);
+let poolFriendVertexRun = new Uint32Array(0);
+let poolTrunkRun0 = new Uint32Array(0);
+let poolTrunkRun1 = new Uint32Array(0);
+let poolCrowd0 = new Float64Array(0);
+let poolCrowd1 = new Float64Array(0);
+let poolCrowdRun0 = new Uint32Array(0);
+let poolCrowdRun1 = new Uint32Array(0);
+let poolGoalRun = new Uint32Array(0);
+let poolGoalCost = new Float64Array(0);
+let poolZones = 0;
+let poolHomeMult = new Float64Array(0);
+let poolW = 0;
+let poolUprightDoor = new Uint8Array(0);
+let poolHDistX = new Float64Array(0);
+let poolTrunkHasX = new Uint32Array(0);
+let poolH = 0;
+let poolLevelDoor = new Uint8Array(0);
+let poolHDistY = new Float64Array(0);
+let poolTrunkHasY = new Uint32Array(0);
+let heapCostPool = new Float64Array(32768);
+heapCostPool[0] = Number.NEGATIVE_INFINITY;
+let heapStatePool = new Int32Array(32768);
+let vCrossL = 0;
+let vCrossR = 0;
+let scMinLevel = 0;
+let scMaxLevel = -1;
+let scMinUpright = 0;
+let scMaxUpright = -1;
+let scMinGoalExtra = 0.5;
+let scSEndX0 = 0;
+let scSEndX1 = -1;
+let scSEndY0 = 0;
+let scSEndY1 = -1;
+let scGEndX0 = 0;
+let scGEndX1 = -1;
+let scGEndY0 = 0;
+let scGEndY1 = -1;
 
 function ensurePool(states: number, size: number, zones: number, W: number, H: number): void {
-  if (states > searchPool.states) {
-    searchPool.states = states;
-    searchPool.best = new Float64Array(states);
-    searchPool.cameFrom = new Int32Array(states);
-    searchPool.stamp = new Uint16Array(states);
+  if (states > poolStates) {
+    poolStates = states;
+    poolBest = new Float64Array(states);
+    poolCameFrom = new Int32Array(states);
+    poolStamp = new Uint8Array(states);
   }
-  if (size > searchPool.size) {
-    searchPool.size = size;
-    searchPool.straightCrossVal = new Float32Array(size * 2);
-    searchPool.straightCrossRun = new Uint32Array(size * 2);
-    searchPool.friendCrowdRun0 = new Uint32Array(size);
-    searchPool.friendCrowdRun1 = new Uint32Array(size);
-    searchPool.friendVertexRun = new Uint32Array(size);
-    searchPool.trunkRun0 = new Uint32Array(size);
-    searchPool.trunkRun1 = new Uint32Array(size);
-    searchPool.crowd0 = new Float64Array(size);
-    searchPool.crowd1 = new Float64Array(size);
-    searchPool.crowdRun0 = new Uint32Array(size);
-    searchPool.crowdRun1 = new Uint32Array(size);
-    searchPool.goalRun = new Uint32Array(size);
-    searchPool.goalCost = new Float64Array(size * 4);
+  if (size > poolSize) {
+    poolSize = size;
+    poolStraightCrossVal = new Float32Array(size * 2);
+    poolStraightCrossRun = new Uint32Array(size * 2);
+    poolFriendCrowdRun0 = new Uint32Array(size);
+    poolFriendCrowdRun1 = new Uint32Array(size);
+    poolFriendVertexRun = new Uint32Array(size);
+    poolTrunkRun0 = new Uint32Array(size);
+    poolTrunkRun1 = new Uint32Array(size);
+    poolCrowd0 = new Float64Array(size);
+    poolCrowd1 = new Float64Array(size);
+    poolCrowdRun0 = new Uint32Array(size);
+    poolCrowdRun1 = new Uint32Array(size);
+    poolGoalRun = new Uint32Array(size);
+    poolGoalCost = new Float64Array(size * 4);
   }
-  if (zones > searchPool.zones) {
-    searchPool.zones = zones;
-    searchPool.homeRun = new Uint32Array(zones);
+  if (zones + 1 > poolZones) {
+    poolZones = zones + 1;
+    poolHomeMult = new Float64Array(zones + 1);
   }
-  if (W > searchPool.w) {
-    searchPool.w = W;
-    searchPool.uprightDoor = new Uint8Array(W);
-    searchPool.hDistX = new Float64Array(W);
-    searchPool.trunkHasX = new Uint32Array(W);
+  if (W > poolW) {
+    poolW = W;
+    poolUprightDoor = new Uint8Array(W);
+    poolHDistX = new Float64Array(W);
+    poolTrunkHasX = new Uint32Array(W);
   }
-  if (H > searchPool.h) {
-    searchPool.h = H;
-    searchPool.levelDoor = new Uint8Array(H);
-    searchPool.hDistY = new Float64Array(H);
-    searchPool.trunkHasY = new Uint32Array(H);
+  if (H > poolH) {
+    poolH = H;
+    poolLevelDoor = new Uint8Array(H);
+    poolHDistY = new Float64Array(H);
+    poolTrunkHasY = new Uint32Array(H);
   }
 }
 
 function nextGlobalRun(): number {
-  if (searchPool.run >= 32760) {
-    searchPool.stamp.fill(0);
-    searchPool.straightCrossRun.fill(0);
-    searchPool.friendCrowdRun0.fill(0);
-    searchPool.friendCrowdRun1.fill(0);
-    searchPool.friendVertexRun.fill(0);
-    searchPool.trunkRun0.fill(0);
-    searchPool.trunkRun1.fill(0);
-    searchPool.trunkHasX.fill(0);
-    searchPool.trunkHasY.fill(0);
-    searchPool.crowdRun0.fill(0);
-    searchPool.crowdRun1.fill(0);
-    searchPool.goalRun.fill(0);
-    searchPool.homeRun.fill(0);
-    searchPool.run = 0;
+  if (poolRun >= 0xfffffff0) {
+    poolStraightCrossRun.fill(0);
+    poolFriendCrowdRun0.fill(0);
+    poolFriendCrowdRun1.fill(0);
+    poolFriendVertexRun.fill(0);
+    poolTrunkRun0.fill(0);
+    poolTrunkRun1.fill(0);
+    poolTrunkHasX.fill(0);
+    poolTrunkHasY.fill(0);
+    poolCrowdRun0.fill(0);
+    poolCrowdRun1.fill(0);
+    poolGoalRun.fill(0);
+    poolRun = 0;
   }
-  return ++searchPool.run;
+  return ++poolRun;
+}
+
+function nextStampTag(): number {
+  if (poolStampTag >= 252) {
+    poolStamp.fill(0);
+    poolStampTag = 0;
+  }
+  poolStampTag += 4;
+  return poolStampTag;
+}
+
+function growHeapPool(): void {
+  const nextCap = heapCostPool.length * 2;
+  const nc = new Float64Array(nextCap);
+  nc.set(heapCostPool);
+  const ns = new Int32Array(nextCap);
+  ns.set(heapStatePool);
+  heapCostPool = nc;
+  heapStatePool = ns;
 }
 
 /** The first of the sorted `values` that is no less than `value`; their number when none is. */
@@ -222,18 +252,6 @@ export class RouteSearch {
   readonly #edgeStyle: Uint8Array;
   readonly #edgeFromRole: Uint8Array;
   readonly #edgeToRole: Uint8Array;
-  readonly #best: Float64Array;
-  readonly #cameFrom: Int32Array;
-  readonly #stamp: Uint16Array;
-  readonly #straightCrossVal: Float32Array;
-  readonly #straightCrossRun: Uint32Array;
-  readonly #friendCrowdRun0: Uint32Array;
-  readonly #friendCrowdRun1: Uint32Array;
-  readonly #friendVertexRun: Uint32Array;
-  readonly #trunkRun0: Uint32Array;
-  readonly #trunkRun1: Uint32Array;
-  readonly #trunkHasX: Uint32Array;
-  readonly #trunkHasY: Uint32Array;
   #hasTrunkSibs = false;
   #trunkMult = DEFAULT_TRUNK_MULT;
   #sharedCrossShare = SHARED_STATION_CROSS;
@@ -242,38 +260,12 @@ export class RouteSearch {
   readonly #edgePaths: Array<readonly number[] | undefined>;
   #run = 0;
   readonly #friend: Uint8Array;
-  readonly #crowd: readonly [Float64Array, Float64Array];
-  readonly #crowdRun: readonly [Uint32Array, Uint32Array];
-  readonly #goalRun: Uint32Array;
-  readonly #goalCost: Float64Array;
-  readonly #homeRun: Uint32Array;
-  readonly #levelDoor: Uint8Array;
-  readonly #uprightDoor: Uint8Array;
-  readonly #hDistX: Float64Array;
-  readonly #hDistY: Float64Array;
-  readonly #nearRow: Uint8Array;
-  readonly #nearColumn: Uint8Array;
   readonly #sideUse: Uint8Array;
   readonly #sideInUse: Uint8Array;
   readonly #sideOutUse: Uint8Array;
   /** Per-(node*2 + incoming) door cache invalidated lazily when that node's side-load signature changes. */
   readonly #doorCache: Array<Doors | undefined>;
   readonly #doorSig: Float64Array;
-
-  // Per-search scalar scratch fields populated by `#setupGoalsAndBounds` (0 heap allocations).
-  #minLevel = 0;
-  #maxLevel = -1;
-  #minUpright = 0;
-  #maxUpright = -1;
-  #minGoalExtra = 0.5;
-  #sEndX0 = 0;
-  #sEndX1 = -1;
-  #sEndY0 = 0;
-  #sEndY1 = -1;
-  #gEndX0 = 0;
-  #gEndX1 = -1;
-  #gEndY0 = 0;
-  #gEndY1 = -1;
 
   /** Exact optimal cost of the path returned by the most recent `find`/`reroute` call. */
   lastOptimalCost = Number.POSITIVE_INFINITY;
@@ -317,18 +309,6 @@ export class RouteSearch {
     this.#edgeStyle = edgeStyle;
     this.#edgeFromRole = edgeFromRole;
     this.#edgeToRole = edgeToRole;
-    this.#best = searchPool.best;
-    this.#cameFrom = searchPool.cameFrom;
-    this.#stamp = searchPool.stamp;
-    this.#straightCrossVal = searchPool.straightCrossVal;
-    this.#straightCrossRun = searchPool.straightCrossRun;
-    this.#friendCrowdRun0 = searchPool.friendCrowdRun0;
-    this.#friendCrowdRun1 = searchPool.friendCrowdRun1;
-    this.#friendVertexRun = searchPool.friendVertexRun;
-    this.#trunkRun0 = searchPool.trunkRun0;
-    this.#trunkRun1 = searchPool.trunkRun1;
-    this.#trunkHasX = searchPool.trunkHasX;
-    this.#trunkHasY = searchPool.trunkHasY;
     const adjEdges: number[][] = Array.from({ length: nodes.length }, () => []);
     for (let i = 0; i < edgeEnds.length; i++) {
       const ends = edgeEnds[i] as readonly [number, number];
@@ -338,22 +318,11 @@ export class RouteSearch {
     this.#adjEdges = adjEdges;
     this.#edgePaths = new Array(edgeEnds.length);
     this.#friend = new Uint8Array(edgeEnds.length);
-    this.#nearRow = grid.nearRow;
-    this.#nearColumn = grid.nearCol;
     this.#sideUse = new Uint8Array(nodes.length * 4);
     this.#sideInUse = new Uint8Array(nodes.length * 4);
     this.#sideOutUse = new Uint8Array(nodes.length * 4);
     this.#doorCache = new Array(nodes.length * 2);
     this.#doorSig = new Float64Array(nodes.length * 2).fill(-1);
-    this.#crowd = [searchPool.crowd0, searchPool.crowd1];
-    this.#crowdRun = [searchPool.crowdRun0, searchPool.crowdRun1];
-    this.#goalRun = searchPool.goalRun;
-    this.#goalCost = searchPool.goalCost;
-    this.#homeRun = searchPool.homeRun;
-    this.#levelDoor = searchPool.levelDoor;
-    this.#uprightDoor = searchPool.uprightDoor;
-    this.#hDistX = searchPool.hDistX;
-    this.#hDistY = searchPool.hDistY;
   }
 
   #adjustPorts(edge: RouteEdge, path: readonly number[], delta: 1 | -1, edgeIdx: number): void {
@@ -534,8 +503,8 @@ export class RouteSearch {
   }
 
   #calcCrowd(lane: Lane, which: 0 | 1, stretch: number, checkFriends: boolean): number {
-    const { W, pToX, pToY } = this.#grid;
-    const near = which === 0 ? this.#nearRow : this.#nearColumn;
+    const { W, pToX, pToY, nearRow, nearCol } = this.#grid;
+    const near = which === 0 ? nearRow : nearCol;
     const at = (which === 0 ? pToY[stretch] : pToX[stretch]) as number;
     const step = which === 0 ? W : 1;
     const used = lane.use[stretch] as number;
@@ -561,9 +530,15 @@ export class RouteSearch {
         unrelated += oList.length;
         return;
       }
+      if (!list) {
+        for (let i = 0; i < oList.length; i++) {
+          if (friend[oList[i] as number] === 0) unrelated++;
+        }
+        return;
+      }
       for (let i = 0; i < oList.length; i++) {
         const idx = oList[i] as number;
-        if ((!checkFriends || friend[idx] === 0) && !list?.includes(idx)) unrelated++;
+        if ((!checkFriends || friend[idx] === 0) && !list.includes(idx)) unrelated++;
       }
     };
     if (at > 0 && near[at - 1] === 1) addSide(stretch - step);
@@ -583,23 +558,32 @@ export class RouteSearch {
   }
 
   #crowding(lane: Lane, which: 0 | 1, stretch: number): number {
-    if (this.#crowdRun[which][stretch] === this.#run) return this.#crowd[which][stretch] as number;
+    const cRun = which === 0 ? poolCrowdRun0 : poolCrowdRun1;
+    const cVal = which === 0 ? poolCrowd0 : poolCrowd1;
+    if (cRun[stretch] === this.#run) return cVal[stretch] as number;
     const cost = this.#calcCrowd(lane, which, stretch, true);
-    this.#crowdRun[which][stretch] = this.#run;
-    this.#crowd[which][stretch] = cost;
+    cRun[stretch] = this.#run;
+    cVal[stretch] = cost;
     return cost;
   }
 
   #crossingsAt(state: number, p: number, d: number, nd: number, maxCount: number): number {
     const vertexRoutes = this.#grid.vertexRoutes;
     const list = vertexRoutes[p];
-    if (!list) return 0;
+    if (!list) {
+      vCrossL = 0;
+      vCrossR = 0;
+      return 0;
+    }
     const friend = this.#friend;
-    const cameFrom = this.#cameFrom;
+    const cameFrom = poolCameFrom;
     const back = (d + 2) & 3;
+    const splitBoth = nd < 0;
     const straightNd = nd === d;
-    const ndSide = SIDE_OF[(nd << 2) | d] as number;
+    const ndSide = splitBoth ? 0 : (SIDE_OF[(nd << 2) | d] as number);
     let count = 0;
+    let cL = 0;
+    let cR = 0;
     for (let m = 0; m < list.length; m++) {
       const other = list[m] as number;
       const route = other >> 4;
@@ -607,7 +591,7 @@ export class RouteSearch {
       if (shared === 2) continue;
       const otherBack = (((other >> 2) & 3) + 2) & 3;
       const otherOn = other & 3;
-      if (nd === otherBack || nd === otherOn) continue;
+      if (!splitBoth && (nd === otherBack || nd === otherOn)) continue;
       if (back !== otherBack && back !== otherOn) {
         if (straightNd && otherOn === ((otherBack + 2) & 3)) {
           count += shared !== 0 ? this.#sharedCrossShare : 1;
@@ -624,7 +608,7 @@ export class RouteSearch {
       const parting = ndSide - (SIDE_OF[(otherArm << 2) | d] as number);
       let forward = d;
       let walk = cameFrom[state] as number;
-      let crossed = false;
+      let joinDiff = 9;
       while (walk !== -1) {
         const wList = vertexRoutes[walk >> 4];
         let there = -1;
@@ -643,20 +627,30 @@ export class RouteSearch {
         const thereBack = (((there >> 2) & 3) + 2) & 3;
         const otherFrom = thereBack === forward ? there & 3 : thereBack;
         if (cameArm !== otherFrom) {
-          const joinDiff =
+          joinDiff =
             (SIDE_OF[(cameArm << 2) | forward] as number) -
             (SIDE_OF[(otherFrom << 2) | forward] as number);
-          crossed =
-            (joinDiff > 0 ? 1 : joinDiff < 0 ? -1 : 0) !== (parting > 0 ? 1 : parting < 0 ? -1 : 0);
           break;
         }
         forward = into;
         walk = cameFrom[walk] as number;
       }
-      if (crossed) {
-        count += shared !== 0 ? this.#sharedCrossShare : 1;
-        if (count > maxCount) return count;
+      if (joinDiff !== 9) {
+        const w = shared !== 0 ? this.#sharedCrossShare : 1;
+        if (splitBoth) {
+          if (joinDiff >= 0) cL += w;
+          if (joinDiff <= 0) cR += w;
+        } else if (
+          (joinDiff > 0 ? 1 : joinDiff < 0 ? -1 : 0) !== (parting > 0 ? 1 : parting < 0 ? -1 : 0)
+        ) {
+          count += w;
+          if (count > maxCount) return count;
+        }
       }
+    }
+    if (splitBoth) {
+      vCrossL = cL;
+      vCrossR = cR;
     }
     return count;
   }
@@ -712,21 +706,23 @@ export class RouteSearch {
         friend[idx] = trunkCompat ? (sameDirHub ? 3 : 4) : 1;
       } else friend[idx] = 0;
     }
-    const homeRun = this.#homeRun;
-    for (const zone of edge.home) if (zone < homeRun.length) homeRun[zone] = run;
+    const homeMult = poolHomeMult;
+    homeMult.fill(THROUGH, 0, poolZones);
+    if (edge.contained !== true) homeMult[0] = 1;
+    for (const zone of edge.home) if (zone + 1 < homeMult.length) homeMult[zone + 1] = 1;
 
     // Mark stretches & vertices touched by friendly edges (sharing eFrom or eTo) so the other
     // ~97% of the grid reads O(1) precomputed `unrelCrowd` and `vertexStraightH/V` directly,
     // and mark stretches occupied by trunk-compatible siblings (`friend === 3`) for admissible
     // trunk-sharing attraction.
     const { W, pToX, pToY, nearRow, nearCol } = this.#grid;
-    const fc0 = this.#friendCrowdRun0;
-    const fc1 = this.#friendCrowdRun1;
-    const fv = this.#friendVertexRun;
-    const tr0 = this.#trunkRun0;
-    const tr1 = this.#trunkRun1;
-    const thX = this.#trunkHasX;
-    const thY = this.#trunkHasY;
+    const fc0 = poolFriendCrowdRun0;
+    const fc1 = poolFriendCrowdRun1;
+    const fv = poolFriendVertexRun;
+    const tr0 = poolTrunkRun0;
+    const tr1 = poolTrunkRun1;
+    const thX = poolTrunkHasX;
+    const thY = poolTrunkHasY;
     const edgePaths = this.#edgePaths;
     const box = this.#searchBox;
     const bx0 = box ? box[0] : 0;
@@ -804,7 +800,7 @@ export class RouteSearch {
     let cost = starts.get(p0)?.[d0] ?? Number.POSITIVE_INFINITY;
     if (!Number.isFinite(cost)) return Number.POSITIVE_INFINITY;
 
-    const homeRun = this.#homeRun;
+    const homeMult = poolHomeMult;
     const friend = this.#friend;
     let d = d0;
     let turns = 0;
@@ -829,8 +825,7 @@ export class RouteSearch {
       const length = level
         ? Math.abs((xs[nx] as number) - (xs[ix] as number))
         : Math.abs((ys[ny] as number) - (ys[iy] as number));
-      const zone = lane.zone[stretch] as number;
-      const foreign = zone >= 0 ? homeRun[zone] !== run : edge.contained === true;
+      const zoneMult = homeMult[(lane.zone[stretch] as number) + 1] as number;
       const onEndpointCenterline = level
         ? (iy === startY && startNode.mountedAxis !== 'y') ||
           (iy === goalY && goalNode.mountedAxis !== 'y')
@@ -838,12 +833,12 @@ export class RouteSearch {
           (ix === goalX && goalNode.mountedAxis !== 'x');
       const alongBorder = lane.border[stretch] === 1 && !onEndpointCenterline;
       const trunkMult =
-        this.#hasTrunkSibs && (level ? this.#trunkRun0 : this.#trunkRun1)[stretch] === run
+        this.#hasTrunkSibs && (level ? poolTrunkRun0 : poolTrunkRun1)[stretch] === run
           ? this.#trunkMult
           : 1;
       let step =
         length *
-        (foreign ? THROUGH : 1) *
+        zoneMult *
         (lane.badge[stretch] === 1 ? UNDER_BADGE : 1) *
         (alongBorder ? ALONG_BORDER : 1) *
         trunkMult *
@@ -1015,12 +1010,12 @@ export class RouteSearch {
     const startNode = this.#nodes[edge.from] as RouteNode;
     const goalNode = this.#nodes[edge.to] as RouteNode;
     const goalBorder = goalNode.groupBorder;
-    const goalRun = this.#goalRun;
-    const goalCost = this.#goalCost;
-    const levelDoor = this.#levelDoor;
-    const uprightDoor = this.#uprightDoor;
-    const hDistX = this.#hDistX;
-    const hDistY = this.#hDistY;
+    const goalRun = poolGoalRun;
+    const goalCost = poolGoalCost;
+    const levelDoor = poolLevelDoor;
+    const uprightDoor = poolUprightDoor;
+    const hDistX = poolHDistX;
+    const hDistY = poolHDistY;
     levelDoor.fill(0, 0, H);
     uprightDoor.fill(0, 0, W);
 
@@ -1028,8 +1023,8 @@ export class RouteSearch {
     // `minGoalExtra` uses the same weighted 1D metric (exact triangle inequality).
     const hasTrunk = this.#hasTrunkSibs && this.#trunkMult < 1;
     const tMult = this.#trunkMult;
-    const thX = this.#trunkHasX;
-    const thY = this.#trunkHasY;
+    const thX = poolTrunkHasX;
+    const thY = poolTrunkHasY;
     const fill1D = (
       out: Float64Array,
       coords: readonly number[],
@@ -1120,23 +1115,13 @@ export class RouteSearch {
             lowerBound(ys, node.station.y - reachEnd),
             lowerBound(ys, node.area.y + node.area.height + reachEnd + 1e-9) - 1,
           ];
-    [this.#sEndX0, this.#sEndX1, this.#sEndY0, this.#sEndY1] = endBox(startNode);
-    [this.#gEndX0, this.#gEndX1, this.#gEndY0, this.#gEndY1] = endBox(goalNode);
-    this.#minLevel = minLevel;
-    this.#maxLevel = maxLevel;
-    this.#minUpright = minUpright;
-    this.#maxUpright = maxUpright;
-    this.#minGoalExtra = minGoalExtra;
-  }
-
-  #growHeap(): void {
-    const nextCap = heapPool.cost.length * 2;
-    const nc = new Float64Array(nextCap);
-    nc.set(heapPool.cost);
-    const ns = new Int32Array(nextCap);
-    ns.set(heapPool.state);
-    heapPool.cost = nc;
-    heapPool.state = ns;
+    [scSEndX0, scSEndX1, scSEndY0, scSEndY1] = endBox(startNode);
+    [scGEndX0, scGEndX1, scGEndY0, scGEndY1] = endBox(goalNode);
+    scMinLevel = minLevel;
+    scMaxLevel = maxLevel;
+    scMinUpright = minUpright;
+    scMaxUpright = maxUpright;
+    scMinGoalExtra = minGoalExtra;
   }
 
   #seedStarts(
@@ -1153,18 +1138,18 @@ export class RouteSearch {
     maxIy: number,
   ): number {
     const { pToX, pToY } = this.#grid;
-    const best = this.#best;
-    const cameFrom = this.#cameFrom;
-    const stamp = this.#stamp;
-    const levelDoor = this.#levelDoor;
-    const uprightDoor = this.#uprightDoor;
-    const hDistX = this.#hDistX;
-    const hDistY = this.#hDistY;
-    const minLevel = this.#minLevel;
-    const maxLevel = this.#maxLevel;
-    const minUpright = this.#minUpright;
-    const maxUpright = this.#maxUpright;
-    const minGoalExtra = this.#minGoalExtra;
+    const best = poolBest;
+    const cameFrom = poolCameFrom;
+    const stamp = poolStamp;
+    const levelDoor = poolLevelDoor;
+    const uprightDoor = poolUprightDoor;
+    const hDistX = poolHDistX;
+    const hDistY = poolHDistY;
+    const minLevel = scMinLevel;
+    const maxLevel = scMaxLevel;
+    const minUpright = scMinUpright;
+    const maxUpright = scMaxUpright;
+    const minGoalExtra = scMinGoalExtra;
     const b0 = BEND_COSTS[0];
     const b1 = BEND_COSTS[1];
     const limitTurns = maxTurns <= 3;
@@ -1214,17 +1199,18 @@ export class RouteSearch {
         best[state] = cost;
         cameFrom[state] = -1;
         stamp[state] = openTag;
-        if (heapSize >= heapPool.cost.length) this.#growHeap();
-        const hc = heapPool.cost;
-        const hs = heapPool.state;
-        let hi = heapSize++;
-        while (hi > 0) {
-          const par = (hi - 1) >> 1;
-          const pc = hc[par] as number;
-          if (pc <= f) break;
+        if (heapSize + 1 >= heapCostPool.length) growHeapPool();
+        const hc = heapCostPool;
+        const hs = heapStatePool;
+        let hi = ++heapSize;
+        let par = hi >> 1;
+        let pc = hc[par] as number;
+        while (pc > f) {
           hc[hi] = pc;
           hs[hi] = hs[par] as number;
           hi = par;
+          par = hi >> 1;
+          pc = hc[par] as number;
         }
         hc[hi] = f;
         hs[hi] = state;
@@ -1235,22 +1221,22 @@ export class RouteSearch {
 
   #laneCrowd(isUp: 0 | 1, stretch: number, run: number): number {
     const lane = isUp === 0 ? this.#grid.level : this.#grid.upright;
-    const fcRun = isUp === 0 ? this.#friendCrowdRun0 : this.#friendCrowdRun1;
+    const fcRun = isUp === 0 ? poolFriendCrowdRun0 : poolFriendCrowdRun1;
     if (fcRun[stretch] !== run) {
       return lane.unrelCrowdDirty[stretch] === 0
         ? (lane.unrelCrowd[stretch] as number)
         : this.#computeUnrelCrowd(lane, isUp, stretch);
     }
-    const cRun = this.#crowdRun[isUp];
+    const cRun = isUp === 0 ? poolCrowdRun0 : poolCrowdRun1;
     return cRun[stretch] === run
-      ? (this.#crowd[isUp][stretch] as number)
+      ? ((isUp === 0 ? poolCrowd0 : poolCrowd1)[stretch] as number)
       : this.#crowding(lane, isUp, stretch);
   }
 
   #friendlyStraightCross(p: number, nd: number, isUp: 0 | 1, run: number): number {
     const scKey = (p << 1) | isUp;
-    if (this.#straightCrossRun[scKey] === run) {
-      return this.#straightCrossVal[scKey] as number;
+    if (poolStraightCrossRun[scKey] === run) {
+      return poolStraightCrossVal[scKey] as number;
     }
     let crossCnt = 0;
     const vList = this.#grid.vertexRoutes[p];
@@ -1267,13 +1253,13 @@ export class RouteSearch {
         }
       }
     }
-    this.#straightCrossRun[scKey] = run;
-    this.#straightCrossVal[scKey] = crossCnt;
+    poolStraightCrossRun[scKey] = run;
+    poolStraightCrossVal[scKey] = crossCnt;
     return crossCnt;
   }
 
   #extractPath(state: number, cost: number): number[] {
-    const cameFrom = this.#cameFrom;
+    const cameFrom = poolCameFrom;
     const path: number[] = [];
     for (let s = state; s !== -1; s = cameFrom[s] as number) path.push(s >> 4);
     this.lastOptimalCost = cost;
@@ -1315,29 +1301,6 @@ export class RouteSearch {
     return count;
   }
 
-  #vertexCrossCnt(
-    state: number,
-    p: number,
-    d: number,
-    nd: number,
-    isUp: 0 | 1,
-    vMask: number,
-    revDBit: number,
-    run: number,
-    maxCount: number,
-  ): number {
-    if ((vMask & revDBit) !== 0) {
-      return this.#crossingsAt(state, p, d, nd, maxCount);
-    }
-    if (nd !== d) return 0;
-    if (this.#friendVertexRun[p] !== run) {
-      return isUp === 0
-        ? (this.#grid.vertexStraightV[p] as number)
-        : (this.#grid.vertexStraightH[p] as number);
-    }
-    return (vMask & (1 << ((d + 1) & 3))) !== 0 ? this.#friendlyStraightCross(p, nd, isUp, run) : 0;
-  }
-
   #findPrepared(
     edge: RouteEdge,
     run: number,
@@ -1356,7 +1319,7 @@ export class RouteSearch {
     searchBox?: readonly [number, number, number, number],
   ): number[] | undefined {
     const grid = this.#grid;
-    const { W, H, vertexUse, vertexDirs, pToX, pToY } = grid;
+    const { W, vertexUse, pToX, pToY } = grid;
     const startNode = this.#nodes[edge.from] as RouteNode;
     const goalNode = this.#nodes[edge.to] as RouteNode;
     const goalIsBorder = Boolean(goalNode.groupBorder);
@@ -1364,66 +1327,48 @@ export class RouteSearch {
 
     this.#setupGoalsAndBounds(edge, run, goals, goal);
 
-    const best = this.#best;
-    const cameFrom = this.#cameFrom;
-    const stamp = this.#stamp;
-    const openTag = run * 2;
-    const closedTag = openTag + 1;
-    const goalRun = this.#goalRun;
-    const goalCost = this.#goalCost;
-    const homeRun = this.#homeRun;
-    const levelDoor = this.#levelDoor;
-    const uprightDoor = this.#uprightDoor;
-    const hDistX = this.#hDistX;
-    const hDistY = this.#hDistY;
-    const minLevel = this.#minLevel;
-    const maxLevel = this.#maxLevel;
-    const minUpright = this.#minUpright;
-    const maxUpright = this.#maxUpright;
-    const minGoalExtra = this.#minGoalExtra;
-    const sEndX0 = this.#sEndX0;
-    const sEndX1 = this.#sEndX1;
-    const sEndY0 = this.#sEndY0;
-    const sEndY1 = this.#sEndY1;
-    const gEndX0 = this.#gEndX0;
-    const gEndX1 = this.#gEndX1;
-    const gEndY0 = this.#gEndY0;
-    const gEndY1 = this.#gEndY1;
-
-    const b0 = BEND_COSTS[0];
-    const b1 = BEND_COSTS[1];
-    const b2 = BEND_COSTS[2];
+    const best = poolBest;
+    const cameFrom = poolCameFrom;
+    const stamp = poolStamp;
+    const startOpenTag = nextStampTag();
+    const openTag = startOpenTag + 2;
+    const goalRun = poolGoalRun;
+    const homeMult = poolHomeMult;
+    const levelDoor = poolLevelDoor;
+    const uprightDoor = poolUprightDoor;
+    const hDistX = poolHDistX;
+    const hDistY = poolHDistY;
+    const minLevel = scMinLevel;
+    const maxLevel = scMaxLevel;
+    const minUpright = scMinUpright;
+    const maxUpright = scMaxUpright;
+    const minGoalExtra = scMinGoalExtra;
     const bendRem0 = BEND_REM;
     let cutoff = maxCost;
 
     const lvlBlock = grid.level.block;
-    const lvlDoorArr = grid.level.door;
     const lvlZone = grid.level.zone;
     const lvlPlain = grid.level.plainBase;
     const lvlFull = grid.level.fullBase;
     const lvlNearUse = grid.level.nearUse;
-    const lvlTrunkRun = this.#trunkRun0;
     const upBlock = grid.upright.block;
-    const upDoorArr = grid.upright.door;
     const upZone = grid.upright.zone;
     const upPlain = grid.upright.plainBase;
     const upFull = grid.upright.fullBase;
     const upNearUse = grid.upright.nearUse;
-    const upTrunkRun = this.#trunkRun1;
     const hasTrunk = this.#hasTrunkSibs && this.#trunkMult < 1;
     const tMult = this.#trunkMult;
 
-    const startNotMountedY = startNode.mountedAxis !== 'y';
-    const goalNotMountedY = goalNode.mountedAxis !== 'y';
-    const startNotMountedX = startNode.mountedAxis !== 'x';
-    const goalNotMountedX = goalNode.mountedAxis !== 'x';
-    const contained = edge.contained === true;
+    const cStartY = startNode.mountedAxis !== 'y' ? startY : -1;
+    const cGoalY = goalNode.mountedAxis !== 'y' ? goalY : -1;
+    const cStartX = startNode.mountedAxis !== 'x' ? startX : -1;
+    const cGoalX = goalNode.mountedAxis !== 'x' ? goalX : -1;
     const eFrom = edge.from;
     const eTo = edge.to;
     const minIx = searchBox ? searchBox[0] : 0;
     const maxIx = searchBox ? searchBox[1] : W - 1;
     const minIy = searchBox ? searchBox[2] : 0;
-    const maxIy = searchBox ? searchBox[3] : H - 1;
+    const maxIy = searchBox ? searchBox[3] : grid.H - 1;
     const limitTurns = maxTurns <= 3;
 
     let heapSize = this.#seedStarts(
@@ -1431,7 +1376,7 @@ export class RouteSearch {
       goalX,
       goalY,
       goalIsBorder,
-      openTag,
+      startOpenTag,
       cutoff,
       maxTurns,
       minIx,
@@ -1439,22 +1384,23 @@ export class RouteSearch {
       minIy,
       maxIy,
     );
-    let heapCost = heapPool.cost;
-    let heapState = heapPool.state;
+    let heapCost = heapCostPool;
+    let heapState = heapStatePool;
     let heapCap = heapCost.length;
 
     while (heapSize > 0) {
-      if ((heapCost[0] as number) > cutoff) break;
-      const state = heapState[0] as number;
-      const last = --heapSize;
-      if (last > 0) {
+      if ((heapCost[1] as number) > cutoff) break;
+      const state = heapState[1] as number;
+      const last = heapSize--;
+      if (last > 1) {
         const lc = heapCost[last] as number;
         const ls = heapState[last] as number;
-        let i = 0;
-        for (;;) {
-          let ch = (i << 1) + 1;
-          if (ch >= last) break;
-          if (ch + 1 < last && (heapCost[ch + 1] as number) < (heapCost[ch] as number)) ch++;
+        heapCost[last] = Number.POSITIVE_INFINITY;
+        let i = 1;
+        const half = heapSize >> 1;
+        while (i <= half) {
+          const l = i << 1;
+          const ch = l + Number((heapCost[l + 1] as number) < (heapCost[l] as number));
           const cc = heapCost[ch] as number;
           if (cc >= lc) break;
           heapCost[i] = cc;
@@ -1465,8 +1411,9 @@ export class RouteSearch {
         heapState[i] = ls;
       }
 
-      if (stamp[state] === closedTag) continue;
-      stamp[state] = closedTag;
+      const st = stamp[state] as number;
+      if ((st & 1) !== 0) continue;
+      stamp[state] = st + 1;
 
       const p = state >> 4;
       const iy = pToY[p] as number;
@@ -1480,28 +1427,33 @@ export class RouteSearch {
       const d = (state >> 2) & 3;
       const turns = state & 3;
       const cost = best[state] as number;
-      const leaving = turns === 0 && cameFrom[state] === -1;
-      if (!leaving && goalRun[p] === run && Number.isFinite(goalCost[p * 4 + d] as number)) {
+      const leaving = st === startOpenTag;
+      if (
+        !leaving &&
+        (goalIsBorder || ((d & 1) === 0 ? ix === goalX : iy === goalY)) &&
+        goalRun[p] === run &&
+        Number.isFinite(poolGoalCost[p * 4 + d] as number)
+      ) {
         return this.#extractPath(state, cost);
       }
 
       const revD = (d + 2) & 3;
-      const rowIsCenter = (iy === startY && startNotMountedY) || (iy === goalY && goalNotMountedY);
-      const colIsCenter = (ix === startX && startNotMountedX) || (ix === goalX && goalNotMountedX);
-      const vMask = !leaving && vertexUse[p] !== 0 ? (vertexDirs[p] as number) : 0;
-      const revDBit = 1 << revD;
+      const rowIsCenter = iy === cStartY || iy === cGoalY;
+      const colIsCenter = ix === cStartX || ix === cGoalX;
+      const vUse = !leaving ? (vertexUse[p] as number) : 0;
+      let splitDone = false;
       const isNearEnd =
-        (ix >= sEndX0 && ix <= sEndX1 && iy >= sEndY0 && iy <= sEndY1) ||
-        (ix >= gEndX0 && ix <= gEndX1 && iy >= gEndY0 && iy <= gEndY1);
+        (ix >= scSEndX0 && ix <= scSEndX1 && iy >= scSEndY0 && iy <= scSEndY1) ||
+        (ix >= scGEndX0 && ix <= scGEndX1 && iy >= scGEndY0 && iy <= scGEndY1);
 
-      for (let nd = 0; nd < 4; nd++) {
-        if (nd === revD || (leaving && nd !== d)) continue;
+      const ndEnd = leaving ? d + 1 : 4;
+      for (let nd = leaving ? d : 0; nd < ndEnd; nd++) {
+        if (nd === revD) continue;
         let nx = ix;
         let ny = iy;
         let q: number;
         let stretch: number;
         let step: number;
-        let hasCrowd: boolean;
         const isUp: 0 | 1 = (nd & 1) as 0 | 1;
         if (isUp === 0) {
           if (nd === RIGHT) {
@@ -1516,18 +1468,19 @@ export class RouteSearch {
             stretch = p - 1;
           }
           const blocker = lvlBlock[stretch] as number;
-          if (blocker === -2) continue;
-          if (
-            blocker >= 0 &&
-            ((blocker !== eFrom && blocker !== eTo) || lvlDoorArr[stretch] === 0)
-          ) {
-            continue;
+          if (blocker !== -1) {
+            if (
+              blocker === -2 ||
+              (blocker !== eFrom && blocker !== eTo) ||
+              grid.level.door[stretch] === 0
+            ) {
+              continue;
+            }
           }
-          step = (rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number;
-          const zone = lvlZone[stretch] as number;
-          if (zone >= 0 ? homeRun[zone] !== run : contained) step *= THROUGH;
-          if (hasTrunk && lvlTrunkRun[stretch] === run) step *= tMult;
-          hasCrowd = lvlNearUse[stretch] !== 0;
+          step =
+            ((rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number) *
+            (homeMult[(lvlZone[stretch] as number) + 1] as number);
+          if (hasTrunk && poolTrunkRun0[stretch] === run) step *= tMult;
         } else {
           if (nd === DOWN) {
             if (iy >= maxIy) continue;
@@ -1541,32 +1494,33 @@ export class RouteSearch {
             stretch = p - W;
           }
           const blocker = upBlock[stretch] as number;
-          if (blocker === -2) continue;
-          if (
-            blocker >= 0 &&
-            ((blocker !== eFrom && blocker !== eTo) || upDoorArr[stretch] === 0)
-          ) {
-            continue;
+          if (blocker !== -1) {
+            if (
+              blocker === -2 ||
+              (blocker !== eFrom && blocker !== eTo) ||
+              grid.upright.door[stretch] === 0
+            ) {
+              continue;
+            }
           }
-          step = (colIsCenter ? upPlain[stretch] : upFull[stretch]) as number;
-          const zone = upZone[stretch] as number;
-          if (zone >= 0 ? homeRun[zone] !== run : contained) step *= THROUGH;
-          if (hasTrunk && upTrunkRun[stretch] === run) step *= tMult;
-          hasCrowd = upNearUse[stretch] !== 0;
+          step =
+            ((colIsCenter ? upPlain[stretch] : upFull[stretch]) as number) *
+            (homeMult[(upZone[stretch] as number) + 1] as number);
+          if (hasTrunk && poolTrunkRun1[stretch] === run) step *= tMult;
         }
 
         let bendExtra = 0;
         let nextTurns = turns;
         if (nd !== d) {
           if (limitTurns && turns >= maxTurns) continue;
-          bendExtra = turns === 0 ? b0 : turns === 1 ? b1 : b2;
+          bendExtra = turns === 0 ? 40 : turns === 1 ? 52 : 115;
           nextTurns = limitTurns ? turns + 1 : turns < 2 ? turns + 1 : 2;
           if (isNearEnd) bendExtra += this.#endTurnExtra(eFrom, eTo, ix, iy, revD, nd);
         }
         let endExtra = 0;
         let isGoalHit = false;
-        if (goalRun[q] === run) {
-          const arrival = goalCost[q * 4 + nd] as number;
+        if ((goalIsBorder || (isUp === 0 ? nx === goalX : ny === goalY)) && goalRun[q] === run) {
+          const arrival = poolGoalCost[q * 4 + nd] as number;
           if (Number.isFinite(arrival)) {
             endExtra = arrival + (!goalIsBorder && nd === UP ? OWN_LABELS : 0);
             isGoalHit = true;
@@ -1575,77 +1529,116 @@ export class RouteSearch {
         if (leaving && !startIsBorder && nd === DOWN) endExtra += OWN_LABELS;
 
         let total = cost + (step + bendExtra + endExtra);
-        if (total > cutoff) continue;
-
-        const rawD = (hDistX[nx] as number) + (hDistY[ny] as number);
-        if (!isGoalHit && total + rawD + minGoalExtra > cutoff) continue;
 
         const next = (q << 4) | (nd << 2) | nextTurns;
         let bestCap =
-          (stamp[next] as number) >= openTag ? (best[next] as number) : Number.POSITIVE_INFINITY;
+          (stamp[next] as number) >= startOpenTag
+            ? (best[next] as number)
+            : Number.POSITIVE_INFINITY;
         if (bestCap <= total) continue;
 
         if (nextTurns > 0) {
           const f0 = next - nextTurns;
-          if ((stamp[f0] as number) >= openTag && cameFrom[f0] !== -1) {
+          if ((stamp[f0] as number) >= openTag) {
             const c0 = best[f0] as number;
+            if (c0 <= total) continue;
             if (c0 < bestCap) bestCap = c0;
           }
-          if (nextTurns >= 2 && (stamp[f0 + 1] as number) >= openTag) {
-            const c1 = best[f0 + 1] as number;
-            if (c1 < bestCap) bestCap = c1;
+          if (nextTurns >= 2) {
+            if ((stamp[f0 + 1] as number) >= openTag) {
+              const c1 = best[f0 + 1] as number;
+              if (c1 <= total) continue;
+              if (c1 < bestCap) bestCap = c1;
+            }
+            if (nextTurns === 3 && (stamp[f0 + 2] as number) >= openTag) {
+              const c2 = best[f0 + 2] as number;
+              if (c2 <= total) continue;
+              if (c2 < bestCap) bestCap = c2;
+            }
           }
-          if (nextTurns === 3 && (stamp[f0 + 2] as number) >= openTag) {
-            const c2 = best[f0 + 2] as number;
-            if (c2 < bestCap) bestCap = c2;
-          }
-          if (bestCap <= total) continue;
         }
 
         let bendRem = 0;
         if (!goalIsBorder && !isGoalHit) {
-          let more: number;
-          if (nd === RIGHT)
-            more = levelDoor[ny] === 1 && goalX >= nx ? 0 : maxUpright >= nx ? 1 : 2;
-          else if (nd === LEFT)
-            more = levelDoor[ny] === 1 && goalX <= nx ? 0 : minUpright <= nx ? 1 : 2;
-          else if (nd === DOWN)
-            more = uprightDoor[nx] === 1 && goalY >= ny ? 0 : maxLevel >= ny ? 1 : 2;
-          else more = uprightDoor[nx] === 1 && goalY <= ny ? 0 : minLevel <= ny ? 1 : 2;
+          const more =
+            isUp === 0
+              ? nd === RIGHT
+                ? levelDoor[iy] === 1 && goalX >= nx
+                  ? 0
+                  : maxUpright >= nx
+                    ? 1
+                    : 2
+                : levelDoor[iy] === 1 && goalX <= nx
+                  ? 0
+                  : minUpright <= nx
+                    ? 1
+                    : 2
+              : nd === DOWN
+                ? uprightDoor[ix] === 1 && goalY >= ny
+                  ? 0
+                  : maxLevel >= ny
+                    ? 1
+                    : 2
+                : uprightDoor[ix] === 1 && goalY <= ny
+                  ? 0
+                  : minLevel <= ny
+                    ? 1
+                    : 2;
           if (limitTurns && nextTurns + more > maxTurns) continue;
-          if (more !== 0) bendRem = bendRem0[(more << 2) | nextTurns] as number;
+          bendRem = bendRem0[(more << 2) | nextTurns] as number;
         }
-        const h = isGoalHit ? 0 : rawD + minGoalExtra + bendRem;
+        const h = isGoalHit
+          ? 0
+          : (hDistX[nx] as number) + (hDistY[ny] as number) + minGoalExtra + bendRem;
         if (total + h > cutoff) continue;
 
-        if (hasCrowd) {
-          step *= 1 + this.#laneCrowd(isUp, stretch, run);
+        if ((isUp === 0 ? lvlNearUse[stretch] : upNearUse[stretch]) !== 0) {
+          const lane = isUp === 0 ? grid.level : grid.upright;
+          const crowd =
+            (isUp === 0 ? poolFriendCrowdRun0 : poolFriendCrowdRun1)[stretch] !== run &&
+            lane.unrelCrowdDirty[stretch] === 0
+              ? (lane.unrelCrowd[stretch] as number)
+              : this.#laneCrowd(isUp, stretch, run);
+          step *= 1 + crowd;
           total = cost + (step + bendExtra + endExtra);
           if (total >= bestCap || total + h > cutoff) continue;
         }
-        step += bendExtra;
 
-        if (vMask !== 0) {
-          const maxAllowed = Math.min(cutoff - h, bestCap);
-          let crossCnt = this.#vertexCrossCnt(
-            state,
-            p,
-            d,
-            nd,
-            isUp,
-            vMask,
-            revDBit,
-            run,
-            (maxAllowed - total) / CROSS + 1e-9,
-          );
-          if (nd !== d) crossCnt += CLASH * this.#clashesAt(p, d, nd);
-          if (crossCnt > 0) {
-            step += CROSS * crossCnt;
-            total = cost + (step + endExtra);
-            if (total >= bestCap || total + h > cutoff) continue;
+        if (vUse !== 0) {
+          const vMask = grid.vertexDirs[p] as number;
+          if (vMask !== 0) {
+            const vStrH = grid.vertexStraightH[p] as number;
+            const vStrV = grid.vertexStraightV[p] as number;
+            const vStrOnly = vUse < 255 && vUse === vStrH + vStrV;
+            const revDBit = 1 << revD;
+            let crossCnt: number;
+            if (nd === d && (vStrOnly || (vMask & revDBit) === 0)) {
+              const perpStr = isUp === 0 ? vStrV : vStrH;
+              crossCnt =
+                perpStr === 0 && vUse < 255
+                  ? 0
+                  : poolFriendVertexRun[p] !== run
+                    ? perpStr
+                    : this.#friendlyStraightCross(p, nd, isUp, run);
+            } else if ((vMask & revDBit) === 0) {
+              crossCnt = 0;
+            } else if (vStrOnly) {
+              if (!splitDone) {
+                this.#crossingsAt(state, p, d, -1, 0);
+                splitDone = true;
+              }
+              crossCnt = nd === ((d + 3) & 3) ? vCrossL : vCrossR;
+            } else {
+              const maxAllowed = Math.min(cutoff - h, bestCap);
+              crossCnt = this.#crossingsAt(state, p, d, nd, (maxAllowed - total) / CROSS + 1e-9);
+            }
+            if (nd !== d && !vStrOnly) crossCnt += CLASH * this.#clashesAt(p, d, nd);
+            if (crossCnt > 0) {
+              total = cost + (step + bendExtra + CROSS * crossCnt + endExtra);
+              if (total >= bestCap || total + h > cutoff) continue;
+            }
           }
         }
-        total = cost + (step + endExtra);
         if (isGoalHit && total + 1e-6 < cutoff) cutoff = total + 1e-6;
 
         const f = total + h;
@@ -1653,20 +1646,21 @@ export class RouteSearch {
         best[next] = total;
         cameFrom[next] = state;
 
-        if (heapSize >= heapCap) {
-          this.#growHeap();
-          heapCost = heapPool.cost;
-          heapState = heapPool.state;
+        if (heapSize + 1 >= heapCap) {
+          growHeapPool();
+          heapCost = heapCostPool;
+          heapState = heapStatePool;
           heapCap = heapCost.length;
         }
-        let hi = heapSize++;
-        while (hi > 0) {
-          const par = (hi - 1) >> 1;
-          const pc = heapCost[par] as number;
-          if (pc <= f) break;
+        let hi = ++heapSize;
+        let par = hi >> 1;
+        let pc = heapCost[par] as number;
+        while (pc > f) {
           heapCost[hi] = pc;
           heapState[hi] = heapState[par] as number;
           hi = par;
+          par = hi >> 1;
+          pc = heapCost[par] as number;
         }
         heapCost[hi] = f;
         heapState[hi] = next;
