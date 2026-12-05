@@ -108,7 +108,7 @@ let poolCrowdRun1 = new Uint32Array(0);
 let poolGoalRun = new Uint32Array(0);
 let poolGoalCost = new Float64Array(0);
 let poolZones = 0;
-let poolHomeRun = new Uint32Array(0);
+let poolHomeMult = new Float64Array(0);
 let poolW = 0;
 let poolUprightDoor = new Uint8Array(0);
 let poolHDistX = new Float64Array(0);
@@ -146,9 +146,9 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolGoalRun = new Uint32Array(size);
     poolGoalCost = new Float64Array(size * 4);
   }
-  if (zones > poolZones) {
-    poolZones = zones;
-    poolHomeRun = new Uint32Array(zones);
+  if (zones + 1 > poolZones) {
+    poolZones = zones + 1;
+    poolHomeMult = new Float64Array(zones + 1);
   }
   if (W > poolW) {
     poolW = W;
@@ -178,7 +178,6 @@ function nextGlobalRun(): number {
     poolCrowdRun0.fill(0);
     poolCrowdRun1.fill(0);
     poolGoalRun.fill(0);
-    poolHomeRun.fill(0);
     poolRun = 0;
   }
   return ++poolRun;
@@ -700,8 +699,10 @@ export class RouteSearch {
         friend[idx] = trunkCompat ? (sameDirHub ? 3 : 4) : 1;
       } else friend[idx] = 0;
     }
-    const homeRun = poolHomeRun;
-    for (const zone of edge.home) if (zone < homeRun.length) homeRun[zone] = run;
+    const homeMult = poolHomeMult;
+    homeMult.fill(THROUGH, 0, poolZones);
+    if (edge.contained !== true) homeMult[0] = 1;
+    for (const zone of edge.home) if (zone + 1 < homeMult.length) homeMult[zone + 1] = 1;
 
     // Mark stretches & vertices touched by friendly edges (sharing eFrom or eTo) so the other
     // ~97% of the grid reads O(1) precomputed `unrelCrowd` and `vertexStraightH/V` directly,
@@ -792,7 +793,7 @@ export class RouteSearch {
     let cost = starts.get(p0)?.[d0] ?? Number.POSITIVE_INFINITY;
     if (!Number.isFinite(cost)) return Number.POSITIVE_INFINITY;
 
-    const homeRun = poolHomeRun;
+    const homeMult = poolHomeMult;
     const friend = this.#friend;
     let d = d0;
     let turns = 0;
@@ -817,8 +818,7 @@ export class RouteSearch {
       const length = level
         ? Math.abs((xs[nx] as number) - (xs[ix] as number))
         : Math.abs((ys[ny] as number) - (ys[iy] as number));
-      const zone = lane.zone[stretch] as number;
-      const foreign = zone >= 0 ? homeRun[zone] !== run : edge.contained === true;
+      const zoneMult = homeMult[(lane.zone[stretch] as number) + 1] as number;
       const onEndpointCenterline = level
         ? (iy === startY && startNode.mountedAxis !== 'y') ||
           (iy === goalY && goalNode.mountedAxis !== 'y')
@@ -831,7 +831,7 @@ export class RouteSearch {
           : 1;
       let step =
         length *
-        (foreign ? THROUGH : 1) *
+        zoneMult *
         (lane.badge[stretch] === 1 ? UNDER_BADGE : 1) *
         (alongBorder ? ALONG_BORDER : 1) *
         trunkMult *
@@ -1327,7 +1327,7 @@ export class RouteSearch {
     const openTag = startOpenTag + 2;
     const goalRun = poolGoalRun;
     const goalCost = poolGoalCost;
-    const homeRun = poolHomeRun;
+    const homeMult = poolHomeMult;
     const friendVertexRun = poolFriendVertexRun;
     const levelDoor = poolLevelDoor;
     const uprightDoor = poolUprightDoor;
@@ -1374,7 +1374,6 @@ export class RouteSearch {
     const goalNotMountedY = goalNode.mountedAxis !== 'y';
     const startNotMountedX = startNode.mountedAxis !== 'x';
     const goalNotMountedX = goalNode.mountedAxis !== 'x';
-    const contained = edge.contained === true;
     const eFrom = edge.from;
     const eTo = edge.to;
     const minIx = searchBox ? searchBox[0] : 0;
@@ -1493,9 +1492,9 @@ export class RouteSearch {
           ) {
             continue;
           }
-          step = (rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number;
-          const zone = lvlZone[stretch] as number;
-          if (zone >= 0 ? homeRun[zone] !== run : contained) step *= THROUGH;
+          step =
+            ((rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number) *
+            (homeMult[(lvlZone[stretch] as number) + 1] as number);
           if (hasTrunk && lvlTrunkRun[stretch] === run) step *= tMult;
           hasCrowd = lvlNearUse[stretch] !== 0;
         } else {
@@ -1518,9 +1517,9 @@ export class RouteSearch {
           ) {
             continue;
           }
-          step = (colIsCenter ? upPlain[stretch] : upFull[stretch]) as number;
-          const zone = upZone[stretch] as number;
-          if (zone >= 0 ? homeRun[zone] !== run : contained) step *= THROUGH;
+          step =
+            ((colIsCenter ? upPlain[stretch] : upFull[stretch]) as number) *
+            (homeMult[(upZone[stretch] as number) + 1] as number);
           if (hasTrunk && upTrunkRun[stretch] === run) step *= tMult;
           hasCrowd = upNearUse[stretch] !== 0;
         }
