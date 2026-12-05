@@ -55,6 +55,7 @@ export function mountApp(container: HTMLElement): void {
   let cursorTargetId: string | null = null;
   let lastStepIndex: number | null = null;
   let player: Player | null = null;
+  let shownValid: ValidState | null = null;
   let helpModal: HelpModal | null = null;
   let helpModalLoading: Promise<HelpModal> | null = null;
 
@@ -91,6 +92,7 @@ export function mountApp(container: HTMLElement): void {
         if (uri !== undefined) vscodeApi.setState?.({ uri });
         cursorTargetId = null;
         lastStepIndex = null;
+        shownValid = null;
         exportMenu.reset();
         player?.destroy();
         player = null;
@@ -100,12 +102,15 @@ export function mountApp(container: HTMLElement): void {
         helpModal?.update(dsl);
       },
       show(valid) {
+        // Fatal syntax errors re-emit the already-shown ValidState; avoid rebuilding the identical SVG.
+        if (player && shownValid === valid) return;
         coalescer.runBusy(() => {
           if (player) {
             player.update({ document: valid.document, layout: valid.layout, icons: ICON_SHAPES });
           } else {
             player = createPlayer(valid);
           }
+          shownValid = valid;
           lastStepIndex = player.getStepIndex();
           exportMenu.sync();
           renderHighlight();
