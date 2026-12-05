@@ -133,6 +133,8 @@ export class DocumentSession {
         this.cursorMoved(offset);
       }
     };
+    // A newer valid text supersedes any cursor offset held for an earlier pending layout.
+    this.#heldCursorOffset = null;
     this.#awaitingLayout = true;
     // A node renamed or a line made dashed can move nodes, but the layout the diagram had still
     // places all of it: the text is drawn on that at once, and again only if its own differs.
