@@ -1189,6 +1189,15 @@ export class Engine {
   private readonly pV: Int32Array;
   private lastSegS = -1;
   private lastSegN = -1;
+  /** Exact reuse state across consecutive solve()/cost() calls when node geometry is unchanged. */
+  private lastSolveS = -1;
+  private lastSolveLen = -1;
+  private lastSolveFast = false;
+  private curHasSweepTurn = false;
+  private lastCostValid = false;
+  private lastCostS = -1;
+  private lastCrossings = 0;
+  private readonly lastHit: Int32Array;
   lastList: number[] = [];
   byY: number[] = [];
   byX: number[] = [];
@@ -1476,6 +1485,7 @@ export class Engine {
     this.pDy = new Float64Array(maxE);
     this.pU = new Int32Array(maxE);
     this.pV = new Int32Array(maxE);
+    this.lastHit = new Int32Array(maxE);
     // Top-level parts joined by lines form one piece; each piece is laid out on its own.
     this.rootIso = new Uint8Array(n);
     this.piece = new Int32Array(n).fill(-1);
@@ -1679,8 +1689,8 @@ export class Engine {
     dirty[g] = 0;
   }
 
-  /** Writes active boxes of subtree s into listBuf (preorder) and marks memb[] in one pass. */
-  private fillBoxes(s: number): number {
+  /** Writes active boxes of subtree s into listBuf (preorder) and marks memb[]; returns true iff identical to last fast solve. */
+  private fillBoxes(s: number): boolean {
     const m = this.m;
     const isGroup = m.isGroup;
     const kids = m.kids;
@@ -1689,11 +1699,14 @@ export class Engine {
     const st = this.boxSt;
     const memb = this.memb;
     const id = ++this.membId;
+    let sameList = this.lastSolveFast && s === this.lastSolveS;
+    const prevLen = this.lastSolveLen;
     let top = 0;
     let len = 0;
     st[top++] = s;
     while (top > 0) {
       const g = st[--top] as number;
+      if (sameList && (len >= prevLen || list[len] !== g)) sameList = false;
       list[len++] = g;
       memb[g] = id;
       if (isGroup[g]) {
@@ -1704,8 +1717,9 @@ export class Engine {
         }
       }
     }
+    if (len !== prevLen) sameList = false;
     this.listLen = len;
-    return len;
+    return sameList;
   }
 
   /**
@@ -1734,10 +1748,12 @@ export class Engine {
     } else {
       x[2 * s] = 0;
       this.sweepStamp++;
+      this.curHasSweepTurn = false;
       return x;
     }
 
     const swStamp = ++this.sweepStamp;
+    let hasTurn = false;
     const sweepTurnMark = this.sweepTurnMark;
     const rules = m.rulesEdges[s] as Int32Array;
     const edges = m.edges;
@@ -1778,6 +1794,7 @@ export class Engine {
       ) {
         if (bandOf[cv] === (bandOf[cu] as number) + 1 && rowTail[cu] === 1 && rowHead[cv] === 1) {
           sweepTurnMark[ei] = swStamp;
+          hasTurn = true;
         }
       } else if (useShared > 0 && sharedLine[ei] === useShared) {
       } else if (e.kind === 0) {
@@ -1788,6 +1805,7 @@ export class Engine {
         if ((x[2 * e.v] as number) < (x[2 * e.u] as number)) needRaise = true;
       }
     }
+    this.curHasSweepTurn = hasTurn;
     if (!needRaise) return x;
     for (let i = 0; i < nStill; i++) flowBuf[nFlow++] = stillBuf[i] as number;
 
@@ -2485,6 +2503,9 @@ export class Engine {
     const still: number[] = [];
     this.sweep.fill(0);
     const swStamp = ++this.sweepStamp;
+    let hasTurn = false;
+    this.lastSolveFast = false;
+    this.lastCostValid = false;
     this.setMembers(list);
     const rules = m.rulesEdges[s] as Int32Array;
     for (let ri = 0; ri < rules.length; ri++) {
@@ -2524,11 +2545,15 @@ export class Engine {
           this.rowTail[e.cu] === 1 &&
           this.rowHead[e.cv] === 1;
         this.sweep[ei] = isTurn ? 2 : 1;
-        if (isTurn) this.sweepTurnMark[ei] = swStamp;
+        if (isTurn) {
+          this.sweepTurnMark[ei] = swStamp;
+          hasTurn = true;
+        }
       } else if (this.prm.useShared > 0 && this.sharedLine[ei] === this.prm.useShared) {
       } else if (e.kind === 0) flow.push(ei);
       else if (e.kind === 2 && this.prm.staticRule > 0) still.push(ei);
     }
+    this.curHasSweepTurn = hasTurn;
     for (const ei of still) flow.push(ei);
     if (surround && s !== 0) {
       // A line that comes down (or up) into the box from outside: its end is not left of its start.
@@ -2710,21 +2735,132 @@ export class Engine {
     const gr = this.gr;
     const gy = this.gy;
     const gb = this.gb;
-    const nodes = this.nodesBuf;
-    let nn = 0;
-    this.nodeStamp++;
-    const stamp = this.nodeStamp;
-    const nodeMark = this.nodeMark;
     if (!this.withLabels && !surround && this.fastX && this.intGapY) {
-      const listLen = this.fillBoxes(s);
+      const sameList = this.fillBoxes(s);
+      const listLen = this.listLen;
       const list = this.listBuf;
       const x = this.rulesXFast(s, listLen);
+      let nodeXChanged = !sameList;
       for (let idx = 0; idx < listLen; idx++) {
         const b = list[idx] as number;
         const xb = x[2 * b] as number;
-        gx[b] = xb;
-        gr[b] = isGroup[b] ? (x[2 * b + 1] as number) : xb + NW;
+        if (isGroup[b]) {
+          gx[b] = xb;
+          gr[b] = x[2 * b + 1] as number;
+        } else {
+          if (!nodeXChanged && (gx[b] as number) !== xb) nodeXChanged = true;
+          gx[b] = xb;
+          gr[b] = xb + NW;
+        }
       }
+      let nodeYChanged = !sameList;
+      if (sameList) {
+        if (isGroup[s]) {
+          if (this.yDirty[s]) this.updateY(s);
+          const yH = this.yH;
+          const yRel = this.yRel;
+          const parent = m.parent;
+          gy[s] = 0;
+          gb[s] = yH[s] as number;
+          for (let idx = 1; idx < listLen; idx++) {
+            const b = list[idx] as number;
+            const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+            if (isGroup[b]) {
+              gy[b] = y;
+              gb[b] = y + (yH[b] as number);
+            } else {
+              if (!nodeYChanged && (gy[b] as number) !== y) nodeYChanged = true;
+              gy[b] = y;
+              gb[b] = y + NH;
+            }
+          }
+        } else {
+          gy[s] = 0;
+          gb[s] = NH;
+        }
+        const nn = this.nNodes;
+        if (!nodeXChanged && !nodeYChanged) {
+          if (this.curHasSweepTurn) this.lastCostValid = false;
+          this.evals++;
+          return;
+        }
+        this.lastCostValid = false;
+        const byYId = this.byYId;
+        const byYTop = this.byYTop;
+        const byYLeft = this.byYLeft;
+        const byXId = this.byXId;
+        const byXLeft = this.byXLeft;
+        const byXTop = this.byXTop;
+        if (nodeYChanged) {
+          insertionSortIdx(byYId, nn, gy);
+          const nodeYLo = this.nodeYLo;
+          const nodeYHi = this.nodeYHi;
+          for (let i = 0; i < nn; i++) {
+            const idY = byYId[i] as number;
+            byYTop[i] = gy[idY] as number;
+            byYLeft[i] = gx[idY] as number;
+          }
+          let loY = 0;
+          let hiY = 0;
+          let prevTop = Number.NaN;
+          for (let i = 0; i < nn; i++) {
+            const idY = byYId[i] as number;
+            const top = byYTop[i] as number;
+            if (top !== prevTop) {
+              prevTop = top;
+              const yCenter = top + CY;
+              const yFrom = yCenter - NH + 8;
+              const yTo = yCenter - 8;
+              while (loY < nn && (byYTop[loY] as number) <= yFrom) loY++;
+              while (hiY < nn && (byYTop[hiY] as number) < yTo) hiY++;
+            }
+            nodeYLo[idY] = loY;
+            nodeYHi[idY] = hiY;
+          }
+        } else {
+          for (let i = 0; i < nn; i++) byYLeft[i] = gx[byYId[i] as number] as number;
+        }
+        if (nodeXChanged) {
+          insertionSortIdx(byXId, nn, gx);
+          const nodeXLo = this.nodeXLo;
+          const nodeXHi = this.nodeXHi;
+          for (let i = 0; i < nn; i++) {
+            const idX = byXId[i] as number;
+            byXLeft[i] = gx[idX] as number;
+            byXTop[i] = gy[idX] as number;
+          }
+          let loX = 0;
+          let hiX = 0;
+          let prevLeft = Number.NaN;
+          for (let i = 0; i < nn; i++) {
+            const idX = byXId[i] as number;
+            const left = byXLeft[i] as number;
+            if (left !== prevLeft) {
+              prevLeft = left;
+              const xCenter = left + NW / 2;
+              const xFrom = xCenter - NW + 40;
+              const xTo = xCenter - 40;
+              while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
+              while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
+            }
+            nodeXLo[idX] = loX;
+            nodeXHi[idX] = hiX;
+          }
+        } else {
+          for (let i = 0; i < nn; i++) byXTop[i] = gy[byXId[i] as number] as number;
+        }
+        this.evals++;
+        return;
+      }
+      this.lastCostValid = false;
+      this.lastSolveS = s;
+      this.lastSolveLen = listLen;
+      this.lastSolveFast = true;
+      const nodes = this.nodesBuf;
+      let nn = 0;
+      this.nodeStamp++;
+      const stamp = this.nodeStamp;
+      const nodeMark = this.nodeMark;
       if (isGroup[s]) {
         if (this.yDirty[s]) this.updateY(s);
         const yH = this.yH;
@@ -2754,67 +2890,83 @@ export class Engine {
           nodeMark[s] = stamp;
         }
       }
-    } else {
-      const list = this.boxesOf(s);
-      this.lastList = list;
-      this.listLen = list.length;
-      for (let i = 0; i < list.length; i++) this.listBuf[i] = list[i] as number;
-      // Only the places are wanted here: what the final coordinates read of a rule is left out.
-      this.lean = true;
-      const x = this.rulesX(s, list, surround).x;
-      const x0 = x[2 * s] as number;
-      for (const b of list) {
-        gx[b] = (x[2 * b] as number) - x0;
-        gr[b] = isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
-      }
-      if (!this.withLabels && this.intGapY) {
-        this.lean = false;
-        if (isGroup[s]) {
-          if (this.yDirty[s]) this.updateY(s);
-          const yH = this.yH;
-          const yRel = this.yRel;
-          const parent = m.parent;
-          gy[s] = 0;
-          gb[s] = yH[s] as number;
-          for (let idx = 1; idx < list.length; idx++) {
-            const b = list[idx] as number;
-            const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
-            gy[b] = y;
-            if (isGroup[b]) {
-              gb[b] = y + (yH[b] as number);
-            } else {
-              gb[b] = y + NH;
-              if (!phantom[b]) {
-                nodes[nn++] = b;
-                nodeMark[b] = stamp;
-              }
+      this.rebuildNodeIndex(nn, stamp);
+      this.evals++;
+      return;
+    }
+    this.lastCostValid = false;
+    this.lastSolveFast = false;
+    const nodes = this.nodesBuf;
+    let nn = 0;
+    this.nodeStamp++;
+    const stamp = this.nodeStamp;
+    const nodeMark = this.nodeMark;
+    const list = this.boxesOf(s);
+    this.lastList = list;
+    this.listLen = list.length;
+    for (let i = 0; i < list.length; i++) this.listBuf[i] = list[i] as number;
+    // Only the places are wanted here: what the final coordinates read of a rule is left out.
+    this.lean = true;
+    const x = this.rulesX(s, list, surround).x;
+    const x0 = x[2 * s] as number;
+    for (const b of list) {
+      gx[b] = (x[2 * b] as number) - x0;
+      gr[b] = isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
+    }
+    if (!this.withLabels && this.intGapY) {
+      this.lean = false;
+      if (isGroup[s]) {
+        if (this.yDirty[s]) this.updateY(s);
+        const yH = this.yH;
+        const yRel = this.yRel;
+        const parent = m.parent;
+        gy[s] = 0;
+        gb[s] = yH[s] as number;
+        for (let idx = 1; idx < list.length; idx++) {
+          const b = list[idx] as number;
+          const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+          gy[b] = y;
+          if (isGroup[b]) {
+            gb[b] = y + (yH[b] as number);
+          } else {
+            gb[b] = y + NH;
+            if (!phantom[b]) {
+              nodes[nn++] = b;
+              nodeMark[b] = stamp;
             }
-          }
-        } else {
-          gy[s] = 0;
-          gb[s] = NH;
-          if (!phantom[s]) {
-            nodes[nn++] = s;
-            nodeMark[s] = stamp;
           }
         }
       } else {
-        const cy = this.consY(list, gx, gr);
-        this.lean = false;
-        const y = this.longest(cy);
-        const y0 = y[2 * s] as number;
-        for (const b of list) {
-          gy[b] = (y[2 * b] as number) - y0;
-          gb[b] = isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
-          if (!isGroup[b] && !phantom[b]) {
-            nodes[nn++] = b;
-            nodeMark[b] = stamp;
-          }
+        gy[s] = 0;
+        gb[s] = NH;
+        if (!phantom[s]) {
+          nodes[nn++] = s;
+          nodeMark[s] = stamp;
+        }
+      }
+    } else {
+      const cy = this.consY(list, gx, gr);
+      this.lean = false;
+      const y = this.longest(cy);
+      const y0 = y[2 * s] as number;
+      for (const b of list) {
+        gy[b] = (y[2 * b] as number) - y0;
+        gb[b] = isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
+        if (!isGroup[b] && !phantom[b]) {
+          nodes[nn++] = b;
+          nodeMark[b] = stamp;
         }
       }
     }
-    // The nodes by their tops and by their left edges, for `blocked`. Where they are the nodes of
-    // the last solution, that order is nearly right, and is put right by insertion.
+    this.rebuildNodeIndex(nn, stamp);
+    this.evals++;
+  }
+
+  private rebuildNodeIndex(nn: number, stamp: number): void {
+    const gx = this.gx;
+    const gy = this.gy;
+    const nodes = this.nodesBuf;
+    const nodeMark = this.nodeMark;
     const byYId = this.byYId;
     const byXId = this.byXId;
     let same = nn === this.nNodes;
@@ -2832,7 +2984,6 @@ export class Engine {
       sortIdxByKey(byYId, nn, gy);
       sortIdxByKey(byXId, nn, gx);
     }
-    // Pack contiguous coordinate arrays and precompute per-node hitH/hitV band ranges in O(nn).
     const byYTop = this.byYTop;
     const byYLeft = this.byYLeft;
     const byXLeft = this.byXLeft;
@@ -2882,7 +3033,6 @@ export class Engine {
       nodeXLo[idX] = loX;
       nodeXHi[idX] = hiX;
     }
-    this.evals++;
   }
 
   /**
@@ -2929,6 +3079,9 @@ export class Engine {
     const mountTurn = prm.mountTurn;
     const sweepTurnMark = this.sweepTurnMark;
     const swStamp = this.sweepStamp;
+    const hasTurn = this.curHasSweepTurn;
+    const reuseGeom = !surround && this.lastCostValid && this.lastCostS === s && !hasTurn;
+    const lastHit = this.lastHit;
     const useShared = prm.useShared;
     const sharedLine = this.sharedLine;
     for (let si = 0; si < subEdges.length; si++) {
@@ -3031,16 +3184,22 @@ export class Engine {
       }
       const dx = vx - ux;
       const dy = vy - uy;
-      const turn = sweepTurnMark[ei] === swStamp;
+      const turn = hasTurn && sweepTurnMark[ei] === swStamp;
       total +=
         e.w * (((turn ? prm.sweepLen : 1) * Math.abs(dx)) / px + (prm.mu * Math.abs(dy)) / py);
       if (inU && inV && !turn && !uGrp && !vGrp) {
-        const hit =
-          !surround && this.fastX && this.intGapY
-            ? this.blockedFast(u, v, ux, uy, vx, vy)
-            : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
+        let hit: number;
+        if (reuseGeom) {
+          hit = lastHit[si] as number;
+        } else {
+          hit =
+            !surround && this.fastX && this.intGapY
+              ? this.blockedFast(u, v, ux, uy, vx, vy)
+              : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
+          lastHit[si] = hit;
+        }
         if (hit > 0) total += prm.block * (1 + 0.25 * (hit - 1));
-        if (ns < maxSeg) {
+        if (!reuseGeom && ns < maxSeg) {
           segAx[ns] = ux;
           segAy[ns] = uy;
           segBx[ns] = vx;
@@ -3084,7 +3243,9 @@ export class Engine {
       axis[k + 3] = 0;
     }
     // Lines that cross: only pairs whose spans across overlap are looked at.
-    if (prm.cross > 0 && ns > 1) {
+    if (reuseGeom) {
+      if (prm.cross > 0 && this.lastCrossings > 0) total += prm.cross * this.lastCrossings;
+    } else if (prm.cross > 0 && ns > 1) {
       const ord = this.ordBuf;
       if (ns === this.lastSegN && s === this.lastSegS) {
         if (!insertionSortIdxBounded(ord, ns, segMinX, 4 * ns)) {
@@ -3201,7 +3362,10 @@ export class Engine {
           }
         }
       }
+      this.lastCrossings = crossings;
       total += prm.cross * crossings;
+    } else {
+      this.lastCrossings = 0;
     }
     // Groups written `like` one another stand one above the other, the first on top.
     for (const [a, b] of this.alike) {
@@ -3265,6 +3429,12 @@ export class Engine {
       const h = (gb[0] as number) - (gy[0] as number);
       if (h > 0 && w > 2400 && w / h > prm.wide) total += prm.strip * (w / h - prm.wide);
       if (w > 0 && h > 1800 && h / w > prm.tall) total += prm.strip * 3 * (h / w - prm.tall);
+    }
+    if (!surround && this.lastSolveFast && !hasTurn) {
+      this.lastCostValid = true;
+      this.lastCostS = s;
+    } else {
+      this.lastCostValid = false;
     }
     return total;
   }
