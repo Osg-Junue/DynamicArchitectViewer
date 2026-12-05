@@ -3,7 +3,6 @@ import {
   connectionIdMap,
   connectionLabels,
   stepConnections,
-  synthesizedConnections,
   unorderedPairKey,
 } from '../model/connections';
 import { isBlank } from '../model/text';
@@ -23,6 +22,7 @@ import { expandRect, type Point, type Rail } from './geometry';
 import { THEME_COLOR } from './paint';
 import {
   badgeArea,
+  docConnections,
   type EdgeLabelSpot,
   edgeLabelArea,
   nodeBody,
@@ -352,7 +352,7 @@ function resolveEdges(
   groupById: ReadonlyMap<string, ResolvedGroup>,
   rails: RailRouter,
   activeEdges: ReadonlyMap<string, string>,
-  overview: ReturnType<typeof synthesizedConnections>,
+  overview: ReturnType<typeof docConnections>,
   canonicalIds: ReadonlyMap<string, string>,
   showLabels: boolean,
   stopPoints: readonly Point[],
@@ -414,10 +414,15 @@ function resolveEdges(
  */
 const routers = new WeakMap<Layout, { doc: DavDocument; rails: RailRouter }>();
 
-function railsOf(doc: DavDocument, layout: Layout, nodes: readonly ResolvedNode[]): RailRouter {
+function railsOf(
+  doc: DavDocument,
+  layout: Layout,
+  nodes: readonly ResolvedNode[],
+  overview: ReturnType<typeof docConnections>,
+): RailRouter {
   const cached = routers.get(layout);
   if (cached?.doc === doc) return cached.rails;
-  const rails = new RailRouter(doc, layout, nodes);
+  const rails = new RailRouter(doc, layout, nodes, overview);
   routers.set(layout, { doc, rails });
   return rails;
 }
@@ -459,8 +464,8 @@ export function resolveView(
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const groups = resolveGroups(ctx, nodes);
   const groupById = new Map(groups.map((g) => [g.id, g]));
-  const rails = railsOf(doc, layout, nodes);
-  const overview = synthesizedConnections(doc);
+  const overview = docConnections(doc);
+  const rails = railsOf(doc, layout, nodes, overview);
   const canonicalIds = connectionIdMap(overview);
   const { phases, phaseDurations, activeEdges } = resolvePhases(
     ctx,
