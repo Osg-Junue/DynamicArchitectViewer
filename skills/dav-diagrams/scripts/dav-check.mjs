@@ -2979,51 +2979,70 @@ function Xt() {
 // src/scene/crossings.ts
 var Zt = 212;
 function Qt(e, t, n) {
-	return (t[0] - e[0]) * (n[1] - e[1]) - (t[1] - e[1]) * (n[0] - e[0]);
+	return (t.x - e.x) * (n.y - e.y) - (t.y - e.y) * (n.x - e.x);
 }
 function $t(e, t, n, r) {
 	return Qt(e, t, n) * Qt(e, t, r) < 0 && Qt(n, r, e) * Qt(n, r, t) < 0;
 }
 function en(e) {
-	let t = [];
-	for (let n of e) "points" in n.path && n.path.points.length > 0 && t.push({
-		from: n.from,
-		to: n.to,
-		pts: n.path.points.map((e) => [e.x, e.y])
-	});
-	let n = 0, r = 0, i = 0, a = /* @__PURE__ */ new Map(), o = /* @__PURE__ */ new Map(), s = (e, t, n) => {
+	let t = [], n = 0, r = 0, i = 0, a = /* @__PURE__ */ new Map(), o = /* @__PURE__ */ new Map(), s = (e, t, n) => {
 		if (!t || !n) return;
-		let r = Math.abs(n[0] - t[0]) > Math.abs(n[1] - t[1]), i = `${e}|${r ? n[0] > t[0] ? "r" : "l" : n[1] > t[1] ? "b" : "t"}`, a = o.get(i) ?? [];
-		a.push(r ? t[1] : t[0]), o.set(i, a);
+		let r = Math.abs(n.x - t.x) > Math.abs(n.y - t.y), i = `${e}|${r ? n.x > t.x ? "r" : "l" : n.y > t.y ? "b" : "t"}`, a = o.get(i);
+		a || (a = [], o.set(i, a)), a.push(r ? t.y : t.x);
 	};
-	for (let e of t) {
-		let { pts: t } = e;
-		n += Math.max(0, t.length - 2), s(e.from, t[0], t[1]), s(e.to, t[t.length - 1], t[t.length - 2]);
-		for (let e = 1; e < t.length; e++) {
-			let n = t[e - 1], a = t[e];
-			n && a && (r += Math.hypot(a[0] - n[0], a[1] - n[1]) / Zt, a[0] < n[0] && (i += (n[0] - a[0]) / Zt));
+	for (let a of e) {
+		if (!("points" in a.path)) continue;
+		let e = a.path.points;
+		if (e.length === 0) continue;
+		let o = e[0], c = o.x, l = o.x, u = o.y, d = o.y;
+		n += Math.max(0, e.length - 2), s(a.from, e[0], e[1]), s(a.to, e[e.length - 1], e[e.length - 2]);
+		for (let t = 1; t < e.length; t++) {
+			let n = e[t - 1], a = e[t];
+			a.x < c && (c = a.x), a.x > l && (l = a.x), a.y < u && (u = a.y), a.y > d && (d = a.y), r += Math.hypot(a.x - n.x, a.y - n.y) / Zt, a.x < n.x && (i += (n.x - a.x) / Zt);
 		}
+		t.push({
+			from: a.from,
+			to: a.to,
+			pts: e,
+			x0: c,
+			x1: l,
+			y0: u,
+			y1: d
+		});
 	}
 	let c = 0, l = 0;
 	for (let e = 0; e < t.length; e++) {
-		let n = t[e];
-		if (n) for (let r = e + 1; r < t.length; r++) {
-			let e = t[r];
-			if (!e) continue;
-			let i = 0;
-			if ((e.from === n.from || e.from === n.to) && i++, (e.to === n.from || e.to === n.to) && i++, i === 2) continue;
-			let o = 0, s = n.pts, u = e.pts;
-			for (let e = 1; e < s.length; e++) {
-				let t = s[e - 1], n = s[e];
-				if (t && n) for (let e = 1; e < u.length; e++) {
-					let r = u[e - 1], i = u[e];
-					r && i && $t(t, n, r, i) && o++;
+		let n = t[e], r = n.pts;
+		for (let i = e + 1; i < t.length; i++) {
+			let e = t[i];
+			if (n.x1 < e.x0 || e.x1 < n.x0 || n.y1 < e.y0 || e.y1 < n.y0) continue;
+			let o = 0;
+			if ((e.from === n.from || e.from === n.to) && o++, (e.to === n.from || e.to === n.to) && o++, o === 2) continue;
+			let s = 0, u = e.pts;
+			for (let t = 1; t < r.length; t++) {
+				let n = r[t - 1], i = r[t], a = n.y === i.y, o = n.x === i.x, c = Math.min(n.x, i.x), l = Math.max(n.x, i.x), d = Math.min(n.y, i.y), f = Math.max(n.y, i.y);
+				if (!(l < e.x0 || c > e.x1 || f < e.y0 || d > e.y1)) for (let e = 1; e < u.length; e++) {
+					let t = u[e - 1], r = u[e];
+					if (a) {
+						if (t.y === r.y) continue;
+						if (t.x === r.x) {
+							t.x > c && t.x < l && n.y > Math.min(t.y, r.y) && n.y < Math.max(t.y, r.y) && s++;
+							continue;
+						}
+					} else if (o) {
+						if (t.x === r.x) continue;
+						if (t.y === r.y) {
+							n.x > Math.min(t.x, r.x) && n.x < Math.max(t.x, r.x) && t.y > d && t.y < f && s++;
+							continue;
+						}
+					}
+					$t(n, i, t, r) && s++;
 				}
 			}
-			if (i === 0 ? c += o : l += o, o > 0) {
+			if (o === 0 ? c += s : l += s, s > 0) {
 				for (let t of [n.from, n.to]) for (let n of [e.from, e.to]) if (t !== n) {
 					let e = t < n ? `${t}|${n}` : `${n}|${t}`;
-					a.set(e, (a.get(e) ?? 0) + o);
+					a.set(e, (a.get(e) ?? 0) + s);
 				}
 			}
 		}
