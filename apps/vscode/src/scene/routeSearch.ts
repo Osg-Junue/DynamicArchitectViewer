@@ -165,7 +165,7 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
 }
 
 function nextGlobalRun(): number {
-  if (poolRun >= 32760) {
+  if (poolRun >= 16380) {
     poolStamp.fill(0);
     poolStraightCrossRun.fill(0);
     poolFriendCrowdRun0.fill(0);
@@ -1323,8 +1323,8 @@ export class RouteSearch {
     const best = poolBest;
     const cameFrom = poolCameFrom;
     const stamp = poolStamp;
-    const openTag = run * 2;
-    const closedTag = openTag + 1;
+    const startOpenTag = run * 4;
+    const openTag = startOpenTag + 2;
     const goalRun = poolGoalRun;
     const goalCost = poolGoalCost;
     const homeRun = poolHomeRun;
@@ -1388,7 +1388,7 @@ export class RouteSearch {
       goalX,
       goalY,
       goalIsBorder,
-      openTag,
+      startOpenTag,
       cutoff,
       maxTurns,
       minIx,
@@ -1423,8 +1423,9 @@ export class RouteSearch {
         heapState[i] = ls;
       }
 
-      if (stamp[state] === closedTag) continue;
-      stamp[state] = closedTag;
+      const st = stamp[state] as number;
+      if ((st & 1) !== 0) continue;
+      stamp[state] = st + 1;
 
       const p = state >> 4;
       const iy = pToY[p] as number;
@@ -1438,7 +1439,7 @@ export class RouteSearch {
       const d = (state >> 2) & 3;
       const turns = state & 3;
       const cost = best[state] as number;
-      const leaving = turns === 0 && cameFrom[state] === -1;
+      const leaving = st === startOpenTag;
       if (!leaving && goalRun[p] === run && Number.isFinite(goalCost[p * 4 + d] as number)) {
         return this.#extractPath(state, cost);
       }
@@ -1544,32 +1545,37 @@ export class RouteSearch {
         if (leaving && !startIsBorder && nd === DOWN) endExtra += OWN_LABELS;
 
         let total = cost + (step + bendExtra + endExtra);
-        if (total > cutoff) continue;
-
-        const rawD = (hDistX[nx] as number) + (hDistY[ny] as number);
-        if (!isGoalHit && total + rawD + minGoalExtra > cutoff) continue;
 
         const next = (q << 4) | (nd << 2) | nextTurns;
         let bestCap =
-          (stamp[next] as number) >= openTag ? (best[next] as number) : Number.POSITIVE_INFINITY;
+          (stamp[next] as number) >= startOpenTag
+            ? (best[next] as number)
+            : Number.POSITIVE_INFINITY;
         if (bestCap <= total) continue;
 
         if (nextTurns > 0) {
           const f0 = next - nextTurns;
-          if ((stamp[f0] as number) >= openTag && cameFrom[f0] !== -1) {
+          if ((stamp[f0] as number) >= openTag) {
             const c0 = best[f0] as number;
+            if (c0 <= total) continue;
             if (c0 < bestCap) bestCap = c0;
           }
           if (nextTurns >= 2 && (stamp[f0 + 1] as number) >= openTag) {
             const c1 = best[f0 + 1] as number;
+            if (c1 <= total) continue;
             if (c1 < bestCap) bestCap = c1;
           }
           if (nextTurns === 3 && (stamp[f0 + 2] as number) >= openTag) {
             const c2 = best[f0 + 2] as number;
+            if (c2 <= total) continue;
             if (c2 < bestCap) bestCap = c2;
           }
-          if (bestCap <= total) continue;
         }
+
+        if (total > cutoff) continue;
+
+        const rawD = (hDistX[nx] as number) + (hDistY[ny] as number);
+        if (!isGoalHit && total + rawD + minGoalExtra > cutoff) continue;
 
         let bendRem = 0;
         if (!goalIsBorder && !isGoalHit) {
@@ -1592,7 +1598,6 @@ export class RouteSearch {
           total = cost + (step + bendExtra + endExtra);
           if (total >= bestCap || total + h > cutoff) continue;
         }
-        step += bendExtra;
 
         if (vMask !== 0) {
           let crossCnt: number;
@@ -1618,12 +1623,10 @@ export class RouteSearch {
           }
           if (nd !== d && !vStrOnly) crossCnt += CLASH * this.#clashesAt(p, d, nd);
           if (crossCnt > 0) {
-            step += CROSS * crossCnt;
-            total = cost + (step + endExtra);
+            total = cost + (step + bendExtra + CROSS * crossCnt + endExtra);
             if (total >= bestCap || total + h > cutoff) continue;
           }
         }
-        total = cost + (step + endExtra);
         if (isGoalHit && total + 1e-6 < cutoff) cutoff = total + 1e-6;
 
         const f = total + h;
