@@ -669,7 +669,6 @@ function placeLabels(
  * The last result is kept for as long as nothing a route depends on has changed.
  */
 let lastFound: { key: string; found: Map<string, RoutedRail> } | undefined;
-const foundCache = new Map<string, Map<string, RoutedRail>>();
 
 interface DocMeta {
   c: ReturnType<typeof synthesizedConnections>;
@@ -765,16 +764,8 @@ function buildRoutesKey(
 
 function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRail> {
   const key = buildRoutesKey(...args);
-  if (lastFound?.key === key) return lastFound.found;
-  let found = foundCache.get(key);
-  if (found) foundCache.delete(key);
-  else {
-    found = routeEdges(...args);
-    if (foundCache.size >= 4) foundCache.delete(foundCache.keys().next().value as string);
-  }
-  foundCache.set(key, found);
-  lastFound = { key, found };
-  return found;
+  if (lastFound?.key !== key) lastFound = { key, found: routeEdges(...args) };
+  return lastFound.found;
 }
 
 function routeDiagram(
