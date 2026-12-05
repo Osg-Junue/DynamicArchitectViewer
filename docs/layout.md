@@ -191,7 +191,7 @@ Rails are routed after layout by `routeEdges` in `scene/route.ts` once per arran
    | Length inside a foreign zone or outside shared LCA container | 4 per unit (`THROUGH`) |
    | Hugging a zone border (`< 5` units clearance) | `2.5` per unit (`ALONG_BORDER`) |
    | Shared stretch | 6–25% per shared-endpoint route; 35–65% per unrelated route |
-   | Port load balancing (`> 5` rails on one face) | `+80` / `+150` (`PORT_CROWD_COSTS`) |
+   | Port load balancing (`> 5` rails on one face; a rail that joins a trunk already on the face rides free, unless the face also carries rails of the other direction) | `+80` / `+150` (`PORT_CROWD_COSTS`) |
    | Leaving downward or reaching from below | 30 |
    | Top port of a self-loop node | 40 |
    | Turning within 18 units of endpoint outline/labels | 180 |

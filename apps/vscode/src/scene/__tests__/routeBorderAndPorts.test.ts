@@ -8,6 +8,7 @@ import { edgeLabelArea, nodeBody } from '../rails';
 import { resolveView } from '../resolve';
 import { type RouteEdge, type RouteGroup, type RouteNode, routeEdges } from '../route';
 import { textCuts } from '../textCuts';
+import { LARGE_DIAGRAMS } from './helpers';
 
 const makeNode = (cx: number, cy: number, areaWidth = 96): RouteNode => ({
   station: { x: cx - 22, y: cy - 22, width: 44, height: 44 },
@@ -200,6 +201,45 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
 
     expect(sidesUsed.size).toBeGreaterThanOrEqual(2);
     expect(Math.max(...sidesUsed.values())).toBeLessThanOrEqual(5);
+  });
+
+  it('does not squeeze the siblings of a trunk onto a face where rails of the other direction keep them apart', () => {
+    // The broker of `04-event-bus` sends rails out to its right and takes rails in there. The
+    // rails out cannot all lie on one track with rails in between them. Counted as riders of
+    // one trunk, they once filled that face with five tracks 4.5 units apart.
+    const dsl = must(
+      LARGE_DIAGRAMS.find(([id]) => id === '04-event-bus.dav'),
+      'the 04-event-bus fixture',
+    )[1];
+    const doc = parse(dsl).document;
+    const view = resolveView(doc, computeLayout(doc), null);
+    const faces = new Map<string, Set<number>>();
+    for (const e of view.edges) {
+      if (!('points' in e.path)) continue;
+      const points = e.path.points;
+      const ends: Array<[string, Point | undefined, Point | undefined]> = [
+        [e.from, points[0], points[1]],
+        [e.to, points.at(-1), points.at(-2)],
+      ];
+      for (const [id, at, next] of ends) {
+        if (id !== 'broker' || !at || !next) continue;
+        const level = Math.abs(next.x - at.x) > Math.abs(next.y - at.y);
+        const face = level ? (next.x > at.x ? 'right' : 'left') : next.y > at.y ? 'bottom' : 'top';
+        const tracks = faces.get(face) ?? new Set<number>();
+        tracks.add(Math.round((level ? at.y : at.x) * 10) / 10);
+        faces.set(face, tracks);
+      }
+    }
+    expect(faces.size).toBeGreaterThan(0);
+    for (const [face, tracks] of faces) {
+      const sorted = [...tracks].sort((a, b) => a - b);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(
+          (sorted[i] as number) - (sorted[i - 1] as number),
+          `tracks on the ${face} face of the broker`,
+        ).toBeGreaterThanOrEqual(7 - 0.01);
+      }
+    }
   });
 
   it('reports zero text cuts for long subnet CIDR group labels and 2-line node labels', () => {

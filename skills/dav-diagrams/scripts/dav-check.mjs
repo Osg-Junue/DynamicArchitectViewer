@@ -6188,8 +6188,8 @@ var ki = (e) => e === "in" ? 2 : +(e === "out"), Ai = class {
 	#ie(e, t, n = 0) {
 		let r = 0;
 		if (n !== 0) {
-			let t = e * 4;
-			for (let e = 0; e < 4; e++) n & 1 << e && this.#L[t + e] >= 3 && (r |= 1 << e);
+			let i = e * 4;
+			for (let e = 0; e < 4; e++) n & 1 << e && this.#L[i + e] >= 3 && (t ? this.#z : this.#R)[i + e] === 0 && (r |= 1 << e);
 		}
 		let i = e * 2 + +!!t, a = r << 16 | this.#ne(e, t), o = this.#B[i];
 		if (o && this.#V[i] === a) return o;

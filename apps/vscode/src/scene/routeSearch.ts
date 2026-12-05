@@ -433,7 +433,14 @@ export class RouteSearch {
     if (freeSideMask !== 0) {
       const b = k * 4;
       for (let s = 0; s < 4; s++) {
-        if ((freeSideMask & (1 << s)) !== 0 && (this.#sideUse[b + s] as number) >= 3) {
+        // A face that a sibling of the trunk already uses costs the rail nothing for its crowd:
+        // it joins that trunk. Not where rails of the other direction use the face as well: they
+        // lie between the siblings, which then need a track each, and the face fills up unseen.
+        if (
+          (freeSideMask & (1 << s)) !== 0 &&
+          (this.#sideUse[b + s] as number) >= 3 &&
+          ((incoming ? this.#sideOutUse : this.#sideInUse)[b + s] as number) === 0
+        ) {
           effectiveFree |= 1 << s;
         }
       }
