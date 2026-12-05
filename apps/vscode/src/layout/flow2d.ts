@@ -1063,6 +1063,12 @@ export class Engine {
   readonly peers = new Map<number, Array<{ box: number; to: Map<number, number> }>>();
   readonly ordBuf: Int32Array;
   readonly minxBuf: Float64Array;
+  /** Pre-allocated scratch buffers for hierarchical Y-solve and subtree box traversal. */
+  private readonly intGapY: boolean;
+  private readonly yDirty: Uint8Array;
+  private readonly yH: Float64Array;
+  private readonly yRel: Float64Array;
+  private readonly yOrdBuf: Int32Array;
   lastList: number[] = [];
   byY: number[] = [];
   byX: number[] = [];
@@ -1268,6 +1274,17 @@ export class Engine {
     }
     for (const list of this.pinsOf)
       list?.sort((a, b) => (m.flowIdx[a] as number) - (m.flowIdx[b] as number) || a - b);
+    this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
+    this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
+    this.intGapY =
+      Number.isInteger(prm.gapLinked) &&
+      Number.isInteger(prm.gapBox) &&
+      Number.isInteger(prm.gapFlowY) &&
+      Number.isInteger(prm.gapPeerY);
+    this.yDirty = new Uint8Array(n).fill(1);
+    this.yH = new Float64Array(n);
+    this.yRel = new Float64Array(n);
+    this.yOrdBuf = new Int32Array(n);
     // Top-level parts joined by lines form one piece; each piece is laid out on its own.
     this.rootIso = new Uint8Array(n);
     this.piece = new Int32Array(n).fill(-1);
@@ -1326,8 +1343,94 @@ export class Engine {
       });
       this.usePiece(0);
     }
-    this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
-    this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
+  }
+
+  private dirtyYGroup(g: number): void {
+    const parent = this.m.parent;
+    const dirty = this.yDirty;
+    for (let x = g; x >= 0 && !dirty[x]; x = parent[x] as number) dirty[x] = 1;
+  }
+
+  /** Computes relative child tops and total height of group g and any dirty active descendant groups. */
+  private updateY(g: number): void {
+    const m = this.m;
+    const kids = m.kids[g] as number[];
+    const active = this.active;
+    const isGroup = m.isGroup;
+    const dirty = this.yDirty;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i] as number;
+      if (active[k] && isGroup[k] && dirty[k]) this.updateY(k);
+    }
+    // Topological order u ≺ v for ABOVE/BELOW: pp[u] < pp[v], breaking ties by higher kids index.
+    const ord = this.yOrdBuf;
+    const pp = this.pp;
+    let nk = 0;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const k = kids[i] as number;
+      if (!active[k]) continue;
+      const pk = pp[k] as number;
+      let j = nk - 1;
+      while (j >= 0 && (pp[ord[j] as number] as number) > pk) {
+        ord[j + 1] = ord[j] as number;
+        j--;
+      }
+      ord[j + 1] = k;
+      nk++;
+    }
+    const pad = g === 0 ? 0 : PAD;
+    const header = g === 0 ? 0 : GROUP_HEADER;
+    const yH = this.yH;
+    if (nk === 0) {
+      yH[g] = g === 0 ? 0 : header + 2 * PAD + EMPTY_GROUP_CONTENT.height;
+      dirty[g] = 0;
+      return;
+    }
+    const ry = this.yRel;
+    const loop = m.loop;
+    const baseTop = pad + header;
+    for (let i = 0; i < nk; i++) {
+      const k = ord[i] as number;
+      ry[k] = baseTop + (loop[k] as number);
+    }
+    const isLay = this.layered[g] !== 0;
+    const orientG = this.orient[g] as number;
+    const tightRows = this.prm.tightRows;
+    const gapFlowY = this.prm.gapFlowY;
+    const gapPeerY = this.prm.gapPeerY;
+    const gapBox = this.prm.gapBox;
+    const gapLinked = this.prm.gapLinked;
+    const bandOf = this.bandOf;
+    const pm = this.pm;
+    const mn = m.n;
+    const boxLinked = m.boxLinked;
+    const linked = m.linked;
+    let maxBot = 0;
+    for (let i = 0; i < nk; i++) {
+      const a = ord[i] as number;
+      const aGrp = isGroup[a] !== 0;
+      const aBot = (ry[a] as number) + (aGrp ? (yH[a] as number) : NH);
+      const botPad = aBot + pad;
+      if (botPad > maxBot) maxBot = botPad;
+      const pmA = pm[a] as number;
+      for (let j = i + 1; j < nk; j++) {
+        const b = ord[j] as number;
+        if (pmA < (pm[b] as number)) continue;
+        let gap: number;
+        if (aGrp || isGroup[b]) {
+          gap = boxLinked.has(a < b ? a * mn + b : b * mn + a) ? gapLinked : gapBox;
+        } else if (isLay) {
+          gap = orientG === 1 || bandOf[a] !== bandOf[b] ? gapFlowY : gapPeerY;
+        } else {
+          gap =
+            tightRows === 0 || linked.has(a < b ? a * mn + b : b * mn + a) ? gapFlowY : gapPeerY;
+        }
+        const cand = aBot + gap + (loop[b] as number);
+        if (cand > (ry[b] as number)) ry[b] = cand;
+      }
+    }
+    yH[g] = maxBot;
+    dirty[g] = 0;
   }
 
   inside(b: number, s: number): boolean {
@@ -1408,6 +1511,7 @@ export class Engine {
       for (let i = 0; i < P.length; i++) this.pp[P[i] as number] = i;
       for (let i = 0; i < M.length; i++) this.pm[M[i] as number] = i;
     }
+    this.dirtyYGroup(g);
     const fl = this.m.followers.get(g);
     if (!fl) return;
     for (const f of fl) {
@@ -1478,6 +1582,7 @@ export class Engine {
       arrays.forEach((a, i) => {
         a.set(kept[i] as typeof a);
       });
+      this.yDirty.fill(1);
     };
   }
 
@@ -1549,6 +1654,7 @@ export class Engine {
       this.rootIso[c] = on ? 0 : 1;
       this.active[c] = on ? 1 : 0;
     }
+    this.dirtyYGroup(0);
   }
 
   /** Arranges the top-level parts of the piece in use. */
@@ -2015,18 +2121,57 @@ export class Engine {
       this.gx[b] = (x[2 * b] as number) - x0;
       this.gr[b] = m.isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
     }
-    const cy = this.consY(list, this.gx, this.gr);
-    this.lean = false;
-    const y = this.longest(cy);
-    const y0 = y[2 * s] as number;
     const nodes: number[] = [];
     this.nodeStamp++;
-    for (const b of list) {
-      this.gy[b] = (y[2 * b] as number) - y0;
-      this.gb[b] = m.isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
-      if (!m.isGroup[b] && !m.phantom[b]) {
-        nodes.push(b);
-        this.nodeMark[b] = this.nodeStamp;
+    if (!this.withLabels && this.intGapY) {
+      this.lean = false;
+      const gy = this.gy;
+      const gb = this.gb;
+      const isGroup = m.isGroup;
+      const phantom = m.phantom;
+      const nodeMark = this.nodeMark;
+      const stamp = this.nodeStamp;
+      if (isGroup[s]) {
+        if (this.yDirty[s]) this.updateY(s);
+        const yH = this.yH;
+        const yRel = this.yRel;
+        const parent = m.parent;
+        gy[s] = 0;
+        gb[s] = yH[s] as number;
+        for (let idx = 1; idx < list.length; idx++) {
+          const b = list[idx] as number;
+          const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+          gy[b] = y;
+          if (isGroup[b]) {
+            gb[b] = y + (yH[b] as number);
+          } else {
+            gb[b] = y + NH;
+            if (!phantom[b]) {
+              nodes.push(b);
+              nodeMark[b] = stamp;
+            }
+          }
+        }
+      } else {
+        gy[s] = 0;
+        gb[s] = NH;
+        if (!phantom[s]) {
+          nodes.push(s);
+          nodeMark[s] = stamp;
+        }
+      }
+    } else {
+      const cy = this.consY(list, this.gx, this.gr);
+      this.lean = false;
+      const y = this.longest(cy);
+      const y0 = y[2 * s] as number;
+      for (const b of list) {
+        this.gy[b] = (y[2 * b] as number) - y0;
+        this.gb[b] = m.isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
+        if (!m.isGroup[b] && !m.phantom[b]) {
+          nodes.push(b);
+          this.nodeMark[b] = this.nodeStamp;
+        }
       }
     }
     // The nodes by their tops and by their left edges, for `blocked`. Where they are the nodes of
@@ -2641,6 +2786,7 @@ export class Engine {
     );
     const iso = all.filter((c) => !m.connected[c]);
     for (const c of all) this.active[c] = 0;
+    this.dirtyYGroup(g);
     interface State {
       P: number[];
       M: number[];

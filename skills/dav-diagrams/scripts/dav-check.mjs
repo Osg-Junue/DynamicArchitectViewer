@@ -4065,6 +4065,11 @@ var Fn = class {
 	peers = /* @__PURE__ */ new Map();
 	ordBuf;
 	minxBuf;
+	intGapY;
+	yDirty;
+	yH;
+	yRel;
+	yOrdBuf;
 	lastList = [];
 	byY = [];
 	byX = [];
@@ -4182,7 +4187,7 @@ var Fn = class {
 			a.push(t), this.pinsOf[n] = a;
 		}
 		for (let t of this.pinsOf) t?.sort((t, n) => e.flowIdx[t] - e.flowIdx[n] || t - n);
-		this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
+		this.ordBuf = new Int32Array(Math.max(1, e.edges.length)), this.minxBuf = new Float64Array(Math.max(1, e.edges.length)), this.intGapY = Number.isInteger(t.gapLinked) && Number.isInteger(t.gapBox) && Number.isInteger(t.gapFlowY) && Number.isInteger(t.gapPeerY), this.yDirty = new Uint8Array(n).fill(1), this.yH = new Float64Array(n), this.yRel = new Float64Array(n), this.yOrdBuf = new Int32Array(n), this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
 		{
 			let t = e.kids[0], n = new Map(t.map((e) => [e, e])), r = (e) => {
 				let t = e;
@@ -4216,7 +4221,50 @@ var Fn = class {
 				for (let n of e) this.piece[n] = t;
 			}), this.usePiece(0);
 		}
-		this.ordBuf = new Int32Array(Math.max(1, e.edges.length)), this.minxBuf = new Float64Array(Math.max(1, e.edges.length));
+	}
+	dirtyYGroup(e) {
+		let t = this.m.parent, n = this.yDirty;
+		for (let r = e; r >= 0 && !n[r]; r = t[r]) n[r] = 1;
+	}
+	updateY(e) {
+		let t = this.m, n = t.kids[e], r = this.active, i = t.isGroup, a = this.yDirty;
+		for (let e = 0; e < n.length; e++) {
+			let t = n[e];
+			r[t] && i[t] && a[t] && this.updateY(t);
+		}
+		let o = this.yOrdBuf, s = this.pp, c = 0;
+		for (let e = n.length - 1; e >= 0; e--) {
+			let t = n[e];
+			if (!r[t]) continue;
+			let i = s[t], a = c - 1;
+			for (; a >= 0 && s[o[a]] > i;) o[a + 1] = o[a], a--;
+			o[a + 1] = t, c++;
+		}
+		let l = e === 0 ? 0 : Tn, u = e === 0 ? 0 : 18, d = this.yH;
+		if (c === 0) {
+			d[e] = e === 0 ? 0 : u + 2 * Tn + hn.height, a[e] = 0;
+			return;
+		}
+		let f = this.yRel, p = t.loop, m = l + u;
+		for (let e = 0; e < c; e++) {
+			let t = o[e];
+			f[t] = m + p[t];
+		}
+		let h = this.layered[e] !== 0, g = this.orient[e], _ = this.prm.tightRows, v = this.prm.gapFlowY, y = this.prm.gapPeerY, b = this.prm.gapBox, x = this.prm.gapLinked, S = this.bandOf, C = this.pm, w = t.n, T = t.boxLinked, E = t.linked, D = 0;
+		for (let e = 0; e < c; e++) {
+			let t = o[e], n = i[t] !== 0, r = f[t] + (n ? d[t] : Cn), a = r + l;
+			a > D && (D = a);
+			let s = C[t];
+			for (let a = e + 1; a < c; a++) {
+				let e = o[a];
+				if (s < C[e]) continue;
+				let c;
+				c = n || i[e] ? T.has(t < e ? t * w + e : e * w + t) ? x : b : h ? g === 1 || S[t] !== S[e] ? v : y : _ === 0 || E.has(t < e ? t * w + e : e * w + t) ? v : y;
+				let l = r + c + p[e];
+				l > f[e] && (f[e] = l);
+			}
+		}
+		d[e] = D, a[e] = 0;
 	}
 	inside(e, t) {
 		let n = this.m;
@@ -4275,6 +4323,7 @@ var Fn = class {
 			for (let e = 0; e < t.length; e++) this.pp[t[e]] = e;
 			for (let e = 0; e < n.length; e++) this.pm[n[e]] = e;
 		}
+		this.dirtyYGroup(e);
 		let i = this.m.followers.get(e);
 		if (i) for (let a of i) {
 			let i = (e) => a.map.get(e);
@@ -4311,7 +4360,7 @@ var Fn = class {
 			for (let a = 0; a < t.length; a++) this.P[a] = t[a].slice(), this.M[a] = n[a].slice(), this.ranks[a] = e(r[a]), this.isoOf[a] = i[a]?.slice();
 			a.forEach((e, t) => {
 				e.set(o[t]);
-			});
+			}), this.yDirty.fill(1);
 		};
 	}
 	rel(e, t) {
@@ -4348,6 +4397,7 @@ var Fn = class {
 			let n = this.piece[t] === e;
 			this.rootIso[t] = +!n, this.active[t] = +!!n;
 		}
+		this.dirtyYGroup(0);
 	}
 	arrangeRoot() {
 		let e = this.coreKids(0);
@@ -4585,14 +4635,28 @@ var Fn = class {
 		this.lastList = r, this.lean = !0;
 		let i = this.rulesX(e, r, t).x, a = i[2 * e];
 		for (let e of r) this.gx[e] = i[2 * e] - a, this.gr[e] = n.isGroup[e] ? i[2 * e + 1] - a : i[2 * e] - a + q;
-		let o = this.consY(r, this.gx, this.gr);
-		this.lean = !1;
-		let s = this.longest(o), c = s[2 * e], l = [];
-		this.nodeStamp++;
-		for (let e of r) this.gy[e] = s[2 * e] - c, this.gb[e] = n.isGroup[e] ? s[2 * e + 1] - c : s[2 * e] - c + Cn, !n.isGroup[e] && !n.phantom[e] && (l.push(e), this.nodeMark[e] = this.nodeStamp);
-		let u = l.length === this.byY.length;
-		for (let e = 0; u && e < this.byY.length; e++) u = this.nodeMark[this.byY[e]] === this.nodeStamp;
-		u ? (In(this.byY, this.gy), In(this.byX, this.gx)) : (this.byY = l.slice().sort((e, t) => this.gy[e] - this.gy[t]), this.byX = l.sort((e, t) => this.gx[e] - this.gx[t])), this.evals++;
+		let o = [];
+		if (this.nodeStamp++, !this.withLabels && this.intGapY) {
+			this.lean = !1;
+			let t = this.gy, i = this.gb, a = n.isGroup, s = n.phantom, c = this.nodeMark, l = this.nodeStamp;
+			if (a[e]) {
+				this.yDirty[e] && this.updateY(e);
+				let u = this.yH, d = this.yRel, f = n.parent;
+				t[e] = 0, i[e] = u[e];
+				for (let e = 1; e < r.length; e++) {
+					let n = r[e], p = t[f[n]] + d[n];
+					t[n] = p, a[n] ? i[n] = p + u[n] : (i[n] = p + Cn, s[n] || (o.push(n), c[n] = l));
+				}
+			} else t[e] = 0, i[e] = Cn, s[e] || (o.push(e), c[e] = l);
+		} else {
+			let t = this.consY(r, this.gx, this.gr);
+			this.lean = !1;
+			let i = this.longest(t), a = i[2 * e];
+			for (let e of r) this.gy[e] = i[2 * e] - a, this.gb[e] = n.isGroup[e] ? i[2 * e + 1] - a : i[2 * e] - a + Cn, !n.isGroup[e] && !n.phantom[e] && (o.push(e), this.nodeMark[e] = this.nodeStamp);
+		}
+		let s = o.length === this.byY.length;
+		for (let e = 0; s && e < this.byY.length; e++) s = this.nodeMark[this.byY[e]] === this.nodeStamp;
+		s ? (In(this.byY, this.gy), In(this.byX, this.gx)) : (this.byY = o.slice().sort((e, t) => this.gy[e] - this.gy[t]), this.byX = o.sort((e, t) => this.gx[e] - this.gx[t])), this.evals++;
 	}
 	cost(e, t) {
 		let n = this.m, r = this.prm, i = q + r.gapFlowX, a = Cn + r.gapFlowY, o = t ? this.Gx[e] : 0, s = t ? this.Gy[e] : 0, c = 0, l = this.segBuf, u = 0, d = [], f = this.axisBuf, p = (e, t) => {
@@ -4872,6 +4936,7 @@ var Fn = class {
 		this.layered[e] = 0, this.rowsOfGroups[e] = 0, this.isoOf[e] = void 0;
 		let r = this.flowOrder(e, n.filter((e) => t.connected[e])), i = n.filter((e) => !t.connected[e]);
 		for (let e of n) this.active[e] = 0;
+		this.dirtyYGroup(e);
 		let a = [{
 			P: [],
 			M: [],
