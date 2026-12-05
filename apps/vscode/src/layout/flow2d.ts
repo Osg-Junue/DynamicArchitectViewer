@@ -283,7 +283,7 @@ interface Model {
   rulesEdges: Int32Array[];
   /** For each box s: edge indices (ascending) with (inside(u, s) && u !== s) || (inside(v, s) && v !== s). */
   subtreeEdges: Int32Array[];
-  /** Parallel bitmask to subtreeEdges[s]: bit 1 = inU, bit 2 = inV. */
+  /** Parallel bitmask to subtreeEdges[s]: bit 1=inU, bit 2=inV, bit 4=uGrp, bit 8=vGrp, bit 16=(cu!=lca && cv!=lca). */
   subtreeEdgeMask: Uint8Array[];
   /** Structure-of-Arrays edge fields for cache-friendly inner loops. */
   eU: Int32Array;
@@ -790,10 +790,12 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
         ancMask[g] = (ancMask[g] as number) | 2;
       }
     }
+    const eFlags =
+      (isGroup[e.u] ? 4 : 0) | (isGroup[e.v] ? 8 : 0) | (e.cu !== e.lca && e.cv !== e.lca ? 16 : 0);
     for (let i = 0; i < nt; i++) {
       const g = ancTouched[i] as number;
       (subEdgeBuckets[g] as number[]).push(ei);
-      (subMaskBuckets[g] as number[]).push(ancMask[g] as number);
+      (subMaskBuckets[g] as number[]).push((ancMask[g] as number) | eFlags);
     }
   }
   const rulesEdges: Int32Array[] = rulesBuckets.map((b) => Int32Array.from(b));
@@ -1155,6 +1157,7 @@ export class Engine {
   /** Pre-allocated scratch buffers for hierarchical Y/X solves and zero-alloc rulesX. */
   private readonly intGapY: boolean;
   private readonly fastX: boolean;
+  private readonly noPhantomEdges: boolean;
   private readonly yDirty: Uint8Array;
   private readonly yH: Float64Array;
   private readonly yRel: Float64Array;
@@ -1201,27 +1204,18 @@ export class Engine {
   private readonly nodeXHi: Int32Array;
   /** Pre-allocated scratch buffers for cost() axis tracking and packed crossing sweep. */
   private readonly touchedBuf: Int32Array;
-  private readonly segAx: Float64Array;
   private readonly segAy: Float64Array;
-  private readonly segBx: Float64Array;
   private readonly segBy: Float64Array;
   private readonly segMaxX: Float64Array;
-  private readonly segMinY: Float64Array;
-  private readonly segMaxY: Float64Array;
-  private readonly segU: Int32Array;
-  private readonly segV: Int32Array;
   private readonly pMinX: Float64Array;
   private readonly pMaxX: Float64Array;
   private readonly pMinY: Float64Array;
   private readonly pMaxY: Float64Array;
-  private readonly pAx: Float64Array;
   private readonly pAy: Float64Array;
-  private readonly pBx: Float64Array;
   private readonly pBy: Float64Array;
   private readonly pDx: Float64Array;
   private readonly pDy: Float64Array;
-  private readonly pU: Int32Array;
-  private readonly pV: Int32Array;
+  private readonly pC: Float64Array;
   private lastSegS = -1;
   private lastSegN = -1;
   /** Exact reuse state across consecutive solve()/cost() calls when node geometry is unchanged. */
@@ -1457,6 +1451,14 @@ export class Engine {
       Number.isInteger(prm.gapPeerX) &&
       minGapX >= 0 &&
       NW + minGapX >= maxGapX;
+    let noPh = true;
+    for (let ei = 0; ei < m.edges.length; ei++) {
+      if (m.phantom[m.eU[ei] as number] || m.phantom[m.eV[ei] as number]) {
+        noPh = false;
+        break;
+      }
+    }
+    this.noPhantomEdges = noPh;
     this.yDirty = new Uint8Array(n).fill(1);
     this.yH = new Float64Array(n);
     this.yRel = new Float64Array(n);
@@ -1505,27 +1507,18 @@ export class Engine {
     this.nodeXLo = new Int32Array(n);
     this.nodeXHi = new Int32Array(n);
     this.touchedBuf = new Int32Array(n);
-    this.segAx = new Float64Array(maxE);
     this.segAy = new Float64Array(maxE);
-    this.segBx = new Float64Array(maxE);
     this.segBy = new Float64Array(maxE);
     this.segMaxX = new Float64Array(maxE);
-    this.segMinY = new Float64Array(maxE);
-    this.segMaxY = new Float64Array(maxE);
-    this.segU = new Int32Array(maxE);
-    this.segV = new Int32Array(maxE);
     this.pMinX = new Float64Array(maxE);
     this.pMaxX = new Float64Array(maxE);
     this.pMinY = new Float64Array(maxE);
     this.pMaxY = new Float64Array(maxE);
-    this.pAx = new Float64Array(maxE);
     this.pAy = new Float64Array(maxE);
-    this.pBx = new Float64Array(maxE);
     this.pBy = new Float64Array(maxE);
     this.pDx = new Float64Array(maxE);
     this.pDy = new Float64Array(maxE);
-    this.pU = new Int32Array(maxE);
-    this.pV = new Int32Array(maxE);
+    this.pC = new Float64Array(maxE);
     this.lastHit = new Int32Array(maxE);
     // Top-level parts joined by lines form one piece; each piece is laid out on its own.
     this.rootIso = new Uint8Array(n);
@@ -3065,22 +3058,22 @@ export class Engine {
     const ox = surround ? (this.Gx[s] as number) : 0;
     const oy = surround ? (this.Gy[s] as number) : 0;
     let total = 0;
-    const segAx = this.segAx;
     const segAy = this.segAy;
-    const segBx = this.segBx;
     const segBy = this.segBy;
     const segMinX = this.minxBuf;
     const segMaxX = this.segMaxX;
-    const segMinY = this.segMinY;
-    const segMaxY = this.segMaxY;
-    const segU = this.segU;
-    const segV = this.segV;
-    const maxSeg = segAx.length;
+    const maxSeg = segAy.length;
     let ns = 0;
     const touched = this.touchedBuf;
     let nTouched = 0;
     const axis = this.axisBuf;
-    const edges = m.edges;
+    const eU = m.eU;
+    const eV = m.eV;
+    const eCu = m.eCu;
+    const eCv = m.eCv;
+    const eKind = m.eKind;
+    const eMain = m.eMain;
+    const eW = m.eW;
     const subEdges = m.subtreeEdges[s] as Int32Array;
     const subMask = m.subtreeEdgeMask[s] as Uint8Array;
     const isGroup = m.isGroup;
@@ -3099,26 +3092,134 @@ export class Engine {
     const swStamp = this.sweepStamp;
     const hasTurn = this.curHasSweepTurn;
     const reuseGeom = !surround && this.lastCostValid && this.lastCostS === s && !hasTurn;
+    const useBlockedFast = !surround && this.fastX && this.intGapY && this.noPhantomEdges;
     const lastHit = this.lastHit;
     const useShared = prm.useShared;
     const sharedLine = this.sharedLine;
+    const prmMu = prm.mu;
+    const prmBlock = prm.block;
+    const prmMain = prm.main;
+    const prmSweepLen = prm.sweepLen;
+    const prmStaticDir = prm.staticDir;
+    const prmLeftFix = prm.leftFix;
+    const prmLeftPer = prm.leftPer;
+    const prmUpFix = prm.upFix;
+    const prmUpPer = prm.upPer;
     for (let si = 0; si < subEdges.length; si++) {
       const ei = subEdges[si] as number;
       const mask = subMask[si] as number;
-      const e = edges[ei] as Edge;
-      const u = e.u;
-      const v = e.v;
+      const u = eU[ei] as number;
+      const v = eV[ei] as number;
+      if (mask === 19) {
+        // Common fast path: both endpoints active nodes strictly inside s (inU && inV && !uGrp && !vGrp && cu!=lca && cv!=lca).
+        if (memb[u] !== mId || memb[v] !== mId) continue;
+        const kind = eKind[ei] as number;
+        const cu = eCu[ei] as number;
+        const cv = eCv[ei] as number;
+        let r = -1;
+        let goesUp = false;
+        if (checkMount) {
+          const su = pinSide[u] as number;
+          const sv = pinSide[v] as number;
+          if (su >= 0 || sv >= 0) {
+            r =
+              (pp[cu] as number) < (pp[cv] as number)
+                ? (pm[cu] as number) < (pm[cv] as number)
+                  ? LEFT
+                  : ABOVE
+                : (pm[cv] as number) < (pm[cu] as number)
+                  ? RIGHT
+                  : BELOW;
+            const fromV = r === LEFT ? 0 : r === RIGHT ? 1 : r === ABOVE ? 2 : 3;
+            if (su >= 0 && cu !== u) {
+              const seen = fromV ^ 1;
+              total += su === seen ? 0 : (su ^ 1) === seen ? 4 * mountTurn : mountTurn;
+            }
+            if (sv >= 0 && cv !== v) {
+              total += sv === fromV ? 0 : (sv ^ 1) === fromV ? 4 * mountTurn : mountTurn;
+            }
+          }
+        }
+        if (kind !== 1) {
+          if (r < 0) {
+            r =
+              (pp[cu] as number) < (pp[cv] as number)
+                ? (pm[cu] as number) < (pm[cv] as number)
+                  ? LEFT
+                  : ABOVE
+                : (pm[cv] as number) < (pm[cu] as number)
+                  ? RIGHT
+                  : BELOW;
+          }
+          goesUp = r === BELOW;
+          if (kind === 0) {
+            const vertical = r === ABOVE || r === BELOW ? 1 : 0;
+            const ku = 4 * cu;
+            if (axis[ku] === 0 && axis[ku + 1] === 0 && axis[ku + 2] === 0 && axis[ku + 3] === 0)
+              touched[nTouched++] = cu;
+            axis[ku + 2 + vertical] = 1;
+            const kv = 4 * cv;
+            if (axis[kv] === 0 && axis[kv + 1] === 0 && axis[kv + 2] === 0 && axis[kv + 3] === 0)
+              touched[nTouched++] = cv;
+            axis[kv + vertical] = 1;
+            if (eMain[ei] && r === ABOVE) total += prmMain;
+          }
+        }
+        const ux = ox + (gx[u] as number) + NW / 2;
+        const uy = oy + (gy[u] as number) + CY;
+        const vx = ox + (gx[v] as number) + NW / 2;
+        const vy = oy + (gy[v] as number) + CY;
+        const dx = vx - ux;
+        const dy = vy - uy;
+        const turn = hasTurn && sweepTurnMark[ei] === swStamp;
+        total +=
+          (eW[ei] as number) *
+          (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
+        if (!turn) {
+          let hit: number;
+          if (reuseGeom) {
+            hit = lastHit[si] as number;
+          } else {
+            hit = useBlockedFast
+              ? this.blockedFast(u, v, ux, uy, vx, vy)
+              : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
+            lastHit[si] = hit;
+          }
+          if (hit > 0) total += prmBlock * (1 + 0.25 * (hit - 1));
+          if (!reuseGeom && ns < maxSeg) {
+            if (ux <= vx) {
+              segMinX[ns] = ux;
+              segAy[ns] = uy;
+              segMaxX[ns] = vx;
+              segBy[ns] = vy;
+            } else {
+              segMinX[ns] = vx;
+              segAy[ns] = vy;
+              segMaxX[ns] = ux;
+              segBy[ns] = uy;
+            }
+            ns++;
+          }
+        }
+        if (kind !== 1 && !(useShared > 0 && sharedLine[ei] === useShared)) {
+          const share = kind === 0 ? 1 : prmStaticDir;
+          if (dx < -8 && !turn) total += share * (prmLeftFix + (prmLeftPer * -dx) / px);
+          if (goesUp) total += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
+        }
+        continue;
+      }
       const inU = (mask & 1) !== 0;
       const inV = (mask & 2) !== 0;
       if ((inU && memb[u] !== mId) || (inV && memb[v] !== mId)) continue;
+      const kind = eKind[ei] as number;
       let ux: number;
       let uy: number;
       let vx: number;
       let vy: number;
       let goesUp = false;
-      if (inU && inV && e.cu !== e.lca && e.cv !== e.lca) {
-        const cu = e.cu;
-        const cv = e.cv;
+      if ((mask & 19) === 19) {
+        const cu = eCu[ei] as number;
+        const cv = eCv[ei] as number;
         let r = -1;
         if (checkMount) {
           const su = pinSide[u] as number;
@@ -3142,7 +3243,7 @@ export class Engine {
             }
           }
         }
-        if (e.kind !== 1) {
+        if (kind !== 1) {
           if (r < 0) {
             r =
               (pp[cu] as number) < (pp[cv] as number)
@@ -3154,7 +3255,7 @@ export class Engine {
                   : BELOW;
           }
           goesUp = r === BELOW;
-          if (e.kind === 0) {
+          if (kind === 0) {
             const vertical = r === ABOVE || r === BELOW ? 1 : 0;
             const ku = 4 * cu;
             if (axis[ku] === 0 && axis[ku + 1] === 0 && axis[ku + 2] === 0 && axis[ku + 3] === 0)
@@ -3164,12 +3265,12 @@ export class Engine {
             if (axis[kv] === 0 && axis[kv + 1] === 0 && axis[kv + 2] === 0 && axis[kv + 3] === 0)
               touched[nTouched++] = cv;
             axis[kv + vertical] = 1;
-            if (e.main && r === ABOVE) total += prm.main;
+            if (eMain[ei] && r === ABOVE) total += prmMain;
           }
         }
       }
-      const uGrp = isGroup[u] !== 0;
-      const vGrp = isGroup[v] !== 0;
+      const uGrp = (mask & 4) !== 0;
+      const vGrp = (mask & 8) !== 0;
       if (inU) {
         ux = ox + (uGrp ? ((gx[u] as number) + (gr[u] as number)) / 2 : (gx[u] as number) + NW / 2);
         uy = oy + (uGrp ? ((gy[u] as number) + (gb[u] as number)) / 2 : (gy[u] as number) + CY);
@@ -3181,7 +3282,7 @@ export class Engine {
           ? ((this.Gy[u] as number) + (this.Gb[u] as number)) / 2
           : (this.Gy[u] as number) + CY;
       } else {
-        if (e.kind === 0 && !vGrp) total += prm.hint * e.w * ((gx[v] as number) / px);
+        if (kind === 0 && !vGrp) total += prm.hint * (eW[ei] as number) * ((gx[v] as number) / px);
         continue;
       }
       if (inV) {
@@ -3195,8 +3296,9 @@ export class Engine {
           ? ((this.Gy[v] as number) + (this.Gb[v] as number)) / 2
           : (this.Gy[v] as number) + CY;
       } else {
-        if (e.kind === 0 && !uGrp) {
-          total += prm.hint * e.w * (((gr[s] as number) - (gx[u] as number) - NW) / px);
+        if (kind === 0 && !uGrp) {
+          total +=
+            prm.hint * (eW[ei] as number) * (((gr[s] as number) - (gx[u] as number) - NW) / px);
         }
         continue;
       }
@@ -3204,48 +3306,39 @@ export class Engine {
       const dy = vy - uy;
       const turn = hasTurn && sweepTurnMark[ei] === swStamp;
       total +=
-        e.w * (((turn ? prm.sweepLen : 1) * Math.abs(dx)) / px + (prm.mu * Math.abs(dy)) / py);
+        (eW[ei] as number) *
+        (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
       if (inU && inV && !turn && !uGrp && !vGrp) {
         let hit: number;
         if (reuseGeom) {
           hit = lastHit[si] as number;
         } else {
-          hit =
-            !surround && this.fastX && this.intGapY
-              ? this.blockedFast(u, v, ux, uy, vx, vy)
-              : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
+          hit = useBlockedFast
+            ? this.blockedFast(u, v, ux, uy, vx, vy)
+            : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
           lastHit[si] = hit;
         }
-        if (hit > 0) total += prm.block * (1 + 0.25 * (hit - 1));
+        if (hit > 0) total += prmBlock * (1 + 0.25 * (hit - 1));
         if (!reuseGeom && ns < maxSeg) {
-          segAx[ns] = ux;
-          segAy[ns] = uy;
-          segBx[ns] = vx;
-          segBy[ns] = vy;
-          if (ux < vx) {
+          if (ux <= vx) {
             segMinX[ns] = ux;
+            segAy[ns] = uy;
             segMaxX[ns] = vx;
+            segBy[ns] = vy;
           } else {
             segMinX[ns] = vx;
+            segAy[ns] = vy;
             segMaxX[ns] = ux;
+            segBy[ns] = uy;
           }
-          if (uy < vy) {
-            segMinY[ns] = uy;
-            segMaxY[ns] = vy;
-          } else {
-            segMinY[ns] = vy;
-            segMaxY[ns] = uy;
-          }
-          segU[ns] = u;
-          segV[ns] = v;
           ns++;
         }
       }
       const free = useShared > 0 && sharedLine[ei] === useShared;
-      if (e.kind !== 1 && !free && !uGrp && !vGrp) {
-        const share = e.kind === 0 ? 1 : prm.staticDir;
-        if (dx < -8 && !turn) total += share * (prm.leftFix + (prm.leftPer * -dx) / px);
-        if (goesUp) total += share * (prm.upFix + (prm.upPer * Math.abs(dy)) / py);
+      if (kind !== 1 && !free && !uGrp && !vGrp) {
+        const share = kind === 0 ? 1 : prmStaticDir;
+        if (dx < -8 && !turn) total += share * (prmLeftFix + (prmLeftPer * -dx) / px);
+        if (goesUp) total += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
       }
     }
     for (let ti = 0; ti < nTouched; ti++) {
@@ -3279,102 +3372,86 @@ export class Engine {
       const pMaxX = this.pMaxX;
       const pMinY = this.pMinY;
       const pMaxY = this.pMaxY;
-      const pAx = this.pAx;
       const pAy = this.pAy;
-      const pBx = this.pBx;
       const pBy = this.pBy;
       const pDx = this.pDx;
       const pDy = this.pDy;
-      const pU = this.pU;
-      const pV = this.pV;
+      const pC = this.pC;
       for (let oi = 0; oi < ns; oi++) {
         const i = ord[oi] as number;
-        const ax = segAx[i] as number;
+        const ax = segMinX[i] as number;
+        const bx = segMaxX[i] as number;
         const ay = segAy[i] as number;
-        const bx = segBx[i] as number;
         const by = segBy[i] as number;
-        pMinX[oi] = segMinX[i] as number;
-        pMaxX[oi] = segMaxX[i] as number;
-        pMinY[oi] = segMinY[i] as number;
-        pMaxY[oi] = segMaxY[i] as number;
-        pAx[oi] = ax;
+        const dx = bx - ax;
+        const dy = by - ay;
+        pMinX[oi] = ax;
+        pMaxX[oi] = bx;
+        pMinY[oi] = Math.min(ay, by);
+        pMaxY[oi] = Math.max(ay, by);
         pAy[oi] = ay;
-        pBx[oi] = bx;
         pBy[oi] = by;
-        pDx[oi] = bx - ax;
-        pDy[oi] = by - ay;
-        pU[oi] = segU[i] as number;
-        pV[oi] = segV[i] as number;
+        pDx[oi] = dx;
+        pDy[oi] = dy;
+        pC[oi] = dy * ax - dx * ay;
       }
       let crossings = 0;
-      const exactInt = this.fastX && this.intGapY;
+      const exactInt =
+        this.fastX && this.intGapY && (gr[s] as number) < 1e7 && (gb[s] as number) < 1e7;
       for (let oi = 0; oi < ns - 1; oi++) {
         const amaxx = pMaxX[oi] as number;
         if ((pMinX[oi + 1] as number) >= amaxx) continue;
         const aminy = pMinY[oi] as number;
         const amaxy = pMaxY[oi] as number;
-        const ax = pAx[oi] as number;
+        const ax = pMinX[oi] as number;
         const ay = pAy[oi] as number;
-        const bx = pBx[oi] as number;
         const by = pBy[oi] as number;
         const abx = pDx[oi] as number;
         const aby = pDy[oi] as number;
-        const au = pU[oi] as number;
-        const av = pV[oi] as number;
         if (exactInt) {
           if (aby === 0) {
-            // Horizontal segment (abx !== 0 since pMinX[oi+1] < amaxx): Y straddle guarantees d1*d2 < 0.
+            // Horizontal segment (abx > 0 since pMinX[oi+1] < amaxx): strict Y straddle excludes shared endpoints and guarantees d1*d2 < 0.
             for (let oj = oi + 1; oj < ns; oj++) {
               if ((pMinX[oj] as number) >= amaxx) break;
               if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
-              const cu = pU[oj] as number;
-              const cv = pV[oj] as number;
-              if (cu === au || cu === av || cv === au || cv === av) continue;
-              const cx = pAx[oj] as number;
-              const cy = pAy[oj] as number;
-              const cdx = pDx[oj] as number;
               const cdy = pDy[oj] as number;
-              const d3 = cdx * (ay - cy) - cdy * (ax - cx);
-              const d4 = cdx * (by - cy) - cdy * (bx - cx);
+              const d3 = (pDx[oj] as number) * ay - cdy * ax + (pC[oj] as number);
+              const d4 = d3 - cdy * abx;
               if (d3 * d4 >= 0) continue;
               crossings++;
             }
           } else {
+            // Shared endpoints automatically satisfy d1 === 0 or d2 === 0 -> d1 * d2 === 0 >= 0.
+            const cA = pC[oi] as number;
             for (let oj = oi + 1; oj < ns; oj++) {
-              if ((pMinX[oj] as number) >= amaxx) break;
+              const cx = pMinX[oj] as number;
+              if (cx >= amaxx) break;
               if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
-              const cu = pU[oj] as number;
-              const cv = pV[oj] as number;
-              if (cu === au || cu === av || cv === au || cv === av) continue;
-              const cx = pAx[oj] as number;
-              const cy = pAy[oj] as number;
-              const d1 = abx * (cy - ay) - aby * (cx - ax);
-              const d2 = abx * ((pBy[oj] as number) - ay) - aby * ((pBx[oj] as number) - ax);
+              const d1 = abx * (pAy[oj] as number) - aby * cx + cA;
+              const d2 = abx * (pBy[oj] as number) - aby * (pMaxX[oj] as number) + cA;
               if (d1 * d2 >= 0) continue;
               const cdx = pDx[oj] as number;
               const cdy = pDy[oj] as number;
-              const d3 = cdx * (ay - cy) - cdy * (ax - cx);
-              const d4 = cdx * (by - cy) - cdy * (bx - cx);
+              const cC = pC[oj] as number;
+              const d3 = cdx * ay - cdy * ax + cC;
+              const d4 = cdx * by - cdy * amaxx + cC;
               if (d3 * d4 >= 0) continue;
               crossings++;
             }
           }
         } else {
           for (let oj = oi + 1; oj < ns; oj++) {
-            if ((pMinX[oj] as number) >= amaxx) break;
+            const cx = pMinX[oj] as number;
+            if (cx >= amaxx) break;
             if ((pMaxY[oj] as number) <= aminy || (pMinY[oj] as number) >= amaxy) continue;
-            const cu = pU[oj] as number;
-            const cv = pV[oj] as number;
-            if (cu === au || cu === av || cv === au || cv === av) continue;
-            const cx = pAx[oj] as number;
             const cy = pAy[oj] as number;
             const d1 = abx * (cy - ay) - aby * (cx - ax);
-            const d2 = abx * ((pBy[oj] as number) - ay) - aby * ((pBx[oj] as number) - ax);
+            const d2 = abx * ((pBy[oj] as number) - ay) - aby * ((pMaxX[oj] as number) - ax);
             if ((d1 <= 0 && d2 <= 0) || (d1 >= 0 && d2 >= 0)) continue;
             const cdx = pDx[oj] as number;
             const cdy = pDy[oj] as number;
             const d3 = cdx * (ay - cy) - cdy * (ax - cx);
-            const d4 = cdx * (by - cy) - cdy * (bx - cx);
+            const d4 = cdx * (by - cy) - cdy * (amaxx - cx);
             if ((d3 <= 0 && d4 <= 0) || (d3 >= 0 && d4 >= 0)) continue;
             crossings++;
           }
@@ -3457,46 +3534,11 @@ export class Engine {
     return total;
   }
 
-  /** Fast hitH using O(1) precomputed y-band range for `rowNode` (at height gy[rowNode] + CY). */
-  private hitHNode(u: number, v: number, rowNode: number, x1: number, x2: number): number {
-    const start = this.nodeYLo[rowNode] as number;
-    const end = this.nodeYHi[rowNode] as number;
-    if (end - start <= 1) return 0;
-    const byYLeft = this.byYLeft;
-    const byYId = this.byYId;
-    const bxLo = Math.min(x1, x2) - (NW - 40);
-    const bxHi = Math.max(x1, x2) - 40;
-    let c = 0;
-    for (let i = start; i < end; i++) {
-      const bx = byYLeft[i] as number;
-      if ((bx - bxLo) * (bxHi - bx) <= 0) continue;
-      const nd = byYId[i] as number;
-      if (nd === u || nd === v) continue;
-      c++;
-    }
-    return c;
-  }
-
-  /** Fast hitV using O(1) precomputed x-band range for `colNode` (at x = gx[colNode] + NW/2). */
-  private hitVNode(u: number, v: number, colNode: number, y1: number, y2: number): number {
-    const start = this.nodeXLo[colNode] as number;
-    const end = this.nodeXHi[colNode] as number;
-    if (end - start <= 1) return 0;
-    const byXTop = this.byXTop;
-    const byXId = this.byXId;
-    const byLo = Math.min(y1, y2) - (NH - 8);
-    const byHi = Math.max(y1, y2) - 8;
-    let c = 0;
-    for (let i = start; i < end; i++) {
-      const by = byXTop[i] as number;
-      if ((by - byLo) * (byHi - by) <= 0) continue;
-      const nd = byXId[i] as number;
-      if (nd === u || nd === v) continue;
-      c++;
-    }
-    return c;
-  }
-
+  /**
+   * Fast exact obstacle count for non-phantom active node pair (u, v) using precomputed O(1) band ranges.
+   * Avoids reading node IDs by subtracting the exact count (1 or 2) of endpoints inside each band,
+   * and aborts the second L-path as soon as its count reaches the first path's count `a`.
+   */
   private blockedFast(
     u: number,
     v: number,
@@ -3505,14 +3547,92 @@ export class Engine {
     vx: number,
     vy: number,
   ): number {
-    if (Math.abs(uy - vy) <= 8) return this.hitHNode(u, v, u, ux, vx);
-    if (Math.abs(ux - vx) <= 8) return this.hitVNode(u, v, u, uy, vy);
-    const a = this.hitHNode(u, v, u, ux, vx) + this.hitVNode(u, v, v, uy, vy);
+    const dy = vy - uy;
+    const dyAbs = Math.abs(dy);
+    if (dyAbs <= 8) {
+      const s = this.nodeYLo[u] as number;
+      const e = this.nodeYHi[u] as number;
+      if (e - s <= 2) return 0;
+      const bxLo = Math.min(ux, vx) - (NW - 40);
+      const bxHi = Math.max(ux, vx) - 40;
+      const byYLeft = this.byYLeft;
+      let c = -2;
+      for (let i = s; i < e; i++) {
+        const bx = byYLeft[i] as number;
+        if ((bx - bxLo) * (bxHi - bx) > 0) c++;
+      }
+      return c;
+    }
+    const dxAbs = Math.abs(ux - vx);
+    if (dxAbs <= 8) {
+      const s = this.nodeXLo[u] as number;
+      const e = this.nodeXHi[u] as number;
+      if (e - s <= 2) return 0;
+      const byLo = Math.min(uy, vy) - (NH - 8);
+      const byHi = Math.max(uy, vy) - 8;
+      const byXTop = this.byXTop;
+      let c = -2;
+      for (let i = s; i < e; i++) {
+        const by = byXTop[i] as number;
+        if ((by - byLo) * (byHi - by) > 0) c++;
+      }
+      return c;
+    }
+    const yBandLo = CY - NH + 8;
+    const yBandHi = CY - 8;
+    const subHu = dy > yBandLo && dy < yBandHi ? 2 : 1;
+    const subHv = -dy > yBandLo && -dy < yBandHi ? 2 : 1;
+    const subV = dxAbs < NW / 2 - 40 ? 2 : 1;
+    const bxLo = Math.min(ux, vx) - (NW - 40);
+    const bxHi = Math.max(ux, vx) - 40;
+    const byLo = Math.min(uy, vy) - (NH - 8);
+    const byHi = Math.max(uy, vy) - 8;
+    const byYLeft = this.byYLeft;
+    const byXTop = this.byXTop;
+    const nodeYLo = this.nodeYLo;
+    const nodeYHi = this.nodeYHi;
+    const nodeXLo = this.nodeXLo;
+    const nodeXHi = this.nodeXHi;
+    let a = 0;
+    const hs1 = nodeYLo[u] as number;
+    const he1 = nodeYHi[u] as number;
+    if (he1 - hs1 > subHu) {
+      a = -subHu;
+      for (let i = hs1; i < he1; i++) {
+        const bx = byYLeft[i] as number;
+        if ((bx - bxLo) * (bxHi - bx) > 0) a++;
+      }
+    }
+    const vs1 = nodeXLo[v] as number;
+    const ve1 = nodeXHi[v] as number;
+    if (ve1 - vs1 > subV) {
+      a -= subV;
+      for (let i = vs1; i < ve1; i++) {
+        const by = byXTop[i] as number;
+        if ((by - byLo) * (byHi - by) > 0) a++;
+      }
+    }
     if (a === 0) return 0;
-    const b1 = this.hitVNode(u, v, u, uy, vy);
-    if (b1 >= a) return a;
-    const b = b1 + this.hitHNode(u, v, v, ux, vx);
-    return Math.min(a, b);
+    let b = 0;
+    const vs2 = nodeXLo[u] as number;
+    const ve2 = nodeXHi[u] as number;
+    if (ve2 - vs2 > subV) {
+      b = -subV;
+      for (let i = vs2; i < ve2; i++) {
+        const by = byXTop[i] as number;
+        if ((by - byLo) * (byHi - by) > 0 && ++b >= a) return a;
+      }
+    }
+    const hs2 = nodeYLo[v] as number;
+    const he2 = nodeYHi[v] as number;
+    if (he2 - hs2 > subHv) {
+      b -= subHv;
+      for (let i = hs2; i < he2; i++) {
+        const bx = byYLeft[i] as number;
+        if ((bx - bxLo) * (bxHi - bx) > 0 && ++b >= a) return a;
+      }
+    }
+    return b;
   }
 
   /** How many nodes stand in the way of the straight (or once-bent) line from u to v. */

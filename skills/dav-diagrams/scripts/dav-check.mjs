@@ -368,11 +368,11 @@ function ee(e, t) {
 	return n[t.length] ?? 0;
 }
 // ../../node_modules/@lezer/common/dist/index.js
-var te = 1024, ne = 0, I = class {
+var te = 1024, ne = 0, re = class {
 	constructor(e, t) {
 		this.from = e, this.to = t;
 	}
-}, L = class {
+}, I = class {
 	constructor(e = {}) {
 		this.id = ne++, this.perNode = !!e.perNode, this.deserialize = e.deserialize || (() => {
 			throw Error("This node type doesn't define a deserialize function");
@@ -380,29 +380,29 @@ var te = 1024, ne = 0, I = class {
 	}
 	add(e) {
 		if (this.perNode) throw RangeError("Can't add per-node props to node types");
-		return typeof e != "function" && (e = B.match(e)), (t) => {
+		return typeof e != "function" && (e = z.match(e)), (t) => {
 			let n = e(t);
 			return n === void 0 ? null : [this, n];
 		};
 	}
 };
-L.closedBy = new L({ deserialize: (e) => e.split(" ") }), L.openedBy = new L({ deserialize: (e) => e.split(" ") }), L.group = new L({ deserialize: (e) => e.split(" ") }), L.isolate = new L({ deserialize: (e) => {
+I.closedBy = new I({ deserialize: (e) => e.split(" ") }), I.openedBy = new I({ deserialize: (e) => e.split(" ") }), I.group = new I({ deserialize: (e) => e.split(" ") }), I.isolate = new I({ deserialize: (e) => {
 	if (e && e != "rtl" && e != "ltr" && e != "auto") throw RangeError("Invalid value for isolate: " + e);
 	return e || "auto";
-} }), L.contextHash = new L({ perNode: !0 }), L.lookAhead = new L({ perNode: !0 }), L.mounted = new L({ perNode: !0 });
-var R = class {
+} }), I.contextHash = new I({ perNode: !0 }), I.lookAhead = new I({ perNode: !0 }), I.mounted = new I({ perNode: !0 });
+var L = class {
 	constructor(e, t, n, r = !1) {
 		this.tree = e, this.overlay = t, this.parser = n, this.bracketed = r;
 	}
 	static get(e) {
-		return e && e.props && e.props[L.mounted.id];
+		return e && e.props && e.props[I.mounted.id];
 	}
-}, z = Object.create(null), B = class e {
+}, R = Object.create(null), z = class e {
 	constructor(e, t, n, r = 0) {
 		this.name = e, this.props = t, this.id = n, this.flags = r;
 	}
 	static define(t) {
-		let n = t.props && t.props.length ? Object.create(null) : z, r = +!!t.top | (t.skipped ? 2 : 0) | (t.error ? 4 : 0) | (t.name == null ? 8 : 0), i = new e(t.name || "", n, t.id, r);
+		let n = t.props && t.props.length ? Object.create(null) : R, r = +!!t.top | (t.skipped ? 2 : 0) | (t.error ? 4 : 0) | (t.name == null ? 8 : 0), i = new e(t.name || "", n, t.id, r);
 		if (t.props) {
 			for (let e of t.props) if (Array.isArray(e) || (e = e(i)), e) {
 				if (e[0].perNode) throw RangeError("Can't store a per-node prop on a node type");
@@ -429,7 +429,7 @@ var R = class {
 	is(e) {
 		if (typeof e == "string") {
 			if (this.name == e) return !0;
-			let t = this.prop(L.group);
+			let t = this.prop(I.group);
 			return t ? t.indexOf(e) > -1 : !1;
 		}
 		return this.id == e;
@@ -438,15 +438,15 @@ var R = class {
 		let t = Object.create(null);
 		for (let n in e) for (let r of n.split(" ")) t[r] = e[n];
 		return (e) => {
-			for (let n = e.prop(L.group), r = -1; r < (n ? n.length : 0); r++) {
+			for (let n = e.prop(I.group), r = -1; r < (n ? n.length : 0); r++) {
 				let i = t[r < 0 ? e.name : n[r]];
 				if (i) return i;
 			}
 		};
 	}
 };
-B.none = new B("", Object.create(null), 0, 8);
-var V = class e {
+z.none = new z("", Object.create(null), 0, 8);
+var B = class e {
 	constructor(e) {
 		this.types = e;
 		for (let t = 0; t < e.length; t++) if (e[t].id != t) throw RangeError("Node type ids should correspond to array positions when creating a node set");
@@ -463,15 +463,15 @@ var V = class e {
 					i.combine && i.id in r && (n = i.combine(r[i.id], n)), r[i.id] = n;
 				}
 			}
-			n.push(r ? new B(e.name, r, e.id, e.flags) : e);
+			n.push(r ? new z(e.name, r, e.id, e.flags) : e);
 		}
 		return new e(n);
 	}
-}, re = /* @__PURE__ */ new WeakMap(), H = /* @__PURE__ */ new WeakMap(), U;
+}, ie = /* @__PURE__ */ new WeakMap(), ae = /* @__PURE__ */ new WeakMap(), V;
 (function(e) {
 	e[e.ExcludeBuffers = 1] = "ExcludeBuffers", e[e.IncludeAnonymous = 2] = "IncludeAnonymous", e[e.IgnoreMounts = 4] = "IgnoreMounts", e[e.IgnoreOverlays = 8] = "IgnoreOverlays", e[e.EnterBracketed = 16] = "EnterBracketed";
-})(U ||= {});
-var W = class e {
+})(V ||= {});
+var H = class e {
 	constructor(e, t, n, r, i) {
 		if (this.type = e, this.children = t, this.positions = n, this.length = r, this.props = null, i && i.length) {
 			this.props = Object.create(null);
@@ -479,7 +479,7 @@ var W = class e {
 		}
 	}
 	toString() {
-		let e = R.get(this);
+		let e = L.get(this);
 		if (e && !e.overlay) return e.tree.toString();
 		let t = "";
 		for (let e of this.children) {
@@ -492,26 +492,26 @@ var W = class e {
 		return new pe(this.topNode, e);
 	}
 	cursorAt(e, t = 0, n = 0) {
-		let r = new pe(re.get(this) || this.topNode);
-		return r.moveTo(e, t), re.set(this, r._tree), r;
+		let r = new pe(ie.get(this) || this.topNode);
+		return r.moveTo(e, t), ie.set(this, r._tree), r;
 	}
 	get topNode() {
-		return new q(this, 0, 0, null);
+		return new G(this, 0, 0, null);
 	}
 	resolve(e, t = 0) {
-		let n = ae(re.get(this) || this.topNode, e, t, !1);
-		return re.set(this, n), n;
+		let n = se(ie.get(this) || this.topNode, e, t, !1);
+		return ie.set(this, n), n;
 	}
 	resolveInner(e, t = 0) {
-		let n = ae(H.get(this) || this.topNode, e, t, !0);
-		return H.set(this, n), n;
+		let n = se(ae.get(this) || this.topNode, e, t, !0);
+		return ae.set(this, n), n;
 	}
 	resolveStack(e, t = 0) {
 		return fe(this, e, t);
 	}
 	iterate(e) {
-		let { enter: t, leave: n, from: r = 0, to: i = this.length } = e, a = e.mode || 0, o = (a & U.IncludeAnonymous) > 0;
-		for (let e = this.cursor(a | U.IncludeAnonymous);;) {
+		let { enter: t, leave: n, from: r = 0, to: i = this.length } = e, a = e.mode || 0, o = (a & V.IncludeAnonymous) > 0;
+		for (let e = this.cursor(a | V.IncludeAnonymous);;) {
 			let a = !1;
 			if (e.from <= i && e.to >= r && (!o && e.type.isAnonymous || t(e) !== !1)) {
 				if (e.firstChild()) continue;
@@ -532,14 +532,14 @@ var W = class e {
 		return e;
 	}
 	balance(t = {}) {
-		return this.children.length <= 8 ? this : ve(B.none, this.children, this.positions, 0, this.children.length, 0, this.length, (t, n, r) => new e(this.type, t, n, r, this.propValues), t.makeTree || ((t, n, r) => new e(B.none, t, n, r)));
+		return this.children.length <= 8 ? this : ve(z.none, this.children, this.positions, 0, this.children.length, 0, this.length, (t, n, r) => new e(this.type, t, n, r, this.propValues), t.makeTree || ((t, n, r) => new e(z.none, t, n, r)));
 	}
 	static build(e) {
 		return he(e);
 	}
 };
-W.empty = new W(B.none, [], [], 0);
-var G = class e {
+H.empty = new H(z.none, [], [], 0);
+var U = class e {
 	constructor(e, t) {
 		this.buffer = e, this.index = t;
 	}
@@ -564,12 +564,12 @@ var G = class e {
 	fork() {
 		return new e(this.buffer, this.index);
 	}
-}, K = class e {
+}, W = class e {
 	constructor(e, t, n) {
 		this.buffer = e, this.length = t, this.set = n;
 	}
 	get type() {
-		return B.none;
+		return z.none;
 	}
 	toString() {
 		let e = [];
@@ -585,7 +585,7 @@ var G = class e {
 	}
 	findChild(e, t, n, r, i) {
 		let { buffer: a } = this, o = -1;
-		for (let s = e; s != t && !(ie(i, r, a[s + 1], a[s + 2]) && (o = s, n > 0)); s = a[s + 3]);
+		for (let s = e; s != t && !(oe(i, r, a[s + 1], a[s + 2]) && (o = s, n > 0)); s = a[s + 3]);
 		return o;
 	}
 	slice(t, n, r) {
@@ -598,7 +598,7 @@ var G = class e {
 		return new e(a, o, this.set);
 	}
 };
-function ie(e, t, n, r) {
+function oe(e, t, n, r) {
 	switch (e) {
 		case -2: return n < t;
 		case -1: return r >= t && n < t;
@@ -608,39 +608,39 @@ function ie(e, t, n, r) {
 		case 4: return !0;
 	}
 }
-function ae(e, t, n, r) {
+function se(e, t, n, r) {
 	for (; e.from == e.to || (n < 1 ? e.from >= t : e.from > t) || (n > -1 ? e.to <= t : e.to < t);) {
-		let t = !r && e instanceof q && e.index < 0 ? null : e.parent;
+		let t = !r && e instanceof G && e.index < 0 ? null : e.parent;
 		if (!t) return e;
 		e = t;
 	}
-	let i = r ? 0 : U.IgnoreOverlays;
-	if (r) for (let r = e, a = r.parent; a; r = a, a = r.parent) r instanceof q && r.index < 0 && a.enter(t, n, i)?.from != r.from && (e = a);
+	let i = r ? 0 : V.IgnoreOverlays;
+	if (r) for (let r = e, a = r.parent; a; r = a, a = r.parent) r instanceof G && r.index < 0 && a.enter(t, n, i)?.from != r.from && (e = a);
 	for (;;) {
 		let r = e.enter(t, n, i);
 		if (!r) return e;
 		e = r;
 	}
 }
-var oe = class {
+var ce = class {
 	cursor(e = 0) {
 		return new pe(this, e);
 	}
 	getChild(e, t = null, n = null) {
-		let r = J(this, e, t, n);
+		let r = le(this, e, t, n);
 		return r.length ? r[0] : null;
 	}
 	getChildren(e, t = null, n = null) {
-		return J(this, e, t, n);
+		return le(this, e, t, n);
 	}
 	resolve(e, t = 0) {
-		return ae(this, e, t, !1);
+		return se(this, e, t, !1);
 	}
 	resolveInner(e, t = 0) {
-		return ae(this, e, t, !0);
+		return se(this, e, t, !0);
 	}
 	matchContext(e) {
-		return se(this.parent, e);
+		return K(this.parent, e);
 	}
 	enterUnfinishedNodesBefore(e) {
 		let t = this.childBefore(e), n = this;
@@ -657,7 +657,7 @@ var oe = class {
 	get next() {
 		return this.parent;
 	}
-}, q = class e extends oe {
+}, G = class e extends ce {
 	constructor(e, t, n, r) {
 		super(), this._tree = e, this.from = t, this.index = n, this._parent = r;
 	}
@@ -674,20 +674,20 @@ var oe = class {
 		for (let o = this;;) {
 			for (let { children: s, positions: c } = o._tree, l = n > 0 ? s.length : -1; t != l; t += n) {
 				let l = s[t], u = c[t] + o.from, d;
-				if (a & U.EnterBracketed && l instanceof W && (d = R.get(l)) && !d.overlay && d.bracketed && r >= u && r <= u + l.length || ie(i, r, u, u + l.length)) {
-					if (l instanceof K) {
-						if (a & U.ExcludeBuffers) continue;
+				if (a & V.EnterBracketed && l instanceof H && (d = L.get(l)) && !d.overlay && d.bracketed && r >= u && r <= u + l.length || oe(i, r, u, u + l.length)) {
+					if (l instanceof W) {
+						if (a & V.ExcludeBuffers) continue;
 						let e = l.findChild(0, l.buffer.length, n, r - u, i);
-						if (e > -1) return new le(new ce(o, l, t, u), null, e);
-					} else if (a & U.IncludeAnonymous || !l.type.isAnonymous || me(l)) {
+						if (e > -1) return new J(new q(o, l, t, u), null, e);
+					} else if (a & V.IncludeAnonymous || !l.type.isAnonymous || me(l)) {
 						let s;
-						if (!(a & U.IgnoreMounts) && (s = R.get(l)) && !s.overlay) return new e(s.tree, u, t, o);
+						if (!(a & V.IgnoreMounts) && (s = L.get(l)) && !s.overlay) return new e(s.tree, u, t, o);
 						let c = new e(l, u, t, o);
-						return a & U.IncludeAnonymous || !c.type.isAnonymous ? c : c.nextChild(n < 0 ? l.children.length - 1 : 0, n, r, i, a);
+						return a & V.IncludeAnonymous || !c.type.isAnonymous ? c : c.nextChild(n < 0 ? l.children.length - 1 : 0, n, r, i, a);
 					}
 				}
 			}
-			if (a & U.IncludeAnonymous || !o.type.isAnonymous || (t = o.index >= 0 ? o.index + n : n < 0 ? -1 : o._parent._tree.children.length, o = o._parent, !o)) return null;
+			if (a & V.IncludeAnonymous || !o.type.isAnonymous || (t = o.index >= 0 ? o.index + n : n < 0 ? -1 : o._parent._tree.children.length, o = o._parent, !o)) return null;
 		}
 	}
 	get firstChild() {
@@ -707,8 +707,8 @@ var oe = class {
 	}
 	enter(t, n, r = 0) {
 		let i;
-		if (!(r & U.IgnoreOverlays) && (i = R.get(this._tree)) && i.overlay) {
-			let a = t - this.from, o = r & U.EnterBracketed && i.bracketed;
+		if (!(r & V.IgnoreOverlays) && (i = L.get(this._tree)) && i.overlay) {
+			let a = t - this.from, o = r & V.EnterBracketed && i.bracketed;
 			for (let { from: t, to: r } of i.overlay) if ((n > 0 || o ? t <= a : t < a) && (n < 0 || o ? r >= a : r > a)) return new e(i.tree, i.overlay[0].from + this.from, -1, this);
 		}
 		return this.nextChild(0, 1, t, n, r);
@@ -737,7 +737,7 @@ var oe = class {
 		return this._tree.toString();
 	}
 };
-function J(e, t, n, r) {
+function le(e, t, n, r) {
 	let i = e.cursor(), a = [];
 	if (!i.firstChild()) return a;
 	if (n != null) {
@@ -748,7 +748,7 @@ function J(e, t, n, r) {
 		if (i.type.is(t) && a.push(i.node), !i.nextSibling()) return r == null ? a : [];
 	}
 }
-function se(e, t, n = t.length - 1) {
+function K(e, t, n = t.length - 1) {
 	for (let r = e; n >= 0; r = r.parent) {
 		if (!r) return !1;
 		if (!r.type.isAnonymous) {
@@ -758,11 +758,11 @@ function se(e, t, n = t.length - 1) {
 	}
 	return !0;
 }
-var ce = class {
+var q = class {
 	constructor(e, t, n, r) {
 		this.parent = e, this.buffer = t, this.index = n, this.start = r;
 	}
-}, le = class e extends oe {
+}, J = class e extends ce {
 	get name() {
 		return this.type.name;
 	}
@@ -795,7 +795,7 @@ var ce = class {
 		return this.type.prop(e);
 	}
 	enter(t, n, r = 0) {
-		if (r & U.ExcludeBuffers) return null;
+		if (r & V.ExcludeBuffers) return null;
 		let { buffer: i } = this.context, a = i.findChild(this.index + 4, i.buffer[this.index + 3], n > 0 ? 1 : -1, t - this.context.start, n);
 		return a < 0 ? null : new e(this.context, this, a);
 	}
@@ -822,7 +822,7 @@ var ce = class {
 			let a = n.buffer[this.index + 1];
 			e.push(n.slice(r, i, a)), t.push(0);
 		}
-		return new W(this.type, e, t, this.to - this.from);
+		return new H(this.type, e, t, this.to - this.from);
 	}
 	toString() {
 		return this.context.buffer.childString(this.index);
@@ -835,7 +835,7 @@ function ue(e) {
 		let i = e[r];
 		(i.from > n.from || i.to < n.to) && (n = i, t = r);
 	}
-	let r = n instanceof q && n.index < 0 ? null : n.parent, i = e.slice();
+	let r = n instanceof G && n.index < 0 ? null : n.parent, i = e.slice();
 	return r ? i[t] = r : i.splice(t, 1), new de(i, n);
 }
 var de = class {
@@ -848,14 +848,14 @@ var de = class {
 };
 function fe(e, t, n) {
 	let r = e.resolveInner(t, n), i = null;
-	for (let e = r instanceof q ? r : r.context.parent; e; e = e.parent) if (e.index < 0) {
+	for (let e = r instanceof G ? r : r.context.parent; e; e = e.parent) if (e.index < 0) {
 		let a = e.parent;
 		(i ||= [r]).push(a.resolve(t, n)), e = a;
 	} else {
-		let a = R.get(e.tree);
+		let a = L.get(e.tree);
 		if (a && a.overlay && a.overlay[0].from <= t && a.overlay[a.overlay.length - 1].to >= t) {
-			let o = new q(a.tree, a.overlay[0].from + e.from, -1, e);
-			(i ||= [r]).push(ae(o, t, n, !1));
+			let o = new G(a.tree, a.overlay[0].from + e.from, -1, e);
+			(i ||= [r]).push(se(o, t, n, !1));
 		}
 	}
 	return i ? ue(i) : r;
@@ -865,7 +865,7 @@ var pe = class {
 		return this.type.name;
 	}
 	constructor(e, t = 0) {
-		if (this.buffer = null, this.stack = [], this.index = 0, this.bufferNode = null, this.mode = t & ~U.EnterBracketed, e instanceof q) this.yieldNode(e);
+		if (this.buffer = null, this.stack = [], this.index = 0, this.bufferNode = null, this.mode = t & ~V.EnterBracketed, e instanceof G) this.yieldNode(e);
 		else {
 			this._tree = e.context.parent, this.buffer = e.context;
 			for (let t = e._parent; t; t = t._parent) this.stack.unshift(t.index);
@@ -881,7 +881,7 @@ var pe = class {
 		return this.type = t || r.set.types[r.buffer[e]], this.from = n + r.buffer[e + 1], this.to = n + r.buffer[e + 2], !0;
 	}
 	yield(e) {
-		return e ? e instanceof q ? (this.buffer = null, this.yieldNode(e)) : (this.buffer = e.context, this.yieldBuf(e.index, e.type)) : !1;
+		return e ? e instanceof G ? (this.buffer = null, this.yieldNode(e)) : (this.buffer = e.context, this.yieldBuf(e.index, e.type)) : !1;
 	}
 	toString() {
 		return this.buffer ? this.buffer.buffer.childString(this.index) : this._tree.toString();
@@ -904,12 +904,12 @@ var pe = class {
 		return this.enterChild(-1, e, -2);
 	}
 	enter(e, t, n = this.mode) {
-		return this.buffer ? n & U.ExcludeBuffers ? !1 : this.enterChild(1, e, t) : this.yield(this._tree.enter(e, t, n));
+		return this.buffer ? n & V.ExcludeBuffers ? !1 : this.enterChild(1, e, t) : this.yield(this._tree.enter(e, t, n));
 	}
 	parent() {
-		if (!this.buffer) return this.yieldNode(this.mode & U.IncludeAnonymous ? this._tree._parent : this._tree.parent);
+		if (!this.buffer) return this.yieldNode(this.mode & V.IncludeAnonymous ? this._tree._parent : this._tree.parent);
 		if (this.stack.length) return this.yieldBuf(this.stack.pop());
-		let e = this.mode & U.IncludeAnonymous ? this.buffer.parent : this.buffer.parent.nextSignificantParent();
+		let e = this.mode & V.IncludeAnonymous ? this.buffer.parent : this.buffer.parent.nextSignificantParent();
 		return this.buffer = null, this.yieldNode(e);
 	}
 	sibling(e) {
@@ -940,7 +940,7 @@ var pe = class {
 		} else ({index: t, _parent: n} = this._tree);
 		for (; n; {index: t, _parent: n} = n) if (t > -1) for (let r = t + e, i = e < 0 ? -1 : n._tree.children.length; r != i; r += e) {
 			let e = n._tree.children[r];
-			if (this.mode & U.IncludeAnonymous || e instanceof K || !e.type.isAnonymous || me(e)) return !1;
+			if (this.mode & V.IncludeAnonymous || e instanceof W || !e.type.isAnonymous || me(e)) return !1;
 		}
 		return !0;
 	}
@@ -973,8 +973,8 @@ var pe = class {
 			}
 			r = this.stack[--i];
 		}
-		for (let e = n; e < this.stack.length; e++) t = new le(this.buffer, t, this.stack[e]);
-		return this.bufferNode = new le(this.buffer, t, this.index);
+		for (let e = n; e < this.stack.length; e++) t = new J(this.buffer, t, this.stack[e]);
+		return this.bufferNode = new J(this.buffer, t, this.index);
 	}
 	get tree() {
 		return this.buffer ? null : this._tree._tree;
@@ -997,10 +997,10 @@ var pe = class {
 		}
 	}
 	matchContext(e) {
-		if (!this.buffer) return se(this.node.parent, e);
+		if (!this.buffer) return K(this.node.parent, e);
 		let { buffer: t } = this.buffer, { types: n } = t.set;
 		for (let r = e.length - 1, i = this.stack.length - 1; r >= 0; i--) {
-			if (i < 0) return se(this._tree, e, r);
+			if (i < 0) return K(this._tree, e, r);
 			let a = n[t.buffer[this.stack[i]]];
 			if (!a.isAnonymous) {
 				if (e[r] && e[r] != a.name) return !1;
@@ -1011,10 +1011,10 @@ var pe = class {
 	}
 };
 function me(e) {
-	return e.children.some((e) => e instanceof K || !e.type.isAnonymous || me(e));
+	return e.children.some((e) => e instanceof W || !e.type.isAnonymous || me(e));
 }
 function he(e) {
-	let { buffer: t, nodeSet: n, maxBufferLength: r = te, reused: i = [], minRepeatType: a = n.types.length } = e, o = Array.isArray(t) ? new G(t, t.length) : t, s = n.types, c = 0, l = 0;
+	let { buffer: t, nodeSet: n, maxBufferLength: r = te, reused: i = [], minRepeatType: a = n.types.length } = e, o = Array.isArray(t) ? new U(t, t.length) : t, s = n.types, c = 0, l = 0;
 	function u(e, t, _, v, y, b) {
 		let { id: x, start: S, end: C, size: w } = o, T = l, E = c;
 		if (w < 0) {
@@ -1037,7 +1037,7 @@ function he(e) {
 		if (C - S <= r && (k = h(o.pos - t, y))) {
 			let t = new Uint16Array(k.size - k.skip), r = o.pos - k.size, i = t.length;
 			for (; o.pos > r;) i = g(k.start, t, i);
-			O = new K(t, C - k.start, n), A = k.start - e;
+			O = new W(t, C - k.start, n), A = k.start - e;
 		} else {
 			let e = o.pos - w;
 			o.next();
@@ -1061,15 +1061,15 @@ function he(e) {
 		if (c) {
 			let t = new Uint16Array(c * 4), r = s[s.length - 2];
 			for (let e = s.length - 3, n = 0; e >= 0; e -= 3) t[n++] = s[e], t[n++] = s[e + 1] - r, t[n++] = s[e + 2] - r, t[n++] = n;
-			i.push(new K(t, s[2] - r, n)), a.push(r - e);
+			i.push(new W(t, s[2] - r, n)), a.push(r - e);
 		}
 	}
 	function f(e, t) {
 		return (n, r, i) => {
 			let a = 0, o = n.length - 1, s, c;
-			if (o >= 0 && (s = n[o]) instanceof W) {
+			if (o >= 0 && (s = n[o]) instanceof H) {
 				if (!o && s.type == e && s.length == i) return s;
-				(c = s.prop(L.lookAhead)) && (a = r[o] + s.length + c - i);
+				(c = s.prop(I.lookAhead)) && (a = r[o] + s.length + c - i);
 			}
 			return m(e, n, r, i, a, t);
 		};
@@ -1081,14 +1081,14 @@ function he(e) {
 	}
 	function m(e, t, n, r, i, a, o) {
 		if (a) {
-			let e = [L.contextHash, a];
+			let e = [I.contextHash, a];
 			o = o ? [e].concat(o) : [e];
 		}
 		if (i > 25) {
-			let e = [L.lookAhead, i];
+			let e = [I.lookAhead, i];
 			o = o ? [e].concat(o) : [e];
 		}
-		return new W(e, t, n, r, o);
+		return new H(e, t, n, r, o);
 	}
 	function h(e, t) {
 		let n = o.fork(), i = 0, s = 0, c = 0, l = n.end - r, u = {
@@ -1131,16 +1131,16 @@ function he(e) {
 	let _ = [], v = [];
 	for (; o.pos > 0;) u(e.start || 0, e.bufferStart || 0, _, v, -1, 0);
 	let y = e.length ?? (_.length ? v[0] + _[0].length : 0);
-	return new W(s[e.topID], _.reverse(), v.reverse(), y);
+	return new H(s[e.topID], _.reverse(), v.reverse(), y);
 }
 var ge = /* @__PURE__ */ new WeakMap();
 function _e(e, t) {
-	if (!e.isAnonymous || t instanceof K || t.type != e) return 1;
+	if (!e.isAnonymous || t instanceof W || t.type != e) return 1;
 	let n = ge.get(t);
 	if (n == null) {
 		n = 1;
 		for (let r of t.children) {
-			if (r.type != e || !(r instanceof W)) {
+			if (r.type != e || !(r instanceof H)) {
 				n = 1;
 				break;
 			}
@@ -1180,7 +1180,7 @@ function ve(e, t, n, r, i, a, o, s, c) {
 }
 var ye = class {
 	startParse(e, t, n) {
-		return typeof e == "string" && (e = new be(e)), n = n ? n.length ? n.map((e) => new I(e.from, e.to)) : [new I(0, 0)] : [new I(0, e.length)], this.createParse(e, t || [], n);
+		return typeof e == "string" && (e = new be(e)), n = n ? n.length ? n.map((e) => new re(e.from, e.to)) : [new re(0, 0)] : [new re(0, e.length)], this.createParse(e, t || [], n);
 	}
 	parse(e, t, n) {
 		let r = this.startParse(e, t, n);
@@ -1206,7 +1206,7 @@ var ye = class {
 		return this.string.slice(e, t);
 	}
 };
-new L({ perNode: !0 });
+new I({ perNode: !0 });
 // ../../node_modules/@lezer/lr/dist/index.js
 var xe = class e {
 	constructor(e, t, n, r, i, a, o, s, c, l = 0, u) {
@@ -1639,7 +1639,7 @@ function Ne(e, t, n, r) {
 }
 var Pe = typeof process < "u" && process.env && /\bparse\b/.test(process.env.LOG), Fe = null;
 function Ie(e, t, n) {
-	let r = e.cursor(U.IncludeAnonymous);
+	let r = e.cursor(V.IncludeAnonymous);
 	for (r.moveTo(t);;) if (!(n < 0 ? r.childBefore(t) : r.childAfter(t))) for (;;) {
 		if ((n < 0 ? r.to < t : r.from > t) && !r.type.isError) return n < 0 ? Math.max(0, Math.min(r.to - 1, t - 25)) : Math.min(e.length, Math.max(r.from + 1, t + 25));
 		if (n < 0 ? r.prevSibling() : r.nextSibling()) break;
@@ -1672,11 +1672,11 @@ var Le = class {
 			}
 			let i = n.children[r], a = this.start[t] + n.positions[r];
 			if (a > e) return this.nextStart = a, null;
-			if (i instanceof W) {
+			if (i instanceof H) {
 				let n = a > this.lastRepeatPos && i.type.id >= this.minRepeat;
 				if (a == e || n) {
 					let t = a + i.length, r;
-					if (a >= this.safeFrom && t <= this.safeTo && (!(r = i.prop(L.lookAhead)) || t + r < this.fragment.to) && (n && (this.lastRepeat = i, this.lastRepeatPos = a), a == e)) return i;
+					if (a >= this.safeFrom && t <= this.safeTo && (!(r = i.prop(I.lookAhead)) || t + r < this.fragment.to) && (n && (this.lastRepeat = i, this.lastRepeatPos = a), a == e)) return i;
 				}
 				this.index[t]++, a + i.length >= Math.max(this.safeFrom, e) && (this.trees.push(i), this.start.push(a), this.index.push(0));
 			} else this.index[t]++, this.nextStart = a + i.length;
@@ -1807,10 +1807,10 @@ var Le = class {
 		let i = e.curContext && e.curContext.tracker.strict, a = i ? e.curContext.hash : 0;
 		for (; n;) {
 			let o = this.parser.nodeSet.types[n.type.id] == n.type ? this.parser.getGoto(e.state, n.type.id) : -1;
-			if (o > -1 && n.length && (!i || (n.prop(L.contextHash) || 0) == a)) return e.useNode(n, o, t), n;
+			if (o > -1 && n.length && (!i || (n.prop(I.contextHash) || 0) == a)) return e.useNode(n, o, t), n;
 			if (n.children.length == 0 || n.positions[0] > 0) break;
 			let s = n.children[0];
-			if (s instanceof W && (!r || s.type.id >= this.parser.minRepeatTerm)) n = s;
+			if (s instanceof H && (!r || s.type.id >= this.parser.minRepeatTerm)) n = s;
 			else break;
 		}
 		return null;
@@ -1853,7 +1853,7 @@ var Le = class {
 		return r;
 	}
 	stackToTree(e) {
-		return e.close(), W.build({
+		return e.close(), H.build({
 			buffer: we.create(e),
 			nodeSet: this.parser.nodeSet,
 			topID: this.topTerm,
@@ -1899,7 +1899,7 @@ var Ve = class {
 		}
 		if (e.nodeProps) for (let t of e.nodeProps) {
 			let e = t[0];
-			typeof e == "string" && (e = L[e]);
+			typeof e == "string" && (e = I[e]);
 			for (let n = 1; n < t.length;) {
 				let r = t[n++];
 				if (r >= 0) i(r, e, t[n++]);
@@ -1910,7 +1910,7 @@ var Ve = class {
 				}
 			}
 		}
-		this.nodeSet = new V(t.map((t, i) => B.define({
+		this.nodeSet = new B(t.map((t, i) => z.define({
 			name: i >= this.minRepeatTerm ? void 0 : t,
 			id: i,
 			props: r[i],
@@ -3603,8 +3603,8 @@ var X = ln.width, Z = ln.height, bn = 50, xn = 16, Sn = 16 + ln.width / 2, Cn = 
 	wStatic: .7,
 	rounds: 2,
 	fullSearchKids: 7
-}, En = 0, Dn = 1, On = 2, kn = 3;
-function An(e, t) {
+}, En = 0, Q = 1, Dn = 2, On = 3;
+function kn(e, t) {
 	let r = [""], i = /* @__PURE__ */ new Map();
 	for (let t of e.groups) i.has(t.id) || (i.set(t.id, r.length), r.push(t.id));
 	let a = r.length;
@@ -3798,34 +3798,34 @@ function An(e, t) {
 		let e = i.get(t);
 		e !== void 0 && (ne[e] = 30);
 	}
-	let I = Array(l).fill(""), L = new Int32Array(l);
+	let re = Array(l).fill(""), I = new Int32Array(l);
 	{
 		let e = (t) => {
 			if (!u[t]) {
-				I[t] = `n:${b[t]}${m[t] ? ":m" : ""}`, L[t] = 1;
+				re[t] = `n:${b[t]}${m[t] ? ":m" : ""}`, I[t] = 1;
 				return;
 			}
 			let n = [];
-			for (let r of h[t]) e(r), n.push(I[r]), L[t] = L[t] + L[r];
-			I[t] = `g(${n.sort().join(",")})`;
+			for (let r of h[t]) e(r), n.push(re[r]), I[t] = I[t] + I[r];
+			re[t] = `g(${n.sort().join(",")})`;
 		};
 		e(0);
 	}
-	let R = /* @__PURE__ */ new Map(), z = new Uint8Array(l), B = [], V = new Uint8Array(l);
+	let L = /* @__PURE__ */ new Map(), R = new Uint8Array(l), z = [], B = new Uint8Array(l);
 	for (let e of s) {
-		let t = i.get(e.leader), n = i.get(e.follower), r = !z[n];
-		for (let t of e.boxes) z[i.get(t.b)] && (r = !1);
+		let t = i.get(e.leader), n = i.get(e.follower), r = !R[n];
+		for (let t of e.boxes) R[i.get(t.b)] && (r = !1);
 		if (r) {
 			for (let t of e.boxes) {
 				let e = i.get(t.a), n = i.get(t.b), r = /* @__PURE__ */ new Map();
 				for (let [e, n] of t.kids) r.set(i.get(e), i.get(n));
-				let a = R.get(e) ?? [];
+				let a = L.get(e) ?? [];
 				a.push({
 					target: n,
 					map: r
-				}), R.set(e, a), z[n] = 1, V[e] = 1, V[n] = 1;
+				}), L.set(e, a), R[n] = 1, B[e] = 1, B[n] = 1;
 			}
-			B.push({
+			z.push({
 				a: t,
 				b: n,
 				nodes: e.nodes.map(([e, t]) => [i.get(e), i.get(t)]),
@@ -3835,24 +3835,24 @@ function An(e, t) {
 		}
 	}
 	{
-		let e = (e, t) => I[e] < I[t] ? -1 : I[e] > I[t] ? 1 : e - t, t = (n, r, i) => {
+		let e = (e, t) => re[e] < re[t] ? -1 : re[e] > re[t] ? 1 : e - t, t = (n, r, i) => {
 			if (!u[n]) {
 				i.push([n, r]);
 				return;
 			}
 			let a = [...h[n]].sort(e), o = [...h[r]].sort(e), s = /* @__PURE__ */ new Map();
 			for (let e = 0; e < a.length; e++) s.set(a[e], o[e]);
-			let c = R.get(n) ?? [];
+			let c = L.get(n) ?? [];
 			c.push({
 				target: r,
 				map: s
-			}), R.set(n, c), z[r] = 1;
+			}), L.set(n, c), R[r] = 1;
 			for (let e = 0; e < a.length; e++) t(a[e], o[e], i);
 		}, n = (e) => {
-			let r = h[e].filter((e) => u[e] && L[e] >= 2 && !z[e] && !V[e] && !p[e]), i = /* @__PURE__ */ new Map();
+			let r = h[e].filter((e) => u[e] && I[e] >= 2 && !R[e] && !B[e] && !p[e]), i = /* @__PURE__ */ new Map();
 			for (let e of r) {
-				let t = i.get(I[e]) ?? [];
-				t.push(e), i.set(I[e], t);
+				let t = i.get(re[e]) ?? [];
+				t.push(e), i.set(re[e], t);
 			}
 			for (let e of i.values()) {
 				if (e.length < 2) continue;
@@ -3860,7 +3860,7 @@ function An(e, t) {
 				let n = e[0];
 				for (let r = 1; r < e.length; r++) {
 					let i = [];
-					t(n, e[r], i), B.push({
+					t(n, e[r], i), z.push({
 						a: n,
 						b: e[r],
 						nodes: i,
@@ -3873,28 +3873,29 @@ function An(e, t) {
 		};
 		n(0);
 	}
-	for (let [e, t] of R) {
+	for (let [e, t] of L) {
 		let n = y[e], r = v[e];
 		for (let e of t) n = Math.max(n, y[e.target]), r = Math.max(r, v[e.target]);
 		y[e] = n, v[e] = r;
 		for (let e of t) y[e.target] = n, v[e.target] = r;
 	}
-	let re = Array.from({ length: l }, () => []), H = Array.from({ length: l }, () => []), U = Array.from({ length: l }, () => []), W = new Int32Array(l), G = new Uint8Array(l), K = new Int32Array(l);
+	let ie = Array.from({ length: l }, () => []), ae = Array.from({ length: l }, () => []), V = Array.from({ length: l }, () => []), H = new Int32Array(l), U = new Uint8Array(l), W = new Int32Array(l);
 	for (let e = 0; e < O.length; e++) {
 		let t = O[e];
-		if (!u[t.u] && !u[t.v] && t.cu !== t.lca && t.cv !== t.lca) for (let n = t.lca; n >= 0; n = f[n]) re[n].push(e);
+		if (!u[t.u] && !u[t.v] && t.cu !== t.lca && t.cv !== t.lca) for (let n = t.lca; n >= 0; n = f[n]) ie[n].push(e);
 		let n = e + 1, r = 0;
-		for (let e = f[t.u]; e >= 0; e = f[e]) W[e] === n ? G[e] = G[e] | 1 : (W[e] = n, G[e] = 1, K[r++] = e);
-		for (let e = f[t.v]; e >= 0; e = f[e]) W[e] === n ? G[e] = G[e] | 2 : (W[e] = n, G[e] = 2, K[r++] = e);
+		for (let e = f[t.u]; e >= 0; e = f[e]) H[e] === n ? U[e] = U[e] | 1 : (H[e] = n, U[e] = 1, W[r++] = e);
+		for (let e = f[t.v]; e >= 0; e = f[e]) H[e] === n ? U[e] = U[e] | 2 : (H[e] = n, U[e] = 2, W[r++] = e);
+		let i = (u[t.u] ? 4 : 0) | (u[t.v] ? 8 : 0) | (t.cu !== t.lca && t.cv !== t.lca ? 16 : 0);
 		for (let t = 0; t < r; t++) {
-			let n = K[t];
-			H[n].push(e), U[n].push(G[n]);
+			let n = W[t];
+			ae[n].push(e), V[n].push(U[n] | i);
 		}
 	}
-	let ie = re.map((e) => Int32Array.from(e)), ae = H.map((e) => Int32Array.from(e)), oe = U.map((e) => Uint8Array.from(e)), q = O.length, J = new Int32Array(q), se = new Int32Array(q), ce = new Int32Array(q), le = new Int32Array(q), ue = new Int32Array(q), de = new Uint8Array(q), fe = new Uint8Array(q), pe = new Float64Array(q);
-	for (let e = 0; e < q; e++) {
+	let oe = ie.map((e) => Int32Array.from(e)), se = ae.map((e) => Int32Array.from(e)), ce = V.map((e) => Uint8Array.from(e)), G = O.length, le = new Int32Array(G), K = new Int32Array(G), q = new Int32Array(G), J = new Int32Array(G), ue = new Int32Array(G), de = new Uint8Array(G), fe = new Uint8Array(G), pe = new Float64Array(G);
+	for (let e = 0; e < G; e++) {
 		let t = O[e];
-		J[e] = t.u, se[e] = t.v, ce[e] = t.cu, le[e] = t.cv, ue[e] = t.lca, de[e] = t.kind, fe[e] = +!!t.main, pe[e] = t.w;
+		le[e] = t.u, K[e] = t.v, q[e] = t.cu, J[e] = t.cv, ue[e] = t.lca, de[e] = t.kind, fe[e] = +!!t.main, pe[e] = t.w;
 	}
 	return {
 		n: l,
@@ -3914,29 +3915,29 @@ function An(e, t) {
 		connected: P,
 		dag: w,
 		titleEnd: y,
-		followers: R,
-		isFollower: z,
-		twinPairs: B,
+		followers: L,
+		isFollower: R,
+		twinPairs: z,
 		phantom: p,
 		labelNeed: F,
 		mounted: m,
 		linked: ee,
 		boxLinked: te,
 		closing: D,
-		rulesEdges: ie,
-		subtreeEdges: ae,
-		subtreeEdgeMask: oe,
-		eU: J,
-		eV: se,
-		eCu: ce,
-		eCv: le,
+		rulesEdges: oe,
+		subtreeEdges: se,
+		subtreeEdgeMask: ce,
+		eU: le,
+		eV: K,
+		eCu: q,
+		eCv: J,
 		eLca: ue,
 		eKind: de,
 		eMain: fe,
 		eW: pe
 	};
 }
-function jn(e, t, n, r, i, a) {
+function An(e, t, n, r, i, a) {
 	let o = t.length, s = new Int32Array(e + 1);
 	for (let e = 0; e < o; e++) s[t[e] + 1] = s[t[e] + 1] + 1, s[n[e] + 1] = s[n[e] + 1] + 1;
 	for (let t = 0; t < e; t++) s[t + 1] = s[t + 1] + s[t];
@@ -4046,7 +4047,7 @@ function jn(e, t, n, r, i, a) {
 	for (let t = 0; t < e; t++) l[t] = l[t] - C;
 	return l;
 }
-var Mn = class {
+var jn = class {
 	m;
 	prm;
 	P;
@@ -4096,6 +4097,7 @@ var Mn = class {
 	minxBuf;
 	intGapY;
 	fastX;
+	noPhantomEdges;
 	yDirty;
 	yH;
 	yRel;
@@ -4140,27 +4142,18 @@ var Mn = class {
 	nodeXLo;
 	nodeXHi;
 	touchedBuf;
-	segAx;
 	segAy;
-	segBx;
 	segBy;
 	segMaxX;
-	segMinY;
-	segMaxY;
-	segU;
-	segV;
 	pMinX;
 	pMaxX;
 	pMinY;
 	pMaxY;
-	pAx;
 	pAy;
-	pBx;
 	pBy;
 	pDx;
 	pDy;
-	pU;
-	pV;
+	pC;
 	lastSegS = -1;
 	lastSegN = -1;
 	lastSolveS = -1;
@@ -4292,13 +4285,19 @@ var Mn = class {
 		for (let t of this.pinsOf) t?.sort((t, n) => e.flowIdx[t] - e.flowIdx[n] || t - n);
 		this.hasAnyPin = r, this.ordBuf = new Int32Array(Math.max(1, e.edges.length)), this.minxBuf = new Float64Array(Math.max(1, e.edges.length)), this.intGapY = Number.isInteger(t.gapLinked) && Number.isInteger(t.gapBox) && Number.isInteger(t.gapFlowY) && Number.isInteger(t.gapPeerY);
 		let i = Math.min(t.gapBox, t.gapLinked, t.gapFlowX, t.gapPeerX), a = Math.max(t.gapBox, t.gapLinked, t.gapFlowX, t.gapPeerX);
-		this.fastX = Number.isInteger(t.gapLinked) && Number.isInteger(t.gapBox) && Number.isInteger(t.gapFlowX) && Number.isInteger(t.gapPeerX) && i >= 0 && X + i >= a, this.yDirty = new Uint8Array(n).fill(1), this.yH = new Float64Array(n), this.yRel = new Float64Array(n), this.yOrdBuf = new Int32Array(n), this.xDirty = new Uint8Array(n).fill(1), this.xW = new Float64Array(n), this.xRel = new Float64Array(n), this.xHasIn = new Uint8Array(n), this.xEdgeH = Array(n).fill(void 0), this.xEdgeL = Array(n).fill(void 0);
-		let o = 2 * n;
-		this.vOwner = new Int32Array(o), this.vStart = new Int32Array(o), this.vEnd = new Int32Array(o);
+		this.fastX = Number.isInteger(t.gapLinked) && Number.isInteger(t.gapBox) && Number.isInteger(t.gapFlowX) && Number.isInteger(t.gapPeerX) && i >= 0 && X + i >= a;
+		let o = !0;
+		for (let t = 0; t < e.edges.length; t++) if (e.phantom[e.eU[t]] || e.phantom[e.eV[t]]) {
+			o = !1;
+			break;
+		}
+		this.noPhantomEdges = o, this.yDirty = new Uint8Array(n).fill(1), this.yH = new Float64Array(n), this.yRel = new Float64Array(n), this.yOrdBuf = new Int32Array(n), this.xDirty = new Uint8Array(n).fill(1), this.xW = new Float64Array(n), this.xRel = new Float64Array(n), this.xHasIn = new Uint8Array(n), this.xEdgeH = Array(n).fill(void 0), this.xEdgeL = Array(n).fill(void 0);
+		let s = 2 * n;
+		this.vOwner = new Int32Array(s), this.vStart = new Int32Array(s), this.vEnd = new Int32Array(s);
 		for (let t = 0; t < n; t++) e.isGroup[t] ? (this.vOwner[2 * t] = t, t > 0 && (this.vOwner[2 * t + 1] = e.parent[t])) : this.vOwner[2 * t] = e.parent[t];
 		this.listBuf = new Int32Array(n), this.boxSt = new Int32Array(n);
-		let s = Math.max(1, e.edges.length);
-		this.sweepTurnMark = new Int32Array(s), this.flowBuf = new Int32Array(s), this.stillBuf = new Int32Array(s), this.rxX = new Float64Array(o), this.rxMark = new Int32Array(o), this.rxSt = new Int32Array(o), this.rxInSt = new Int32Array(o), this.rxExtraHead = new Int32Array(o), this.rxExtraMark = new Int32Array(o), this.rxExtraTo = new Int32Array(s), this.rxExtraNext = new Int32Array(s), this.nodesBuf = new Int32Array(n), this.byYId = new Int32Array(n), this.byYTop = new Float64Array(n), this.byYLeft = new Float64Array(n), this.byXId = new Int32Array(n), this.byXLeft = new Float64Array(n), this.byXTop = new Float64Array(n), this.nodeYLo = new Int32Array(n), this.nodeYHi = new Int32Array(n), this.nodeXLo = new Int32Array(n), this.nodeXHi = new Int32Array(n), this.touchedBuf = new Int32Array(n), this.segAx = new Float64Array(s), this.segAy = new Float64Array(s), this.segBx = new Float64Array(s), this.segBy = new Float64Array(s), this.segMaxX = new Float64Array(s), this.segMinY = new Float64Array(s), this.segMaxY = new Float64Array(s), this.segU = new Int32Array(s), this.segV = new Int32Array(s), this.pMinX = new Float64Array(s), this.pMaxX = new Float64Array(s), this.pMinY = new Float64Array(s), this.pMaxY = new Float64Array(s), this.pAx = new Float64Array(s), this.pAy = new Float64Array(s), this.pBx = new Float64Array(s), this.pBy = new Float64Array(s), this.pDx = new Float64Array(s), this.pDy = new Float64Array(s), this.pU = new Int32Array(s), this.pV = new Int32Array(s), this.lastHit = new Int32Array(s), this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
+		let c = Math.max(1, e.edges.length);
+		this.sweepTurnMark = new Int32Array(c), this.flowBuf = new Int32Array(c), this.stillBuf = new Int32Array(c), this.rxX = new Float64Array(s), this.rxMark = new Int32Array(s), this.rxSt = new Int32Array(s), this.rxInSt = new Int32Array(s), this.rxExtraHead = new Int32Array(s), this.rxExtraMark = new Int32Array(s), this.rxExtraTo = new Int32Array(c), this.rxExtraNext = new Int32Array(c), this.nodesBuf = new Int32Array(n), this.byYId = new Int32Array(n), this.byYTop = new Float64Array(n), this.byYLeft = new Float64Array(n), this.byXId = new Int32Array(n), this.byXLeft = new Float64Array(n), this.byXTop = new Float64Array(n), this.nodeYLo = new Int32Array(n), this.nodeYHi = new Int32Array(n), this.nodeXLo = new Int32Array(n), this.nodeXHi = new Int32Array(n), this.touchedBuf = new Int32Array(n), this.segAy = new Float64Array(c), this.segBy = new Float64Array(c), this.segMaxX = new Float64Array(c), this.pMinX = new Float64Array(c), this.pMaxX = new Float64Array(c), this.pMinY = new Float64Array(c), this.pMaxY = new Float64Array(c), this.pAy = new Float64Array(c), this.pBy = new Float64Array(c), this.pDx = new Float64Array(c), this.pDy = new Float64Array(c), this.pC = new Float64Array(c), this.lastHit = new Int32Array(c), this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
 		{
 			let t = e.kids[0], n = new Map(t.map((e) => [e, e])), r = (e) => {
 				let t = e;
@@ -4429,17 +4428,17 @@ var Mn = class {
 		}
 		if (this.curHasSweepTurn = c, !N) return o;
 		for (let e = 0; e < M; e++) k[j++] = A[e];
-		let P = this.xEdgeH, F = this.xEdgeL, ee = this.vOwner, te = this.vStart, ne = this.vEnd, I = 2 * e + 1, L = this.rxMark, R = this.rxSt, z = this.rxInSt, B = this.rxExtraHead, V = this.rxExtraMark, re = this.rxExtraTo, H = this.rxExtraNext, U = ++this.rxExtraStamp, W = 0, G = this.rxReachStamp, K = this.rxRaiseStamp;
+		let P = this.xEdgeH, F = this.xEdgeL, ee = this.vOwner, te = this.vStart, ne = this.vEnd, re = 2 * e + 1, I = this.rxMark, L = this.rxSt, R = this.rxInSt, z = this.rxExtraHead, B = this.rxExtraMark, ie = this.rxExtraTo, ae = this.rxExtraNext, V = ++this.rxExtraStamp, H = 0, U = this.rxReachStamp, W = this.rxRaiseStamp;
 		for (let e = 0; e < j; e++) {
 			let t = k[e], n = 2 * d[t], r = 2 * f[t], i = o[n], a = o[r];
 			if (a <= i) {
-				G++;
+				U++;
 				let e = 0;
-				R[e++] = r, L[r] = G;
+				L[e++] = r, I[r] = U;
 				let t = !1;
 				for (; e > 0;) {
-					let r = R[--e];
-					if (r !== I) {
+					let r = L[--e];
+					if (r !== re) {
 						let a = te[r], s = ne[r];
 						if (a < s) {
 							let c = P[ee[r]];
@@ -4449,51 +4448,51 @@ var Mn = class {
 									t = !0;
 									break;
 								}
-								L[a] !== G && (L[a] = G, o[a] <= i && (R[e++] = a));
+								I[a] !== U && (I[a] = U, o[a] <= i && (L[e++] = a));
 							}
 							if (t) break;
 						}
 					}
-					if (V[r] === U) {
-						for (let a = B[r]; a !== -1; a = H[a]) {
-							let r = re[a];
+					if (B[r] === V) {
+						for (let a = z[r]; a !== -1; a = ae[a]) {
+							let r = ie[a];
 							if (r === n) {
 								t = !0;
 								break;
 							}
-							L[r] !== G && (L[r] = G, o[r] <= i && (R[e++] = r));
+							I[r] !== U && (I[r] = U, o[r] <= i && (L[e++] = r));
 						}
 						if (t) break;
 					}
 				}
 				if (t) continue;
 			}
-			let s = W++;
-			if (re[s] = r, H[s] = V[n] === U ? B[n] : -1, V[n] = U, B[n] = s, a < i) {
-				o[r] = i, K++;
+			let s = H++;
+			if (ie[s] = r, ae[s] = B[n] === V ? z[n] : -1, B[n] = V, z[n] = s, a < i) {
+				o[r] = i, W++;
 				let e = 0;
-				for (R[e++] = r, z[r] = K; e > 0;) {
-					let t = R[--e];
-					z[t] = 0;
+				for (L[e++] = r, R[r] = W; e > 0;) {
+					let t = L[--e];
+					R[t] = 0;
 					let n = o[t];
-					if (t !== I) {
+					if (t !== re) {
 						let r = te[t], i = ne[t];
 						if (r < i) {
 							let a = ee[t], s = P[a], c = F[a];
 							for (let t = r; t < i; t++) {
 								let r = s[t], i = n + c[t];
-								o[r] < i && (o[r] = i, z[r] !== K && (z[r] = K, R[e++] = r));
+								o[r] < i && (o[r] = i, R[r] !== W && (R[r] = W, L[e++] = r));
 							}
 						}
 					}
-					if (V[t] === U) for (let r = B[t]; r !== -1; r = H[r]) {
-						let t = re[r];
-						o[t] < n && (o[t] = n, z[t] !== K && (z[t] = K, R[e++] = t));
+					if (B[t] === V) for (let r = z[t]; r !== -1; r = ae[r]) {
+						let t = ie[r];
+						o[t] < n && (o[t] = n, R[t] !== W && (R[t] = W, L[e++] = t));
 					}
 				}
 			}
 		}
-		return this.rxReachStamp = G, this.rxRaiseStamp = K, o;
+		return this.rxReachStamp = U, this.rxRaiseStamp = W, o;
 	}
 	updateY(e) {
 		let t = this.m, n = t.kids[e], r = this.active, i = t.isGroup, a = this.yDirty;
@@ -4633,22 +4632,22 @@ var Mn = class {
 		};
 	}
 	rel(e, t) {
-		return this.pp[e] < this.pp[t] ? this.pm[e] < this.pm[t] ? En : Dn : this.pm[t] < this.pm[e] ? On : kn;
+		return this.pp[e] < this.pp[t] ? this.pm[e] < this.pm[t] ? En : Q : this.pm[t] < this.pm[e] ? Dn : On;
 	}
 	setLayered(e) {
 		let t = this.ranks[e], n = this.orient[e];
 		for (let e of t) for (let t of e) this.bandOf[t] = 0, this.rowHead[t] = 0, this.rowTail[t] = 0;
 		let r;
-		if (n === 1) r = zn(t);
+		if (n === 1) r = Rn(t);
 		else {
-			let e = Ln(t, n);
+			let e = In(t, n);
 			if (e.length > 1) for (let t = 0; t < e.length; t++) {
 				let n = e[t];
 				for (let e of n) for (let n of e) this.bandOf[n] = t;
 				for (let e of n[0]) this.rowHead[e] = 1;
 				for (let e of n[n.length - 1]) this.rowTail[e] = 1;
 			}
-			r = Rn(e);
+			r = Ln(e);
 		}
 		let i = this.isoOf[e];
 		this.P[e] = i ? [...r.P, ...i] : r.P, this.M[e] = i ? [...i, ...r.M] : r.M, this.reindex(e);
@@ -4744,7 +4743,7 @@ var Mn = class {
 			}
 			for (let e = 0; e < r.length; e++) for (let a = e + 1; a < r.length; a++) {
 				let o = r[e], s = r[a], c = this.rel(o, s);
-				c === En ? t.isGroup[o] ? i(2 * o + 1, 2 * s, this.gapX(n, o, s)) : i(2 * o, 2 * s, X + this.gapX(n, o, s)) : c === On && (t.isGroup[s] ? i(2 * s + 1, 2 * o, this.gapX(n, o, s)) : i(2 * s, 2 * o, X + this.gapX(n, o, s)));
+				c === En ? t.isGroup[o] ? i(2 * o + 1, 2 * s, this.gapX(n, o, s)) : i(2 * o, 2 * s, X + this.gapX(n, o, s)) : c === Dn && (t.isGroup[s] ? i(2 * s + 1, 2 * o, this.gapX(n, o, s)) : i(2 * s, 2 * o, X + this.gapX(n, o, s)));
 			}
 		}
 		return n;
@@ -4769,10 +4768,10 @@ var Mn = class {
 			for (let t of s) o(2 * i, 2 * t, e + a + r.loop[t], 1), r.isGroup[t] ? o(2 * t + 1, 2 * i + 1, e) : o(2 * t, 2 * i + 1, Z + e);
 			for (let e = 0; e < s.length; e++) for (let t = e + 1; t < s.length; t++) {
 				let n = s[e], a = s[t], c = this.rel(n, a);
-				if (c === Dn) {
+				if (c === Q) {
 					let e = this.gapY(i, n, a) + r.loop[a];
 					r.isGroup[n] ? o(2 * n + 1, 2 * a, e) : o(2 * n, 2 * a, Z + e);
-				} else if (c === kn) {
+				} else if (c === On) {
 					let e = this.gapY(i, n, a) + r.loop[n];
 					r.isGroup[a] ? o(2 * a + 1, 2 * n, e) : o(2 * a, 2 * n, Z + e);
 				}
@@ -4792,9 +4791,9 @@ var Mn = class {
 			let t = d[e], n = r.edges[t];
 			if (!this.has(n.u) || !this.has(n.v)) continue;
 			let i = this.rel(n.cu, n.cv);
-			if (i !== Dn && i !== kn) continue;
+			if (i !== Q && i !== On) continue;
 			if (this.withLabels) {
-				let e = i === Dn ? n.v : n.u, t = i === Dn ? n.cv : n.cu;
+				let e = i === Q ? n.v : n.u, t = i === Q ? n.cv : n.cu;
 				for (let n = t === e ? 0 : r.parent[e]; n > 0; n = r.parent[n]) {
 					let i = r.titleEnd[n] + 10 - X / 2 + (this.hasPin(n, 0) ? Sn : 0);
 					if (i > xn) {
@@ -4815,7 +4814,7 @@ var Mn = class {
 		if (n && e !== 0) for (let t of r.edges) {
 			if (t.kind !== 0 || r.isGroup[t.u] || r.isGroup[t.v] || this.inside(t.u, e) || !this.inside(t.v, e)) continue;
 			let n = this.rel(t.cu, t.cv);
-			if (n !== Dn && n !== kn) continue;
+			if (n !== Q && n !== On) continue;
 			let i = this.Gx[t.u] - this.Gx[e];
 			i > 0 && o(2 * e, 2 * t.v, i);
 		}
@@ -4935,7 +4934,7 @@ var Mn = class {
 				this.lastCostValid = !1;
 				let i = this.byYId, o = this.byYTop, d = this.byYLeft, m = this.byXId, h = this.byXLeft, g = this.byXTop;
 				if (p) {
-					Nn(i, t, s);
+					Mn(i, t, s);
 					let e = this.nodeYLo, n = this.nodeYHi;
 					for (let e = 0; e < t; e++) {
 						let t = i[e];
@@ -4954,7 +4953,7 @@ var Mn = class {
 					}
 				} else for (let e = 0; e < t; e++) d[e] = a[i[e]];
 				if (f) {
-					Nn(m, t, a);
+					Mn(m, t, a);
 					let e = this.nodeXLo, n = this.nodeXHi;
 					for (let e = 0; e < t; e++) {
 						let t = m[e];
@@ -5021,13 +5020,13 @@ var Mn = class {
 	rebuildNodeIndex(e, t) {
 		let n = this.gx, r = this.gy, i = this.nodesBuf, a = this.nodeMark, o = this.byYId, s = this.byXId, c = e === this.nNodes;
 		for (let n = 0; c && n < e; n++) c = a[o[n]] === t;
-		if (c) Nn(o, e, r), Nn(s, e, n);
+		if (c) Mn(o, e, r), Mn(s, e, n);
 		else {
 			for (let t = 0; t < e; t++) {
 				let e = i[t];
 				o[t] = e, s[t] = e;
 			}
-			this.nNodes = e, In(o, e, r), In(s, e, n);
+			this.nNodes = e, Fn(o, e, r), Fn(s, e, n);
 		}
 		let l = this.byYTop, u = this.byYLeft, d = this.byXLeft, f = this.byXTop;
 		for (let t = 0; t < e; t++) {
@@ -5057,122 +5056,154 @@ var Mn = class {
 		}
 	}
 	cost(e, t) {
-		let n = this.m, r = this.prm, i = X + r.gapFlowX, a = Z + r.gapFlowY, o = t ? this.Gx[e] : 0, s = t ? this.Gy[e] : 0, c = 0, l = this.segAx, u = this.segAy, d = this.segBx, f = this.segBy, p = this.minxBuf, m = this.segMaxX, h = this.segMinY, g = this.segMaxY, _ = this.segU, v = this.segV, y = l.length, b = 0, x = this.touchedBuf, S = 0, C = this.axisBuf, w = n.edges, T = n.subtreeEdges[e], E = n.subtreeEdgeMask[e], D = n.isGroup, O = this.gx, k = this.gr, A = this.gy, j = this.gb, M = this.memb, N = this.membId, P = this.pp, F = this.pm, ee = this.pinSide, te = r.mountTurn, ne = te > 0 && this.hasAnyPin, I = this.sweepTurnMark, L = this.sweepStamp, R = this.curHasSweepTurn, z = !t && this.lastCostValid && this.lastCostS === e && !R, B = this.lastHit, V = r.useShared, re = this.sharedLine;
+		let n = this.m, r = this.prm, i = X + r.gapFlowX, a = Z + r.gapFlowY, o = t ? this.Gx[e] : 0, s = t ? this.Gy[e] : 0, c = 0, l = this.segAy, u = this.segBy, d = this.minxBuf, f = this.segMaxX, p = l.length, m = 0, h = this.touchedBuf, g = 0, _ = this.axisBuf, v = n.eU, y = n.eV, b = n.eCu, x = n.eCv, S = n.eKind, C = n.eMain, w = n.eW, T = n.subtreeEdges[e], E = n.subtreeEdgeMask[e], D = n.isGroup, O = this.gx, k = this.gr, A = this.gy, j = this.gb, M = this.memb, N = this.membId, P = this.pp, F = this.pm, ee = this.pinSide, te = r.mountTurn, ne = te > 0 && this.hasAnyPin, re = this.sweepTurnMark, I = this.sweepStamp, L = this.curHasSweepTurn, R = !t && this.lastCostValid && this.lastCostS === e && !L, z = !t && this.fastX && this.intGapY && this.noPhantomEdges, B = this.lastHit, ie = r.useShared, ae = this.sharedLine, V = r.mu, H = r.block, U = r.main, W = r.sweepLen, oe = r.staticDir, se = r.leftFix, ce = r.leftPer, G = r.upFix, le = r.upPer;
 		for (let n = 0; n < T.length; n++) {
-			let H = T[n], U = E[n], W = w[H], G = W.u, K = W.v, ie = !!(U & 1), ae = !!(U & 2);
-			if (ie && M[G] !== N || ae && M[K] !== N) continue;
-			let oe, q, J, se, ce = !1;
-			if (ie && ae && W.cu !== W.lca && W.cv !== W.lca) {
-				let e = W.cu, t = W.cv, n = -1;
+			let D = T[n], K = E[n], q = v[D], J = y[D];
+			if (K === 19) {
+				if (M[q] !== N || M[J] !== N) continue;
+				let e = S[D], t = b[D], r = x[D], v = -1, y = !1;
 				if (ne) {
-					let r = ee[G], i = ee[K];
+					let e = ee[q], n = ee[J];
+					if (e >= 0 || n >= 0) {
+						v = P[t] < P[r] ? F[t] < F[r] ? En : Q : F[r] < F[t] ? Dn : On;
+						let i = v === En ? 0 : v === Dn ? 1 : v === Q ? 2 : 3;
+						if (e >= 0 && t !== q) {
+							let t = i ^ 1;
+							c += e === t ? 0 : (e ^ 1) === t ? 4 * te : te;
+						}
+						n >= 0 && r !== J && (c += n === i ? 0 : (n ^ 1) === i ? 4 * te : te);
+					}
+				}
+				if (e !== 1 && (v < 0 && (v = P[t] < P[r] ? F[t] < F[r] ? En : Q : F[r] < F[t] ? Dn : On), y = v === On, e === 0)) {
+					let e = +(v === Q || v === On), n = 4 * t;
+					_[n] === 0 && _[n + 1] === 0 && _[n + 2] === 0 && _[n + 3] === 0 && (h[g++] = t), _[n + 2 + e] = 1;
+					let i = 4 * r;
+					_[i] === 0 && _[i + 1] === 0 && _[i + 2] === 0 && _[i + 3] === 0 && (h[g++] = r), _[i + e] = 1, C[D] && v === Q && (c += U);
+				}
+				let T = o + O[q] + X / 2, E = s + A[q] + bn, k = o + O[J] + X / 2, j = s + A[J] + bn, K = k - T, ue = j - E, de = L && re[D] === I;
+				if (c += w[D] * ((de ? W : 1) * Math.abs(K) / i + V * Math.abs(ue) / a), !de) {
+					let e;
+					R ? e = B[n] : (e = z ? this.blockedFast(q, J, T, E, k, j) : this.blocked(q, J, T - o, E - s, k - o, j - s), B[n] = e), e > 0 && (c += H * (1 + .25 * (e - 1))), !R && m < p && (T <= k ? (d[m] = T, l[m] = E, f[m] = k, u[m] = j) : (d[m] = k, l[m] = j, f[m] = T, u[m] = E), m++);
+				}
+				if (e !== 1 && !(ie > 0 && ae[D] === ie)) {
+					let t = e === 0 ? 1 : oe;
+					K < -8 && !de && (c += t * (se + ce * -K / i)), y && (c += t * (G + le * Math.abs(ue) / a));
+				}
+				continue;
+			}
+			let ue = !!(K & 1), de = !!(K & 2);
+			if (ue && M[q] !== N || de && M[J] !== N) continue;
+			let fe = S[D], pe, me, he, ge, _e = !1;
+			if ((K & 19) == 19) {
+				let e = b[D], t = x[D], n = -1;
+				if (ne) {
+					let r = ee[q], i = ee[J];
 					if (r >= 0 || i >= 0) {
-						n = P[e] < P[t] ? F[e] < F[t] ? En : Dn : F[t] < F[e] ? On : kn;
-						let a = n === En ? 0 : n === On ? 1 : n === Dn ? 2 : 3;
-						if (r >= 0 && e !== G) {
+						n = P[e] < P[t] ? F[e] < F[t] ? En : Q : F[t] < F[e] ? Dn : On;
+						let a = n === En ? 0 : n === Dn ? 1 : n === Q ? 2 : 3;
+						if (r >= 0 && e !== q) {
 							let e = a ^ 1;
 							c += r === e ? 0 : (r ^ 1) === e ? 4 * te : te;
 						}
-						i >= 0 && t !== K && (c += i === a ? 0 : (i ^ 1) === a ? 4 * te : te);
+						i >= 0 && t !== J && (c += i === a ? 0 : (i ^ 1) === a ? 4 * te : te);
 					}
 				}
-				if (W.kind !== 1 && (n < 0 && (n = P[e] < P[t] ? F[e] < F[t] ? En : Dn : F[t] < F[e] ? On : kn), ce = n === kn, W.kind === 0)) {
-					let i = +(n === Dn || n === kn), a = 4 * e;
-					C[a] === 0 && C[a + 1] === 0 && C[a + 2] === 0 && C[a + 3] === 0 && (x[S++] = e), C[a + 2 + i] = 1;
-					let o = 4 * t;
-					C[o] === 0 && C[o + 1] === 0 && C[o + 2] === 0 && C[o + 3] === 0 && (x[S++] = t), C[o + i] = 1, W.main && n === Dn && (c += r.main);
+				if (fe !== 1 && (n < 0 && (n = P[e] < P[t] ? F[e] < F[t] ? En : Q : F[t] < F[e] ? Dn : On), _e = n === On, fe === 0)) {
+					let r = +(n === Q || n === On), i = 4 * e;
+					_[i] === 0 && _[i + 1] === 0 && _[i + 2] === 0 && _[i + 3] === 0 && (h[g++] = e), _[i + 2 + r] = 1;
+					let a = 4 * t;
+					_[a] === 0 && _[a + 1] === 0 && _[a + 2] === 0 && _[a + 3] === 0 && (h[g++] = t), _[a + r] = 1, C[D] && n === Q && (c += U);
 				}
 			}
-			let le = D[G] !== 0, ue = D[K] !== 0;
-			if (ie) oe = o + (le ? (O[G] + k[G]) / 2 : O[G] + X / 2), q = s + (le ? (A[G] + j[G]) / 2 : A[G] + bn);
-			else if (t) oe = le ? (this.Gx[G] + this.Gr[G]) / 2 : this.Gx[G] + X / 2, q = le ? (this.Gy[G] + this.Gb[G]) / 2 : this.Gy[G] + bn;
+			let ve = !!(K & 4), ye = !!(K & 8);
+			if (ue) pe = o + (ve ? (O[q] + k[q]) / 2 : O[q] + X / 2), me = s + (ve ? (A[q] + j[q]) / 2 : A[q] + bn);
+			else if (t) pe = ve ? (this.Gx[q] + this.Gr[q]) / 2 : this.Gx[q] + X / 2, me = ve ? (this.Gy[q] + this.Gb[q]) / 2 : this.Gy[q] + bn;
 			else {
-				W.kind === 0 && !ue && (c += r.hint * W.w * (O[K] / i));
+				fe === 0 && !ye && (c += r.hint * w[D] * (O[J] / i));
 				continue;
 			}
-			if (ae) J = o + (ue ? (O[K] + k[K]) / 2 : O[K] + X / 2), se = s + (ue ? (A[K] + j[K]) / 2 : A[K] + bn);
-			else if (t) J = ue ? (this.Gx[K] + this.Gr[K]) / 2 : this.Gx[K] + X / 2, se = ue ? (this.Gy[K] + this.Gb[K]) / 2 : this.Gy[K] + bn;
+			if (de) he = o + (ye ? (O[J] + k[J]) / 2 : O[J] + X / 2), ge = s + (ye ? (A[J] + j[J]) / 2 : A[J] + bn);
+			else if (t) he = ye ? (this.Gx[J] + this.Gr[J]) / 2 : this.Gx[J] + X / 2, ge = ye ? (this.Gy[J] + this.Gb[J]) / 2 : this.Gy[J] + bn;
 			else {
-				W.kind === 0 && !le && (c += r.hint * W.w * ((k[e] - O[G] - X) / i));
+				fe === 0 && !ve && (c += r.hint * w[D] * ((k[e] - O[q] - X) / i));
 				continue;
 			}
-			let de = J - oe, fe = se - q, pe = R && I[H] === L;
-			if (c += W.w * ((pe ? r.sweepLen : 1) * Math.abs(de) / i + r.mu * Math.abs(fe) / a), ie && ae && !pe && !le && !ue) {
+			let be = he - pe, xe = ge - me, Se = L && re[D] === I;
+			if (c += w[D] * ((Se ? W : 1) * Math.abs(be) / i + V * Math.abs(xe) / a), ue && de && !Se && !ve && !ye) {
 				let e;
-				z ? e = B[n] : (e = !t && this.fastX && this.intGapY ? this.blockedFast(G, K, oe, q, J, se) : this.blocked(G, K, oe - o, q - s, J - o, se - s), B[n] = e), e > 0 && (c += r.block * (1 + .25 * (e - 1))), !z && b < y && (l[b] = oe, u[b] = q, d[b] = J, f[b] = se, oe < J ? (p[b] = oe, m[b] = J) : (p[b] = J, m[b] = oe), q < se ? (h[b] = q, g[b] = se) : (h[b] = se, g[b] = q), _[b] = G, v[b] = K, b++);
+				R ? e = B[n] : (e = z ? this.blockedFast(q, J, pe, me, he, ge) : this.blocked(q, J, pe - o, me - s, he - o, ge - s), B[n] = e), e > 0 && (c += H * (1 + .25 * (e - 1))), !R && m < p && (pe <= he ? (d[m] = pe, l[m] = me, f[m] = he, u[m] = ge) : (d[m] = he, l[m] = ge, f[m] = pe, u[m] = me), m++);
 			}
-			let me = V > 0 && re[H] === V;
-			if (W.kind !== 1 && !me && !le && !ue) {
-				let e = W.kind === 0 ? 1 : r.staticDir;
-				de < -8 && !pe && (c += e * (r.leftFix + r.leftPer * -de / i)), ce && (c += e * (r.upFix + r.upPer * Math.abs(fe) / a));
+			let Ce = ie > 0 && ae[D] === ie;
+			if (fe !== 1 && !Ce && !ve && !ye) {
+				let e = fe === 0 ? 1 : oe;
+				be < -8 && !Se && (c += e * (se + ce * -be / i)), _e && (c += e * (G + le * Math.abs(xe) / a));
 			}
 		}
-		for (let e = 0; e < S; e++) {
-			let t = 4 * x[e], n = C[t], i = C[t + 1], a = C[t + 2], o = C[t + 3];
-			c += r.mix * (n * o + i * a + a * o + n * i), C[t] = 0, C[t + 1] = 0, C[t + 2] = 0, C[t + 3] = 0;
+		for (let e = 0; e < g; e++) {
+			let t = 4 * h[e], n = _[t], i = _[t + 1], a = _[t + 2], o = _[t + 3];
+			c += r.mix * (n * o + i * a + a * o + n * i), _[t] = 0, _[t + 1] = 0, _[t + 2] = 0, _[t + 3] = 0;
 		}
-		if (z) r.cross > 0 && this.lastCrossings > 0 && (c += r.cross * this.lastCrossings);
-		else if (r.cross > 0 && b > 1) {
+		if (R) r.cross > 0 && this.lastCrossings > 0 && (c += r.cross * this.lastCrossings);
+		else if (r.cross > 0 && m > 1) {
 			let t = this.ordBuf;
-			if (b === this.lastSegN && e === this.lastSegS) Pn(t, b, p, 4 * b) || Fn(t, 0, b - 1, p);
+			if (m === this.lastSegN && e === this.lastSegS) Nn(t, m, d, 4 * m) || Pn(t, 0, m - 1, d);
 			else {
-				for (let e = 0; e < b; e++) t[e] = e;
-				In(t, b, p), this.lastSegS = e, this.lastSegN = b;
+				for (let e = 0; e < m; e++) t[e] = e;
+				Fn(t, m, d), this.lastSegS = e, this.lastSegN = m;
 			}
-			let n = this.pMinX, i = this.pMaxX, a = this.pMinY, o = this.pMaxY, s = this.pAx, y = this.pAy, x = this.pBx, S = this.pBy, C = this.pDx, w = this.pDy, T = this.pU, E = this.pV;
-			for (let e = 0; e < b; e++) {
-				let r = t[e], c = l[r], b = u[r], D = d[r], O = f[r];
-				n[e] = p[r], i[e] = m[r], a[e] = h[r], o[e] = g[r], s[e] = c, y[e] = b, x[e] = D, S[e] = O, C[e] = D - c, w[e] = O - b, T[e] = _[r], E[e] = v[r];
+			let n = this.pMinX, i = this.pMaxX, a = this.pMinY, o = this.pMaxY, s = this.pAy, p = this.pBy, h = this.pDx, g = this.pDy, _ = this.pC;
+			for (let e = 0; e < m; e++) {
+				let r = t[e], c = d[r], m = f[r], v = l[r], y = u[r], b = m - c, x = y - v;
+				n[e] = c, i[e] = m, a[e] = Math.min(v, y), o[e] = Math.max(v, y), s[e] = v, p[e] = y, h[e] = b, g[e] = x, _[e] = x * c - b * v;
 			}
-			let D = 0, O = this.fastX && this.intGapY;
-			for (let e = 0; e < b - 1; e++) {
+			let v = 0, y = this.fastX && this.intGapY && k[e] < 1e7 && j[e] < 1e7;
+			for (let e = 0; e < m - 1; e++) {
 				let t = i[e];
 				if (n[e + 1] >= t) continue;
-				let r = a[e], c = o[e], l = s[e], u = y[e], d = x[e], f = S[e], p = C[e], m = w[e], h = T[e], g = E[e];
-				if (O) {
-					if (m === 0) for (let i = e + 1; i < b && !(n[i] >= t); i++) {
+				let r = a[e], c = o[e], l = n[e], u = s[e], d = p[e], f = h[e], b = g[e];
+				if (y) {
+					if (b === 0) for (let i = e + 1; i < m && !(n[i] >= t); i++) {
 						if ((o[i] - r) * (c - a[i]) <= 0) continue;
-						let e = T[i], t = E[i];
-						if (e === h || e === g || t === h || t === g) continue;
-						let n = s[i], p = y[i], m = C[i], _ = w[i];
-						(m * (u - p) - _ * (l - n)) * (m * (f - p) - _ * (d - n)) >= 0 || D++;
+						let e = g[i], t = h[i] * u - e * l + _[i];
+						t * (t - e * f) >= 0 || v++;
 					}
-					else for (let i = e + 1; i < b && !(n[i] >= t); i++) {
-						if ((o[i] - r) * (c - a[i]) <= 0) continue;
-						let e = T[i], t = E[i];
-						if (e === h || e === g || t === h || t === g) continue;
-						let n = s[i], _ = y[i];
-						if ((p * (_ - u) - m * (n - l)) * (p * (S[i] - u) - m * (x[i] - l)) >= 0) continue;
-						let v = C[i], b = w[i];
-						(v * (u - _) - b * (l - n)) * (v * (f - _) - b * (d - n)) >= 0 || D++;
+					else {
+						let y = _[e];
+						for (let x = e + 1; x < m; x++) {
+							let e = n[x];
+							if (e >= t) break;
+							if ((o[x] - r) * (c - a[x]) <= 0 || (f * s[x] - b * e + y) * (f * p[x] - b * i[x] + y) >= 0) continue;
+							let m = h[x], S = g[x], C = _[x];
+							(m * u - S * l + C) * (m * d - S * t + C) >= 0 || v++;
+						}
 					}
-				} else for (let i = e + 1; i < b && !(n[i] >= t); i++) {
-					if (o[i] <= r || a[i] >= c) continue;
-					let e = T[i], t = E[i];
-					if (e === h || e === g || t === h || t === g) continue;
-					let n = s[i], _ = y[i], v = p * (_ - u) - m * (n - l), b = p * (S[i] - u) - m * (x[i] - l);
-					if (v <= 0 && b <= 0 || v >= 0 && b >= 0) continue;
-					let O = C[i], k = w[i], A = O * (u - _) - k * (l - n), j = O * (f - _) - k * (d - n);
-					A <= 0 && j <= 0 || A >= 0 && j >= 0 || D++;
+				} else for (let _ = e + 1; _ < m; _++) {
+					let e = n[_];
+					if (e >= t) break;
+					if (o[_] <= r || a[_] >= c) continue;
+					let m = s[_], y = f * (m - u) - b * (e - l), x = f * (p[_] - u) - b * (i[_] - l);
+					if (y <= 0 && x <= 0 || y >= 0 && x >= 0) continue;
+					let S = h[_], C = g[_], w = S * (u - m) - C * (l - e), T = S * (d - m) - C * (t - e);
+					w <= 0 && T <= 0 || w >= 0 && T >= 0 || v++;
 				}
 			}
-			this.lastCrossings = D, c += r.cross * D;
+			this.lastCrossings = v, c += r.cross * v;
 		} else this.lastCrossings = 0;
 		for (let [e, t] of this.alike) {
 			if (r.likeOff > 0) break;
-			this.has(e) && this.has(t) && (this.rel(e, t) === Dn ? r.likeStack > 0 && (c += Math.abs(this.gx[e] - this.gx[t]) / i) : c += r.likeStack);
+			this.has(e) && this.has(t) && (this.rel(e, t) === Q ? r.likeStack > 0 && (c += Math.abs(this.gx[e] - this.gx[t]) / i) : c += r.likeStack);
 		}
-		let H = r.useShared > 0 ? this.sharedBoxes[r.useShared - 1] : void 0;
-		if (H && this.has(H.box)) {
+		let K = r.useShared > 0 ? this.sharedBoxes[r.useShared - 1] : void 0;
+		if (K && this.has(K.box)) {
 			let e = !1;
-			for (let t of H.users) {
+			for (let t of K.users) {
 				if (e || !this.has(t)) continue;
-				let n = this.rel(t, H.box);
-				if (n === Dn || n === En) for (let r of H.users) r !== t && this.has(r) && this.rel(H.box, r) === n && (e = !0);
+				let n = this.rel(t, K.box);
+				if (n === Q || n === En) for (let r of K.users) r !== t && this.has(r) && this.rel(K.box, r) === n && (e = !0);
 			}
 			e || (c += r.shared);
 		}
-		if (r.usePeers > 0) for (let [e, t] of this.copies) this.has(e) && this.has(t) && this.rel(e, t) !== Dn && (c += r.peerCost);
+		if (r.usePeers > 0) for (let [e, t] of this.copies) this.has(e) && this.has(t) && this.rel(e, t) !== Q && (c += r.peerCost);
 		{
 			let t = this.areaBuf, o = this.listBuf, s = this.listLen;
 			for (let e = 0; e < s; e++) t[o[e]] = 0;
@@ -5193,41 +5224,65 @@ var Mn = class {
 			let e = k[0] - O[0], t = j[0] - A[0];
 			t > 0 && e > 2400 && e / t > r.wide && (c += r.strip * (e / t - r.wide)), e > 0 && t > 1800 && t / e > r.tall && (c += r.strip * 3 * (t / e - r.tall));
 		}
-		return !t && this.lastSolveFast && !R ? (this.lastCostValid = !0, this.lastCostS = e) : this.lastCostValid = !1, c;
-	}
-	hitHNode(e, t, n, r, i) {
-		let a = this.nodeYLo[n], o = this.nodeYHi[n];
-		if (o - a <= 1) return 0;
-		let s = this.byYLeft, c = this.byYId, l = Math.min(r, i) - (X - 40), u = Math.max(r, i) - 40, d = 0;
-		for (let n = a; n < o; n++) {
-			let r = s[n];
-			if ((r - l) * (u - r) <= 0) continue;
-			let i = c[n];
-			i !== e && i !== t && d++;
-		}
-		return d;
-	}
-	hitVNode(e, t, n, r, i) {
-		let a = this.nodeXLo[n], o = this.nodeXHi[n];
-		if (o - a <= 1) return 0;
-		let s = this.byXTop, c = this.byXId, l = Math.min(r, i) - (Z - 8), u = Math.max(r, i) - 8, d = 0;
-		for (let n = a; n < o; n++) {
-			let r = s[n];
-			if ((r - l) * (u - r) <= 0) continue;
-			let i = c[n];
-			i !== e && i !== t && d++;
-		}
-		return d;
+		return !t && this.lastSolveFast && !L ? (this.lastCostValid = !0, this.lastCostS = e) : this.lastCostValid = !1, c;
 	}
 	blockedFast(e, t, n, r, i, a) {
-		if (Math.abs(r - a) <= 8) return this.hitHNode(e, t, e, n, i);
-		if (Math.abs(n - i) <= 8) return this.hitVNode(e, t, e, r, a);
-		let o = this.hitHNode(e, t, e, n, i) + this.hitVNode(e, t, t, r, a);
-		if (o === 0) return 0;
-		let s = this.hitVNode(e, t, e, r, a);
-		if (s >= o) return o;
-		let c = s + this.hitHNode(e, t, t, n, i);
-		return Math.min(o, c);
+		let o = a - r;
+		if (Math.abs(o) <= 8) {
+			let t = this.nodeYLo[e], r = this.nodeYHi[e];
+			if (r - t <= 2) return 0;
+			let a = Math.min(n, i) - (X - 40), o = Math.max(n, i) - 40, s = this.byYLeft, c = -2;
+			for (let e = t; e < r; e++) {
+				let t = s[e];
+				(t - a) * (o - t) > 0 && c++;
+			}
+			return c;
+		}
+		let s = Math.abs(n - i);
+		if (s <= 8) {
+			let t = this.nodeXLo[e], n = this.nodeXHi[e];
+			if (n - t <= 2) return 0;
+			let i = Math.min(r, a) - (Z - 8), o = Math.max(r, a) - 8, s = this.byXTop, c = -2;
+			for (let e = t; e < n; e++) {
+				let t = s[e];
+				(t - i) * (o - t) > 0 && c++;
+			}
+			return c;
+		}
+		let c = bn - Z + 8, l = o > c && o < 42 ? 2 : 1, u = -o > c && -o < 42 ? 2 : 1, d = s < X / 2 - 40 ? 2 : 1, f = Math.min(n, i) - (X - 40), p = Math.max(n, i) - 40, m = Math.min(r, a) - (Z - 8), h = Math.max(r, a) - 8, g = this.byYLeft, _ = this.byXTop, v = this.nodeYLo, y = this.nodeYHi, b = this.nodeXLo, x = this.nodeXHi, S = 0, C = v[e], w = y[e];
+		if (w - C > l) {
+			S = -l;
+			for (let e = C; e < w; e++) {
+				let t = g[e];
+				(t - f) * (p - t) > 0 && S++;
+			}
+		}
+		let T = b[t], E = x[t];
+		if (E - T > d) {
+			S -= d;
+			for (let e = T; e < E; e++) {
+				let t = _[e];
+				(t - m) * (h - t) > 0 && S++;
+			}
+		}
+		if (S === 0) return 0;
+		let D = 0, O = b[e], k = x[e];
+		if (k - O > d) {
+			D = -d;
+			for (let e = O; e < k; e++) {
+				let t = _[e];
+				if ((t - m) * (h - t) > 0 && ++D >= S) return S;
+			}
+		}
+		let A = v[t], j = y[t];
+		if (j - A > u) {
+			D -= u;
+			for (let e = A; e < j; e++) {
+				let t = g[e];
+				if ((t - f) * (p - t) > 0 && ++D >= S) return S;
+			}
+		}
+		return D;
 	}
 	hitH(e, t, n, r, i) {
 		let a = this.byYTop, o = this.byYLeft, s = this.byYId, c = this.nNodes, l = Math.min(r, i), u = Math.max(r, i), d = n - Z + 8, f = n - 8, p = 0, m = c;
@@ -5462,7 +5517,7 @@ var Mn = class {
 				let n = this.evaluate(e, !1);
 				n < o.cost - 1e-6 && (o.cost = n, o.P = t.P, o.M = t.M);
 			};
-			if (this.prm.staged > 0 && s.length >= 2 && s.length < r.length && (t(Rn([s])), t(zn(s))), s.length >= 2 && s.length === r.length) {
+			if (this.prm.staged > 0 && s.length >= 2 && s.length < r.length && (t(Ln([s])), t(Rn(s))), s.length >= 2 && s.length === r.length) {
 				this.P[e] = [...o.P], this.M[e] = [...o.M], this.reindex(e), this.solve(e);
 				let t = this.over(e);
 				if (t > 1 + 1e-6 && this.lines++, this.prm.fold > 0 && t > 1 + 1e-6) {
@@ -5628,7 +5683,7 @@ var Mn = class {
 			for (let t of e.twinPairs) {
 				if (!t.siblings || !this.has(t.a) || !this.has(t.b)) continue;
 				let e = this.rel(t.a, t.b);
-				if ((e === Dn || e === kn) !== a) for (let [e, n] of t.nodes) p(m, 2 * e, 0, 60), p(m, 2 * n, 0, 60), m++;
+				if ((e === Q || e === On) !== a) for (let [e, n] of t.nodes) p(m, 2 * e, 0, 60), p(m, 2 * n, 0, 60), m++;
 			}
 			if (f) return null;
 			let h = new Int32Array(2 * t + i).fill(-1), _ = 0, v = (e) => (h[e] < 0 && (h[e] = _++), h[e]);
@@ -5642,7 +5697,7 @@ var Mn = class {
 				for (let r = 0; r < n.length; r++) for (let i of t[n[r]]) e[i] = e[i] - 1, e[i] === 0 && n.push(i);
 				if (n.length < _) return null;
 			}
-			let x = jn(_, y, b, u, d, 4 * _ + 200), S = new Float64Array(2 * t);
+			let x = An(_, y, b, u, d, 4 * _ + 200), S = new Float64Array(2 * t);
 			for (let e = 0; e < 2 * t; e++) {
 				let t = o[e];
 				h[t] >= 0 && (S[e] = x[h[t]] + s[e]);
@@ -5676,7 +5731,7 @@ var Mn = class {
 		};
 		for (let t of y) {
 			let n = (n) => {
-				let r = s.slice(), i = c.slice(), a = l.slice(), o = u.slice(), h = t.siblings ? this.rel(t.a, t.b) : En, g = h === Dn || h === kn;
+				let r = s.slice(), i = c.slice(), a = l.slice(), o = u.slice(), h = t.siblings ? this.rel(t.a, t.b) : En, g = h === Q || h === On;
 				n && t.siblings && (g ? b(r, i, 2 * t.b, 2 * t.a, 0) : b(a, o, 2 * t.b, 2 * t.a, 0));
 				let v = f[t.a] - d[t.a], y = m[t.a] - p[t.a];
 				b(r, i, 2 * t.a + 1, 2 * t.a, v), b(r, i, 2 * t.b + 1, 2 * t.b, v), b(a, o, 2 * t.a + 1, 2 * t.a, y), b(a, o, 2 * t.b + 1, 2 * t.b, y);
@@ -5751,14 +5806,14 @@ var Mn = class {
 		};
 	}
 };
-function Nn(e, t, n) {
+function Mn(e, t, n) {
 	for (let r = 1; r < t; r++) {
 		let t = e[r], i = n[t], a = r - 1;
 		for (; a >= 0 && n[e[a]] > i;) e[a + 1] = e[a], a--;
 		e[a + 1] = t;
 	}
 }
-function Pn(e, t, n, r) {
+function Nn(e, t, n, r) {
 	let i = 0;
 	for (let a = 1; a < t; a++) {
 		let t = e[a], o = n[t], s = a - 1;
@@ -5767,7 +5822,7 @@ function Pn(e, t, n, r) {
 	}
 	return !0;
 }
-function Fn(e, t, n, r) {
+function Pn(e, t, n, r) {
 	for (; n - t > 16;) {
 		let i = t + n >> 1;
 		if (r[e[i]] < r[e[t]]) {
@@ -5794,7 +5849,7 @@ function Fn(e, t, n, r) {
 			let t = e[o];
 			e[o] = e[s], e[s] = t;
 		}
-		s - t < n - s ? (Fn(e, t, s, r), t = s + 1) : (Fn(e, s + 1, n, r), n = s);
+		s - t < n - s ? (Pn(e, t, s, r), t = s + 1) : (Pn(e, s + 1, n, r), n = s);
 	}
 	for (let i = t + 1; i <= n; i++) {
 		let n = e[i], a = r[n], o = i - 1;
@@ -5802,10 +5857,10 @@ function Fn(e, t, n, r) {
 		e[o + 1] = n;
 	}
 }
-function In(e, t, n) {
-	t <= 24 ? Nn(e, t, n) : Fn(e, 0, t - 1, n);
+function Fn(e, t, n) {
+	t <= 24 ? Mn(e, t, n) : Pn(e, 0, t - 1, n);
 }
-function Ln(e, t) {
+function In(e, t) {
 	let n = Math.max(1, Math.min(t, e.length)), r = [], i = 0;
 	for (let t = 0; t < n; t++) {
 		let a = Math.floor(e.length / n) + +(t < e.length % n);
@@ -5813,7 +5868,7 @@ function Ln(e, t) {
 	}
 	return r;
 }
-function Rn(e) {
+function Ln(e) {
 	let t = [], n = [];
 	for (let n of e) for (let e of n) for (let n of e) t.push(n);
 	for (let t = e.length - 1; t >= 0; t--) for (let r of e[t]) for (let e = r.length - 1; e >= 0; e--) n.push(r[e]);
@@ -5822,7 +5877,7 @@ function Rn(e) {
 		M: n
 	};
 }
-function zn(e) {
+function Rn(e) {
 	let t = [], n = [];
 	for (let n of e) for (let e of n) t.push(e);
 	for (let t = e.length - 1; t >= 0; t--) for (let r of e[t]) n.push(r);
@@ -5831,22 +5886,22 @@ function zn(e) {
 		M: n
 	};
 }
-function Bn(e) {
-	let t = An(e, Tn);
+function zn(e) {
+	let t = kn(e, Tn);
 	return t.closing.map(({ u: e, v: n, way: r }) => ({
 		from: t.ids[e],
 		to: t.ids[n],
 		loop: r.map((e) => t.ids[e])
 	}));
 }
-function Vn(e, t, n, r) {
+function Bn(e, t, n, r) {
 	let i = e.lines, a = t.lines, o = a.railLen > 0 ? 1 - i.railLen / a.railLen : 0, s = n > 0 && o > 0 ? Math.floor(o / n + 1e-9) : 0;
 	if (i.crossings > a.crossings || i.railBends > a.railBends + s || i.crossings + i.sharedCrossings > (a.crossings + a.sharedCrossings) * (1 + r / 10) || i.railLen > a.railLen * 1.01) return !1;
 	let c = a.flowAgainst ?? 0, l = X + Tn.gapFlowX;
 	return (i.flowAgainst ?? 0) > c + Math.max(l, r * c) || e.over > t.over * (1 + Math.max(.05, r)) ? !1 : i.crossings < a.crossings || i.railBends < a.railBends || i.railLen < a.railLen * .99;
 }
-function Hn(e, t, n, r, i, a) {
-	let o = [], s = r(n), c = a ?? An(e, t), l = /* @__PURE__ */ new Map(), u = /* @__PURE__ */ new Set();
+function Vn(e, t, n, r, i, a) {
+	let o = [], s = r(n), c = a ?? kn(e, t), l = /* @__PURE__ */ new Map(), u = /* @__PURE__ */ new Set();
 	for (let e of c.twinPairs) for (let [t, n] of e.nodes) {
 		let e = c.ids[t], r = c.ids[n];
 		l.set(e, [...l.get(e) ?? [], r]), u.add(r);
@@ -5906,7 +5961,7 @@ function Hn(e, t, n, r, i, a) {
 			nodes: a,
 			groups: e.groups
 		};
-	}, b = (e, n) => Vn(e, n, t.bendFor, t.unseen) && (e.lines.flowAgainst ?? 0) <= (n.lines.flowAgainst ?? 0) * 1.01 + 1 && (e.lines.crowdedEnds ?? 0) <= (n.lines.crowdedEnds ?? 0), x = /* @__PURE__ */ new Map();
+	}, b = (e, n) => Bn(e, n, t.bendFor, t.unseen) && (e.lines.flowAgainst ?? 0) <= (n.lines.flowAgainst ?? 0) * 1.01 + 1 && (e.lines.crowdedEnds ?? 0) <= (n.lines.crowdedEnds ?? 0), x = /* @__PURE__ */ new Map();
 	for (let e of c.edges) {
 		if (e.kind === 1) continue;
 		let t = [c.ids[e.u], c.ids[e.v]], n = x.get(t[0]);
@@ -6004,21 +6059,21 @@ function Hn(e, t, n, r, i, a) {
 		swaps: o
 	};
 }
-function Un(e, t = {}, n) {
+function Hn(e, t = {}, n) {
 	let r = {
 		...Tn,
 		...t
-	}, i = An(e, r), a = (e) => {
+	}, i = kn(e, r), a = (e) => {
 		let t = Infinity, n = Infinity, i = -Infinity, a = -Infinity;
 		for (let r of [...Object.values(e.nodes), ...Object.values(e.groups)]) t = Math.min(t, r.x), n = Math.min(n, r.y), i = Math.max(i, r.x + r.width), a = Math.max(a, r.y + r.height);
 		return i < t ? 1 : Math.max(1, (i - t) / r.fitW, (a - n) / r.fitH);
 	}, o = (t, n, r) => {
-		let o = [], s = Wn(e, {
+		let o = [], s = Un(e, {
 			...t,
 			fold: 0
 		}, n, r ? o : void 0, i);
 		if (t.fold <= 0 || a(s) <= 1 + 1e-6 || (n.lines ?? 0) === 0) return r?.push(...o), s;
-		let c = {}, l = [], u = Wn(e, t, c, r ? l : void 0, i);
+		let c = {}, l = [], u = Un(e, t, c, r ? l : void 0, i);
 		return a(u) >= a(s) - 1e-6 ? (r?.push(...o), s) : (Object.assign(n, c), r?.push(...l), u);
 	}, s = (e, t) => (n && Object.assign(n, t), e), c = r.peerCost > 0 && r.usePeers <= 0 || r.shared > 0 && r.useShared <= 0 || r.likeLate > 0 || r.polish > 0 ? Wt() : void 0, l = {}, u = [], d = o(r, l, c ? u : void 0), f = /* @__PURE__ */ new Set([JSON.stringify(d)]), p = u.filter((e) => {
 		let t = JSON.stringify(e.layout);
@@ -6052,7 +6107,7 @@ function Un(e, t = {}, n) {
 			tried: []
 		};
 		for (let e of p) {
-			let t = n(e.layout), i = Vn(t, h.drawn, r.bendFor, r.unseen);
+			let t = n(e.layout), i = Bn(t, h.drawn, r.bendFor, r.unseen);
 			g.tried.push({
 				what: e.what,
 				box: e.box,
@@ -6074,7 +6129,7 @@ function Un(e, t = {}, n) {
 		for (let e of i.edges) e.kind !== 1 && t.push([i.ids[e.u], i.ids[e.v]]);
 		let n = qt();
 		h.drawn?.lines.pin?.();
-		let o = Hn(e, r, h.layout, (n) => ({
+		let o = Vn(e, r, h.layout, (n) => ({
 			lines: c(e, n, t),
 			over: a(n)
 		}), n ? (r, i) => ({
@@ -6098,10 +6153,10 @@ function Un(e, t = {}, n) {
 		..._ ? { polished: _ } : {}
 	});
 }
-function Wn(e, t, n, r, i) {
-	let a = i ?? An(e, t), o = {}, s = Gn(e, t, !1, o, r, a);
+function Un(e, t, n, r, i) {
+	let a = i ?? kn(e, t), o = {}, s = Wn(e, t, !1, o, r, a);
 	if (n && Object.assign(n, o), r && t.likeLate > 0 && (o.alike ?? 0) > 0) {
-		let n = {}, i = [], o = Gn(e, t, !0, n, i, a), s = n.mountSides;
+		let n = {}, i = [], o = Wn(e, t, !0, n, i, a), s = n.mountSides;
 		r.unshift({
 			what: "late",
 			box: "",
@@ -6111,8 +6166,8 @@ function Wn(e, t, n, r, i) {
 	}
 	return s;
 }
-function Gn(e, t, n, r, i, a) {
-	let o = a ?? An(e, t), s = new Mn(o, { ...t }), c = [
+function Wn(e, t, n, r, i, a) {
+	let o = a ?? kn(e, t), s = new jn(o, { ...t }), c = [
 		"left",
 		"right",
 		"top",
@@ -6188,15 +6243,15 @@ function Gn(e, t, n, r, i, a) {
 	return r && (r.evals = s.evals, r.lines = s.lines, r.copies = s.copies.length, r.shared = s.sharedBoxes.length, r.alike = s.alike.length, r.mountSides = l(m)), v;
 }
 // src/layout/links.ts
-var Kn = /* @__PURE__ */ new WeakMap();
-function qn(e) {
-	let t = Kn.get(e);
+var Gn = /* @__PURE__ */ new WeakMap();
+function Kn(e) {
+	let t = Gn.get(e);
 	if (t) return t;
 	let n = new Set(e.nodes.map((e) => e.id)), r = [];
 	for (let t of zt(e)) t.from !== t.to && n.has(t.from) && n.has(t.to) && r.push([t.from, t.to]);
-	return Kn.set(e, r), r;
+	return Gn.set(e, r), r;
 }
-function Jn(e, t) {
+function qn(e, t) {
 	let n = [], r = t.nodes, i = t.groups;
 	for (let t = 0; t < e.length; t++) {
 		let a = e[t], o = a[0], s = a[1], c = r[o], l = r[s], u = c ?? i?.[o], d = l ?? i?.[s];
@@ -6211,21 +6266,21 @@ function Jn(e, t) {
 	}
 	return n;
 }
-function Yn(e, t, n, r, i, a) {
+function Jn(e, t, n, r, i, a) {
 	let o = (n - e) * (a - t) - (r - t) * (i - e);
 	return o > 0 ? 1 : o < 0 ? -1 : 0;
 }
-function Xn(e, t) {
+function Yn(e, t) {
 	return e.from === t.from || e.from === t.to || e.to === t.from || e.to === t.to;
 }
-function Zn(e, t) {
-	return Yn(e.ax, e.ay, e.bx, e.by, t.ax, t.ay) * Yn(e.ax, e.ay, e.bx, e.by, t.bx, t.by) < 0 && Yn(t.ax, t.ay, t.bx, t.by, e.ax, e.ay) * Yn(t.ax, t.ay, t.bx, t.by, e.bx, e.by) < 0;
+function Xn(e, t) {
+	return Jn(e.ax, e.ay, e.bx, e.by, t.ax, t.ay) * Jn(e.ax, e.ay, e.bx, e.by, t.bx, t.by) < 0 && Jn(t.ax, t.ay, t.bx, t.by, e.ax, e.ay) * Jn(t.ax, t.ay, t.bx, t.by, e.bx, e.by) < 0;
 }
 // src/layout/index.ts
-function Qn() {
+function Zn() {
 	return globalThis.__davFlowParams ?? {};
 }
-function $n(e) {
+function Qn(e) {
 	return JSON.stringify([
 		e.groups,
 		e.nodes.map((e) => [
@@ -6244,39 +6299,39 @@ function $n(e) {
 			e.to,
 			e.label
 		])]),
-		Qn()
+		Zn()
 	]);
 }
-function er(e) {
+function $n(e) {
 	return JSON.stringify([e.nodes.map((e) => [e.label, e.sub]), e.steps.map((e) => [e.animations.map((e) => e.style), e.statics.map((e) => [e.style, e.direction])])]);
 }
-function tr(e) {
-	return `${$n(e)}\n${er(e)}`;
+function er(e) {
+	return `${Qn(e)}\n${$n(e)}`;
 }
-var nr;
-function rr(e) {
-	let t = tr(e);
-	return nr?.key !== t && (nr = {
+var tr;
+function nr(e) {
+	let t = er(e);
+	return tr?.key !== t && (tr = {
 		key: t,
-		layout: ir(e)
-	}), nr.layout;
+		layout: rr(e)
+	}), tr.layout;
 }
-function ir(e) {
-	return Un(e, Qn());
+function rr(e) {
+	return Hn(e, Zn());
 }
 // src/scene/geometry.ts
-var ar = (e) => "points" in e, or = 82, sr = 16, cr = 84, lr = 18;
-function ur(e, t = 0) {
+var ir = (e) => "points" in e, ar = 82, or = 16, sr = 84, cr = 18;
+function lr(e, t = 0) {
 	let n = {
 		x: e.x + e.width / 2,
 		y: e.y + e.height / 2
-	}, r = cr + t * lr, i = (e) => {
+	}, r = sr + t * cr, i = (e) => {
 		let t = e * Math.PI / 180;
 		return {
 			x: Math.cos(t),
 			y: -Math.sin(t)
 		};
-	}, a = i(or), o = i(sr), s = dr(e, n, a, 1), c = dr(e, n, o, 1);
+	}, a = i(ar), o = i(or), s = ur(e, n, a, 1), c = ur(e, n, o, 1);
 	return {
 		p0: s,
 		p1: {
@@ -6290,30 +6345,30 @@ function ur(e, t = 0) {
 		p3: c
 	};
 }
-function dr(e, t, n, r) {
+function ur(e, t, n, r) {
 	let i = e.width === e.height ? e.width / 2 : Math.min(e.width / 2 / Math.max(Math.abs(n.x), 1e-6), e.height / 2 / Math.max(Math.abs(n.y), 1e-6));
 	return {
 		x: t.x + n.x * i * r,
 		y: t.y + n.y * i * r
 	};
 }
-var fr = 9, pr = (e, t) => Math.hypot(t.x - e.x, t.y - e.y);
-function mr(e, t, n) {
-	let r = pr(e, t) || 1;
+var dr = 9, fr = (e, t) => Math.hypot(t.x - e.x, t.y - e.y);
+function pr(e, t, n) {
+	let r = fr(e, t) || 1;
 	return {
 		x: e.x + (t.x - e.x) / r * n,
 		y: e.y + (t.y - e.y) / r * n
 	};
 }
-function hr(e, t, n) {
+function mr(e, t, n) {
 	let r = 1 - n;
 	return {
 		x: r * r * e.from.x + 2 * n * r * t.x + n * n * e.to.x,
 		y: r * r * e.from.y + 2 * n * r * t.y + n * n * e.to.y
 	};
 }
-var gr = 32;
-function _r(e, t, n) {
+var hr = 32;
+function gr(e, t, n) {
 	let r = [0], i = {
 		from: e,
 		via: t,
@@ -6321,26 +6376,26 @@ function _r(e, t, n) {
 		length: 0,
 		marks: r
 	}, a = e;
-	for (let e = 1; e <= gr; e++) {
-		let n = hr(i, t, e / gr);
-		i.length += pr(a, n), r.push(i.length), a = n;
+	for (let e = 1; e <= hr; e++) {
+		let n = mr(i, t, e / hr);
+		i.length += fr(a, n), r.push(i.length), a = n;
 	}
 	return i;
 }
-function vr(e, t) {
+function _r(e, t) {
 	let n = e.marks ?? [];
 	for (let e = 1; e < n.length; e++) {
 		let r = n[e] ?? 0;
 		if (t <= r || e === n.length - 1) {
-			let i = n[e - 1] ?? 0, a = r > i ? Er((t - i) / (r - i), 0, 1) : 0;
-			return (e - 1 + a) / gr;
+			let i = n[e - 1] ?? 0, a = r > i ? Tr((t - i) / (r - i), 0, 1) : 0;
+			return (e - 1 + a) / hr;
 		}
 	}
 	return 0;
 }
-var yr = /* @__PURE__ */ new WeakMap();
-function br(e) {
-	let t = yr.get(e);
+var vr = /* @__PURE__ */ new WeakMap();
+function yr(e) {
+	let t = vr.get(e);
 	if (t) return t;
 	let { points: n } = e, r = [], i = n[0];
 	for (let e = 1; i && e < n.length; e++) {
@@ -6350,29 +6405,29 @@ function br(e) {
 			r.push({
 				from: i,
 				to: t,
-				length: pr(i, t)
+				length: fr(i, t)
 			});
 			break;
 		}
-		let s = Math.min(fr, pr(o, t) / 2, pr(t, a) / 2), c = mr(t, o, s), l = mr(t, a, s);
+		let s = Math.min(dr, fr(o, t) / 2, fr(t, a) / 2), c = pr(t, o, s), l = pr(t, a, s);
 		r.push({
 			from: i,
 			to: c,
-			length: pr(i, c)
-		}), r.push(_r(c, t, l)), i = l;
+			length: fr(i, c)
+		}), r.push(gr(c, t, l)), i = l;
 	}
-	return yr.set(e, r), r;
+	return vr.set(e, r), r;
 }
-function xr(e) {
-	return ar(e) ? { points: [...e.points].reverse() } : {
+function br(e) {
+	return ir(e) ? { points: [...e.points].reverse() } : {
 		p0: e.p3,
 		p1: e.p2,
 		p2: e.p1,
 		p3: e.p0
 	};
 }
-function Sr(e) {
-	if (!ar(e)) return {
+function xr(e) {
+	if (!ir(e)) return {
 		start: e.p0,
 		end: e.p3
 	};
@@ -6385,28 +6440,28 @@ function Sr(e) {
 		end: e.points[e.points.length - 1] ?? t
 	};
 }
-function Cr(e, t) {
-	return ar(e) ? wr(e, t) : Tr(e, t);
+function Sr(e, t) {
+	return ir(e) ? Cr(e, t) : wr(e, t);
 }
-function wr(e, t) {
-	let n = br(e), r = Er(t, 0, 1) * n.reduce((e, t) => e + t.length, 0);
+function Cr(e, t) {
+	let n = yr(e), r = Tr(t, 0, 1) * n.reduce((e, t) => e + t.length, 0);
 	for (let e of n) {
-		if (r <= e.length) return e.via ? hr(e, e.via, vr(e, r)) : mr(e.from, e.to, r);
+		if (r <= e.length) return e.via ? mr(e, e.via, _r(e, r)) : pr(e.from, e.to, r);
 		r -= e.length;
 	}
-	return Sr(e).end;
+	return xr(e).end;
 }
-function Tr(e, t) {
-	let n = Er(t, 0, 1), r = 1 - n, i = r * r * r, a = 3 * r * r * n, o = 3 * r * n * n, s = n * n * n;
+function wr(e, t) {
+	let n = Tr(t, 0, 1), r = 1 - n, i = r * r * r, a = 3 * r * r * n, o = 3 * r * n * n, s = n * n * n;
 	return {
 		x: i * e.p0.x + a * e.p1.x + o * e.p2.x + s * e.p3.x,
 		y: i * e.p0.y + a * e.p1.y + o * e.p2.y + s * e.p3.y
 	};
 }
-function Er(e, t, n) {
+function Tr(e, t, n) {
 	return Math.max(t, Math.min(n, e));
 }
-function Dr(e, t) {
+function Er(e, t) {
 	return {
 		x: e.x - t,
 		y: e.y - t,
@@ -6414,7 +6469,7 @@ function Dr(e, t) {
 		height: e.height + t * 2
 	};
 }
-function Or(e, t, n) {
+function Dr(e, t, n) {
 	if (n.width <= 0 || n.height <= 0) return !1;
 	let r = 0, i = 1, a = t.x - e.x, o = t.y - e.y, s = (e, t) => {
 		if (Math.abs(e) < 1e-9) return t >= 0;
@@ -6431,7 +6486,7 @@ function Or(e, t, n) {
 	return s(-a, e.x - n.x) && s(a, n.x + n.width - e.x) && s(-o, e.y - n.y) && s(o, n.y + n.height - e.y) && r <= i;
 }
 // src/scene/routeGrid.ts
-var kr = 8, Ar = 12, jr = 12, Mr = 5, Nr = 7, Pr = 2.5, Fr = 1.25, Q = (e) => ({
+var Or = 8, kr = 12, Ar = 12, jr = 5, Mr = 7, Nr = 2.5, Pr = 1.25, Fr = (e) => ({
 	x: e.station.x + e.station.width / 2,
 	y: e.station.y + e.station.height / 2
 }), Ir = (e, t) => ({
@@ -6443,7 +6498,7 @@ function Rr(e) {
 	let t = [];
 	for (let n of e) {
 		let e = t[t.length - 1];
-		!e || n[0] - e[0] >= Nr ? t.push(n) : n[1] && !e[1] ? t[t.length - 1] = n : n[1] && e[1] && n[0] !== e[0] && t.push(n);
+		!e || n[0] - e[0] >= Mr ? t.push(n) : n[1] && !e[1] ? t[t.length - 1] = n : n[1] && e[1] && n[0] !== e[0] && t.push(n);
 	}
 	let n = t.map((e) => e[0]), r = [];
 	for (let e = 0; e < n.length; e++) {
@@ -6467,12 +6522,12 @@ function zr(e, t, n, r) {
 			i.push([t.x, !0], [t.x + t.width, !0], [t.x + t.width / 2, !1]), a.push([t.y, !0], [t.y + t.height, !0], [t.y + t.height / 2, !1]);
 			return;
 		}
-		let n = Q(e);
+		let n = Fr(e);
 		for (let e of r[t]?.xs ?? [n.x]) i.push([e, !0]);
 		for (let e of r[t]?.ys ?? [n.y]) a.push([e, !0]);
-		i.push([e.area.x - kr, !1], [e.area.x + e.area.width + kr, !1]), e.labelArea && i.push([e.labelArea.x - Ar, !1], [e.labelArea.x + e.labelArea.width + Ar, !1]), a.push([e.badge.y, !1], [e.area.y - kr, !1], [e.area.y + e.area.height + kr, !1]);
+		i.push([e.area.x - Or, !1], [e.area.x + e.area.width + Or, !1]), e.labelArea && i.push([e.labelArea.x - kr, !1], [e.labelArea.x + e.labelArea.width + kr, !1]), a.push([e.badge.y, !1], [e.area.y - Or, !1], [e.area.y + e.area.height + Or, !1]);
 	});
-	for (let e of t) for (let t of [-12, jr]) i.push([e.rect.x + t, !1], [e.rect.x + e.rect.width + t, !1]), a.push([e.rect.y + t, !1], [e.rect.y + e.rect.height + t, !1]);
+	for (let e of t) for (let t of [-12, Ar]) i.push([e.rect.x + t, !1], [e.rect.x + e.rect.width + t, !1]), a.push([e.rect.y + t, !1], [e.rect.y + e.rect.height + t, !1]);
 	let o = (e, t) => {
 		let n = [...new Set(e)].sort((e, t) => e - t);
 		for (let e = 0; e + 1 < n.length; e++) {
@@ -6493,7 +6548,7 @@ function Br(e, t, n) {
 			xs: /* @__PURE__ */ new Set(),
 			ys: /* @__PURE__ */ new Set()
 		};
-		let t = Q(e), r = /* @__PURE__ */ new Set([t.x]), i = n.filter((t) => t.y + t.height + 4 <= e.station.y && e.station.y - (t.y + t.height) <= 120);
+		let t = Fr(e), r = /* @__PURE__ */ new Set([t.x]), i = n.filter((t) => t.y + t.height + 4 <= e.station.y && e.station.y - (t.y + t.height) <= 120);
 		if (i.some((e) => t.x > e.x - 4 && t.x < e.x + e.width + 4)) for (let e of [[-10, -11], [10, 11]]) for (let n of e) {
 			let e = t.x + n;
 			if (!i.some((t) => e > t.x - 4 && e < t.x + t.width + 4)) {
@@ -6509,7 +6564,7 @@ function Br(e, t, n) {
 	for (let n of t) {
 		let t = e[n.from], i = e[n.to];
 		if (t.groupBorder || i.groupBorder) continue;
-		let a = Q(t), o = Q(i);
+		let a = Fr(t), o = Fr(i);
 		a.y !== o.y && Math.abs(a.y - o.y) <= 12 && (r[n.from]?.ys.add(o.y), r[n.to]?.ys.add(a.y)), a.x !== o.x && Math.abs(a.x - o.x) <= 12 && (r[n.from]?.xs.add(o.x), r[n.to]?.xs.add(a.x));
 	}
 	return r;
@@ -6568,10 +6623,10 @@ function Kr(e, t) {
 		let l = Math.max(0, Vr(n, o) - 1), u = t.length, d = n.length - 1;
 		for (let f = 0; f < 2; f++) {
 			let p = f === 0 ? r : a;
-			for (let r = Math.max(0, Vr(t, p - Mr - 1)); r < u; r++) {
+			for (let r = Math.max(0, Vr(t, p - jr - 1)); r < u; r++) {
 				let a = t[r];
-				if (a >= p + Mr) break;
-				if (!(Math.abs(a - p) >= Mr)) for (let t = l; t < d && !(n[t] >= s); t++) n[t + 1] > o && (e[c ? r * i + t : t * i + r] = 1);
+				if (a >= p + jr) break;
+				if (!(Math.abs(a - p) >= jr)) for (let t = l; t < d && !(n[t] >= s); t++) n[t + 1] > o && (e[c ? r * i + t : t * i + r] = 1);
 			}
 		}
 	};
@@ -6683,8 +6738,8 @@ function $r(e, t, n, r, i = !1) {
 		e.groupBorder || (Ur(g, e.area, t, g.ports[t]), e.labelArea && Ur(g, e.labelArea, t, g.ports[t]));
 	});
 	let _ = {
-		xs: new Set(e.filter((e) => !e.groupBorder).map((e) => Q(e).x)),
-		ys: new Set(e.filter((e) => !e.groupBorder).map((e) => Q(e).y))
+		xs: new Set(e.filter((e) => !e.groupBorder).map((e) => Fr(e).x)),
+		ys: new Set(e.filter((e) => !e.groupBorder).map((e) => Fr(e).y))
 	};
 	for (let e of n) Ur(g, e, -2), Ur(g, {
 		x: e.x - 4,
@@ -6697,8 +6752,8 @@ function $r(e, t, n, r, i = !1) {
 	for (let e = 0; e < y; e++) {
 		let t = e * v;
 		for (let e = 0; e < v - 1; e++) {
-			let n = t + e, r = o[e + 1] - o[e], i = b[n] === 1 ? r * Fr : r;
-			S[n] = i, C[n] = x[n] === 1 ? i * Pr : i;
+			let n = t + e, r = o[e + 1] - o[e], i = b[n] === 1 ? r * Pr : r;
+			S[n] = i, C[n] = x[n] === 1 ? i * Nr : i;
 		}
 	}
 	let w = g.upright.border, T = g.upright.plainBase, E = g.upright.fullBase;
@@ -6706,7 +6761,7 @@ function $r(e, t, n, r, i = !1) {
 		let t = s[e + 1] - s[e], n = e * v;
 		for (let e = 0; e < v; e++) {
 			let r = n + e;
-			T[r] = t, E[r] = w[r] === 1 ? t * Pr : t;
+			T[r] = t, E[r] = w[r] === 1 ? t * Nr : t;
 		}
 	}
 	return g;
@@ -7022,7 +7077,7 @@ var Ii = (e) => e === "in" ? 2 : +(e === "out"), Li = class {
 				t < n.x + 14 || t > i - 14 || (x !== void 0 && v(e, x, Ai, Math.abs(t - o)), S !== void 0 && v(e, S, Oi, Math.abs(t - o)));
 			}
 		} else {
-			let n = Q(g);
+			let n = Fr(g);
 			_ = /* @__PURE__ */ new Map();
 			let i = (i, a, o) => {
 				let s = c.get(i), u = l.get(a);
@@ -7191,11 +7246,11 @@ var Ii = (e) => e === "in" ? 2 : +(e === "out"), Li = class {
 		for (let r = 0; r < E; r++) {
 			let v = t[r], y = t[r + 1], b = ei(v, y, f), D = v / f | 0, O = v - D * f, k = y / f | 0, A = y - k * f, j = !(b & 1), M = j ? l.level : l.upright, N = j ? D * f + Math.min(O, A) : Math.min(D, k) * f + O, P = M.block[N];
 			if (P === -2 || P >= 0 && (P !== e.from && P !== e.to || M.door[N] === 0)) return Infinity;
-			let F = Math.abs(j ? u[A] - u[O] : d[k] - d[D]), ee = M.zone[N], te = ee >= 0 ? S[ee] !== n : e.contained === !0, ne = j ? D === o && h.mountedAxis !== "y" || D === c && g.mountedAxis !== "y" : O === a && h.mountedAxis !== "x" || O === s && g.mountedAxis !== "x", I = M.border[N] === 1 && !ne, L = this.#v && (j ? this.#m : this.#h)[N] === n ? this.#y : 1, R = F * (te ? di : 1) * (M.badge[N] === 1 ? Fr : 1) * (I ? Pr : 1) * L * (M.nearUse[N] === 0 ? 1 : 1 + this.#se(M, +!j, N)), z = T;
+			let F = Math.abs(j ? u[A] - u[O] : d[k] - d[D]), ee = M.zone[N], te = ee >= 0 ? S[ee] !== n : e.contained === !0, ne = j ? D === o && h.mountedAxis !== "y" || D === c && g.mountedAxis !== "y" : O === a && h.mountedAxis !== "x" || O === s && g.mountedAxis !== "x", re = M.border[N] === 1 && !ne, I = this.#v && (j ? this.#m : this.#h)[N] === n ? this.#y : 1, L = F * (te ? di : 1) * (M.badge[N] === 1 ? Pr : 1) * (re ? Nr : 1) * I * (M.nearUse[N] === 0 ? 1 : 1 + this.#se(M, +!j, N)), R = T;
 			if (r > 0 && b !== w) {
-				R += li[Math.min(2, T)], z = Math.min(3, T + 1);
+				L += li[Math.min(2, T)], R = Math.min(3, T + 1);
 				let t = u[O], n = d[D];
-				this.#le(e.to, t, n, b) && (R += Ci), this.#le(e.from, t, n, w + 2 & 3) && (R += Ci);
+				this.#le(e.to, t, n, b) && (L += Ci), this.#le(e.from, t, n, w + 2 & 3) && (L += Ci);
 			}
 			if (r > 0 && p[v] !== 0) {
 				let e = m[v];
@@ -7207,17 +7262,17 @@ var Ii = (e) => e === "in" ? 2 : +(e === "out"), Li = class {
 						let l = (s >> 2 & 3) + 2 & 3, u = s & 3;
 						c === 0 && ii(n, b, l, u) && (a += gi), b !== l && b !== u && (c === 3 && n === l || c === 4 && n === u || (n !== l && n !== u ? i && u === (l + 2 & 3) : ai(m, s, t, r, f, w, b)) && (a += c === 0 ? 1 : this.#b));
 					}
-					R += hi * a;
+					L += hi * a;
 				}
 			}
-			let B = i.get(y)?.[b] ?? Infinity;
-			if (r === E - 1 && !Number.isFinite(B)) return Infinity;
-			Number.isFinite(B) && (R += B + (!_ && b === Ai ? yi : 0)), r === 0 && !h.groupBorder && b === Oi && (R += yi), x += R, w = b, T = z;
+			let z = i.get(y)?.[b] ?? Infinity;
+			if (r === E - 1 && !Number.isFinite(z)) return Infinity;
+			Number.isFinite(z) && (L += z + (!_ && b === Ai ? yi : 0)), r === 0 && !h.groupBorder && b === Oi && (L += yi), x += L, w = b, T = R;
 		}
 		return x;
 	}
 	#fe(e) {
-		let t = this.#e, n = this.#t[e.from], r = this.#t[e.to], i = Q(n), a = Q(r), o = n.groupBorder ? -1 : t.xIndex.get(i.x) ?? -1, s = n.groupBorder ? -1 : t.yIndex.get(i.y) ?? -1, c = r.groupBorder ? -1 : t.xIndex.get(a.x) ?? 0, l = r.groupBorder ? -1 : t.yIndex.get(a.y) ?? 0;
+		let t = this.#e, n = this.#t[e.from], r = this.#t[e.to], i = Fr(n), a = Fr(r), o = n.groupBorder ? -1 : t.xIndex.get(i.x) ?? -1, s = n.groupBorder ? -1 : t.yIndex.get(i.y) ?? -1, c = r.groupBorder ? -1 : t.xIndex.get(a.x) ?? 0, l = r.groupBorder ? -1 : t.yIndex.get(a.y) ?? 0;
 		return {
 			run: this.#ue(e),
 			starts: this.#ie(e.from, !1, this.#re(e.from, !1, e)),
@@ -7373,8 +7428,8 @@ var Ii = (e) => e === "in" ? 2 : +(e === "out"), Li = class {
 	#Se(e, t, n, r, i, a, o, s, c, l, u, d, f, p = 255, m) {
 		let h = this.#e, { W: g, H: _, vertexUse: v, vertexDirs: y, pToX: b, pToY: x } = h, S = this.#t[e.from], C = this.#t[e.to], w = !!C.groupBorder, T = !!S.groupBorder;
 		this.#pe(e, t, r, o);
-		let E = this.#o, D = this.#s, O = this.#c, k = t * 2, A = k + 1, j = this.#O, M = this.#k, N = this.#A, P = this.#j, F = this.#M, ee = this.#N, te = this.#P, ne = this.#H, I = this.#U, L = this.#W, R = this.#G, z = this.#K, B = this.#q, V = this.#J, re = this.#Y, H = this.#X, U = this.#Z, W = this.#Q, G = this.#$, K = this.#ee, ie = li[0], ae = li[1], oe = li[2], q = ui, J = l, se = h.level.block, ce = h.level.door, le = h.level.zone, ue = h.level.plainBase, de = h.level.fullBase, fe = h.level.nearUse, pe = this.#m, me = h.upright.block, he = h.upright.door, ge = h.upright.zone, _e = h.upright.plainBase, ve = h.upright.fullBase, ye = h.upright.nearUse, be = this.#h, xe = this.#v && this.#y < 1, Se = this.#y, Ce = S.mountedAxis !== "y", we = C.mountedAxis !== "y", Te = S.mountedAxis !== "x", Ee = C.mountedAxis !== "x", De = e.contained === !0, Oe = e.from, ke = e.to, Ae = m ? m[0] : 0, je = m ? m[1] : g - 1, Me = m ? m[2] : 0, Ne = m ? m[3] : _ - 1, Pe = p <= 3, Fe = this.#he(n, s, c, w, k, J, p, Ae, je, Me, Ne), Ie = Mi.cost, Le = Mi.state, Re = Ie.length;
-		for (; Fe > 0 && !(Ie[0] > J);) {
+		let E = this.#o, D = this.#s, O = this.#c, k = t * 2, A = k + 1, j = this.#O, M = this.#k, N = this.#A, P = this.#j, F = this.#M, ee = this.#N, te = this.#P, ne = this.#H, re = this.#U, I = this.#W, L = this.#G, R = this.#K, z = this.#q, B = this.#J, ie = this.#Y, ae = this.#X, V = this.#Z, H = this.#Q, U = this.#$, W = this.#ee, oe = li[0], se = li[1], ce = li[2], G = ui, le = l, K = h.level.block, q = h.level.door, J = h.level.zone, ue = h.level.plainBase, de = h.level.fullBase, fe = h.level.nearUse, pe = this.#m, me = h.upright.block, he = h.upright.door, ge = h.upright.zone, _e = h.upright.plainBase, ve = h.upright.fullBase, ye = h.upright.nearUse, be = this.#h, xe = this.#v && this.#y < 1, Se = this.#y, Ce = S.mountedAxis !== "y", we = C.mountedAxis !== "y", Te = S.mountedAxis !== "x", Ee = C.mountedAxis !== "x", De = e.contained === !0, Oe = e.from, ke = e.to, Ae = m ? m[0] : 0, je = m ? m[1] : g - 1, Me = m ? m[2] : 0, Ne = m ? m[3] : _ - 1, Pe = p <= 3, Fe = this.#he(n, s, c, w, k, le, p, Ae, je, Me, Ne), Ie = Mi.cost, Le = Mi.state, Re = Ie.length;
+		for (; Fe > 0 && !(Ie[0] > le);) {
 			let e = Le[0], n = --Fe;
 			if (n > 0) {
 				let e = Ie[n], t = Le[n], r = 0;
@@ -7397,7 +7452,7 @@ var Ii = (e) => e === "in" ? 2 : +(e === "out"), Li = class {
 			}
 			let m = e >> 2 & 3, h = e & 3, _ = E[e], S = h === 0 && D[e] === -1;
 			if (!S && j[r] === t && Number.isFinite(M[r * 4 + m])) return this.#ve(e, _);
-			let C = m + 2 & 3, ze = o === a && Ce || o === c && we, Be = l === i && Te || l === s && Ee, Ve = !S && v[r] !== 0 ? y[r] : 0, He = 1 << C, Ue = l >= B && l <= V && o >= re && o <= H || l >= U && l <= W && o >= G && o <= K;
+			let C = m + 2 & 3, ze = o === a && Ce || o === c && we, Be = l === i && Te || l === s && Ee, Ve = !S && v[r] !== 0 ? y[r] : 0, He = 1 << C, Ue = l >= z && l <= B && o >= ie && o <= ae || l >= V && l <= H && o >= U && o <= W;
 			for (let n = 0; n < 4; n++) {
 				if (n === C || S && n !== m) continue;
 				let i = l, a = o, u, d, f, v, y = n & 1;
@@ -7409,10 +7464,10 @@ var Ii = (e) => e === "in" ? 2 : +(e === "out"), Li = class {
 						if (l <= Ae) continue;
 						i = l - 1, u = r - 1, d = r - 1;
 					}
-					let e = se[d];
-					if (e === -2 || e >= 0 && (e !== Oe && e !== ke || ce[d] === 0)) continue;
+					let e = K[d];
+					if (e === -2 || e >= 0 && (e !== Oe && e !== ke || q[d] === 0)) continue;
 					f = ze ? ue[d] : de[d];
-					let a = le[d];
+					let a = J[d];
 					(a >= 0 ? N[a] !== t : De) && (f *= di), xe && pe[d] === t && (f *= Se), v = fe[d] !== 0;
 				} else {
 					if (n === Oi) {
@@ -7431,58 +7486,58 @@ var Ii = (e) => e === "in" ? 2 : +(e === "out"), Li = class {
 				let b = 0, x = h;
 				if (n !== m) {
 					if (Pe && h >= p) continue;
-					b = h === 0 ? ie : h === 1 ? ae : oe, x = Pe || h < 2 ? h + 1 : 2, Ue && (b += this.#ye(Oe, ke, l, o, C, n));
+					b = h === 0 ? oe : h === 1 ? se : ce, x = Pe || h < 2 ? h + 1 : 2, Ue && (b += this.#ye(Oe, ke, l, o, C, n));
 				}
-				let A = 0, B = !1;
+				let A = 0, z = !1;
 				if (j[u] === t) {
 					let e = M[u * 4 + n];
-					Number.isFinite(e) && (A = e + (!w && n === Ai ? yi : 0), B = !0);
+					Number.isFinite(e) && (A = e + (!w && n === Ai ? yi : 0), z = !0);
 				}
 				S && !T && n === Oi && (A += yi);
-				let V = _ + (f + b + A);
-				if (V > J) continue;
-				let re = ee[i] + te[a];
-				if (!B && V + re + z > J) continue;
-				let H = u << 4 | n << 2 | x, U = O[H] >= k ? E[H] : Infinity;
-				if (U <= V) continue;
+				let B = _ + (f + b + A);
+				if (B > le) continue;
+				let ie = ee[i] + te[a];
+				if (!z && B + ie + R > le) continue;
+				let ae = u << 4 | n << 2 | x, V = O[ae] >= k ? E[ae] : Infinity;
+				if (V <= B) continue;
 				if (x > 0) {
-					let e = H - x;
+					let e = ae - x;
 					if (O[e] >= k && D[e] !== -1) {
 						let t = E[e];
-						t < U && (U = t);
+						t < V && (V = t);
 					}
 					if (x >= 2 && O[e + 1] >= k) {
 						let t = E[e + 1];
-						t < U && (U = t);
+						t < V && (V = t);
 					}
 					if (x === 3 && O[e + 2] >= k) {
 						let t = E[e + 2];
-						t < U && (U = t);
+						t < V && (V = t);
 					}
-					if (U <= V) continue;
+					if (V <= B) continue;
 				}
-				let W = 0;
-				if (!w && !B) {
+				let H = 0;
+				if (!w && !z) {
 					let e;
-					if (e = n === Di ? P[a] === 1 && s >= i ? 0 : R >= i ? 1 : 2 : n === ki ? P[a] === 1 && s <= i ? 0 : L <= i ? 1 : 2 : n === Oi ? F[i] === 1 && c >= a ? 0 : I >= a ? 1 : 2 : F[i] === 1 && c <= a ? 0 : ne <= a ? 1 : 2, Pe && x + e > p) continue;
-					e !== 0 && (W = q[e << 2 | x]);
+					if (e = n === Di ? P[a] === 1 && s >= i ? 0 : L >= i ? 1 : 2 : n === ki ? P[a] === 1 && s <= i ? 0 : I <= i ? 1 : 2 : n === Oi ? F[i] === 1 && c >= a ? 0 : re >= a ? 1 : 2 : F[i] === 1 && c <= a ? 0 : ne <= a ? 1 : 2, Pe && x + e > p) continue;
+					e !== 0 && (H = G[e << 2 | x]);
 				}
-				let G = B ? 0 : re + z + W;
-				if (V + G > J || v && (f *= 1 + this.#ge(y, d, t), V = _ + (f + b + A), V >= U || V + G > J)) continue;
+				let U = z ? 0 : ie + R + H;
+				if (B + U > le || v && (f *= 1 + this.#ge(y, d, t), B = _ + (f + b + A), B >= V || B + U > le)) continue;
 				if (f += b, Ve !== 0) {
-					let i = Math.min(J - G, U), a = this.#xe(e, r, m, n, y, Ve, He, t, (i - V) / hi + 1e-9);
-					if (n !== m && (a += gi * this.#be(r, m, n)), a > 0 && (f += hi * a, V = _ + (f + A), V >= U || V + G > J)) continue;
+					let i = Math.min(le - U, V), a = this.#xe(e, r, m, n, y, Ve, He, t, (i - B) / hi + 1e-9);
+					if (n !== m && (a += gi * this.#be(r, m, n)), a > 0 && (f += hi * a, B = _ + (f + A), B >= V || B + U > le)) continue;
 				}
-				V = _ + (f + A), B && V + 1e-6 < J && (J = V + 1e-6);
-				let K = V + G;
-				O[H] = k, E[H] = V, D[H] = e, Fe >= Re && (this.#me(), Ie = Mi.cost, Le = Mi.state, Re = Ie.length);
+				B = _ + (f + A), z && B + 1e-6 < le && (le = B + 1e-6);
+				let W = B + U;
+				O[ae] = k, E[ae] = B, D[ae] = e, Fe >= Re && (this.#me(), Ie = Mi.cost, Le = Mi.state, Re = Ie.length);
 				let Ce = Fe++;
 				for (; Ce > 0;) {
 					let e = Ce - 1 >> 1, t = Ie[e];
-					if (t <= K) break;
+					if (t <= W) break;
 					Ie[Ce] = t, Le[Ce] = Le[e], Ce = e;
 				}
-				Ie[Ce] = K, Le[Ce] = H;
+				Ie[Ce] = W, Le[Ce] = ae;
 			}
 		}
 		this.lastOptimalCost = Infinity;
@@ -7596,7 +7651,7 @@ function na(e, t, n, r) {
 	let i = !1, a = Infinity;
 	for (let t of r) {
 		if (t.groupBorder) continue;
-		let r = Q(t);
+		let r = Fr(t);
 		if (!(Math.abs(n - r.x) > t.station.width / 2)) {
 			for (let o of e) if (o.port) {
 				if (Math.abs(o.hi - r.y) < 1 && o.lo < r.y - .5) return;
@@ -7609,7 +7664,7 @@ function na(e, t, n, r) {
 function ra(e, t, n, r) {
 	for (let i of r) {
 		if (!i.hasLoop || i.groupBorder) continue;
-		let r = Q(i);
+		let r = Fr(i);
 		if (t && Math.abs(n - r.x) < 1 && e.some((e) => e.lo < r.y - .5 && Math.abs(e.hi - r.y) < 1)) return "negative";
 		if (!t && Math.abs(n - r.y) < 1 && e.some((e) => e.hi > r.x + .5 && Math.abs(e.lo - r.x) < 1)) return "positive";
 	}
@@ -7663,7 +7718,7 @@ function la(e, t, n, r, i, a) {
 			let s = e[t], c = r.get(s.id);
 			s.lo < i && (i = s.lo), s.hi > a && (a = s.hi), c && (c.from === n.hub && s.atStart || c.to === n.hub && s.atEnd) && (o = 1);
 		}
-		let s = t[n.hub] ? Q(t[n.hub]) : {
+		let s = t[n.hub] ? Fr(t[n.hub]) : {
 			x: 0,
 			y: 0
 		};
@@ -7865,7 +7920,7 @@ function ua(e, t, n, r, i, a, o, s) {
 			if (y && b === void 0) {
 				let a = (t, n) => {
 					if (!t || t.groupBorder) return;
-					let i = Q(t);
+					let i = Fr(t);
 					if (e.upright && Math.abs(n.lo - i.y) < 1 && n.hi > i.y + .5) return;
 					let a = (e.upright ? t.station.x : t.station.y) + 2, o = (e.upright ? t.station.x + t.station.width : t.station.y + t.station.height) - 2;
 					e.fixed >= a - 1 && e.fixed <= o + 1 && (r = Math.max(r, a - e.fixed), s = Math.min(s, o - e.fixed));
@@ -8032,7 +8087,7 @@ function ya(e, t, n) {
 		x: e.x + i * 2,
 		y: e.y
 	};
-	let a = Q(n);
+	let a = Fr(n);
 	if (r && i > 0) return {
 		x: e.x,
 		y: n.area.y + n.area.height + 2
@@ -8180,7 +8235,7 @@ function Ra(e, t, n, r, i, a) {
 		si(o, n, r), c.recordPorts(e, n, r), h.set(e.id, n);
 	}
 	let _ = (t) => {
-		let n = Q(e[t.from]), r = Q(e[t.to]);
+		let n = Fr(e[t.from]), r = Fr(e[t.to]);
 		return Math.abs(n.x - r.x) + Math.abs(n.y - r.y);
 	};
 	for (let e of g.sort((e, t) => _(e) - _(t))) {
@@ -8198,7 +8253,7 @@ function za(e, t, n, r) {
 		...e.bundleFrom ? { bundleFrom: e.bundleFrom } : {},
 		...e.bundleTo ? { bundleTo: e.bundleTo } : {}
 	}))), s = (t) => {
-		let n = Q(e[t.from]), r = Q(e[t.to]);
+		let n = Fr(e[t.from]), r = Fr(e[t.to]);
 		return Math.abs(n.x - r.x) + Math.abs(n.y - r.y);
 	}, c = r.length, l = i.W, u = i.H, d = l + 3 >> 2, f = u + 3 >> 2, p = Math.max(1, d * f + 31 >> 5), m = new Uint32Array(c * p), h = new Uint32Array(c * p), g = new Float64Array(c).fill(Infinity), _ = new Uint8Array(c).fill(1), v = (e, t, n) => {
 		for (let r = 0; r < n.length; r++) {
@@ -8541,7 +8596,7 @@ function ao(e) {
 	};
 }
 function oo(e) {
-	let t = Cr(ur(e, 0), .5);
+	let t = Sr(lr(e, 0), .5);
 	return {
 		x: t.x,
 		y: t.y - no,
@@ -8554,7 +8609,7 @@ function co(e, t, n, r) {
 	for (let a of e) {
 		let e = t[n.get(a) ?? -1], o = e ? void 0 : r.get(a), s = e ? gn(e.rect, e.icon) : o;
 		if (!s) continue;
-		let c = ur(s, 0), l = Array.from({ length: 25 }, (e, t) => Cr(c, t / 24)), u = l.map((e) => e.x), d = l.map((e) => e.y), f = Math.max(Math.min(...u) - so, s.x + s.width / 2 + 1), p = Math.min(...d) - so, m = Math.max(...u) + so, h = Math.min(Math.max(...d) + so, s.y + s.height / 2 - 1);
+		let c = lr(s, 0), l = Array.from({ length: 25 }, (e, t) => Sr(c, t / 24)), u = l.map((e) => e.x), d = l.map((e) => e.y), f = Math.max(Math.min(...u) - so, s.x + s.width / 2 + 1), p = Math.min(...d) - so, m = Math.max(...u) + so, h = Math.min(Math.max(...d) + so, s.y + s.height / 2 - 1);
 		if (o) {
 			let e = o.x + o.width;
 			o.y > p && m > f && i.push({
@@ -8731,7 +8786,7 @@ function Po(e, t, r, i = [], a = []) {
 				y: e.y - n,
 				width: c + 4,
 				height: n * 1.3
-			}, g = Dr(h, Do), _ = h.x + h.width, v = h.y + h.height, y = h.x + h.width / 2, b = h.y + h.height / 2, { x, y: S } = d.p, C = b < S, w = y < x, T = f ? Math.max(0, C ? S - v : h.y - S) : Math.max(0, w ? x - _ : h.x - x), E = Math.min(S, b), D = Math.max(S, b), O = Math.min(x, y), k = Math.max(x, y), A = l;
+			}, g = Er(h, Do), _ = h.x + h.width, v = h.y + h.height, y = h.x + h.width / 2, b = h.y + h.height / 2, { x, y: S } = d.p, C = b < S, w = y < x, T = f ? Math.max(0, C ? S - v : h.y - S) : Math.max(0, w ? x - _ : h.x - x), E = Math.min(S, b), D = Math.max(S, b), O = Math.min(x, y), k = Math.max(x, y), A = l;
 			for (let e of t) vn(h, e) && (A += 300);
 			for (let e of u) vn(h, e) && (A += 200);
 			for (let e of s) vn(h, e) && (A += 60);
@@ -8742,8 +8797,8 @@ function Po(e, t, r, i = [], a = []) {
 					t < T ? A += Ao : t <= T + Mo && (A += jo);
 				}
 			};
-			for (let e of o) e.rail === a.rail ? Or(e.a, e.b, h) && (A += 15) : (Or(e.a, e.b, h) ? A += 120 : Or(e.a, e.b, g) && (A += 30), f && Math.abs(e.a.y - e.b.y) < .5 && Math.max(e.a.x, e.b.x) > h.x && Math.min(e.a.x, e.b.x) < _ ? j(e.a.y, E, D, C, h.y, v) : p && Math.abs(e.a.x - e.b.x) < .5 && Math.max(e.a.y, e.b.y) > h.y && Math.min(e.a.y, e.b.y) < v && j(e.a.x, O, k, w, h.x, _));
-			for (let e of i) Or(e.a, e.b, h) ? A += 65 : Or(e.a, e.b, g) && (A += 15);
+			for (let e of o) e.rail === a.rail ? Dr(e.a, e.b, h) && (A += 15) : (Dr(e.a, e.b, h) ? A += 120 : Dr(e.a, e.b, g) && (A += 30), f && Math.abs(e.a.y - e.b.y) < .5 && Math.max(e.a.x, e.b.x) > h.x && Math.min(e.a.x, e.b.x) < _ ? j(e.a.y, E, D, C, h.y, v) : p && Math.abs(e.a.x - e.b.x) < .5 && Math.max(e.a.y, e.b.y) > h.y && Math.min(e.a.y, e.b.y) < v && j(e.a.x, O, k, w, h.x, _));
+			for (let e of i) Dr(e.a, e.b, h) ? A += 65 : Dr(e.a, e.b, g) && (A += 15);
 			(!m || A < m.cost) && (m = {
 				spot: e,
 				box: h,
@@ -9101,9 +9156,9 @@ var Ko = class {
 		this.#e = Go(e, t, n, r);
 	}
 	railOf(e, t) {
-		if (e.id === t.id) return ur(e.icon ? gn(e.rect, e.icon) : e.rect, 0);
+		if (e.id === t.id) return lr(e.icon ? gn(e.rect, e.icon) : e.rect, 0);
 		let n = this.#e.rails.get(It(e.id, t.id));
-		return n ? n.canonFrom === e.id ? n.route : xr(n.route) : ho(e, t);
+		return n ? n.canonFrom === e.id ? n.route : br(n.route) : ho(e, t);
 	}
 	attachLabels(e, t, n = []) {
 		if (!e.some((e) => e.label)) return;
@@ -9292,7 +9347,7 @@ function us(e, t) {
 }
 function ds(e) {
 	if (e.nodes.length === 0) return [];
-	let t = rr(e), n = [], r = jt(e.groups), i = (e) => `"${e.label || e.id}"`, a = e.nodes.flatMap((e) => t.nodes[e.id] ?? []), o = {
+	let t = nr(e), n = [], r = jt(e.groups), i = (e) => `"${e.label || e.id}"`, a = e.nodes.flatMap((e) => t.nodes[e.id] ?? []), o = {
 		xs: es(a.map((e) => e.x)),
 		ys: es(a.map((e) => e.y))
 	};
@@ -9351,7 +9406,7 @@ function ds(e) {
 		return r ? i(r) : void 0;
 	};
 	for (let r of zt(e)) {
-		let [e] = Jn([[r.from, r.to]], t);
+		let [e] = qn([[r.from, r.to]], t);
 		if (r.from === r.to || !e) continue;
 		let i = Math.round(e.bx - e.ax), a = Math.round(e.by - e.ay), o = i > 0 ? "right" : "left", s = Math.abs(a) < Zo ? `${o}, level` : Math.abs(i) < Zo ? `straight ${a > 0 ? "down" : "up"}` : `${a > 0 ? "down" : "up"} and ${o}`, [c, u] = [l(r.from), l(r.to)], d = c === u ? "" : c && u ? `, from ${c} into ${u}` : u ? `, into ${u}` : `, out of ${c}`;
 		n.push(`${r.from} ${Xo(r)} ${r.to}: ${s}${d}`);
@@ -9401,10 +9456,10 @@ function ws(e) {
 		summary: [],
 		notes: []
 	};
-	let t = rr(e), n = zt(e), r = (e) => {
+	let t = nr(e), n = zt(e), r = (e) => {
 		let n = t.nodes[e];
 		return n ? [n] : [];
-	}, i = e.nodes.flatMap((e) => r(e.id)), a = yn([...i, ...Object.values(t.groups)]), o = Math.round(a.width), s = Math.round(a.height), c = Jn(qn(e), t), l = c.flatMap((e, t) => c.slice(t + 1).filter((t) => !Xn(e, t) && Zn(e, t)).map((t) => [e, t])), u = (e) => {
+	}, i = e.nodes.flatMap((e) => r(e.id)), a = yn([...i, ...Object.values(t.groups)]), o = Math.round(a.width), s = Math.round(a.height), c = qn(Kn(e), t), l = c.flatMap((e, t) => c.slice(t + 1).filter((t) => !Yn(e, t) && Xn(e, t)).map((t) => [e, t])), u = (e) => {
 		let t = n.find((t) => t.from === e.from && t.to === e.to);
 		return `${e.from} ${t ? Xo(t) : "-->"} ${e.to}`;
 	}, d = l.map(([e, t]) => `${u(e)} and ${u(t)}`), f = d.length, p = [`layout: ${o} x ${s} (${bs(o, s)}), ${_s(i)} columns x ${vs(i)} rows of nodes, ${f} ${f === 1 ? "crossing" : "crossings"}`], m = At(e.groups), h = (t) => e.nodes.filter((e) => Pt(m, e.parentId).includes(t)), g = jt(e.groups).map((e) => ({
@@ -9437,7 +9492,7 @@ function ws(e) {
 		});
 	}
 	let y = [...new Set(i.map((e) => Math.round(e.x)))].sort((e, t) => e - t), b = (e) => y.indexOf(Math.round(t.nodes[e]?.x ?? NaN)) + 1;
-	for (let r of Bn(e)) t.nodes[r.from] && t.nodes[r.to] && v.push({
+	for (let r of zn(e)) t.nodes[r.from] && t.nodes[r.to] && v.push({
 		code: "back-edge",
 		message: Ss(n, r, b)
 	});
@@ -9644,7 +9699,7 @@ function tc(e) {
 	}
 	let r = e.steps.flatMap((e) => e.animations);
 	r.length >= Zs && !r.some((e) => e.code?.body.trim()) && n("no-code", "No animate shows a code block. Attach the request, query, event or response that matters most to one to three of them.");
-	let i = e.groups.length > 0 ? rr(e) : void 0;
+	let i = e.groups.length > 0 ? nr(e) : void 0;
 	for (let t of Xs(e, i)) n("text-cut", ec(t, e));
 	return t;
 }
