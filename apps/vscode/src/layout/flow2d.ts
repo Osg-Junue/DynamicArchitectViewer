@@ -1099,6 +1099,8 @@ export class Engine {
   readonly sweep: Uint8Array;
   /** How many boxes hold a single line of children too large for the screen: what can be folded. */
   lines = 0;
+  /** True when at least one border-mounted node exists in the model. */
+  private readonly hasAnyPin: boolean;
   readonly pinsOf: Array<number[] | undefined>;
   /** Pairs of sibling groups built the same way that stand at the same stage of the flow, the one written first named first. */
   readonly copies: Array<[number, number]> = [];
@@ -1386,8 +1388,10 @@ export class Engine {
     // A node on the border stands outermost in its group, on the side its lines leave by.
     this.pinSide = new Int8Array(n).fill(-1);
     this.pinsOf = new Array(n).fill(undefined);
+    let anyPin = false;
     for (let k = 1; k < n; k++) {
       if (!m.mounted[k]) continue;
+      anyPin = true;
       const g = m.parent[k] as number;
       let ins = 0;
       let outs = 0;
@@ -1403,6 +1407,7 @@ export class Engine {
     }
     for (const list of this.pinsOf)
       list?.sort((a, b) => (m.flowIdx[a] as number) - (m.flowIdx[b] as number) || a - b);
+    this.hasAnyPin = anyPin;
     this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
     this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
     this.intGapY =
@@ -3077,6 +3082,7 @@ export class Engine {
     const pm = this.pm;
     const pinSide = this.pinSide;
     const mountTurn = prm.mountTurn;
+    const checkMount = mountTurn > 0 && this.hasAnyPin;
     const sweepTurnMark = this.sweepTurnMark;
     const swStamp = this.sweepStamp;
     const hasTurn = this.curHasSweepTurn;
@@ -3102,7 +3108,7 @@ export class Engine {
         const cu = e.cu;
         const cv = e.cv;
         let r = -1;
-        if (mountTurn > 0) {
+        if (checkMount) {
           const su = pinSide[u] as number;
           const sv = pinSide[v] as number;
           if (su >= 0 || sv >= 0) {
@@ -3704,6 +3710,9 @@ export class Engine {
     scope: number,
     cb: (cost: number, i: number, j: number, v: number, ranks?: number[][]) => void,
     refit = false,
+    skipI = -1,
+    skipJ = -1,
+    skipV = -2,
   ): void {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
@@ -3713,9 +3722,12 @@ export class Engine {
     this.active[c] = 1;
     for (const v of this.variants(c)) {
       this.setVariant(c, v);
+      const sameV = skipI >= 0 && (v < 0 || v === skipV);
       for (const i of ci) {
         P.splice(i, 0, c);
+        const sameVI = sameV && i === skipI;
         for (const j of cj) {
+          if (sameVI && j === skipJ) continue;
           M.splice(j, 0, c);
           this.reindex(g);
           let cost = this.evaluate(scope, false);
@@ -4077,6 +4089,7 @@ export class Engine {
       let bestCost = base - 1e-6;
       let found = false;
       let order: number[][] | undefined;
+      const refit = this.prm.useShared > 0 && this.isShared[c] === this.prm.useShared;
       this.tryPlaces(
         g,
         c,
@@ -4091,7 +4104,10 @@ export class Engine {
             found = true;
           }
         },
-        this.prm.useShared > 0 && this.isShared[c] === this.prm.useShared,
+        refit,
+        refit ? -1 : oi,
+        refit ? -1 : oj,
+        refit ? -2 : ov,
       );
       this.setVariant(c, bv);
       if (order) {
@@ -4116,10 +4132,8 @@ export class Engine {
   foldIfTooLarge(g: number): boolean {
     if (this.prm.fold <= 0 || this.layered[g]) return false;
     const m = this.m;
-    const plain = this.evaluate(0, false);
-    const over = this.over(0);
-    if (over <= 1 + 1e-6) return false;
     const all = this.coreKids(g);
+    if (all.length <= 2) return false;
     const conn = this.flowOrder(
       g,
       all.filter((c) => m.connected[c]),
@@ -4127,6 +4141,9 @@ export class Engine {
     if (conn.length <= 2) return false;
     const stages = this.stagesOf(g, conn);
     if (stages.length < 2 || stages.length !== conn.length) return false;
+    const plain = this.evaluate(0, false);
+    const over = this.over(0);
+    if (over <= 1 + 1e-6) return false;
     const P0 = this.P[g] as number[];
     const M0 = this.M[g] as number[];
     const was: Array<[number, number]> = [];
@@ -4153,13 +4170,30 @@ export class Engine {
   }
 
   improveLayered(g: number): boolean {
+    const ranks = this.ranks[g] as number[][];
+    const o = this.orient[g] as number;
+    const vars = this.variants(g);
+    let hasOtherVar = false;
+    for (let i = 0; i < vars.length; i++) {
+      const v = vars[i] as number;
+      if (v >= 0 && v !== o) {
+        hasOtherVar = true;
+        break;
+      }
+    }
+    let hasMultiRank = false;
+    for (let i = 0; i < ranks.length; i++) {
+      if ((ranks[i] as number[]).length >= 2) {
+        hasMultiRank = true;
+        break;
+      }
+    }
+    if (!hasOtherVar && !hasMultiRank) return false;
     let changed = false;
     let base = this.evaluate(0, false);
-    const ranks = this.ranks[g] as number[][];
-    {
-      const o = this.orient[g] as number;
+    if (hasOtherVar) {
       let best = o;
-      for (const v of this.variants(g)) {
+      for (const v of vars) {
         if (v < 0 || v === o) continue;
         this.orient[g] = v;
         this.setLayered(g);
@@ -4173,27 +4207,29 @@ export class Engine {
       this.setLayered(g);
       if (best !== o) changed = true;
     }
-    for (let pass = 0; pass < 2; pass++) {
-      let moved = false;
-      for (const rank of ranks) {
-        for (let i = 0; i + 1 < rank.length; i++) {
-          const a = rank[i] as number;
-          rank[i] = rank[i + 1] as number;
-          rank[i + 1] = a;
-          this.setLayered(g);
-          const cost = this.evaluate(0, false);
-          if (cost < base - 1e-6) {
-            base = cost;
-            moved = true;
-            changed = true;
-          } else {
-            rank[i + 1] = rank[i] as number;
-            rank[i] = a;
+    if (hasMultiRank) {
+      for (let pass = 0; pass < 2; pass++) {
+        let moved = false;
+        for (const rank of ranks) {
+          for (let i = 0; i + 1 < rank.length; i++) {
+            const a = rank[i] as number;
+            rank[i] = rank[i + 1] as number;
+            rank[i + 1] = a;
             this.setLayered(g);
+            const cost = this.evaluate(0, false);
+            if (cost < base - 1e-6) {
+              base = cost;
+              moved = true;
+              changed = true;
+            } else {
+              rank[i + 1] = rank[i] as number;
+              rank[i] = a;
+              this.setLayered(g);
+            }
           }
         }
+        if (!moved) break;
       }
-      if (!moved) break;
     }
     return changed;
   }
@@ -4766,10 +4802,11 @@ function polishOrder(
   layout: Layout,
   drawn: (layout: Layout) => Drawn,
   glance?: (layout: Layout, moved: readonly string[]) => Drawn,
+  sharedModel?: Model,
 ): { layout: Layout; drawn: Drawn; tried: number; looked: number; taken: number; swaps: string[] } {
   const swaps: string[] = [];
   const start = drawn(layout);
-  const model = buildModel(doc, prm);
+  const model = sharedModel ?? buildModel(doc, prm);
   const twinsOf = new Map<string, string[]>();
   const following = new Set<string>();
   for (const pair of model.twinPairs) {
@@ -4886,9 +4923,23 @@ function polishOrder(
   // Nor does a swap put the end of a line of the flow, or of a static line, in a column to the left
   // of its start: that line would point back against the flow. An end above its start may still
   // follow the flow, up and then on to the right.
-  const lines = model.edges
-    .filter((e) => e.kind !== 1)
-    .map((e) => [model.ids[e.u] as string, model.ids[e.v] as string] as const);
+  const linesByNode = new Map<string, Array<readonly [string, string]>>();
+  for (const e of model.edges) {
+    if (e.kind === 1) continue;
+    const pair = [model.ids[e.u] as string, model.ids[e.v] as string] as const;
+    let lu = linesByNode.get(pair[0]);
+    if (!lu) {
+      lu = [];
+      linesByNode.set(pair[0], lu);
+    }
+    lu.push(pair);
+    let lv = linesByNode.get(pair[1]);
+    if (!lv) {
+      lv = [];
+      linesByNode.set(pair[1], lv);
+    }
+    lv.push(pair);
+  }
   const ahead = (l: Layout, from: string, to: string): boolean => {
     const a = l.nodes[from] ?? l.groups[from];
     const b = l.nodes[to] ?? l.groups[to];
@@ -4896,11 +4947,17 @@ function polishOrder(
     const dx = b.x + b.width / 2 - (a.x + a.width / 2);
     return dx * 2 > -Math.min(a.width, b.width);
   };
-  const inOrder = (was: Layout, now: Layout, moved: readonly string[]): boolean =>
-    lines.every(
-      ([u, v]) =>
-        !(moved.includes(u) || moved.includes(v)) || !ahead(was, u, v) || ahead(now, u, v),
-    );
+  const inOrder = (was: Layout, now: Layout, moved: readonly string[]): boolean => {
+    for (let i = 0; i < moved.length; i++) {
+      const inc = linesByNode.get(moved[i] as string);
+      if (!inc) continue;
+      for (let j = 0; j < inc.length; j++) {
+        const [u, v] = inc[j] as readonly [string, string];
+        if (ahead(was, u, v) && !ahead(now, u, v)) return false;
+      }
+    }
+    return true;
+  };
   // What a glance at a swap promises against the picture drawn in full: crossings first, those
   // of rails that share a station next, then bends, then length. A glance that shows no more
   // crossings and no more bends than that picture is drawn in full first.
@@ -5008,6 +5065,7 @@ export function computeFlowLayout(
   stats?: FlowLayoutStats,
 ): Layout {
   const prm = { ...DEFAULT_FLOW_PARAMS, ...params };
+  const model = buildModel(doc, prm);
   const over = (layout: Layout): number => {
     let x0 = Number.POSITIVE_INFINITY;
     let y0 = Number.POSITIVE_INFINITY;
@@ -5023,7 +5081,7 @@ export function computeFlowLayout(
   };
   const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Layout => {
     const plainOthers: Tried[] = [];
-    const plain = layoutOnce(doc, { ...p, fold: 0 }, into, others ? plainOthers : undefined);
+    const plain = layoutOnce(doc, { ...p, fold: 0 }, into, others ? plainOthers : undefined, model);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
       others?.push(...plainOthers);
@@ -5031,7 +5089,7 @@ export function computeFlowLayout(
     }
     const folded: FlowLayoutStats = {};
     const foldedOthers: Tried[] = [];
-    const fitted = layoutOnce(doc, p, folded, others ? foldedOthers : undefined);
+    const fitted = layoutOnce(doc, p, folded, others ? foldedOthers : undefined, model);
     if (over(fitted) >= over(plain) - 1e-6) {
       others?.push(...plainOthers);
       return plain;
@@ -5060,9 +5118,6 @@ export function computeFlowLayout(
     return true;
   });
   if (!draw || (others.length === 0 && prm.polish <= 0)) return give(first, firstStats);
-  const flow = flowLines(doc)
-    .filter((line) => line.kind === 'flow')
-    .map((line) => [line.from, line.to] as const);
   const count = (d: Drawn): Counted => ({
     crossings: d.lines.crossings,
     sharedCrossings: d.lines.sharedCrossings,
@@ -5071,24 +5126,40 @@ export function computeFlowLayout(
     against: d.lines.flowAgainst ?? 0,
     over: d.over,
   });
-  const drawn = (layout: Layout): Drawn => ({ lines: draw(doc, layout, flow), over: over(layout) });
-  let best = { layout: first, stats: firstStats, drawn: drawn(first) };
-  const judged: NonNullable<FlowLayoutStats['judged']> = { first: count(best.drawn), tried: [] };
-  for (const t of others) {
-    const d = drawn(t.layout);
-    const taken = drawnBetter(d, best.drawn, prm.bendFor, prm.unseen);
-    judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
-    if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
+  let best: { layout: Layout; stats: FlowLayoutStats; drawn?: Drawn } = {
+    layout: first,
+    stats: firstStats,
+  };
+  let judged: NonNullable<FlowLayoutStats['judged']> | undefined;
+  if (others.length > 0) {
+    const flow: Array<readonly [string, string]> = [];
+    for (const e of model.edges) {
+      if (e.kind === 0) flow.push([model.ids[e.u] as string, model.ids[e.v] as string]);
+    }
+    const drawn = (layout: Layout): Drawn => ({
+      lines: draw(doc, layout, flow),
+      over: over(layout),
+    });
+    const firstDrawn = drawn(first);
+    best = { layout: first, stats: firstStats, drawn: firstDrawn };
+    judged = { first: count(firstDrawn), tried: [] };
+    for (const t of others) {
+      const d = drawn(t.layout);
+      const taken = drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen);
+      judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
+      if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
+    }
   }
   let polished: FlowLayoutStats['polished'];
   if (prm.polish > 0) {
     // the static lines are held to their way as well; a way back may run back
-    const kept = flowLines(doc)
-      .filter((line) => line.kind !== 'return')
-      .map((line) => [line.from, line.to] as const);
+    const kept: Array<readonly [string, string]> = [];
+    for (const e of model.edges) {
+      if (e.kind !== 1) kept.push([model.ids[e.u] as string, model.ids[e.v] as string]);
+    }
     const quick = getQuickRailEvaluator();
     // the picture taken was drawn before the others: it is not drawn again
-    best.drawn.lines.pin?.();
+    best.drawn?.lines.pin?.();
     const p = polishOrder(
       doc,
       prm,
@@ -5103,14 +5174,15 @@ export function computeFlowLayout(
             over: over(layout),
           })
         : undefined,
+      model,
     );
     best = { ...best, layout: p.layout, drawn: p.drawn };
     polished = { tried: p.tried, looked: p.looked, taken: p.taken, swaps: p.swaps };
   }
-  best.drawn.lines.pin?.();
+  best.drawn?.lines.pin?.();
   return give(best.layout, {
     ...best.stats,
-    ...(others.length > 0 ? { judged } : {}),
+    ...(judged ? { judged } : {}),
     ...(polished ? { polished } : {}),
   });
 }
@@ -5129,15 +5201,17 @@ function layoutOnce(
   prm: FlowParams,
   stats?: FlowLayoutStats,
   others?: Tried[],
+  sharedModel?: Model,
 ): Layout {
+  const model = sharedModel ?? buildModel(doc, prm);
   const own: FlowLayoutStats = {};
-  const layout = layoutWith(doc, prm, false, own, others);
+  const layout = layoutWith(doc, prm, false, own, others, model);
   if (stats) Object.assign(stats, own);
   if (others && prm.likeLate > 0 && (own.alike ?? 0) > 0) {
     // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
     const lateStats: FlowLayoutStats = {};
     const more: Tried[] = [];
-    const late = layoutWith(doc, prm, true, lateStats, more);
+    const late = layoutWith(doc, prm, true, lateStats, more, model);
     const sides = lateStats.mountSides;
     others.unshift({
       what: 'late',
@@ -5160,8 +5234,9 @@ function layoutWith(
   lineFirst: boolean,
   stats?: FlowLayoutStats,
   others?: Tried[],
+  sharedModel?: Model,
 ): Layout {
-  const model = buildModel(doc, prm);
+  const model = sharedModel ?? buildModel(doc, prm);
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm });
   const names = ['left', 'right', 'top', 'bottom'] as const;

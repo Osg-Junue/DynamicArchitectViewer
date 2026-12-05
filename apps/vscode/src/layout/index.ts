@@ -52,15 +52,18 @@ function shapeKey(doc: DavDocument): string {
  * clear of, and the style and direction of each line. Typing a description, a caption, a badge
  * or a color changes none of it. The shape comes first, up to a line feed, which JSON never holds.
  */
-function layoutKey(doc: DavDocument): string {
-  const drawn = JSON.stringify([
+function drawnKey(doc: DavDocument): string {
+  return JSON.stringify([
     doc.nodes.map((n) => [n.label, n.sub]),
     doc.steps.map((step) => [
       step.animations.map((a) => a.style),
       step.statics.map((s) => [s.style, s.direction]),
     ]),
   ]);
-  return `${shapeKey(doc)}\n${drawn}`;
+}
+
+function layoutKey(doc: DavDocument): string {
+  return `${shapeKey(doc)}\n${drawnKey(doc)}`;
 }
 
 /** The last layout: most edits do not change what the layout depends on. */
@@ -107,9 +110,11 @@ export function pendingLayout(doc: DavDocument): LayoutJob | undefined {
  * place some of them elsewhere.
  */
 export function provisionalLayout(doc: DavDocument): Layout | undefined {
-  if (!known || !pendingLayout(doc)) return undefined;
-  const shape = known.key.slice(0, known.key.indexOf('\n'));
-  return shape === shapeKey(doc) ? known.layout : undefined;
+  if (!known || doc.nodes.length < AT_ONCE_BELOW) return undefined;
+  const shape = shapeKey(doc);
+  const knownShape = known.key.slice(0, known.key.indexOf('\n'));
+  if (shape !== knownShape) return undefined;
+  return `${shape}\n${drawnKey(doc)}` === known.key ? undefined : known.layout;
 }
 
 /** Works the layout of a diagram out: what `computeLayout` answers with, wherever it is run. */
