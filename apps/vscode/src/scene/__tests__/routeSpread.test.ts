@@ -530,4 +530,43 @@ describe('shared-endpoint same-style trunk bundling', () => {
     expect(gapAtX(4, 4)).toBeGreaterThanOrEqual(7 - 0.01);
     expect(gapAtX(3, 6)).toBeLessThan(0.01);
   });
+
+  it('keeps a chain of rails off one track when its first source does not lead to its last target', () => {
+    // Along row 3: `a` starts it, `d` comes onto it at column 1, the rails to `y` leave it at
+    // column 2, `b` comes onto it at column 4, the rails to `z` leave it at column 6, and it ends
+    // in `w`. Every two rails that lie beside each other may share a track: `a -> y` and `d -> z`
+    // because `a -> z` and `d -> y` are drawn, `d -> z` and `b -> w` because `d -> w` and
+    // `b -> z` are. But `a -> y` and `b -> w`, which lie apart, would then be one line from `a`
+    // to `w`, and `a -> w` is not drawn.
+    const nodes = [node(0, 3), node(1, 6), node(4, 6), node(2, 1), node(6, 1), node(9, 3)];
+    const [a, d, b, y, z, w] = [0, 1, 2, 3, 4, 5];
+    const chain = [
+      edge('ay', a, y, { style: 'solid' }),
+      edge('az', a, z, { style: 'solid' }),
+      edge('dy', d, y, { style: 'solid' }),
+      edge('dz', d, z, { style: 'solid' }),
+      edge('dw', d, w, { style: 'solid' }),
+      edge('bz', b, z, { style: 'solid' }),
+      edge('bw', b, w, { style: 'solid' }),
+    ];
+    const paths = new Map([
+      ['ay', run([0, 3], [2, 3], [2, 1])],
+      ['az', run([0, 3], [0, 0], [6, 0], [6, 1])],
+      ['dy', run([1, 6], [1, 3], [2, 3], [2, 1])],
+      ['dz', run([1, 6], [1, 3], [6, 3], [6, 1])],
+      ['dw', run([1, 6], [1, 9], [9, 9], [9, 3])],
+      ['bz', run([4, 6], [4, 3], [6, 3], [6, 1])],
+      ['bw', run([4, 6], [4, 3], [9, 3])],
+    ]);
+    const onRow = (edges: RouteEdge[]) => {
+      const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+      const first = rails.get('ay')?.points[0]?.y as number;
+      const last = rails.get('bw')?.points.at(-1)?.y as number;
+      return Math.abs(first - last);
+    };
+    expect(onRow(chain)).toBeGreaterThanOrEqual(7 - 0.01);
+    // with `a -> w` drawn as well (round the outside), the same row is one true line
+    paths.set('aw', run([0, 3], [0, 9], [9, 9], [9, 3]));
+    expect(onRow([...chain, edge('aw', a, w, { style: 'solid' })])).toBeLessThan(0.01);
+  });
 });

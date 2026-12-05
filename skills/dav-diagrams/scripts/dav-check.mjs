@@ -6913,7 +6913,10 @@ function ea(e, t, n, r, i, a) {
 	let S = (t, n) => {
 		let i = e[t], a = e[n], o = r.get(i.id), s = r.get(a.id);
 		return !o?.style || !s || o.style !== s.style || i.travelDir !== a.travelDir || o.bothWays || s.bothWays ? !1 : x.has(`${o.style}|${o.from}>${s.to}`) && x.has(`${o.style}|${s.from}>${o.to}`) && $i(i, a);
-	}, C = (e) => g[e] >= 0 ? h[g[e]] : [e], w = (t, n, r) => {
+	}, C = (t, n) => {
+		let i = e[t], a = e[n], o = i.travelDir === 1 ? i.lo < a.lo : i.hi > a.hi, s = r.get((o ? i : a).id), c = r.get((o ? a : i).id);
+		return !s?.style || !c ? !1 : s.from === c.from || s.to === c.to || x.has(`${s.style}|${s.from}>${c.to}`);
+	}, w = (e) => g[e] >= 0 ? h[g[e]] : [e], T = (t, n, r) => {
 		let a = e[t], o = e[n];
 		for (let t = 0; t < e.length; t++) {
 			if (r.has(t)) continue;
@@ -6930,13 +6933,13 @@ function ea(e, t, n, r, i, a) {
 			if (a <= i) continue;
 			let o = g[i], s = g[a];
 			if (o < 0 && s < 0 || o >= 0 && o === s || !f(i, a, n.hub, n.roleRank)) continue;
-			let c = C(i), l = C(a);
-			if (!c.every((e) => l.every((t) => y(e, t) || b(e, t) || S(e, t)))) continue;
+			let c = w(i), l = w(a);
+			if (!c.every((e) => l.every((t) => b(e, t) || S(e, t) || y(e, t) && C(e, t)))) continue;
 			let u = [...c, ...l], d = e[i].travelDir;
 			if (!u.every((t) => {
 				let n = e[t];
 				return n.travelDir === d && r.get(n.id)?.bothWays !== !0;
-			}) || w(i, a, new Set(u))) continue;
+			}) || T(i, a, new Set(u))) continue;
 			let m = o >= 0 ? o : s;
 			o >= 0 && s >= 0 && (h[s] = [], m = o), h[m] = u;
 			for (let e of u) g[e] = m, p[e] = 1;
@@ -7275,33 +7278,29 @@ function Ca(e) {
 	return t;
 }
 function wa(e, t, n, r) {
-	let { xs: i, ys: a, W: o, vertexRoutes: s } = t, c = new Int32Array(n.length), l = new Int32Array(n.length), u = 0, d = 0, f = 0, p = 0, m = 0;
-	for (let [t, h] of e) {
+	let { W: i, vertexRoutes: a } = t, o = new Int32Array(n.length), s = new Int32Array(n.length);
+	for (let [t, c] of e) {
 		let e = r.get(t) ?? -1;
 		if (e < 0) continue;
-		let g = n[e], _ = Ca(h);
-		c[e] = _, d += _, _ >= 3 && u++;
-		for (let t = 0; t + 1 < h.length; t++) {
-			let r = h[t], c = h[t + 1];
-			if (f += Math.abs(i[c % o] - i[r % o]) + Math.abs(a[c / o | 0] - a[r / o | 0]), t === 0) continue;
-			let u = s[r];
+		let l = n[e];
+		o[e] = Ca(c);
+		for (let t = 1; t + 1 < c.length; t++) {
+			let r = c[t], o = c[t + 1], u = a[r];
 			if (!u) continue;
-			let d = X(h[t - 1], r, o), _ = X(r, c, o), v = d + 2 & 3, y = _ === (v + 2 & 3);
+			let d = X(c[t - 1], r, i), f = X(r, o, i), p = d + 2 & 3, m = f === (p + 2 & 3);
 			for (let r = 0; r < u.length; r++) {
-				let i = u[r], a = i >> 4;
-				if (a <= e) continue;
-				let c = n[a];
-				if (g.from === c.from && g.to === c.to || g.from === c.to && g.to === c.from) continue;
-				let f = (i >> 2 & 3) + 2 & 3, b = i & 3;
-				_ !== f && _ !== b && (Sa(g, c, v, f, b) || (v !== f && v !== b ? y && b === (f + 2 & 3) : Qr(s, i, h, t, o, d, _)) && (g.from === c.from || g.from === c.to || g.to === c.from || g.to === c.to ? m++ : p++, l[e] = (l[e] ?? 0) + 1, l[a] = (l[a] ?? 0) + 1));
+				let o = u[r], h = o >> 4;
+				if (h <= e) continue;
+				let g = n[h];
+				if (l.from === g.from && l.to === g.to || l.from === g.to && l.to === g.from) continue;
+				let _ = (o >> 2 & 3) + 2 & 3, v = o & 3;
+				f !== _ && f !== v && (Sa(l, g, p, _, v) || (p !== _ && p !== v ? m && v === (_ + 2 & 3) : Qr(a, o, c, t, i, d, f)) && (s[e] = (s[e] ?? 0) + 1, s[h] = (s[h] ?? 0) + 1));
 			}
 		}
 	}
 	return {
-		score: p * ma + m * ha + u * ga + d * _a + f * va,
-		gridCrossings: p + m * ci,
-		turnsByEdge: c,
-		crossingsByEdge: l
+		turnsByEdge: o,
+		crossingsByEdge: s
 	};
 }
 function Ta(e, t, n, r) {
