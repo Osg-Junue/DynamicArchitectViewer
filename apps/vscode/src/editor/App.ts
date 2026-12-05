@@ -14,6 +14,7 @@ import { ICON_SHAPES } from '../scene/icons';
 import { DocumentSession, type ValidState } from './documentSession';
 import { ExportMenu } from './ExportMenu';
 import type { HelpModal } from './HelpModal';
+import { MessageCoalescer } from './messageCoalescer';
 import { type SearchWorker, ZonePlanner } from './zonePlanner';
 import ZoneSearchWorker from './zoneSearch.worker?worker&inline';
 
@@ -54,18 +55,44 @@ export function mountApp(container: HTMLElement): void {
   let cursorTargetId: string | null = null;
   let lastStepIndex: number | null = null;
   let player: Player | null = null;
+  let shownValid: ValidState | null = null;
   let helpModal: HelpModal | null = null;
   let helpModalLoading: Promise<HelpModal> | null = null;
+
+  const createWorker = (): SearchWorker => {
+    const raw = new ZoneSearchWorker() as SearchWorker;
+    let messageHandler: SearchWorker['onmessage'] = null;
+    let errorHandler: SearchWorker['onerror'] = null;
+    return {
+      postMessage: (request) => raw.postMessage(request),
+      terminate: () => raw.terminate(),
+      get onmessage() {
+        return messageHandler;
+      },
+      set onmessage(fn) {
+        messageHandler = fn;
+        raw.onmessage = fn ? (event) => coalescer.runBusy(() => fn(event)) : null;
+      },
+      get onerror() {
+        return errorHandler;
+      },
+      set onerror(fn) {
+        errorHandler = fn;
+        raw.onerror = fn ? (event) => coalescer.runBusy(() => fn(event)) : null;
+      },
+    };
+  };
 
   const session = new DocumentSession(
     // The search for where the zones go can take a second on a large diagram; a worker keeps
     // the preview moving meanwhile. Inlined, because a webview may only start one from a blob.
-    new ZonePlanner(() => new ZoneSearchWorker() as SearchWorker),
+    new ZonePlanner(createWorker),
     {
       switched(uri) {
         if (uri !== undefined) vscodeApi.setState?.({ uri });
         cursorTargetId = null;
         lastStepIndex = null;
+        shownValid = null;
         exportMenu.reset();
         player?.destroy();
         player = null;
@@ -75,14 +102,19 @@ export function mountApp(container: HTMLElement): void {
         helpModal?.update(dsl);
       },
       show(valid) {
-        if (player) {
-          player.update({ document: valid.document, layout: valid.layout, icons: ICON_SHAPES });
-        } else {
-          player = createPlayer(valid);
-        }
-        lastStepIndex = player.getStepIndex();
-        exportMenu.sync();
-        renderHighlight();
+        // Fatal syntax errors re-emit the already-shown ValidState; avoid rebuilding the identical SVG.
+        if (player && shownValid === valid) return;
+        coalescer.runBusy(() => {
+          if (player) {
+            player.update({ document: valid.document, layout: valid.layout, icons: ICON_SHAPES });
+          } else {
+            player = createPlayer(valid);
+          }
+          shownValid = valid;
+          lastStepIndex = player.getStepIndex();
+          exportMenu.sync();
+          renderHighlight();
+        });
       },
       cursorAt(elementId, stepIndex) {
         cursorTargetId = elementId;
@@ -99,6 +131,7 @@ export function mountApp(container: HTMLElement): void {
       },
     },
   );
+  const coalescer = new MessageCoalescer(session);
 
   const helpBtn = html(
     'button',
@@ -244,13 +277,12 @@ export function mountApp(container: HTMLElement): void {
 
   // The host puts the document into the page, so that it is drawn before any message arrives.
   const initialDoc = readInitialDoc();
-  if (initialDoc) session.docChanged(initialDoc);
+  if (initialDoc) coalescer.runBusy(() => session.docChanged(initialDoc));
 
   window.addEventListener('message', (event: MessageEvent<unknown>) => {
     const msg = event.data;
     if (!isHostToWebviewMessage(msg)) return;
-    if (msg.type === 'docChanged') session.docChanged(msg);
-    else if (msg.type === 'cursorMoved') session.cursorMoved(msg.offset);
+    coalescer.push(msg);
   });
 
   vscodeApi.postMessage({
