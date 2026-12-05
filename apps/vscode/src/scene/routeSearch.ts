@@ -1379,10 +1379,10 @@ export class RouteSearch {
     const hasTrunk = this.#hasTrunkSibs && this.#trunkMult < 1;
     const tMult = this.#trunkMult;
 
-    const startNotMountedY = startNode.mountedAxis !== 'y';
-    const goalNotMountedY = goalNode.mountedAxis !== 'y';
-    const startNotMountedX = startNode.mountedAxis !== 'x';
-    const goalNotMountedX = goalNode.mountedAxis !== 'x';
+    const cStartY = startNode.mountedAxis !== 'y' ? startY : -1;
+    const cGoalY = goalNode.mountedAxis !== 'y' ? goalY : -1;
+    const cStartX = startNode.mountedAxis !== 'x' ? startX : -1;
+    const cGoalX = goalNode.mountedAxis !== 'x' ? goalX : -1;
     const eFrom = edge.from;
     const eTo = edge.to;
     const minIx = searchBox ? searchBox[0] : 0;
@@ -1420,7 +1420,7 @@ export class RouteSearch {
         const half = heapSize >> 1;
         while (i <= half) {
           const l = i << 1;
-          const ch = l + Number((heapCost[l + 1] as number) < (heapCost[l] as number));
+          const ch = l | Number((heapCost[l | 1] as number) < (heapCost[l] as number));
           const cc = heapCost[ch] as number;
           if (cc >= lc) break;
           heapCost[i] = cc;
@@ -1448,13 +1448,18 @@ export class RouteSearch {
       const turns = state & 3;
       const cost = best[state] as number;
       const leaving = st === startOpenTag;
-      if (!leaving && goalRun[p] === run && Number.isFinite(goalCost[p * 4 + d] as number)) {
+      if (
+        !leaving &&
+        (goalIsBorder || ((d & 1) === 0 ? ix === goalX : iy === goalY)) &&
+        goalRun[p] === run &&
+        Number.isFinite(goalCost[p * 4 + d] as number)
+      ) {
         return this.#extractPath(state, cost);
       }
 
       const revD = (d + 2) & 3;
-      const rowIsCenter = (iy === startY && startNotMountedY) || (iy === goalY && goalNotMountedY);
-      const colIsCenter = (ix === startX && startNotMountedX) || (ix === goalX && goalNotMountedX);
+      const rowIsCenter = iy === cStartY || iy === cGoalY;
+      const colIsCenter = ix === cStartX || ix === cGoalX;
       const vUse = !leaving ? (vertexUse[p] as number) : 0;
       let vMask = 0;
       let vStrH = 0;
@@ -1472,8 +1477,9 @@ export class RouteSearch {
         (ix >= sEndX0 && ix <= sEndX1 && iy >= sEndY0 && iy <= sEndY1) ||
         (ix >= gEndX0 && ix <= gEndX1 && iy >= gEndY0 && iy <= gEndY1);
 
-      for (let nd = 0; nd < 4; nd++) {
-        if (nd === revD || (leaving && nd !== d)) continue;
+      const ndEnd = leaving ? d + 1 : 4;
+      for (let nd = leaving ? d : 0; nd < ndEnd; nd++) {
+        if (nd === revD) continue;
         let nx = ix;
         let ny = iy;
         let q: number;
@@ -1494,12 +1500,14 @@ export class RouteSearch {
             stretch = p - 1;
           }
           const blocker = lvlBlock[stretch] as number;
-          if (blocker === -2) continue;
-          if (
-            blocker >= 0 &&
-            ((blocker !== eFrom && blocker !== eTo) || lvlDoorArr[stretch] === 0)
-          ) {
-            continue;
+          if (blocker !== -1) {
+            if (
+              blocker === -2 ||
+              (blocker !== eFrom && blocker !== eTo) ||
+              lvlDoorArr[stretch] === 0
+            ) {
+              continue;
+            }
           }
           step =
             ((rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number) *
@@ -1519,12 +1527,14 @@ export class RouteSearch {
             stretch = p - W;
           }
           const blocker = upBlock[stretch] as number;
-          if (blocker === -2) continue;
-          if (
-            blocker >= 0 &&
-            ((blocker !== eFrom && blocker !== eTo) || upDoorArr[stretch] === 0)
-          ) {
-            continue;
+          if (blocker !== -1) {
+            if (
+              blocker === -2 ||
+              (blocker !== eFrom && blocker !== eTo) ||
+              upDoorArr[stretch] === 0
+            ) {
+              continue;
+            }
           }
           step =
             ((colIsCenter ? upPlain[stretch] : upFull[stretch]) as number) *
@@ -1543,7 +1553,7 @@ export class RouteSearch {
         }
         let endExtra = 0;
         let isGoalHit = false;
-        if (goalRun[q] === run) {
+        if ((goalIsBorder || (isUp === 0 ? nx === goalX : ny === goalY)) && goalRun[q] === run) {
           const arrival = goalCost[q * 4 + nd] as number;
           if (Number.isFinite(arrival)) {
             endExtra = arrival + (!goalIsBorder && nd === UP ? OWN_LABELS : 0);
@@ -1596,13 +1606,19 @@ export class RouteSearch {
             more = uprightDoor[nx] === 1 && goalY >= ny ? 0 : maxLevel >= ny ? 1 : 2;
           else more = uprightDoor[nx] === 1 && goalY <= ny ? 0 : minLevel <= ny ? 1 : 2;
           if (limitTurns && nextTurns + more > maxTurns) continue;
-          if (more !== 0) bendRem = bendRem0[(more << 2) | nextTurns] as number;
+          bendRem = bendRem0[(more << 2) | nextTurns] as number;
         }
         const h = isGoalHit ? 0 : rawD + minGoalExtra + bendRem;
         if (total + h > cutoff) continue;
 
         if (hasCrowd) {
-          step *= 1 + this.#laneCrowd(isUp, stretch, run);
+          const lane = isUp === 0 ? grid.level : grid.upright;
+          const crowd =
+            (isUp === 0 ? poolFriendCrowdRun0 : poolFriendCrowdRun1)[stretch] !== run &&
+            lane.unrelCrowdDirty[stretch] === 0
+              ? (lane.unrelCrowd[stretch] as number)
+              : this.#laneCrowd(isUp, stretch, run);
+          step *= 1 + crowd;
           total = cost + (step + bendExtra + endExtra);
           if (total >= bestCap || total + h > cutoff) continue;
         }
