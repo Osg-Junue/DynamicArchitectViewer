@@ -4147,6 +4147,8 @@ var Mn = class {
 	pAy;
 	pBx;
 	pBy;
+	pDx;
+	pDy;
 	pU;
 	pV;
 	lastSegS = -1;
@@ -4276,7 +4278,7 @@ var Mn = class {
 		let o = 2 * n;
 		this.rxStart = new Int32Array(o + 1), this.rxFill = new Int32Array(o), this.rxX = new Float64Array(o);
 		let s = Math.max(16, 4 * n);
-		this.rxOutHead = new Int32Array(s), this.rxOutLen = new Float64Array(s), this.rxMark = new Int32Array(o), this.rxSt = new Int32Array(o), this.rxInSt = new Int32Array(o), this.rxExtraHead = new Int32Array(o), this.rxExtraMark = new Int32Array(o), this.rxExtraTo = new Int32Array(a), this.rxExtraNext = new Int32Array(a), this.nodesBuf = new Int32Array(n), this.byYId = new Int32Array(n), this.byYTop = new Float64Array(n), this.byYLeft = new Float64Array(n), this.byXId = new Int32Array(n), this.byXLeft = new Float64Array(n), this.byXTop = new Float64Array(n), this.nodeYLo = new Int32Array(n), this.nodeYHi = new Int32Array(n), this.nodeXLo = new Int32Array(n), this.nodeXHi = new Int32Array(n), this.touchedBuf = new Int32Array(n), this.segAx = new Float64Array(a), this.segAy = new Float64Array(a), this.segBx = new Float64Array(a), this.segBy = new Float64Array(a), this.segMaxX = new Float64Array(a), this.segMinY = new Float64Array(a), this.segMaxY = new Float64Array(a), this.segU = new Int32Array(a), this.segV = new Int32Array(a), this.pMinX = new Float64Array(a), this.pMaxX = new Float64Array(a), this.pMinY = new Float64Array(a), this.pMaxY = new Float64Array(a), this.pAx = new Float64Array(a), this.pAy = new Float64Array(a), this.pBx = new Float64Array(a), this.pBy = new Float64Array(a), this.pU = new Int32Array(a), this.pV = new Int32Array(a), this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
+		this.rxOutHead = new Int32Array(s), this.rxOutLen = new Float64Array(s), this.rxMark = new Int32Array(o), this.rxSt = new Int32Array(o), this.rxInSt = new Int32Array(o), this.rxExtraHead = new Int32Array(o), this.rxExtraMark = new Int32Array(o), this.rxExtraTo = new Int32Array(a), this.rxExtraNext = new Int32Array(a), this.nodesBuf = new Int32Array(n), this.byYId = new Int32Array(n), this.byYTop = new Float64Array(n), this.byYLeft = new Float64Array(n), this.byXId = new Int32Array(n), this.byXLeft = new Float64Array(n), this.byXTop = new Float64Array(n), this.nodeYLo = new Int32Array(n), this.nodeYHi = new Int32Array(n), this.nodeXLo = new Int32Array(n), this.nodeXHi = new Int32Array(n), this.touchedBuf = new Int32Array(n), this.segAx = new Float64Array(a), this.segAy = new Float64Array(a), this.segBx = new Float64Array(a), this.segBy = new Float64Array(a), this.segMaxX = new Float64Array(a), this.segMinY = new Float64Array(a), this.segMaxY = new Float64Array(a), this.segU = new Int32Array(a), this.segV = new Int32Array(a), this.pMinX = new Float64Array(a), this.pMaxX = new Float64Array(a), this.pMinY = new Float64Array(a), this.pMaxY = new Float64Array(a), this.pAx = new Float64Array(a), this.pAy = new Float64Array(a), this.pBx = new Float64Array(a), this.pBy = new Float64Array(a), this.pDx = new Float64Array(a), this.pDy = new Float64Array(a), this.pU = new Int32Array(a), this.pV = new Int32Array(a), this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
 		{
 			let t = e.kids[0], n = new Map(t.map((e) => [e, e])), r = (e) => {
 				let t = e;
@@ -4966,16 +4968,24 @@ var Mn = class {
 			let n = m[e];
 			v[e] = a[n], y[e] = s[n];
 		}
-		let b = this.nodeYLo, x = this.nodeYHi, S = this.nodeXLo, C = this.nodeXHi, w = 0, T = 0, E = 0, D = 0;
+		let b = this.nodeYLo, x = this.nodeYHi, S = this.nodeXLo, C = this.nodeXHi, w = 0, T = 0, E = 0, D = 0, O = NaN, k = NaN;
 		for (let e = 0; e < u; e++) {
-			let t = p[e], n = g[e] + bn, r = n - yn + 8, i = n - 8;
-			for (; w < u && g[w] <= r;) w++;
-			for (; T < u && g[T] < i;) T++;
+			let t = p[e], n = g[e];
+			if (n !== O) {
+				O = n;
+				let e = n + bn, t = e - yn + 8, r = e - 8;
+				for (; w < u && g[w] <= t;) w++;
+				for (; T < u && g[T] < r;) T++;
+			}
 			b[t] = w, x[t] = T;
-			let a = m[e], o = v[e] + Z / 2, s = o - Z + 40, c = o - 40;
-			for (; E < u && v[E] <= s;) E++;
-			for (; D < u && v[D] < c;) D++;
-			S[a] = E, C[a] = D;
+			let r = m[e], i = v[e];
+			if (i !== k) {
+				k = i;
+				let e = i + Z / 2, t = e - Z + 40, n = e - 40;
+				for (; E < u && v[E] <= t;) E++;
+				for (; D < u && v[D] < n;) D++;
+			}
+			S[r] = E, C[r] = D;
 		}
 		this.evals++;
 	}
@@ -5021,7 +5031,7 @@ var Mn = class {
 			}
 			let oe = ne - q, se = re - J, ce = te[B] === L;
 			if (c += H.w * ((ce ? r.sweepLen : 1) * Math.abs(oe) / i + r.mu * Math.abs(se) / a), G && K && !ce && !ae && !Y) {
-				let e = t ? this.blocked(U, W, q - o, J - s, ne - o, re - s) : this.blockedFast(U, W, q, J, ne, re);
+				let e = !t && this.fastX && this.intGapY ? this.blockedFast(U, W, q, J, ne, re) : this.blocked(U, W, q - o, J - s, ne - o, re - s);
 				e > 0 && (c += r.block * (1 + .25 * (e - 1))), b < y && (l[b] = q, u[b] = J, d[b] = ne, f[b] = re, q < ne ? (p[b] = q, m[b] = ne) : (p[b] = ne, m[b] = q), J < re ? (h[b] = J, g[b] = re) : (h[b] = re, g[b] = J), _[b] = U, v[b] = W, b++);
 			}
 			let le = R > 0 && z[B] === R;
@@ -5041,25 +5051,44 @@ var Mn = class {
 				for (let e = 0; e < b; e++) t[e] = e;
 				In(t, b, p), this.lastSegS = e, this.lastSegN = b;
 			}
-			let n = this.pMinX, i = this.pMaxX, a = this.pMinY, o = this.pMaxY, s = this.pAx, y = this.pAy, x = this.pBx, S = this.pBy, C = this.pU, w = this.pV;
+			let n = this.pMinX, i = this.pMaxX, a = this.pMinY, o = this.pMaxY, s = this.pAx, y = this.pAy, x = this.pBx, S = this.pBy, C = this.pDx, w = this.pDy, T = this.pU, E = this.pV;
 			for (let e = 0; e < b; e++) {
-				let r = t[e];
-				n[e] = p[r], i[e] = m[r], a[e] = h[r], o[e] = g[r], s[e] = l[r], y[e] = u[r], x[e] = d[r], S[e] = f[r], C[e] = _[r], w[e] = v[r];
+				let r = t[e], c = l[r], b = u[r], D = d[r], O = f[r];
+				n[e] = p[r], i[e] = m[r], a[e] = h[r], o[e] = g[r], s[e] = c, y[e] = b, x[e] = D, S[e] = O, C[e] = D - c, w[e] = O - b, T[e] = _[r], E[e] = v[r];
 			}
-			let T = 0;
-			for (let e = 0; e < b; e++) {
-				let t = i[e], r = a[e], c = o[e], l = s[e], u = y[e], d = x[e], f = S[e], p = d - l, m = f - u, h = C[e], g = w[e];
-				for (let i = e + 1; i < b && !(n[i] >= t); i++) {
+			let D = 0, O = this.fastX && this.intGapY;
+			for (let e = 0; e < b - 1; e++) {
+				let t = i[e];
+				if (n[e + 1] >= t) continue;
+				let r = a[e], c = o[e], l = s[e], u = y[e], d = x[e], f = S[e], p = C[e], m = w[e], h = T[e], g = E[e];
+				if (O) {
+					if (m === 0) for (let i = e + 1; i < b && !(n[i] >= t); i++) {
+						if ((o[i] - r) * (c - a[i]) <= 0) continue;
+						let e = T[i], t = E[i];
+						if (e === h || e === g || t === h || t === g) continue;
+						let n = s[i], p = y[i], m = C[i], _ = w[i];
+						(m * (u - p) - _ * (l - n)) * (m * (f - p) - _ * (d - n)) >= 0 || D++;
+					}
+					else for (let i = e + 1; i < b && !(n[i] >= t); i++) {
+						if ((o[i] - r) * (c - a[i]) <= 0) continue;
+						let e = T[i], t = E[i];
+						if (e === h || e === g || t === h || t === g) continue;
+						let n = s[i], _ = y[i];
+						if ((p * (_ - u) - m * (n - l)) * (p * (S[i] - u) - m * (x[i] - l)) >= 0) continue;
+						let v = C[i], b = w[i];
+						(v * (u - _) - b * (l - n)) * (v * (f - _) - b * (d - n)) >= 0 || D++;
+					}
+				} else for (let i = e + 1; i < b && !(n[i] >= t); i++) {
 					if (o[i] <= r || a[i] >= c) continue;
-					let e = C[i], t = w[i];
+					let e = T[i], t = E[i];
 					if (e === h || e === g || t === h || t === g) continue;
-					let n = s[i], _ = y[i], v = x[i], b = S[i], E = p * (_ - u) - m * (n - l), D = p * (b - u) - m * (v - l);
-					if (E <= 0 && D <= 0 || E >= 0 && D >= 0) continue;
-					let O = v - n, k = b - _, A = O * (u - _) - k * (l - n), j = O * (f - _) - k * (d - n);
-					A <= 0 && j <= 0 || A >= 0 && j >= 0 || T++;
+					let n = s[i], _ = y[i], v = p * (_ - u) - m * (n - l), b = p * (S[i] - u) - m * (x[i] - l);
+					if (v <= 0 && b <= 0 || v >= 0 && b >= 0) continue;
+					let O = C[i], k = w[i], A = O * (u - _) - k * (l - n), j = O * (f - _) - k * (d - n);
+					A <= 0 && j <= 0 || A >= 0 && j >= 0 || D++;
 				}
 			}
-			c += r.cross * T;
+			c += r.cross * D;
 		}
 		for (let [e, t] of this.alike) {
 			if (r.likeOff > 0) break;
@@ -5101,10 +5130,10 @@ var Mn = class {
 	hitHNode(e, t, n, r, i) {
 		let a = this.nodeYLo[n], o = this.nodeYHi[n];
 		if (o - a <= 1) return 0;
-		let s = this.byYLeft, c = this.byYId, l = Math.min(r, i), u = Math.max(r, i), d = 0;
+		let s = this.byYLeft, c = this.byYId, l = Math.min(r, i) - (Z - 40), u = Math.max(r, i) - 40, d = 0;
 		for (let n = a; n < o; n++) {
 			let r = s[n];
-			if (u <= r + 40 || l >= r + (Z - 40)) continue;
+			if ((r - l) * (u - r) <= 0) continue;
 			let i = c[n];
 			i !== e && i !== t && d++;
 		}
@@ -5113,10 +5142,10 @@ var Mn = class {
 	hitVNode(e, t, n, r, i) {
 		let a = this.nodeXLo[n], o = this.nodeXHi[n];
 		if (o - a <= 1) return 0;
-		let s = this.byXTop, c = this.byXId, l = Math.min(r, i), u = Math.max(r, i), d = 0;
+		let s = this.byXTop, c = this.byXId, l = Math.min(r, i) - (yn - 8), u = Math.max(r, i) - 8, d = 0;
 		for (let n = a; n < o; n++) {
 			let r = s[n];
-			if (u <= r + 8 || l >= r + (yn - 8)) continue;
+			if ((r - l) * (u - r) <= 0) continue;
 			let i = c[n];
 			i !== e && i !== t && d++;
 		}

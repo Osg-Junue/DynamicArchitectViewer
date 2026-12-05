@@ -1183,6 +1183,8 @@ export class Engine {
   private readonly pAy: Float64Array;
   private readonly pBx: Float64Array;
   private readonly pBy: Float64Array;
+  private readonly pDx: Float64Array;
+  private readonly pDy: Float64Array;
   private readonly pU: Int32Array;
   private readonly pV: Int32Array;
   private lastSegS = -1;
@@ -1470,6 +1472,8 @@ export class Engine {
     this.pAy = new Float64Array(maxE);
     this.pBx = new Float64Array(maxE);
     this.pBy = new Float64Array(maxE);
+    this.pDx = new Float64Array(maxE);
+    this.pDy = new Float64Array(maxE);
     this.pU = new Int32Array(maxE);
     this.pV = new Int32Array(maxE);
     // Top-level parts joined by lines form one piece; each piece is laid out on its own.
@@ -2849,22 +2853,32 @@ export class Engine {
     let hiY = 0;
     let loX = 0;
     let hiX = 0;
+    let prevTop = Number.NaN;
+    let prevLeft = Number.NaN;
     for (let i = 0; i < nn; i++) {
       const idY = byYId[i] as number;
-      const yCenter = (byYTop[i] as number) + CY;
-      const yFrom = yCenter - NH + 8;
-      const yTo = yCenter - 8;
-      while (loY < nn && (byYTop[loY] as number) <= yFrom) loY++;
-      while (hiY < nn && (byYTop[hiY] as number) < yTo) hiY++;
+      const top = byYTop[i] as number;
+      if (top !== prevTop) {
+        prevTop = top;
+        const yCenter = top + CY;
+        const yFrom = yCenter - NH + 8;
+        const yTo = yCenter - 8;
+        while (loY < nn && (byYTop[loY] as number) <= yFrom) loY++;
+        while (hiY < nn && (byYTop[hiY] as number) < yTo) hiY++;
+      }
       nodeYLo[idY] = loY;
       nodeYHi[idY] = hiY;
 
       const idX = byXId[i] as number;
-      const xCenter = (byXLeft[i] as number) + NW / 2;
-      const xFrom = xCenter - NW + 40;
-      const xTo = xCenter - 40;
-      while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
-      while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
+      const left = byXLeft[i] as number;
+      if (left !== prevLeft) {
+        prevLeft = left;
+        const xCenter = left + NW / 2;
+        const xFrom = xCenter - NW + 40;
+        const xTo = xCenter - 40;
+        while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
+        while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
+      }
       nodeXLo[idX] = loX;
       nodeXHi[idX] = hiX;
     }
@@ -3021,9 +3035,10 @@ export class Engine {
       total +=
         e.w * (((turn ? prm.sweepLen : 1) * Math.abs(dx)) / px + (prm.mu * Math.abs(dy)) / py);
       if (inU && inV && !turn && !uGrp && !vGrp) {
-        const hit = surround
-          ? this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy)
-          : this.blockedFast(u, v, ux, uy, vx, vy);
+        const hit =
+          !surround && this.fastX && this.intGapY
+            ? this.blockedFast(u, v, ux, uy, vx, vy)
+            : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
         if (hit > 0) total += prm.block * (1 + 0.25 * (hit - 1));
         if (ns < maxSeg) {
           segAx[ns] = ux;
@@ -3089,53 +3104,101 @@ export class Engine {
       const pAy = this.pAy;
       const pBx = this.pBx;
       const pBy = this.pBy;
+      const pDx = this.pDx;
+      const pDy = this.pDy;
       const pU = this.pU;
       const pV = this.pV;
       for (let oi = 0; oi < ns; oi++) {
         const i = ord[oi] as number;
+        const ax = segAx[i] as number;
+        const ay = segAy[i] as number;
+        const bx = segBx[i] as number;
+        const by = segBy[i] as number;
         pMinX[oi] = segMinX[i] as number;
         pMaxX[oi] = segMaxX[i] as number;
         pMinY[oi] = segMinY[i] as number;
         pMaxY[oi] = segMaxY[i] as number;
-        pAx[oi] = segAx[i] as number;
-        pAy[oi] = segAy[i] as number;
-        pBx[oi] = segBx[i] as number;
-        pBy[oi] = segBy[i] as number;
+        pAx[oi] = ax;
+        pAy[oi] = ay;
+        pBx[oi] = bx;
+        pBy[oi] = by;
+        pDx[oi] = bx - ax;
+        pDy[oi] = by - ay;
         pU[oi] = segU[i] as number;
         pV[oi] = segV[i] as number;
       }
       let crossings = 0;
-      for (let oi = 0; oi < ns; oi++) {
+      const exactInt = this.fastX && this.intGapY;
+      for (let oi = 0; oi < ns - 1; oi++) {
         const amaxx = pMaxX[oi] as number;
+        if ((pMinX[oi + 1] as number) >= amaxx) continue;
         const aminy = pMinY[oi] as number;
         const amaxy = pMaxY[oi] as number;
         const ax = pAx[oi] as number;
         const ay = pAy[oi] as number;
         const bx = pBx[oi] as number;
         const by = pBy[oi] as number;
-        const abx = bx - ax;
-        const aby = by - ay;
+        const abx = pDx[oi] as number;
+        const aby = pDy[oi] as number;
         const au = pU[oi] as number;
         const av = pV[oi] as number;
-        for (let oj = oi + 1; oj < ns; oj++) {
-          if ((pMinX[oj] as number) >= amaxx) break;
-          if ((pMaxY[oj] as number) <= aminy || (pMinY[oj] as number) >= amaxy) continue;
-          const cu = pU[oj] as number;
-          const cv = pV[oj] as number;
-          if (cu === au || cu === av || cv === au || cv === av) continue;
-          const cx = pAx[oj] as number;
-          const cy = pAy[oj] as number;
-          const dx = pBx[oj] as number;
-          const dy = pBy[oj] as number;
-          const d1 = abx * (cy - ay) - aby * (cx - ax);
-          const d2 = abx * (dy - ay) - aby * (dx - ax);
-          if ((d1 <= 0 && d2 <= 0) || (d1 >= 0 && d2 >= 0)) continue;
-          const cdx = dx - cx;
-          const cdy = dy - cy;
-          const d3 = cdx * (ay - cy) - cdy * (ax - cx);
-          const d4 = cdx * (by - cy) - cdy * (bx - cx);
-          if ((d3 <= 0 && d4 <= 0) || (d3 >= 0 && d4 >= 0)) continue;
-          crossings++;
+        if (exactInt) {
+          if (aby === 0) {
+            // Horizontal segment (abx !== 0 since pMinX[oi+1] < amaxx): Y straddle guarantees d1*d2 < 0.
+            for (let oj = oi + 1; oj < ns; oj++) {
+              if ((pMinX[oj] as number) >= amaxx) break;
+              if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
+              const cu = pU[oj] as number;
+              const cv = pV[oj] as number;
+              if (cu === au || cu === av || cv === au || cv === av) continue;
+              const cx = pAx[oj] as number;
+              const cy = pAy[oj] as number;
+              const cdx = pDx[oj] as number;
+              const cdy = pDy[oj] as number;
+              const d3 = cdx * (ay - cy) - cdy * (ax - cx);
+              const d4 = cdx * (by - cy) - cdy * (bx - cx);
+              if (d3 * d4 >= 0) continue;
+              crossings++;
+            }
+          } else {
+            for (let oj = oi + 1; oj < ns; oj++) {
+              if ((pMinX[oj] as number) >= amaxx) break;
+              if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
+              const cu = pU[oj] as number;
+              const cv = pV[oj] as number;
+              if (cu === au || cu === av || cv === au || cv === av) continue;
+              const cx = pAx[oj] as number;
+              const cy = pAy[oj] as number;
+              const d1 = abx * (cy - ay) - aby * (cx - ax);
+              const d2 = abx * ((pBy[oj] as number) - ay) - aby * ((pBx[oj] as number) - ax);
+              if (d1 * d2 >= 0) continue;
+              const cdx = pDx[oj] as number;
+              const cdy = pDy[oj] as number;
+              const d3 = cdx * (ay - cy) - cdy * (ax - cx);
+              const d4 = cdx * (by - cy) - cdy * (bx - cx);
+              if (d3 * d4 >= 0) continue;
+              crossings++;
+            }
+          }
+        } else {
+          for (let oj = oi + 1; oj < ns; oj++) {
+            if ((pMinX[oj] as number) >= amaxx) break;
+            if ((pMaxY[oj] as number) <= aminy || (pMinY[oj] as number) >= amaxy) continue;
+            const cu = pU[oj] as number;
+            const cv = pV[oj] as number;
+            if (cu === au || cu === av || cv === au || cv === av) continue;
+            const cx = pAx[oj] as number;
+            const cy = pAy[oj] as number;
+            const d1 = abx * (cy - ay) - aby * (cx - ax);
+            const d2 = abx * ((pBy[oj] as number) - ay) - aby * ((pBx[oj] as number) - ax);
+            if ((d1 <= 0 && d2 <= 0) || (d1 >= 0 && d2 >= 0)) continue;
+            const cdx = pDx[oj] as number;
+            const cdy = pDy[oj] as number;
+            const d3 = cdx * (ay - cy) - cdy * (ax - cx);
+            const d4 = cdx * (by - cy) - cdy * (bx - cx);
+            if ((d3 <= 0 && d4 <= 0) || (d3 >= 0 && d4 >= 0)) continue;
+            crossings++;
+          }
         }
       }
       total += prm.cross * crossings;
@@ -3213,12 +3276,12 @@ export class Engine {
     if (end - start <= 1) return 0;
     const byYLeft = this.byYLeft;
     const byYId = this.byYId;
-    const lo = Math.min(x1, x2);
-    const hi = Math.max(x1, x2);
+    const bxLo = Math.min(x1, x2) - (NW - 40);
+    const bxHi = Math.max(x1, x2) - 40;
     let c = 0;
     for (let i = start; i < end; i++) {
       const bx = byYLeft[i] as number;
-      if (hi <= bx + 40 || lo >= bx + (NW - 40)) continue;
+      if ((bx - bxLo) * (bxHi - bx) <= 0) continue;
       const nd = byYId[i] as number;
       if (nd === u || nd === v) continue;
       c++;
@@ -3233,12 +3296,12 @@ export class Engine {
     if (end - start <= 1) return 0;
     const byXTop = this.byXTop;
     const byXId = this.byXId;
-    const lo = Math.min(y1, y2);
-    const hi = Math.max(y1, y2);
+    const byLo = Math.min(y1, y2) - (NH - 8);
+    const byHi = Math.max(y1, y2) - 8;
     let c = 0;
     for (let i = start; i < end; i++) {
       const by = byXTop[i] as number;
-      if (hi <= by + 8 || lo >= by + (NH - 8)) continue;
+      if ((by - byLo) * (byHi - by) <= 0) continue;
       const nd = byXId[i] as number;
       if (nd === u || nd === v) continue;
       c++;
