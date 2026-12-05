@@ -1544,28 +1544,46 @@ export class RouteSearch {
             if (c0 <= total) continue;
             if (c0 < bestCap) bestCap = c0;
           }
-          if (nextTurns >= 2 && (stamp[f0 + 1] as number) >= openTag) {
-            const c1 = best[f0 + 1] as number;
-            if (c1 <= total) continue;
-            if (c1 < bestCap) bestCap = c1;
-          }
-          if (nextTurns === 3 && (stamp[f0 + 2] as number) >= openTag) {
-            const c2 = best[f0 + 2] as number;
-            if (c2 <= total) continue;
-            if (c2 < bestCap) bestCap = c2;
+          if (nextTurns >= 2) {
+            if ((stamp[f0 + 1] as number) >= openTag) {
+              const c1 = best[f0 + 1] as number;
+              if (c1 <= total) continue;
+              if (c1 < bestCap) bestCap = c1;
+            }
+            if (nextTurns === 3 && (stamp[f0 + 2] as number) >= openTag) {
+              const c2 = best[f0 + 2] as number;
+              if (c2 <= total) continue;
+              if (c2 < bestCap) bestCap = c2;
+            }
           }
         }
 
         let bendRem = 0;
         if (!goalIsBorder && !isGoalHit) {
-          let more: number;
-          if (nd === RIGHT)
-            more = levelDoor[ny] === 1 && goalX >= nx ? 0 : maxUpright >= nx ? 1 : 2;
-          else if (nd === LEFT)
-            more = levelDoor[ny] === 1 && goalX <= nx ? 0 : minUpright <= nx ? 1 : 2;
-          else if (nd === DOWN)
-            more = uprightDoor[nx] === 1 && goalY >= ny ? 0 : maxLevel >= ny ? 1 : 2;
-          else more = uprightDoor[nx] === 1 && goalY <= ny ? 0 : minLevel <= ny ? 1 : 2;
+          const more =
+            isUp === 0
+              ? nd === RIGHT
+                ? levelDoor[iy] === 1 && goalX >= nx
+                  ? 0
+                  : maxUpright >= nx
+                    ? 1
+                    : 2
+                : levelDoor[iy] === 1 && goalX <= nx
+                  ? 0
+                  : minUpright <= nx
+                    ? 1
+                    : 2
+              : nd === DOWN
+                ? uprightDoor[ix] === 1 && goalY >= ny
+                  ? 0
+                  : maxLevel >= ny
+                    ? 1
+                    : 2
+                : uprightDoor[ix] === 1 && goalY <= ny
+                  ? 0
+                  : minLevel <= ny
+                    ? 1
+                    : 2;
           if (limitTurns && nextTurns + more > maxTurns) continue;
           bendRem = bendRem0[(more << 2) | nextTurns] as number;
         }

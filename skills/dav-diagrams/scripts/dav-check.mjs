@@ -6764,21 +6764,23 @@ var Da = (e) => e === "in" ? 2 : +(e === "out"), Oa = class {
 						if (t <= U) continue;
 						t < je && (je = t);
 					}
-					if (H >= 2 && E[e + 1] >= O) {
-						let t = w[e + 1];
-						if (t <= U) continue;
-						t < je && (je = t);
-					}
-					if (H === 3 && E[e + 2] >= O) {
-						let t = w[e + 2];
-						if (t <= U) continue;
-						t < je && (je = t);
+					if (H >= 2) {
+						if (E[e + 1] >= O) {
+							let t = w[e + 1];
+							if (t <= U) continue;
+							t < je && (je = t);
+						}
+						if (H === 3 && E[e + 2] >= O) {
+							let t = w[e + 2];
+							if (t <= U) continue;
+							t < je && (je = t);
+						}
 					}
 				}
 				let Me = 0;
 				if (!S && !pe) {
-					let e;
-					if (e = n === wi ? j[u] === 1 && s >= r ? 0 : ne >= r ? 1 : 2 : n === Ei ? j[u] === 1 && s <= r ? 0 : te <= r ? 1 : 2 : n === Ti ? M[r] === 1 && c >= u ? 0 : ee >= u ? 1 : 2 : M[r] === 1 && c <= u ? 0 : F <= u ? 1 : 2, be && H + e > p) continue;
+					let e = v === 0 ? n === wi ? j[a] === 1 && s >= r ? 0 : ne >= r ? 1 : 2 : j[a] === 1 && s <= r ? 0 : te <= r ? 1 : 2 : n === Ti ? M[o] === 1 && c >= u ? 0 : ee >= u ? 1 : 2 : M[o] === 1 && c <= u ? 0 : F <= u ? 1 : 2;
+					if (be && H + e > p) continue;
 					Me = L[e << 2 | H];
 				}
 				let Ne = pe ? 0 : N[r] + P[u] + I + Me;
