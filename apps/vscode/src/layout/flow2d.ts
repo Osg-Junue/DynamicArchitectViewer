@@ -279,6 +279,8 @@ interface Model {
    * its end back to its start.
    */
   closing: Array<{ u: number; v: number; way: number[] }>;
+  /** For each group s: edge indices (ascending) with node endpoints and e.lca inside s, e.cu/cv !== e.lca. */
+  rulesEdges: Int32Array[];
 }
 
 export function buildModel(doc: DavDocument, prm: FlowParams): Model {
@@ -743,6 +745,14 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       minW[f.target] = wide;
     }
   }
+  // Precompute per-group edge index lists for rulesX in exact ascending ei order.
+  const rulesBuckets: number[][] = Array.from({ length: n }, () => []);
+  for (let ei = 0; ei < edges.length; ei++) {
+    const e = edges[ei] as Edge;
+    if (isGroup[e.u] || isGroup[e.v] || e.cu === e.lca || e.cv === e.lca) continue;
+    for (let g = e.lca; g >= 0; g = parent[g] as number) (rulesBuckets[g] as number[]).push(ei);
+  }
+  const rulesEdges: Int32Array[] = rulesBuckets.map((b) => Int32Array.from(b));
   return {
     n,
     ids,
@@ -770,6 +780,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     linked,
     boxLinked,
     closing,
+    rulesEdges,
   };
 }
 
@@ -1063,12 +1074,44 @@ export class Engine {
   readonly peers = new Map<number, Array<{ box: number; to: Map<number, number> }>>();
   readonly ordBuf: Int32Array;
   readonly minxBuf: Float64Array;
-  /** Pre-allocated scratch buffers for hierarchical Y-solve and subtree box traversal. */
+  /** Pre-allocated scratch buffers for hierarchical Y/X solves and zero-alloc rulesX. */
   private readonly intGapY: boolean;
+  private readonly fastX: boolean;
   private readonly yDirty: Uint8Array;
   private readonly yH: Float64Array;
   private readonly yRel: Float64Array;
   private readonly yOrdBuf: Int32Array;
+  private readonly xDirty: Uint8Array;
+  private readonly xW: Float64Array;
+  private readonly xRel: Float64Array;
+  private readonly xHasIn: Uint8Array;
+  private readonly xHasOut: Uint8Array;
+  private readonly xEdgeT: Array<Int32Array | undefined>;
+  private readonly xEdgeH: Array<Int32Array | undefined>;
+  private readonly xEdgeL: Array<Float64Array | undefined>;
+  private readonly xEdgeLen: Int32Array;
+  private readonly listBuf: Int32Array;
+  private readonly boxSt: Int32Array;
+  private listLen = 0;
+  private readonly sweepTurnMark: Int32Array;
+  private sweepStamp = 0;
+  private readonly flowBuf: Int32Array;
+  private readonly stillBuf: Int32Array;
+  private readonly rxStart: Int32Array;
+  private readonly rxFill: Int32Array;
+  private readonly rxX: Float64Array;
+  private rxOutHead: Int32Array;
+  private rxOutLen: Float64Array;
+  private readonly rxMark: Int32Array;
+  private rxReachStamp = 0;
+  private readonly rxSt: Int32Array;
+  private readonly rxInSt: Int32Array;
+  private rxRaiseStamp = 0;
+  private readonly rxExtraHead: Int32Array;
+  private readonly rxExtraMark: Int32Array;
+  private readonly rxExtraTo: Int32Array;
+  private readonly rxExtraNext: Int32Array;
+  private rxExtraStamp = 0;
   lastList: number[] = [];
   byY: number[] = [];
   byX: number[] = [];
@@ -1281,10 +1324,48 @@ export class Engine {
       Number.isInteger(prm.gapBox) &&
       Number.isInteger(prm.gapFlowY) &&
       Number.isInteger(prm.gapPeerY);
+    const minGapX = Math.min(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
+    const maxGapX = Math.max(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
+    this.fastX =
+      Number.isInteger(prm.gapLinked) &&
+      Number.isInteger(prm.gapBox) &&
+      Number.isInteger(prm.gapFlowX) &&
+      Number.isInteger(prm.gapPeerX) &&
+      minGapX >= 0 &&
+      NW + minGapX >= maxGapX;
     this.yDirty = new Uint8Array(n).fill(1);
     this.yH = new Float64Array(n);
     this.yRel = new Float64Array(n);
     this.yOrdBuf = new Int32Array(n);
+    this.xDirty = new Uint8Array(n).fill(1);
+    this.xW = new Float64Array(n);
+    this.xRel = new Float64Array(n);
+    this.xHasIn = new Uint8Array(n);
+    this.xHasOut = new Uint8Array(n);
+    this.xEdgeT = new Array(n).fill(undefined);
+    this.xEdgeH = new Array(n).fill(undefined);
+    this.xEdgeL = new Array(n).fill(undefined);
+    this.xEdgeLen = new Int32Array(n);
+    this.listBuf = new Int32Array(n);
+    this.boxSt = new Int32Array(n);
+    const maxE = Math.max(1, m.edges.length);
+    this.sweepTurnMark = new Int32Array(maxE);
+    this.flowBuf = new Int32Array(maxE);
+    this.stillBuf = new Int32Array(maxE);
+    const nv = 2 * n;
+    this.rxStart = new Int32Array(nv + 1);
+    this.rxFill = new Int32Array(nv);
+    this.rxX = new Float64Array(nv);
+    const initCap = Math.max(16, 4 * n);
+    this.rxOutHead = new Int32Array(initCap);
+    this.rxOutLen = new Float64Array(initCap);
+    this.rxMark = new Int32Array(nv);
+    this.rxSt = new Int32Array(nv);
+    this.rxInSt = new Int32Array(nv);
+    this.rxExtraHead = new Int32Array(nv);
+    this.rxExtraMark = new Int32Array(nv);
+    this.rxExtraTo = new Int32Array(maxE);
+    this.rxExtraNext = new Int32Array(maxE);
     // Top-level parts joined by lines form one piece; each piece is laid out on its own.
     this.rootIso = new Uint8Array(n);
     this.piece = new Int32Array(n).fill(-1);
@@ -1347,8 +1428,409 @@ export class Engine {
 
   private dirtyYGroup(g: number): void {
     const parent = this.m.parent;
-    const dirty = this.yDirty;
-    for (let x = g; x >= 0 && !dirty[x]; x = parent[x] as number) dirty[x] = 1;
+    const yd = this.yDirty;
+    const xd = this.xDirty;
+    for (let x = g; x >= 0 && (!yd[x] || !xd[x]); x = parent[x] as number) {
+      yd[x] = 1;
+      xd[x] = 1;
+    }
+  }
+
+  private ensureXCap(g: number, need: number): void {
+    const cur = this.xEdgeT[g];
+    if (cur && cur.length >= need) return;
+    let cap = cur ? cur.length * 2 : 16;
+    while (cap < need) cap *= 2;
+    this.xEdgeT[g] = new Int32Array(cap);
+    this.xEdgeH[g] = new Int32Array(cap);
+    this.xEdgeL[g] = new Float64Array(cap);
+  }
+
+  /** Computes relative child lefts, total width, and Hasse-reduced intra-group X constraints for group g. */
+  private updateX(g: number): void {
+    const m = this.m;
+    const kids = m.kids[g] as number[];
+    const active = this.active;
+    const isGroup = m.isGroup;
+    const dirty = this.xDirty;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i] as number;
+      if (active[k] && isGroup[k] && dirty[k]) this.updateX(k);
+    }
+    const ord = this.yOrdBuf;
+    const pp = this.pp;
+    let nk = 0;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const k = kids[i] as number;
+      if (!active[k]) continue;
+      const pk = pp[k] as number;
+      let j = nk - 1;
+      while (j >= 0 && (pp[ord[j] as number] as number) > pk) {
+        ord[j + 1] = ord[j] as number;
+        j--;
+      }
+      ord[j + 1] = k;
+      nk++;
+    }
+    const pad = g === 0 ? 0 : PAD;
+    const xW = this.xW;
+    if (nk === 0) {
+      const w = g === 0 ? 0 : EMPTY_GROUP_CONTENT.width + 2 * PAD;
+      xW[g] = w;
+      if (w > 0) {
+        this.ensureXCap(g, 1);
+        (this.xEdgeT[g] as Int32Array)[0] = 2 * g;
+        (this.xEdgeH[g] as Int32Array)[0] = 2 * g + 1;
+        (this.xEdgeL[g] as Float64Array)[0] = w;
+        this.xEdgeLen[g] = 1;
+      } else {
+        this.xEdgeLen[g] = 0;
+      }
+      dirty[g] = 0;
+      return;
+    }
+    this.ensureXCap(g, ((nk * (nk - 1)) >> 1) + 2 * nk);
+    const et = this.xEdgeT[g] as Int32Array;
+    const eh = this.xEdgeH[g] as Int32Array;
+    const el = this.xEdgeL[g] as Float64Array;
+    let ec = 0;
+    const rx = this.xRel;
+    const hasIn = this.xHasIn;
+    const hasOut = this.xHasOut;
+    for (let i = 0; i < nk; i++) {
+      const k = ord[i] as number;
+      rx[k] = pad;
+      hasIn[i] = 0;
+      hasOut[i] = 0;
+    }
+    const pm = this.pm;
+    const nodeGap = this.layered[g] && this.orient[g] === 1 ? this.prm.gapPeerX : this.prm.gapFlowX;
+    const gapBox = this.prm.gapBox;
+    const gapLinked = this.prm.gapLinked;
+    const boxLinked = m.boxLinked;
+    const mn = m.n;
+    let maxRight = 0;
+    for (let i = 0; i < nk; i++) {
+      const a = ord[i] as number;
+      const aGrp = isGroup[a] !== 0;
+      const aRight = (rx[a] as number) + (aGrp ? (xW[a] as number) : NW);
+      const rightPad = aRight + pad;
+      if (rightPad > maxRight) maxRight = rightPad;
+      const srcA = aGrp ? 2 * a + 1 : 2 * a;
+      const pmA = pm[a] as number;
+      let minPm = 0x7fffffff;
+      for (let j = i + 1; j < nk; j++) {
+        const b = ord[j] as number;
+        const pmB = pm[b] as number;
+        if (pmA >= pmB) continue;
+        if (pmB > minPm) continue;
+        minPm = pmB;
+        hasOut[i] = 1;
+        hasIn[j] = 1;
+        const gap =
+          aGrp || isGroup[b]
+            ? boxLinked.has(a < b ? a * mn + b : b * mn + a)
+              ? gapLinked
+              : gapBox
+            : nodeGap;
+        et[ec] = srcA;
+        eh[ec] = 2 * b;
+        el[ec] = aGrp ? gap : NW + gap;
+        ec++;
+        const cand = aRight + gap;
+        if (cand > (rx[b] as number)) rx[b] = cand;
+      }
+    }
+    const g2 = 2 * g;
+    const g2r = g2 + 1;
+    for (let i = 0; i < nk; i++) {
+      const k = ord[i] as number;
+      if (!hasIn[i]) {
+        et[ec] = g2;
+        eh[ec] = 2 * k;
+        el[ec] = pad;
+        ec++;
+      }
+      if (!hasOut[i]) {
+        if (isGroup[k]) {
+          et[ec] = 2 * k + 1;
+          eh[ec] = g2r;
+          el[ec] = pad;
+        } else {
+          et[ec] = 2 * k;
+          eh[ec] = g2r;
+          el[ec] = NW + pad;
+        }
+        ec++;
+      }
+    }
+    this.xEdgeLen[g] = ec;
+    xW[g] = maxRight;
+    dirty[g] = 0;
+  }
+
+  /** Writes active boxes of subtree s into listBuf (preorder) and marks memb[] in one pass. */
+  private fillBoxes(s: number): number {
+    const m = this.m;
+    const isGroup = m.isGroup;
+    const kids = m.kids;
+    const active = this.active;
+    const list = this.listBuf;
+    const st = this.boxSt;
+    const memb = this.memb;
+    const id = ++this.membId;
+    let top = 0;
+    let len = 0;
+    st[top++] = s;
+    while (top > 0) {
+      const g = st[--top] as number;
+      list[len++] = g;
+      memb[g] = id;
+      if (isGroup[g]) {
+        const kg = kids[g] as number[];
+        for (let i = 0; i < kg.length; i++) {
+          const c = kg[i] as number;
+          if (active[c]) st[top++] = c;
+        }
+      }
+    }
+    this.listLen = len;
+    return len;
+  }
+
+  /**
+   * Zero-allocation fast path for rulesX during search (lean=true, withLabels=false, surround=false).
+   * Uses hierarchical cached Hasse-reduced X-constraints and skips CSR/reach/raise whenever all
+   * vertical flow/static edges already satisfy x[2*v] >= x[2*u].
+   */
+  private rulesXFast(s: number, listLen: number): Float64Array {
+    const m = this.m;
+    const isGroup = m.isGroup;
+    const parent = m.parent;
+    const list = this.listBuf;
+    const x = this.rxX;
+    if (isGroup[s]) {
+      if (this.xDirty[s]) this.updateX(s);
+      const xW = this.xW;
+      const xRel = this.xRel;
+      x[2 * s] = 0;
+      x[2 * s + 1] = xW[s] as number;
+      for (let idx = 1; idx < listLen; idx++) {
+        const b = list[idx] as number;
+        const xb = (x[2 * (parent[b] as number)] as number) + (xRel[b] as number);
+        x[2 * b] = xb;
+        if (isGroup[b]) x[2 * b + 1] = xb + (xW[b] as number);
+      }
+    } else {
+      x[2 * s] = 0;
+      this.sweepStamp++;
+      return x;
+    }
+
+    const swStamp = ++this.sweepStamp;
+    const sweepTurnMark = this.sweepTurnMark;
+    const rules = m.rulesEdges[s] as Int32Array;
+    const edges = m.edges;
+    const memb = this.memb;
+    const mId = this.membId;
+    const pp = this.pp;
+    const pm = this.pm;
+    const layered = this.layered;
+    const orient = this.orient;
+    const bandOf = this.bandOf;
+    const rowTail = this.rowTail;
+    const rowHead = this.rowHead;
+    const useShared = this.prm.useShared;
+    const sharedLine = this.sharedLine;
+    const staticRule = this.prm.staticRule;
+    const flowBuf = this.flowBuf;
+    const stillBuf = this.stillBuf;
+    let nFlow = 0;
+    let nStill = 0;
+    let needRaise = false;
+    for (let ri = 0; ri < rules.length; ri++) {
+      const ei = rules[ri] as number;
+      const e = edges[ei] as Edge;
+      if (memb[e.u] !== mId || memb[e.v] !== mId) continue;
+      const cu = e.cu;
+      const cv = e.cv;
+      if (
+        (pp[cu] as number) < (pp[cv] as number)
+          ? (pm[cu] as number) < (pm[cv] as number)
+          : (pm[cv] as number) < (pm[cu] as number)
+      )
+        continue;
+      const box = e.lca;
+      if (
+        layered[box] &&
+        (orient[box] as number) >= 2 &&
+        (bandOf[cv] as number) > (bandOf[cu] as number)
+      ) {
+        if (bandOf[cv] === (bandOf[cu] as number) + 1 && rowTail[cu] === 1 && rowHead[cv] === 1) {
+          sweepTurnMark[ei] = swStamp;
+        }
+      } else if (useShared > 0 && sharedLine[ei] === useShared) {
+      } else if (e.kind === 0) {
+        flowBuf[nFlow++] = ei;
+        if ((x[2 * e.v] as number) < (x[2 * e.u] as number)) needRaise = true;
+      } else if (e.kind === 2 && staticRule > 0) {
+        stillBuf[nStill++] = ei;
+        if ((x[2 * e.v] as number) < (x[2 * e.u] as number)) needRaise = true;
+      }
+    }
+    if (!needRaise) return x;
+    for (let i = 0; i < nStill; i++) flowBuf[nFlow++] = stillBuf[i] as number;
+
+    // Build compact CSR from cached Hasse-reduced intra-group edges of active groups in list.
+    const nv = 2 * m.n;
+    const start = this.rxStart;
+    start.fill(0, 0, nv + 1);
+    const xEdgeT = this.xEdgeT;
+    const xEdgeH = this.xEdgeH;
+    const xEdgeL = this.xEdgeL;
+    const xEdgeLen = this.xEdgeLen;
+    let nBase = 0;
+    for (let idx = 0; idx < listLen; idx++) {
+      const g = list[idx] as number;
+      if (!isGroup[g]) continue;
+      const len = xEdgeLen[g] as number;
+      if (len === 0) continue;
+      nBase += len;
+      const et = xEdgeT[g] as Int32Array;
+      for (let i = 0; i < len; i++) {
+        const t1 = (et[i] as number) + 1;
+        start[t1] = (start[t1] as number) + 1;
+      }
+    }
+    for (let i = 0; i < nv; i++) start[i + 1] = (start[i + 1] as number) + (start[i] as number);
+    if (nBase > this.rxOutHead.length) {
+      let cap = this.rxOutHead.length * 2;
+      while (cap < nBase) cap *= 2;
+      this.rxOutHead = new Int32Array(cap);
+      this.rxOutLen = new Float64Array(cap);
+    }
+    const outHead = this.rxOutHead;
+    const outLen = this.rxOutLen;
+    const fill = this.rxFill;
+    for (let i = 0; i < nv; i++) fill[i] = start[i] as number;
+    for (let idx = 0; idx < listLen; idx++) {
+      const g = list[idx] as number;
+      if (!isGroup[g]) continue;
+      const len = xEdgeLen[g] as number;
+      if (len === 0) continue;
+      const et = xEdgeT[g] as Int32Array;
+      const eh = xEdgeH[g] as Int32Array;
+      const el = xEdgeL[g] as Float64Array;
+      for (let i = 0; i < len; i++) {
+        const t = et[i] as number;
+        const pos = fill[t] as number;
+        fill[t] = pos + 1;
+        outHead[pos] = eh[i] as number;
+        outLen[pos] = el[i] as number;
+      }
+    }
+
+    const mark = this.rxMark;
+    const st = this.rxSt;
+    const inSt = this.rxInSt;
+    const extraHead = this.rxExtraHead;
+    const extraMark = this.rxExtraMark;
+    const extraTo = this.rxExtraTo;
+    const extraNext = this.rxExtraNext;
+    const exStamp = ++this.rxExtraStamp;
+    let exLen = 0;
+    let rStamp = this.rxReachStamp;
+    let qStamp = this.rxRaiseStamp;
+
+    for (let fi = 0; fi < nFlow; fi++) {
+      const e = edges[flowBuf[fi] as number] as Edge;
+      const a = 2 * e.u;
+      const b = 2 * e.v;
+      const xa = x[a] as number;
+      const xb = x[b] as number;
+      if (xb <= xa) {
+        // Inline reach(b, a): check if a is reachable from b without exceeding x[a].
+        rStamp++;
+        let top = 0;
+        st[top++] = b;
+        mark[b] = rStamp;
+        let found = false;
+        while (top > 0) {
+          const v = st[--top] as number;
+          for (let k = start[v] as number, end = start[v + 1] as number; k < end; k++) {
+            const h = outHead[k] as number;
+            if (h === a) {
+              found = true;
+              break;
+            }
+            if (mark[h] !== rStamp) {
+              mark[h] = rStamp;
+              if ((x[h] as number) <= xa) st[top++] = h;
+            }
+          }
+          if (found) break;
+          if (extraMark[v] === exStamp) {
+            for (let idx = extraHead[v] as number; idx !== -1; idx = extraNext[idx] as number) {
+              const h = extraTo[idx] as number;
+              if (h === a) {
+                found = true;
+                break;
+              }
+              if (mark[h] !== rStamp) {
+                mark[h] = rStamp;
+                if ((x[h] as number) <= xa) st[top++] = h;
+              }
+            }
+            if (found) break;
+          }
+        }
+        if (found) continue;
+      }
+      const idx = exLen++;
+      extraTo[idx] = b;
+      extraNext[idx] = extraMark[a] === exStamp ? (extraHead[a] as number) : -1;
+      extraMark[a] = exStamp;
+      extraHead[a] = idx;
+      if (xb < xa) {
+        x[b] = xa;
+        // Inline raise(b) with inSt dedup (guarantees top <= nv and avoids duplicate propagation).
+        qStamp++;
+        let top = 0;
+        st[top++] = b;
+        inSt[b] = qStamp;
+        while (top > 0) {
+          const v = st[--top] as number;
+          inSt[v] = 0;
+          const xv = x[v] as number;
+          for (let k = start[v] as number, end = start[v + 1] as number; k < end; k++) {
+            const h = outHead[k] as number;
+            const cand = xv + (outLen[k] as number);
+            if ((x[h] as number) < cand) {
+              x[h] = cand;
+              if (inSt[h] !== qStamp) {
+                inSt[h] = qStamp;
+                st[top++] = h;
+              }
+            }
+          }
+          if (extraMark[v] === exStamp) {
+            for (let ei2 = extraHead[v] as number; ei2 !== -1; ei2 = extraNext[ei2] as number) {
+              const h = extraTo[ei2] as number;
+              if ((x[h] as number) < xv) {
+                x[h] = xv;
+                if (inSt[h] !== qStamp) {
+                  inSt[h] = qStamp;
+                  st[top++] = h;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    this.rxReachStamp = rStamp;
+    this.rxRaiseStamp = qStamp;
+    return x;
   }
 
   /** Computes relative child tops and total height of group g and any dirty active descendant groups. */
@@ -1583,6 +2065,7 @@ export class Engine {
         a.set(kept[i] as typeof a);
       });
       this.yDirty.fill(1);
+      this.xDirty.fill(1);
     };
   }
 
@@ -1891,31 +2374,31 @@ export class Engine {
     /** Static lines between two boxes standing one above the other: asked after the lines of the flow. */
     const still: number[] = [];
     this.sweep.fill(0);
+    const swStamp = ++this.sweepStamp;
     this.setMembers(list);
-    for (let ei = 0; ei < m.edges.length; ei++) {
+    const rules = m.rulesEdges[s] as Int32Array;
+    for (let ri = 0; ri < rules.length; ri++) {
+      const ei = rules[ri] as number;
       const e = m.edges[ei] as Edge;
-      if (m.isGroup[e.u] || m.isGroup[e.v]) continue;
       if (!this.has(e.u) || !this.has(e.v)) continue;
-      if (!this.inside(e.lca, s)) continue;
-      if (e.cu === e.lca || e.cv === e.lca) continue;
-      if (!this.active[e.cu] || !this.active[e.cv]) continue;
       const r = this.rel(e.cu, e.cv);
       if (r !== ABOVE && r !== BELOW) continue;
-      const lower = r === ABOVE ? e.v : e.u;
-      const stop = r === ABOVE ? e.cv : e.cu;
-      for (
-        let g = stop === lower ? 0 : (m.parent[lower] as number);
-        g > 0;
-        g = m.parent[g] as number
-      ) {
-        const need = this.withLabels
-          ? (m.titleEnd[g] as number) + 10 - NW / 2 + (this.hasPin(g, 0) ? PIN_INSET : 0)
-          : 0;
-        if (need > PAD) {
-          push(2 * g, 2 * lower, need);
-          for (const [g2, k2] of this.alikePairs(g, lower)) push(2 * g2, 2 * k2, need);
+      if (this.withLabels) {
+        const lower = r === ABOVE ? e.v : e.u;
+        const stop = r === ABOVE ? e.cv : e.cu;
+        for (
+          let g = stop === lower ? 0 : (m.parent[lower] as number);
+          g > 0;
+          g = m.parent[g] as number
+        ) {
+          const need =
+            (m.titleEnd[g] as number) + 10 - NW / 2 + (this.hasPin(g, 0) ? PIN_INSET : 0);
+          if (need > PAD) {
+            push(2 * g, 2 * lower, need);
+            for (const [g2, k2] of this.alikePairs(g, lower)) push(2 * g2, 2 * k2, need);
+          }
+          if (g === stop) break;
         }
-        if (g === stop) break;
       }
       const box = e.lca;
       if (
@@ -1926,12 +2409,12 @@ export class Engine {
         // A folded box is read like a text: a line to a lower row runs with the reading, and its
         // end need not stand under its start. From the end of a row to the start of the next, it
         // is the turn of the line.
-        this.sweep[ei] =
+        const isTurn =
           this.bandOf[e.cv] === (this.bandOf[e.cu] as number) + 1 &&
           this.rowTail[e.cu] === 1 &&
-          this.rowHead[e.cv] === 1
-            ? 2
-            : 1;
+          this.rowHead[e.cv] === 1;
+        this.sweep[ei] = isTurn ? 2 : 1;
+        if (isTurn) this.sweepTurnMark[ei] = swStamp;
       } else if (this.prm.useShared > 0 && this.sharedLine[ei] === this.prm.useShared) {
       } else if (e.kind === 0) flow.push(ei);
       else if (e.kind === 2 && this.prm.staticRule > 0) still.push(ei);
@@ -2111,26 +2594,26 @@ export class Engine {
   /** Packs the subtree of s to the top left; the result is in gx, gr, gy, gb, with s at 0, 0. */
   solve(s: number, surround = false): void {
     const m = this.m;
-    const list = this.boxesOf(s);
-    this.lastList = list;
-    // Only the places are wanted here: what the final coordinates read of a rule is left out.
-    this.lean = true;
-    const x = this.rulesX(s, list, surround).x;
-    const x0 = x[2 * s] as number;
-    for (const b of list) {
-      this.gx[b] = (x[2 * b] as number) - x0;
-      this.gr[b] = m.isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
-    }
+    const isGroup = m.isGroup;
+    const phantom = m.phantom;
+    const gx = this.gx;
+    const gr = this.gr;
+    const gy = this.gy;
+    const gb = this.gb;
     const nodes: number[] = [];
     this.nodeStamp++;
-    if (!this.withLabels && this.intGapY) {
-      this.lean = false;
-      const gy = this.gy;
-      const gb = this.gb;
-      const isGroup = m.isGroup;
-      const phantom = m.phantom;
-      const nodeMark = this.nodeMark;
-      const stamp = this.nodeStamp;
+    const stamp = this.nodeStamp;
+    const nodeMark = this.nodeMark;
+    if (!this.withLabels && !surround && this.fastX && this.intGapY) {
+      const listLen = this.fillBoxes(s);
+      const list = this.listBuf;
+      const x = this.rulesXFast(s, listLen);
+      for (let idx = 0; idx < listLen; idx++) {
+        const b = list[idx] as number;
+        const xb = x[2 * b] as number;
+        gx[b] = xb;
+        gr[b] = isGroup[b] ? (x[2 * b + 1] as number) : xb + NW;
+      }
       if (isGroup[s]) {
         if (this.yDirty[s]) this.updateY(s);
         const yH = this.yH;
@@ -2138,7 +2621,7 @@ export class Engine {
         const parent = m.parent;
         gy[s] = 0;
         gb[s] = yH[s] as number;
-        for (let idx = 1; idx < list.length; idx++) {
+        for (let idx = 1; idx < listLen; idx++) {
           const b = list[idx] as number;
           const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
           gy[b] = y;
@@ -2161,16 +2644,61 @@ export class Engine {
         }
       }
     } else {
-      const cy = this.consY(list, this.gx, this.gr);
-      this.lean = false;
-      const y = this.longest(cy);
-      const y0 = y[2 * s] as number;
+      const list = this.boxesOf(s);
+      this.lastList = list;
+      this.listLen = list.length;
+      for (let i = 0; i < list.length; i++) this.listBuf[i] = list[i] as number;
+      // Only the places are wanted here: what the final coordinates read of a rule is left out.
+      this.lean = true;
+      const x = this.rulesX(s, list, surround).x;
+      const x0 = x[2 * s] as number;
       for (const b of list) {
-        this.gy[b] = (y[2 * b] as number) - y0;
-        this.gb[b] = m.isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
-        if (!m.isGroup[b] && !m.phantom[b]) {
-          nodes.push(b);
-          this.nodeMark[b] = this.nodeStamp;
+        gx[b] = (x[2 * b] as number) - x0;
+        gr[b] = isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
+      }
+      if (!this.withLabels && this.intGapY) {
+        this.lean = false;
+        if (isGroup[s]) {
+          if (this.yDirty[s]) this.updateY(s);
+          const yH = this.yH;
+          const yRel = this.yRel;
+          const parent = m.parent;
+          gy[s] = 0;
+          gb[s] = yH[s] as number;
+          for (let idx = 1; idx < list.length; idx++) {
+            const b = list[idx] as number;
+            const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+            gy[b] = y;
+            if (isGroup[b]) {
+              gb[b] = y + (yH[b] as number);
+            } else {
+              gb[b] = y + NH;
+              if (!phantom[b]) {
+                nodes.push(b);
+                nodeMark[b] = stamp;
+              }
+            }
+          }
+        } else {
+          gy[s] = 0;
+          gb[s] = NH;
+          if (!phantom[s]) {
+            nodes.push(s);
+            nodeMark[s] = stamp;
+          }
+        }
+      } else {
+        const cy = this.consY(list, gx, gr);
+        this.lean = false;
+        const y = this.longest(cy);
+        const y0 = y[2 * s] as number;
+        for (const b of list) {
+          gy[b] = (y[2 * b] as number) - y0;
+          gb[b] = isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
+          if (!isGroup[b] && !phantom[b]) {
+            nodes.push(b);
+            nodeMark[b] = stamp;
+          }
         }
       }
     }
@@ -2311,7 +2839,7 @@ export class Engine {
       // The turn from the end of a row to the start of the next is drawn between the rows and
       // read as a jump: it costs as a change of direction and as a step down, a part of the way
       // back across counts, and nothing stands in its way.
-      const turn = this.sweep[ei] === 2;
+      const turn = this.sweepTurnMark[ei] === this.sweepStamp;
       total +=
         e.w * (((turn ? prm.sweepLen : 1) * Math.abs(dx)) / px + (prm.mu * Math.abs(dy)) / py);
       if (inU && inV && !turn && !m.isGroup[e.u] && !m.isGroup[e.v]) {
@@ -2422,9 +2950,11 @@ export class Engine {
     // Unused room inside the boxes.
     {
       const area = this.areaBuf;
-      const list = this.lastList;
-      for (const b of list) area[b] = 0;
-      for (const b of list) {
+      const list = this.listBuf;
+      const listLen = this.listLen;
+      for (let i = 0; i < listLen; i++) area[list[i] as number] = 0;
+      for (let i = 0; i < listLen; i++) {
+        const b = list[i] as number;
         if (b === s) continue;
         const p = m.parent[b] as number;
         area[p] =
@@ -2433,7 +2963,8 @@ export class Engine {
             ((this.gb[b] as number) - (this.gy[b] as number));
       }
       let dead = 0;
-      for (const b of list) {
+      for (let i = 0; i < listLen; i++) {
+        const b = list[i] as number;
         if (!m.isGroup[b] || (area[b] as number) === 0) continue;
         dead +=
           ((this.gr[b] as number) - (this.gx[b] as number)) *
