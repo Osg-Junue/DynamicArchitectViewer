@@ -216,3 +216,4 @@ Rails are routed after layout by `routeEdges` in `scene/route.ts` once per arran
 | A node on a border stands on the side that faces what it connects to | `exporter/__tests__/phase3Features.test.ts` |
 | No border hugging, crowded arrowheads, or text cuts | `scene/__tests__/routeBorderAndPorts.test.ts` |
 | Readability budgets of the overview across all examples and large fixtures | `scene/__tests__/quality.test.ts` |
+| No drawing says a connection that is not written: rails drawn on one line lead only where a connection is written | `scene/__tests__/readings.test.ts` |
