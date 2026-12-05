@@ -51,13 +51,23 @@ export interface Drawn {
  * upwards (a node's pitch is not seen), and it is no larger against the screen.
  *
  * Short lines come first: for each `bendFor` of their length that the lines get shorter by, one
- * more bend is let pass (0: none).
+ * more bend is let pass (0: none). So do fewer crossings: for each crossing fewer, `perCross` more
+ * bends are let pass (0: none).
  */
-export function drawnBetter(b: Drawn, a: Drawn, bendFor: number, slack: number): boolean {
+export function drawnBetter(
+  b: Drawn,
+  a: Drawn,
+  bendFor: number,
+  slack: number,
+  perCross = 0,
+): boolean {
   const lb = b.lines;
   const la = a.lines;
   const shorter = la.railLen > 0 ? 1 - lb.railLen / la.railLen : 0;
-  const bends = bendFor > 0 && shorter > 0 ? Math.floor(shorter / bendFor + 1e-9) : 0;
+  const fewer = la.crossings - lb.crossings;
+  const bends =
+    (bendFor > 0 && shorter > 0 ? Math.floor(shorter / bendFor + 1e-9) : 0) +
+    (perCross > 0 && fewer > 0 ? Math.floor(fewer * perCross + 1e-9) : 0);
   if (lb.crossings > la.crossings || lb.railBends > la.railBends + bends) return false;
   // with the places where a bundle of lines is crossed: a hundredth more is not seen, as for length
   if (lb.crossings + lb.sharedCrossings > (la.crossings + la.sharedCrossings) * (1 + slack / 10))
@@ -75,7 +85,7 @@ export function drawnBetter(b: Drawn, a: Drawn, bendFor: number, slack: number):
 
 /** The same diagram laid out another way, to be compared on its drawn lines. */
 export interface Tried {
-  what: 'stacked' | 'shared' | 'late';
+  what: 'stacked' | 'shared' | 'late' | 'reached';
   /** The shared box that was stood between its groups; empty for copies one above the other. */
   box: string;
   layout: Layout;

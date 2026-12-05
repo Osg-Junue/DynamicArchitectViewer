@@ -14,7 +14,8 @@
  *   `hitH`, `hitV`; `evaluate` (both), `over`.
  * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
  *   `candidates`, `fitOrder`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`;
- *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`.
+ *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the longest
+ *   line tried shorter, a child `held` where it stands: `reachLines`, `turnTowards`, `nodesIn`.
  * - The final coordinates: `finish` (network simplex, labels, groups drawn alike, nodes on borders,
  *   rectangles).
  *
@@ -139,6 +140,8 @@ export class Engine {
   readonly isoOf: Array<number[] | undefined>;
   /** How many boxes hold a single line of children too large for the screen: what can be folded. */
   lines = 0;
+  /** A child that the improvement passes leave where it stands (-1: none). */
+  held = -1;
   /** True when at least one border-mounted node exists in the model. */
   private readonly hasAnyPin: boolean;
   readonly pinsOf: Array<number[] | undefined>;
@@ -3119,7 +3122,7 @@ export class Engine {
     let changed = false;
     let base = this.evaluate(0);
     for (const c of [...(this.P[g] as number[])]) {
-      if (!m.connected[c]) continue;
+      if (!m.connected[c] || c === this.held) continue;
       const P = this.P[g] as number[];
       const M = this.M[g] as number[];
       const oi = P.indexOf(c);
@@ -3174,7 +3177,7 @@ export class Engine {
    * arranged now, does not fit the screen and fits better with the box folded.
    */
   foldIfTooLarge(g: number): boolean {
-    if (this.prm.fold <= 0 || this.layered[g]) return false;
+    if (this.prm.fold <= 0 || this.layered[g] || this.held >= 0) return false;
     const m = this.m;
     const all = this.coreKids(g);
     if (all.length <= 2) return false;
@@ -3278,16 +3281,20 @@ export class Engine {
     return changed;
   }
 
-  improveAll(): void {
+  /**
+   * The improvement passes, top down over the boxes: at most `most` rounds, and none more once a
+   * round changes nothing. `only`: the boxes that take part (all where not given).
+   */
+  improveAll(most = this.prm.rounds, only?: ReadonlySet<number>): void {
     const m = this.m;
     const order: number[] = [];
     const q = [0];
     for (let h = 0; h < q.length; h++) {
       const g = q[h] as number;
-      if (this.kidsOf(g).length > 0 && !m.isFollower[g]) order.push(g);
+      if (this.kidsOf(g).length > 0 && !m.isFollower[g] && (!only || only.has(g))) order.push(g);
       for (const c of this.kidsOf(g)) if (m.isGroup[c]) q.push(c);
     }
-    for (let round = 0; round < this.prm.rounds; round++) {
+    for (let round = 0; round < most; round++) {
       let any = false;
       for (const g of order) {
         let changed =
@@ -3302,6 +3309,204 @@ export class Engine {
       }
       if (!any) break;
     }
+  }
+
+  /**
+   * Turns the boxes on the way down from b to the node `end` towards where the rest stands: top
+   * down, the child of each on that way goes to its best place in it (in a box laid in stages, to
+   * its best place in its stage), where the whole then costs less. One move each.
+   */
+  turnTowards(b: number, end: number): void {
+    const m = this.m;
+    const way: number[] = [];
+    for (let x = end; x > 0 && x !== b; x = m.parent[x] as number) way.push(x);
+    if (way.length === 0 || m.parent[way[way.length - 1] as number] !== b) return;
+    way.reverse();
+    let box = b;
+    for (const c of way) {
+      if (m.isFollower[box]) break;
+      if (!this.layered[box]) {
+        const P = this.P[box] as number[];
+        const M = this.M[box] as number[];
+        const oi = P.indexOf(c);
+        const oj = M.indexOf(c);
+        if (oi >= 0 && oj >= 0) {
+          const ov = this.layered[c] ? (this.orient[c] as number) : -1;
+          let least = this.evaluate(0) - 1e-6;
+          let bi = oi;
+          let bj = oj;
+          let bv = ov;
+          P.splice(oi, 1);
+          M.splice(oj, 1);
+          this.tryPlaces(
+            box,
+            c,
+            0,
+            (cost, i, j, v) => {
+              if (cost < least - 1e-9) {
+                least = cost;
+                bi = i;
+                bj = j;
+                bv = v;
+              }
+            },
+            false,
+            oi,
+            oj,
+            ov,
+          );
+          this.setVariant(c, bv);
+          P.splice(bi, 0, c);
+          M.splice(bj, 0, c);
+          this.reindex(box);
+        }
+      } else if (!this.rowsOfGroups[box]) {
+        const rank = (this.ranks[box] as number[][]).find((r) => r.includes(c));
+        if (rank && rank.length > 1) {
+          let least = this.evaluate(0) - 1e-6;
+          const at = rank.indexOf(c);
+          let best = at;
+          rank.splice(at, 1);
+          for (let k = 0; k <= rank.length; k++) {
+            if (k === at) continue;
+            rank.splice(k, 0, c);
+            this.setLayered(box);
+            const cost = this.evaluate(0);
+            if (cost < least - 1e-9) {
+              least = cost;
+              best = k;
+            }
+            rank.splice(k, 1);
+          }
+          rank.splice(best, 0, c);
+          this.setLayered(box);
+        }
+      }
+      box = c;
+    }
+  }
+
+  /** How many nodes stand inside b (1 for a node). */
+  nodesIn(b: number): number {
+    const m = this.m;
+    if (!m.isGroup[b]) return 1;
+    let k = 0;
+    for (let x = 1; x < m.n; x++) if (!m.isGroup[x] && !m.phantom[x] && this.inside(x, b)) k++;
+    return k;
+  }
+
+  /**
+   * Tries to make the longest lines shorter where the improvement passes cannot. The passes move
+   * one child at a time, so a line from a small box to a node deep inside a large one stays long
+   * where it would only get short with the small box on the near side of the large one and the
+   * boxes inside that one turned towards it: no single move pays for that.
+   *
+   * After one more round of the passes, for each of the `count` longest lines (as the cost counts
+   * them) between two children of a box laid out freely, the smaller of the two is stood on each
+   * side of the other in turn, at its best place there. The boxes on the way down to both ends of
+   * the line turn towards it (`turnTowards`), and it is held while the passes run over those boxes
+   * (`most` rounds at most). Where the whole then costs less than before, it is let go and they run
+   * again. The arrangement that costs least is kept, and every box then settles round it. Returns
+   * whether the arrangement changed.
+   */
+  reachLines(count: number, most: number): boolean {
+    const m = this.m;
+    const prm = this.prm;
+    const start = this.evaluate(0);
+    this.improveAll(most);
+    let base = this.evaluate(0);
+    let changed = base < start - 1e-6;
+    // the lines, longest first, as the cost counts their length
+    const px = NW + prm.gapFlowX;
+    const py = NH + prm.gapFlowY;
+    const lines: Array<{ a: number; b: number; u: number; v: number; g: number; len: number }> = [];
+    for (const e of m.edges) {
+      const g = e.lca;
+      if (e.kind === 1 || e.cu === e.cv || this.layered[g]) continue;
+      if (m.isGroup[e.u] || m.isGroup[e.v] || m.phantom[e.u] || m.phantom[e.v]) continue;
+      const dx = (this.gx[e.v] as number) - (this.gx[e.u] as number);
+      const dy = (this.gy[e.v] as number) - (this.gy[e.u] as number);
+      const len = e.w * (Math.abs(dx) / px + (prm.mu * Math.abs(dy)) / py);
+      lines.push({ a: e.cu, b: e.cv, u: e.u, v: e.v, g, len });
+    }
+    lines.sort((p, q) => q.len - p.len);
+    const seen = new Set<number>();
+    let left = count;
+    for (const line of lines) {
+      if (left <= 0) break;
+      const g = line.g;
+      const mover = this.nodesIn(line.a) < this.nodesIn(line.b) ? line.a : line.b;
+      const other = mover === line.a ? line.b : line.a;
+      if (seen.has(mover * m.n + other)) continue;
+      seen.add(mover * m.n + other);
+      const P = this.P[g] as number[];
+      const M = this.M[g] as number[];
+      const oi = P.indexOf(mover);
+      const oj = M.indexOf(mover);
+      if (oi < 0 || oj < 0) continue;
+      left--;
+      // the best place on each side of the other
+      const ov = this.layered[mover] ? (this.orient[mover] as number) : -1;
+      P.splice(oi, 1);
+      M.splice(oj, 1);
+      const sides: Array<{ i: number; j: number; v: number; cost: number } | undefined> = [];
+      this.tryPlaces(
+        g,
+        mover,
+        0,
+        (cost, i, j, v) => {
+          const r = this.rel(mover, other);
+          const s = sides[r];
+          if (!s || cost < s.cost) sides[r] = { i, j, v, cost };
+        },
+        false,
+        oi,
+        oj,
+        ov,
+      );
+      P.splice(oi, 0, mover);
+      M.splice(oj, 0, mover);
+      this.setVariant(mover, ov);
+      this.reindex(g);
+      // the boxes that take part: g, and those on the way down from g to both ends of the line
+      const part = new Set<number>([g]);
+      for (const end of [line.u, line.v]) {
+        for (let b = m.parent[end] as number; b > 0 && b !== g; b = m.parent[b] as number) {
+          part.add(b);
+        }
+      }
+      let best: (() => void) | undefined;
+      for (const s of sides) {
+        if (!s) continue;
+        const back = this.keep();
+        const P2 = this.P[g] as number[];
+        const M2 = this.M[g] as number[];
+        P2.splice(P2.indexOf(mover), 1);
+        M2.splice(M2.indexOf(mover), 1);
+        P2.splice(s.i, 0, mover);
+        M2.splice(s.j, 0, mover);
+        this.setVariant(mover, s.v);
+        this.reindex(g);
+        this.turnTowards(other, mover === line.a ? line.v : line.u);
+        this.turnTowards(mover, mover === line.a ? line.u : line.v);
+        this.held = mover;
+        this.improveAll(most, part);
+        this.held = -1;
+        if (this.evaluate(0) < base - 1e-6) {
+          this.improveAll(most, part);
+          base = this.evaluate(0);
+          best = this.keep();
+        }
+        back();
+      }
+      if (best) {
+        best();
+        changed = true;
+      }
+    }
+    // every box settles round what moved
+    if (changed) this.improveAll(most);
+    return changed;
   }
 
   /**

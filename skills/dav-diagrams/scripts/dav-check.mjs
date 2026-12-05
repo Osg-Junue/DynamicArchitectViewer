@@ -3370,8 +3370,11 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 	useShared: 0,
 	sharedTries: 2,
 	bendFor: .1,
+	bendPerCross: 1,
 	unseen: .1,
 	polish: 4,
+	reach: 1,
+	reachRounds: 1,
 	wFlow: 1,
 	wBack: 1,
 	wStatic: .7,
@@ -3409,6 +3412,7 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 	rowsOfGroups;
 	isoOf;
 	lines = 0;
+	held = -1;
 	hasAnyPin;
 	pinsOf;
 	copies = [];
@@ -4870,7 +4874,7 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 	improveFree(e) {
 		let t = this.m, n = !1, r = this.evaluate(0);
 		for (let i of [...this.P[e]]) {
-			if (!t.connected[i]) continue;
+			if (!t.connected[i] || i === this.held) continue;
 			let a = this.P[e], o = this.M[e], s = a.indexOf(i), c = o.indexOf(i), l = this.layered[i] ? this.orient[i] : -1;
 			a.splice(s, 1), o.splice(c, 1);
 			let u = s, d = c, f = l, p = r - 1e-6, m = !1, h, g = this.prm.useShared > 0 && this.isShared[i] === this.prm.useShared;
@@ -4881,7 +4885,7 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 		return n;
 	}
 	foldIfTooLarge(e) {
-		if (this.prm.fold <= 0 || this.layered[e]) return !1;
+		if (this.prm.fold <= 0 || this.layered[e] || this.held >= 0) return !1;
 		let t = this.m, n = this.coreKids(e);
 		if (n.length <= 2) return !1;
 		let r = this.flowOrder(e, n.filter((e) => t.connected[e]));
@@ -4935,21 +4939,112 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 		}
 		return o;
 	}
-	improveAll() {
-		let e = this.m, t = [], n = [0];
-		for (let r = 0; r < n.length; r++) {
-			let i = n[r];
-			this.kidsOf(i).length > 0 && !e.isFollower[i] && t.push(i);
-			for (let t of this.kidsOf(i)) e.isGroup[t] && n.push(t);
+	improveAll(e = this.prm.rounds, t) {
+		let n = this.m, r = [], i = [0];
+		for (let e = 0; e < i.length; e++) {
+			let a = i[e];
+			this.kidsOf(a).length > 0 && !n.isFollower[a] && (!t || t.has(a)) && r.push(a);
+			for (let e of this.kidsOf(a)) n.isGroup[e] && i.push(e);
 		}
-		for (let e = 0; e < this.prm.rounds; e++) {
+		for (let t = 0; t < e; t++) {
 			let e = !1;
-			for (let n of t) {
-				let t = this.coreKids(n).length === 0 ? !1 : this.layered[n] ? this.improveLayered(n) : this.improveFree(n);
-				this.improvePins(n) && (t = !0), this.foldIfTooLarge(n) && (t = !0), t && (e = !0);
+			for (let t of r) {
+				let n = this.coreKids(t).length === 0 ? !1 : this.layered[t] ? this.improveLayered(t) : this.improveFree(t);
+				this.improvePins(t) && (n = !0), this.foldIfTooLarge(t) && (n = !0), n && (e = !0);
 			}
 			if (!e) break;
 		}
+	}
+	turnTowards(e, t) {
+		let n = this.m, r = [];
+		for (let i = t; i > 0 && i !== e; i = n.parent[i]) r.push(i);
+		if (r.length === 0 || n.parent[r[r.length - 1]] !== e) return;
+		r.reverse();
+		let i = e;
+		for (let e of r) {
+			if (n.isFollower[i]) break;
+			if (!this.layered[i]) {
+				let t = this.P[i], n = this.M[i], r = t.indexOf(e), a = n.indexOf(e);
+				if (r >= 0 && a >= 0) {
+					let o = this.layered[e] ? this.orient[e] : -1, s = this.evaluate(0) - 1e-6, c = r, l = a, u = o;
+					t.splice(r, 1), n.splice(a, 1), this.tryPlaces(i, e, 0, (e, t, n, r) => {
+						e < s - 1e-9 && (s = e, c = t, l = n, u = r);
+					}, !1, r, a, o), this.setVariant(e, u), t.splice(c, 0, e), n.splice(l, 0, e), this.reindex(i);
+				}
+			} else if (!this.rowsOfGroups[i]) {
+				let t = this.ranks[i].find((t) => t.includes(e));
+				if (t && t.length > 1) {
+					let n = this.evaluate(0) - 1e-6, r = t.indexOf(e), a = r;
+					t.splice(r, 1);
+					for (let o = 0; o <= t.length; o++) {
+						if (o === r) continue;
+						t.splice(o, 0, e), this.setLayered(i);
+						let s = this.evaluate(0);
+						s < n - 1e-9 && (n = s, a = o), t.splice(o, 1);
+					}
+					t.splice(a, 0, e), this.setLayered(i);
+				}
+			}
+			i = e;
+		}
+	}
+	nodesIn(e) {
+		let t = this.m;
+		if (!t.isGroup[e]) return 1;
+		let n = 0;
+		for (let r = 1; r < t.n; r++) !t.isGroup[r] && !t.phantom[r] && this.inside(r, e) && n++;
+		return n;
+	}
+	reachLines(e, t) {
+		let n = this.m, r = this.prm, i = this.evaluate(0);
+		this.improveAll(t);
+		let a = this.evaluate(0), o = a < i - 1e-6, s = Q + r.gapFlowX, c = Z + r.gapFlowY, l = [];
+		for (let e of n.edges) {
+			let t = e.lca;
+			if (e.kind === 1 || e.cu === e.cv || this.layered[t] || n.isGroup[e.u] || n.isGroup[e.v] || n.phantom[e.u] || n.phantom[e.v]) continue;
+			let i = this.gx[e.v] - this.gx[e.u], a = this.gy[e.v] - this.gy[e.u], o = e.w * (Math.abs(i) / s + r.mu * Math.abs(a) / c);
+			l.push({
+				a: e.cu,
+				b: e.cv,
+				u: e.u,
+				v: e.v,
+				g: t,
+				len: o
+			});
+		}
+		l.sort((e, t) => t.len - e.len);
+		let u = /* @__PURE__ */ new Set(), d = e;
+		for (let e of l) {
+			if (d <= 0) break;
+			let r = e.g, i = this.nodesIn(e.a) < this.nodesIn(e.b) ? e.a : e.b, s = i === e.a ? e.b : e.a;
+			if (u.has(i * n.n + s)) continue;
+			u.add(i * n.n + s);
+			let c = this.P[r], l = this.M[r], f = c.indexOf(i), p = l.indexOf(i);
+			if (f < 0 || p < 0) continue;
+			d--;
+			let m = this.layered[i] ? this.orient[i] : -1;
+			c.splice(f, 1), l.splice(p, 1);
+			let h = [];
+			this.tryPlaces(r, i, 0, (e, t, n, r) => {
+				let a = this.rel(i, s), o = h[a];
+				(!o || e < o.cost) && (h[a] = {
+					i: t,
+					j: n,
+					v: r,
+					cost: e
+				});
+			}, !1, f, p, m), c.splice(f, 0, i), l.splice(p, 0, i), this.setVariant(i, m), this.reindex(r);
+			let g = /* @__PURE__ */ new Set([r]);
+			for (let t of [e.u, e.v]) for (let e = n.parent[t]; e > 0 && e !== r; e = n.parent[e]) g.add(e);
+			let _;
+			for (let n of h) {
+				if (!n) continue;
+				let o = this.keep(), c = this.P[r], l = this.M[r];
+				c.splice(c.indexOf(i), 1), l.splice(l.indexOf(i), 1), c.splice(n.i, 0, i), l.splice(n.j, 0, i), this.setVariant(i, n.v), this.reindex(r), this.turnTowards(s, i === e.a ? e.v : e.u), this.turnTowards(i, i === e.a ? e.u : e.v), this.held = i, this.improveAll(t, g), this.held = -1, this.evaluate(0) < a - 1e-6 && (this.improveAll(t, g), a = this.evaluate(0), _ = this.keep()), o();
+			}
+			_ && (_(), o = !0);
+		}
+		return o && this.improveAll(t), o;
 	}
 	finish() {
 		let e = this.m, t = e.n, n = this.boxesOf(0), r = this.prm.mainAlign, i = e.edges.length + e.twinPairs.reduce((e, t) => e + t.nodes.length, 0), a = (n, a, o, s) => {
@@ -5095,11 +5190,11 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 	}
 };
 // src/layout/flow/judge.ts
-function Nn(e, t, n, r) {
-	let i = e.lines, a = t.lines, o = a.railLen > 0 ? 1 - i.railLen / a.railLen : 0, s = n > 0 && o > 0 ? Math.floor(o / n + 1e-9) : 0;
-	if (i.crossings > a.crossings || i.railBends > a.railBends + s || i.crossings + i.sharedCrossings > (a.crossings + a.sharedCrossings) * (1 + r / 10) || i.railLen > a.railLen * 1.01) return !1;
-	let c = a.flowAgainst ?? 0, l = yn + Cn.gapFlowX;
-	return (i.flowAgainst ?? 0) > c + Math.max(l, r * c) || e.over > t.over * (1 + Math.max(.05, r)) ? !1 : i.crossings < a.crossings || i.railBends < a.railBends || i.railLen < a.railLen * .99;
+function Nn(e, t, n, r, i = 0) {
+	let a = e.lines, o = t.lines, s = o.railLen > 0 ? 1 - a.railLen / o.railLen : 0, c = o.crossings - a.crossings, l = (n > 0 && s > 0 ? Math.floor(s / n + 1e-9) : 0) + (i > 0 && c > 0 ? Math.floor(c * i + 1e-9) : 0);
+	if (a.crossings > o.crossings || a.railBends > o.railBends + l || a.crossings + a.sharedCrossings > (o.crossings + o.sharedCrossings) * (1 + r / 10) || a.railLen > o.railLen * 1.01) return !1;
+	let u = o.flowAgainst ?? 0, d = yn + Cn.gapFlowX;
+	return (a.flowAgainst ?? 0) > u + Math.max(d, r * u) || e.over > t.over * (1 + Math.max(.05, r)) ? !1 : a.crossings < o.crossings || a.railBends < o.railBends || a.railLen < o.railLen * .99;
 }
 // src/layout/likeGroups.ts
 function Pn(e, t, n) {
@@ -6086,7 +6181,7 @@ function qn(e, t = {}, n) {
 			tried: []
 		};
 		for (let e of p) {
-			let t = n(e.layout), i = Nn(t, h.drawn, r.bendFor, r.unseen);
+			let t = n(e.layout), i = Nn(t, h.drawn, r.bendFor, r.unseen, r.bendPerCross);
 			g.tried.push({
 				what: e.what,
 				box: e.box,
@@ -6170,19 +6265,25 @@ function Yn(e, t, n, r, i) {
 	}, f = a.pinSide.slice(), p = [];
 	if (u) {
 		l(() => a.improveAll()), d = a.finish(), f = a.pinSide.slice();
-		let t = e.peerCost > 0 && e.usePeers <= 0 && a.copies.length > 0, n = e.shared > 0 && e.useShared <= 0 && a.sharedBoxes.length > 0;
-		if (r && (t || n)) {
-			let e = a.keep(), r = (t, n, r) => {
+		let n = e.peerCost > 0 && e.usePeers <= 0 && a.copies.length > 0, o = e.shared > 0 && e.useShared <= 0 && a.sharedBoxes.length > 0, s = e.reach > 0 && !t;
+		if (r && (n || o || s)) {
+			let t = a.keep(), r = (e, n, r) => {
 				a.prm.usePeers = n, a.prm.useShared = r, r > 0 && a.flatten(a.sharedBoxes[r - 1]?.box ?? 0), a.improveAll();
 				let o = r > 0 ? i.ids[a.sharedBoxes[r - 1]?.box ?? 0] ?? "" : "";
 				p.push({
-					what: t,
+					what: e,
 					box: o,
 					layout: a.finish(),
 					sides: a.pinSide.slice()
-				}), a.prm.usePeers = 0, a.prm.useShared = 0, e();
+				}), a.prm.usePeers = 0, a.prm.useShared = 0, t();
 			};
-			if (t && r("stacked", 1, 0), n) for (let e = 1; e <= a.sharedBoxes.length; e++) r("shared", 0, e);
+			if (n && r("stacked", 1, 0), o) for (let e = 1; e <= a.sharedBoxes.length; e++) r("shared", 0, e);
+			s && (a.reachLines(e.reach, e.reachRounds) && p.push({
+				what: "reached",
+				box: "",
+				layout: a.finish(),
+				sides: a.pinSide.slice()
+			}), t());
 		}
 	}
 	let m = [];
