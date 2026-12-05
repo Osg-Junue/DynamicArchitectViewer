@@ -89,10 +89,11 @@ for (let fwd = 0; fwd < 4; fwd++) {
 
 /** Module-level grow-only typed-array pool to eliminate multi-MB allocations & GC pauses per search. */
 let poolRun = 0;
+let poolStampTag = 0;
 let poolStates = 0;
 let poolBest = new Float64Array(0);
 let poolCameFrom = new Int32Array(0);
-let poolStamp = new Uint16Array(0);
+let poolStamp = new Uint8Array(0);
 let poolSize = 0;
 let poolStraightCrossVal = new Float32Array(0);
 let poolStraightCrossRun = new Uint32Array(0);
@@ -128,7 +129,7 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolStates = states;
     poolBest = new Float64Array(states);
     poolCameFrom = new Int32Array(states);
-    poolStamp = new Uint16Array(states);
+    poolStamp = new Uint8Array(states);
   }
   if (size > poolSize) {
     poolSize = size;
@@ -165,8 +166,7 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
 }
 
 function nextGlobalRun(): number {
-  if (poolRun >= 16380) {
-    poolStamp.fill(0);
+  if (poolRun >= 0xfffffff0) {
     poolStraightCrossRun.fill(0);
     poolFriendCrowdRun0.fill(0);
     poolFriendCrowdRun1.fill(0);
@@ -181,6 +181,15 @@ function nextGlobalRun(): number {
     poolRun = 0;
   }
   return ++poolRun;
+}
+
+function nextStampTag(): number {
+  if (poolStampTag >= 252) {
+    poolStamp.fill(0);
+    poolStampTag = 0;
+  }
+  poolStampTag += 4;
+  return poolStampTag;
 }
 
 function growHeapPool(): void {
@@ -1323,7 +1332,7 @@ export class RouteSearch {
     const best = poolBest;
     const cameFrom = poolCameFrom;
     const stamp = poolStamp;
-    const startOpenTag = run * 4;
+    const startOpenTag = nextStampTag();
     const openTag = startOpenTag + 2;
     const goalRun = poolGoalRun;
     const goalCost = poolGoalCost;
