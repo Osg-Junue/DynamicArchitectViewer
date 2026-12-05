@@ -96,11 +96,11 @@ describe('ZonePlanner', () => {
     expect(pendingLayout(searched('node extra_d "D"'))).toEqual(before);
   });
 
-  it('answers an edit that keeps the structure with the search already under way', () => {
+  it('answers an edit the layout does not depend on with the search already under way', () => {
     const { planner, worker } = setup();
     const called: string[] = [];
     planner.whenPlanned(searched('node extra_e "E"'), () => called.push('old'));
-    planner.whenPlanned(searched('node extra_e "Renamed"'), () => called.push('new'));
+    planner.whenPlanned(searched('node extra_e "E" [color: red]'), () => called.push('new'));
     expect(worker.posted).toHaveLength(1);
     worker.answer();
     expect(called).toEqual(['new']);
@@ -268,11 +268,11 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
     expect(called).toEqual(['second']);
   });
 
-  it('answers an edit that keeps the structure with the search already under way', () => {
+  it('answers an edit the layout does not depend on with the search already under way', () => {
     const { planner, workers } = setupLarge();
     const called: string[] = [];
     planner.whenPlanned(large('node extra_e "E"'), () => called.push('old'), true);
-    planner.whenPlanned(large('node extra_e "Renamed"'), () => called.push('new'));
+    planner.whenPlanned(large('node extra_e "E" [color: red]'), () => called.push('new'));
     expect(workers).toHaveLength(1);
     answerAll(workers);
     expect(called).toEqual(['new']);
@@ -391,12 +391,12 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('goes on waiting for the text to settle through an edit that keeps the structure', () => {
+    it('goes on waiting for the text to settle through an edit the layout does not depend on', () => {
       const { planner, workers } = setupLarge();
       const called: string[] = [];
       planner.whenPlanned(large('node life_q "Q"'), () => called.push('old'));
       vi.advanceTimersByTime(SETTLE_MS - 50);
-      planner.whenPlanned(large('node life_q "Renamed"'), () => called.push('new'));
+      planner.whenPlanned(large('node life_q "Q" [color: red]'), () => called.push('new'));
       vi.advanceTimersByTime(50);
       expect(workers).toHaveLength(1);
       answerAll(workers);
@@ -417,11 +417,15 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
     it('starts immediately when urgent=true matches a settling job with the same structureKey', () => {
       const { planner, workers } = setupLarge();
       const called: string[] = [];
-      planner.whenPlanned(large('node life_u "U1"'), () => called.push('first'), false);
+      planner.whenPlanned(large('node life_u "U" [color: red]'), () => called.push('first'), false);
       expect(workers).toHaveLength(0);
       expect(vi.getTimerCount()).toBe(1);
 
-      planner.whenPlanned(large('node life_u "U2"'), () => called.push('urgent'), true);
+      planner.whenPlanned(
+        large('node life_u "U" [color: blue]'),
+        () => called.push('urgent'),
+        true,
+      );
       expect(workers).toHaveLength(1);
       expect(vi.getTimerCount()).toBe(0);
 

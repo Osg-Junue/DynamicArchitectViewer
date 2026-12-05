@@ -25,7 +25,7 @@ Never reorder steps, or turn an arrow round, to move a zone: the diagram would t
 2. Settle where things stand: read the map and the notes as [below](#read-what-the-checker-says).
 3. Then add the other steps a few at a time, such as failures, retries and background links, and run the checker after each batch. The layout is chosen as a whole, so a new connection can move zones: a way back or a `static` link moves them less than a new way forward. A file of a thousand lines can be too long to write in one reply, and an error is easier to find among a few new steps.
 
-The labels of nodes and packets, descriptions, `desc`, `focus` and `state` never move anything, and neither does a step of only those. A long name of a zone, or a long label of a `static` link, can widen its zone.
+The labels of packets, descriptions, `desc`, `focus` and `state` never move anything, and neither does a step of only those. The name or `sub` of a node, the style of a line, or a `static` link made two-way can move nodes, though seldom: the layout compares the lines it draws, and lines keep clear of names. A long name of a zone, or a long label of a `static` link, can widen its zone.
 
 ## Choose the zones
 

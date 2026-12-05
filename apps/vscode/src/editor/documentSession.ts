@@ -1,5 +1,5 @@
 import { findAtOffset, hasFatalError, parse, type SourceMap } from '../dsl';
-import { computeLayout, type Layout } from '../layout';
+import { computeLayout, type Layout, provisionalLayout, type Rect } from '../layout';
 import type { DavDocument } from '../model/types';
 import type { ZonePlanner } from './zonePlanner';
 
@@ -51,7 +51,9 @@ function emptyState(): ValidState {
  * A text with fatal errors is not drawn; the last one that could be stays. A text whose layout
  * takes a search is drawn once the search is done (see `ZonePlanner`), and until then the
  * diagram before it stays too. A cursor position that arrives meanwhile is an offset into text
- * the preview does not show yet, so it waits for that diagram.
+ * the preview does not show yet, so it waits for that diagram. But where the diagram before it
+ * has the same shape, as after a node is renamed, the text is drawn on that layout at once
+ * (`provisionalLayout`), and again if the search places anything elsewhere.
  */
 export class DocumentSession {
   readonly #planner: ZonePlanner;
@@ -121,15 +123,9 @@ export class DocumentSession {
       this.#view.show(this.valid);
       return;
     }
-    this.#awaitingLayout = true;
-    const drawn = () => {
+    const draw = (layout: Layout) => {
       this.#awaitingLayout = false;
-      this.#valid = {
-        dsl,
-        document: parsed.document,
-        layout: computeLayout(parsed.document),
-        sourceMap: parsed.sourceMap,
-      };
+      this.#valid = { dsl, document: parsed.document, layout, sourceMap: parsed.sourceMap };
       this.#view.show(this.#valid);
       if (this.#heldCursorOffset !== null) {
         const offset = this.#heldCursorOffset;
@@ -137,7 +133,37 @@ export class DocumentSession {
         this.cursorMoved(offset);
       }
     };
+    this.#awaitingLayout = true;
+    // A node renamed or a line made dashed can move nodes, but the layout the diagram had still
+    // places all of it: the text is drawn on that at once, and again only if its own differs.
+    const early = provisionalLayout(parsed.document);
+    if (early) draw(early);
     // With no diagram of this document on screen yet, the preview is empty until this one is.
-    this.#planner.whenPlanned(parsed.document, drawn, this.#valid === null);
+    this.#planner.whenPlanned(
+      parsed.document,
+      () => {
+        const layout = computeLayout(parsed.document);
+        if (!early || !sameLayout(early, layout)) draw(layout);
+      },
+      this.#valid === null,
+    );
   }
+}
+
+/** Whether two layouts give every node and group the same place and size. */
+function sameLayout(a: Layout, b: Layout): boolean {
+  const same = (p: Record<string, Rect>, q: Record<string, Rect>): boolean => {
+    const ids = Object.keys(p);
+    return (
+      ids.length === Object.keys(q).length &&
+      ids.every((id) => {
+        const r = p[id];
+        const s = q[id];
+        return (
+          !!r && !!s && r.x === s.x && r.y === s.y && r.width === s.width && r.height === s.height
+        );
+      })
+    );
+  };
+  return same(a.nodes, b.nodes) && same(a.groups, b.groups);
 }

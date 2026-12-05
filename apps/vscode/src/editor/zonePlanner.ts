@@ -49,7 +49,7 @@ export class ZonePlanner {
   /** `urgent` when nothing is on screen until this diagram is: its search then starts at once. */
   whenPlanned(doc: DavDocument, ready: () => void, urgent = false): void {
     const search = pendingLayout(doc);
-    // An edit that left the structure alone: the search under way answers this one too.
+    // An edit of nothing the layout depends on: the search under way answers this one too.
     const same = search ? this.#underWay(search.key) : null;
     this.#drop(same);
     if (!search) {
