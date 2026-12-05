@@ -12,6 +12,7 @@ import type { Rect } from '../layout';
 import type { Point } from './geometry';
 import {
   buildGrid,
+  cornersClash,
   type Grid,
   headingOf,
   occupy,
@@ -148,6 +149,11 @@ function trunkMergesAt(
   return (mode === 1 && back === otherBack) || (mode === 2 && back === otherOn);
 }
 
+/** The two rails have no station in common. */
+function unrelated(a: RouteEdge, b: RouteEdge): boolean {
+  return a.from !== b.from && a.from !== b.to && a.to !== b.from && a.to !== b.to;
+}
+
 function pathTurns(path: readonly number[]): number {
   let turns = 0;
   for (let k = 1; k + 1 < path.length; k++) {
@@ -192,6 +198,10 @@ function evaluatePaths(
         if ((h.from === v.from && h.to === v.to) || (h.from === v.to && h.to === v.from)) continue;
         const otherBack = (((entry >> 2) & 3) + 2) & 3;
         const otherOn = entry & 3;
+        if (cornersClash(back, nd, otherBack, otherOn) && unrelated(h, v)) {
+          crossingsByEdge[idx] = (crossingsByEdge[idx] ?? 0) + 1;
+          crossingsByEdge[vi] = (crossingsByEdge[vi] ?? 0) + 1;
+        }
         if (nd === otherBack || nd === otherOn) continue;
         if (trunkMergesAt(h, v, back, otherBack, otherOn)) continue;
         const crossed =
@@ -384,6 +394,7 @@ export function routeEdges(
             }
             const otherBack = (((entry >> 2) & 3) + 2) & 3;
             const otherOn = entry & 3;
+            if (cornersClash(back, nd, otherBack, otherOn) && unrelated(edge, v)) unrelCross++;
             if (nd === otherBack || nd === otherOn) continue;
             if (trunkMergesAt(edge, v, back, otherBack, otherOn)) continue;
             const crossed =
@@ -391,13 +402,8 @@ export function routeEdges(
                 ? straightNd && otherOn === ((otherBack + 2) & 3)
                 : pathCrossesAt(vertexRoutes, entry, path, k, W, d, nd);
             if (crossed) {
-              const shares =
-                edge.from === v.from ||
-                edge.from === v.to ||
-                edge.to === v.from ||
-                edge.to === v.to;
-              if (shares) sharedCross++;
-              else unrelCross++;
+              if (unrelated(edge, v)) unrelCross++;
+              else sharedCross++;
             }
           }
         }

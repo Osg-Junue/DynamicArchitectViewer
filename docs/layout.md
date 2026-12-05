@@ -186,7 +186,8 @@ Rails are routed after layout by `routeEdges` in `scene/route.ts` once per arran
    | Length | 1 per unit |
    | Turns (1st / 2nd / 3rd+) | 40 / 52 / 115 |
    | Crossing an unrelated route | 160 |
-   | Crossing a route sharing one endpoint | 40; 0 between the same pair |
+   | Crossing a route sharing one endpoint | 40 (120 when a rail is routed again); 0 between the same pair |
+   | Turning at a crossing where an unrelated route turns, unless one corner lies inside the other | 160 |
    | Length inside a foreign zone or outside shared LCA container | 4 per unit (`THROUGH`) |
    | Hugging a zone border (`< 5` units clearance) | `2.5` per unit (`ALONG_BORDER`) |
    | Shared stretch | 6–25% per shared-endpoint route; 35–65% per unrelated route |

@@ -720,6 +720,24 @@ export function crossesAt(
   return false;
 }
 
+/**
+ * Whether two corners at one crossing read as something else than two corners. They do unless one
+ * lies inside the other (the same two arms): back to back they read as two rails that cross, and
+ * with one arm in common and the other two in line as one rail that runs straight on.
+ */
+export function cornersClash(
+  back: number,
+  on: number,
+  otherBack: number,
+  otherOn: number,
+): boolean {
+  return (
+    on !== ((back + 2) & 3) &&
+    otherOn !== ((otherBack + 2) & 3) &&
+    !((back === otherBack && on === otherOn) || (back === otherOn && on === otherBack))
+  );
+}
+
 /** Checks whether a materialized grid path crosses `other` at vertex index `k`. */
 export function pathCrossesAt(
   vertexRoutes: Grid['vertexRoutes'],

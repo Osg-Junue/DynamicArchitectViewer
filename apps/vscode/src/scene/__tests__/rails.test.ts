@@ -20,7 +20,7 @@ import {
 import { fitText, type ResolvedView, resolveView, textWidth } from '../index';
 import { edgeLabelArea, nodeBody, stationArea } from '../rails';
 import { type RouteEdge, type RouteNode, routeEdges } from '../route';
-import { buildGrid, crossesAt, occupy, passage, RAIL_WIDTH } from '../routeGrid';
+import { buildGrid, cornersClash, crossesAt, occupy, passage, RAIL_WIDTH } from '../routeGrid';
 import { RouteSearch } from '../routeSearch';
 import { LARGE_DIAGRAMS } from './helpers';
 
@@ -530,6 +530,44 @@ describe('two routes at a crossing', () => {
   it('are not said to cross while they run on together', () => {
     const other = passage(1, RIGHT, RIGHT);
     expect(crossesAt([], other, RIGHT, RIGHT, noWayBack)).toBe(false);
+  });
+
+  it('read as something else where both turn and neither corner lies inside the other', () => {
+    // each corner by its two arms: the sides of the crossing its stretches lie on
+    const LEFT = 2;
+    // back to back: read as two rails that cross
+    expect(cornersClash(LEFT, DOWN, RIGHT, UP)).toBe(true);
+    // one arm in common: the arms to the left and to the right read as one rail
+    expect(cornersClash(LEFT, DOWN, RIGHT, DOWN)).toBe(true);
+    // the same two arms: one corner inside the other
+    expect(cornersClash(LEFT, DOWN, DOWN, LEFT)).toBe(false);
+    // one of the two runs straight through
+    expect(cornersClash(LEFT, DOWN, UP, DOWN)).toBe(false);
+    expect(cornersClash(LEFT, RIGHT, UP, RIGHT)).toBe(false);
+  });
+
+  it('do not turn back to back at one crossing where another way is open', () => {
+    // `a -> b` runs east and turns south; `c -> d` runs west and turns north. The crossing of the
+    // row of `a` and `c` with the column of `b` and `d` is the corner of the shortest way for
+    // both, and a node stands on the other corner of each. Turning there back to back, the two
+    // rails would read as one from `a` to `c` crossing one from `d` to `b`.
+    const nodes = [
+      node(100, 400),
+      node(400, 700),
+      node(700, 400),
+      node(400, 100),
+      node(100, 700),
+      node(700, 100),
+    ];
+    const rails = routeEdges(nodes, [], [], [edge('ab', 0, 1), edge('cd', 2, 3)]);
+    const corners = (id: string) => (rails.get(id)?.points ?? []).slice(1, -1);
+    expect(corners('ab').length).toBeGreaterThan(0);
+    expect(corners('cd').length).toBeGreaterThan(0);
+    for (const p of corners('ab')) {
+      for (const q of corners('cd')) {
+        expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(RAIL_WIDTH * 2);
+      }
+    }
   });
 
   describe('that have run together', () => {

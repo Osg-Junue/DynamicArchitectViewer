@@ -1,6 +1,7 @@
 import { edgeHubRole, type HubRole, type RouteEdge, type RouteNode } from './route';
 import {
   ALONG_BORDER,
+  cornersClash,
   type Grid,
   headingOf,
   type Lane,
@@ -39,6 +40,11 @@ const PORT_MIX_COST = 6;
 const DEFAULT_TRUNK_MULT = 1.0;
 /** What crossing another unrelated route costs, as a length. */
 const CROSS = 160;
+/**
+ * Turning at a crossing where an unrelated rail turns, the two corners not one inside the other,
+ * costs this many crossings: the drawing would read as a crossing, or as one rail running on.
+ */
+const CLASH = 1;
 /**
  * What crossing a route that shares one station with the link costs in Pass 0, as a share of
  * `CROSS`. Kept low (`0.25`) during initial skeleton routing so rails do not take 3-turn
@@ -859,6 +865,7 @@ export class RouteSearch {
             if (shared === 2) continue;
             const otherBack = (((other >> 2) & 3) + 2) & 3;
             const otherOn = other & 3;
+            if (shared === 0 && cornersClash(back, nd, otherBack, otherOn)) crossCnt += CLASH;
             if (nd === otherBack || nd === otherOn) continue;
             if ((shared === 3 && back === otherBack) || (shared === 4 && back === otherOn)) {
               continue;
@@ -1282,6 +1289,25 @@ export class RouteSearch {
     return extra;
   }
 
+  /** The corners of unrelated rails at crossing `p` that a turn from heading `d` to `nd` stands against. */
+  #clashesAt(p: number, d: number, nd: number): number {
+    const list = this.#grid.vertexRoutes[p];
+    if (!list) return 0;
+    const friend = this.#friend;
+    const back = (d + 2) & 3;
+    let count = 0;
+    for (let m = 0; m < list.length; m++) {
+      const other = list[m] as number;
+      if (
+        friend[other >> 4] === 0 &&
+        cornersClash(back, nd, (((other >> 2) & 3) + 2) & 3, other & 3)
+      ) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   #vertexCrossCnt(
     state: number,
     p: number,
@@ -1594,7 +1620,7 @@ export class RouteSearch {
 
         if (vMask !== 0) {
           const maxAllowed = Math.min(cutoff - h, bestCap);
-          const crossCnt = this.#vertexCrossCnt(
+          let crossCnt = this.#vertexCrossCnt(
             state,
             p,
             d,
@@ -1605,6 +1631,7 @@ export class RouteSearch {
             run,
             (maxAllowed - total) / CROSS + 1e-9,
           );
+          if (nd !== d) crossCnt += CLASH * this.#clashesAt(p, d, nd);
           if (crossCnt > 0) {
             step += CROSS * crossCnt;
             total = cost + (step + endExtra);
