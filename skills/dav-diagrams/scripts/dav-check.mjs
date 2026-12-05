@@ -3891,6 +3891,11 @@ function An(e, t) {
 			H[n].push(e), U[n].push(G[n]);
 		}
 	}
+	let ie = re.map((e) => Int32Array.from(e)), ae = H.map((e) => Int32Array.from(e)), oe = U.map((e) => Uint8Array.from(e)), q = O.length, J = new Int32Array(q), se = new Int32Array(q), ce = new Int32Array(q), le = new Int32Array(q), ue = new Int32Array(q), de = new Uint8Array(q), fe = new Uint8Array(q), pe = new Float64Array(q);
+	for (let e = 0; e < q; e++) {
+		let t = O[e];
+		J[e] = t.u, se[e] = t.v, ce[e] = t.cu, le[e] = t.cv, ue[e] = t.lca, de[e] = t.kind, fe[e] = +!!t.main, pe[e] = t.w;
+	}
 	return {
 		n: l,
 		ids: r,
@@ -3918,9 +3923,17 @@ function An(e, t) {
 		linked: ee,
 		boxLinked: te,
 		closing: D,
-		rulesEdges: re.map((e) => Int32Array.from(e)),
-		subtreeEdges: H.map((e) => Int32Array.from(e)),
-		subtreeEdgeMask: U.map((e) => Uint8Array.from(e))
+		rulesEdges: ie,
+		subtreeEdges: ae,
+		subtreeEdgeMask: oe,
+		eU: J,
+		eV: se,
+		eCu: ce,
+		eCv: le,
+		eLca: ue,
+		eKind: de,
+		eMain: fe,
+		eW: pe
 	};
 }
 function jn(e, t, n, r, i, a) {
@@ -4091,11 +4104,11 @@ var Mn = class {
 	xW;
 	xRel;
 	xHasIn;
-	xHasOut;
-	xEdgeT;
 	xEdgeH;
 	xEdgeL;
-	xEdgeLen;
+	vOwner;
+	vStart;
+	vEnd;
 	listBuf;
 	boxSt;
 	listLen = 0;
@@ -4103,11 +4116,7 @@ var Mn = class {
 	sweepStamp = 0;
 	flowBuf;
 	stillBuf;
-	rxStart;
-	rxFill;
 	rxX;
-	rxOutHead;
-	rxOutLen;
 	rxMark;
 	rxReachStamp = 0;
 	rxSt;
@@ -4283,13 +4292,13 @@ var Mn = class {
 		for (let t of this.pinsOf) t?.sort((t, n) => e.flowIdx[t] - e.flowIdx[n] || t - n);
 		this.hasAnyPin = r, this.ordBuf = new Int32Array(Math.max(1, e.edges.length)), this.minxBuf = new Float64Array(Math.max(1, e.edges.length)), this.intGapY = Number.isInteger(t.gapLinked) && Number.isInteger(t.gapBox) && Number.isInteger(t.gapFlowY) && Number.isInteger(t.gapPeerY);
 		let i = Math.min(t.gapBox, t.gapLinked, t.gapFlowX, t.gapPeerX), a = Math.max(t.gapBox, t.gapLinked, t.gapFlowX, t.gapPeerX);
-		this.fastX = Number.isInteger(t.gapLinked) && Number.isInteger(t.gapBox) && Number.isInteger(t.gapFlowX) && Number.isInteger(t.gapPeerX) && i >= 0 && X + i >= a, this.yDirty = new Uint8Array(n).fill(1), this.yH = new Float64Array(n), this.yRel = new Float64Array(n), this.yOrdBuf = new Int32Array(n), this.xDirty = new Uint8Array(n).fill(1), this.xW = new Float64Array(n), this.xRel = new Float64Array(n), this.xHasIn = new Uint8Array(n), this.xHasOut = new Uint8Array(n), this.xEdgeT = Array(n).fill(void 0), this.xEdgeH = Array(n).fill(void 0), this.xEdgeL = Array(n).fill(void 0), this.xEdgeLen = new Int32Array(n), this.listBuf = new Int32Array(n), this.boxSt = new Int32Array(n);
-		let o = Math.max(1, e.edges.length);
-		this.sweepTurnMark = new Int32Array(o), this.flowBuf = new Int32Array(o), this.stillBuf = new Int32Array(o);
-		let s = 2 * n;
-		this.rxStart = new Int32Array(s + 1), this.rxFill = new Int32Array(s), this.rxX = new Float64Array(s);
-		let c = Math.max(16, 4 * n);
-		this.rxOutHead = new Int32Array(c), this.rxOutLen = new Float64Array(c), this.rxMark = new Int32Array(s), this.rxSt = new Int32Array(s), this.rxInSt = new Int32Array(s), this.rxExtraHead = new Int32Array(s), this.rxExtraMark = new Int32Array(s), this.rxExtraTo = new Int32Array(o), this.rxExtraNext = new Int32Array(o), this.nodesBuf = new Int32Array(n), this.byYId = new Int32Array(n), this.byYTop = new Float64Array(n), this.byYLeft = new Float64Array(n), this.byXId = new Int32Array(n), this.byXLeft = new Float64Array(n), this.byXTop = new Float64Array(n), this.nodeYLo = new Int32Array(n), this.nodeYHi = new Int32Array(n), this.nodeXLo = new Int32Array(n), this.nodeXHi = new Int32Array(n), this.touchedBuf = new Int32Array(n), this.segAx = new Float64Array(o), this.segAy = new Float64Array(o), this.segBx = new Float64Array(o), this.segBy = new Float64Array(o), this.segMaxX = new Float64Array(o), this.segMinY = new Float64Array(o), this.segMaxY = new Float64Array(o), this.segU = new Int32Array(o), this.segV = new Int32Array(o), this.pMinX = new Float64Array(o), this.pMaxX = new Float64Array(o), this.pMinY = new Float64Array(o), this.pMaxY = new Float64Array(o), this.pAx = new Float64Array(o), this.pAy = new Float64Array(o), this.pBx = new Float64Array(o), this.pBy = new Float64Array(o), this.pDx = new Float64Array(o), this.pDy = new Float64Array(o), this.pU = new Int32Array(o), this.pV = new Int32Array(o), this.lastHit = new Int32Array(o), this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
+		this.fastX = Number.isInteger(t.gapLinked) && Number.isInteger(t.gapBox) && Number.isInteger(t.gapFlowX) && Number.isInteger(t.gapPeerX) && i >= 0 && X + i >= a, this.yDirty = new Uint8Array(n).fill(1), this.yH = new Float64Array(n), this.yRel = new Float64Array(n), this.yOrdBuf = new Int32Array(n), this.xDirty = new Uint8Array(n).fill(1), this.xW = new Float64Array(n), this.xRel = new Float64Array(n), this.xHasIn = new Uint8Array(n), this.xEdgeH = Array(n).fill(void 0), this.xEdgeL = Array(n).fill(void 0);
+		let o = 2 * n;
+		this.vOwner = new Int32Array(o), this.vStart = new Int32Array(o), this.vEnd = new Int32Array(o);
+		for (let t = 0; t < n; t++) e.isGroup[t] ? (this.vOwner[2 * t] = t, t > 0 && (this.vOwner[2 * t + 1] = e.parent[t])) : this.vOwner[2 * t] = e.parent[t];
+		this.listBuf = new Int32Array(n), this.boxSt = new Int32Array(n);
+		let s = Math.max(1, e.edges.length);
+		this.sweepTurnMark = new Int32Array(s), this.flowBuf = new Int32Array(s), this.stillBuf = new Int32Array(s), this.rxX = new Float64Array(o), this.rxMark = new Int32Array(o), this.rxSt = new Int32Array(o), this.rxInSt = new Int32Array(o), this.rxExtraHead = new Int32Array(o), this.rxExtraMark = new Int32Array(o), this.rxExtraTo = new Int32Array(s), this.rxExtraNext = new Int32Array(s), this.nodesBuf = new Int32Array(n), this.byYId = new Int32Array(n), this.byYTop = new Float64Array(n), this.byYLeft = new Float64Array(n), this.byXId = new Int32Array(n), this.byXLeft = new Float64Array(n), this.byXTop = new Float64Array(n), this.nodeYLo = new Int32Array(n), this.nodeYHi = new Int32Array(n), this.nodeXLo = new Int32Array(n), this.nodeXHi = new Int32Array(n), this.touchedBuf = new Int32Array(n), this.segAx = new Float64Array(s), this.segAy = new Float64Array(s), this.segBx = new Float64Array(s), this.segBy = new Float64Array(s), this.segMaxX = new Float64Array(s), this.segMinY = new Float64Array(s), this.segMaxY = new Float64Array(s), this.segU = new Int32Array(s), this.segV = new Int32Array(s), this.pMinX = new Float64Array(s), this.pMaxX = new Float64Array(s), this.pMinY = new Float64Array(s), this.pMaxY = new Float64Array(s), this.pAx = new Float64Array(s), this.pAy = new Float64Array(s), this.pBx = new Float64Array(s), this.pBy = new Float64Array(s), this.pDx = new Float64Array(s), this.pDy = new Float64Array(s), this.pU = new Int32Array(s), this.pV = new Int32Array(s), this.lastHit = new Int32Array(s), this.rootIso = new Uint8Array(n), this.piece = new Int32Array(n).fill(-1);
 		{
 			let t = e.kids[0], n = new Map(t.map((e) => [e, e])), r = (e) => {
 				let t = e;
@@ -4329,11 +4338,11 @@ var Mn = class {
 		for (let i = e; i >= 0 && (!n[i] || !r[i]); i = t[i]) n[i] = 1, r[i] = 1;
 	}
 	ensureXCap(e, t) {
-		let n = this.xEdgeT[e];
+		let n = this.xEdgeH[e];
 		if (n && n.length >= t) return;
 		let r = n ? n.length * 2 : 16;
 		for (; r < t;) r *= 2;
-		this.xEdgeT[e] = new Int32Array(r), this.xEdgeH[e] = new Int32Array(r), this.xEdgeL[e] = new Float64Array(r);
+		this.xEdgeH[e] = new Int32Array(r), this.xEdgeL[e] = new Float64Array(r);
 	}
 	updateX(e) {
 		let t = this.m, n = t.kids[e], r = this.active, i = t.isGroup, a = this.xDirty;
@@ -4349,39 +4358,36 @@ var Mn = class {
 			for (; a >= 0 && s[o[a]] > i;) o[a + 1] = o[a], a--;
 			o[a + 1] = t, c++;
 		}
-		let l = e === 0 ? 0 : xn, u = this.xW;
+		let l = e === 0 ? 0 : xn, u = this.xW, d = this.vStart, f = this.vEnd, p = 2 * e, m = p + 1;
 		if (c === 0) {
 			let t = e === 0 ? 0 : fn.width + 2 * xn;
-			u[e] = t, t > 0 ? (this.ensureXCap(e, 1), this.xEdgeT[e][0] = 2 * e, this.xEdgeH[e][0] = 2 * e + 1, this.xEdgeL[e][0] = t, this.xEdgeLen[e] = 1) : this.xEdgeLen[e] = 0, a[e] = 0;
+			u[e] = t, d[p] = 0, t > 0 ? (this.ensureXCap(e, 1), this.xEdgeH[e][0] = m, this.xEdgeL[e][0] = t, f[p] = 1) : f[p] = 0, a[e] = 0;
 			return;
 		}
 		this.ensureXCap(e, (c * (c - 1) >> 1) + 2 * c);
-		let d = this.xEdgeT[e], f = this.xEdgeH[e], p = this.xEdgeL[e], m = 0, h = this.xRel, g = this.xHasIn, _ = this.xHasOut;
+		let h = this.xEdgeH[e], g = this.xEdgeL[e], _ = 0, v = this.xRel, y = this.xHasIn;
+		for (let e = 0; e < c; e++) v[o[e]] = l, y[e] = 0;
+		let b = this.pm, x = this.layered[e] && this.orient[e] === 1 ? this.prm.gapPeerX : this.prm.gapFlowX, S = this.prm.gapBox, C = this.prm.gapLinked, w = t.boxLinked, T = t.n, E = 0;
 		for (let e = 0; e < c; e++) {
-			let t = o[e];
-			h[t] = l, g[e] = 0, _[e] = 0;
-		}
-		let v = this.pm, y = this.layered[e] && this.orient[e] === 1 ? this.prm.gapPeerX : this.prm.gapFlowX, b = this.prm.gapBox, x = this.prm.gapLinked, S = t.boxLinked, C = t.n, w = 0;
-		for (let e = 0; e < c; e++) {
-			let t = o[e], n = i[t] !== 0, r = h[t] + (n ? u[t] : X), a = r + l;
-			a > w && (w = a);
-			let s = n ? 2 * t + 1 : 2 * t, T = v[t], E = 2147483647;
+			let t = o[e], n = i[t] !== 0, r = v[t] + (n ? u[t] : X), a = r + l;
+			a > E && (E = a);
+			let s = n ? 2 * t + 1 : 2 * t, p = _;
+			d[s] = p;
+			let D = b[t], O = 2147483647;
 			for (let a = e + 1; a < c; a++) {
-				let c = o[a], l = v[c];
-				if (T >= l || l > E) continue;
-				E = l, _[e] = 1, g[a] = 1;
-				let u = n || i[c] ? S.has(t < c ? t * C + c : c * C + t) ? x : b : y;
-				d[m] = s, f[m] = 2 * c, p[m] = n ? u : X + u, m++;
-				let w = r + u;
-				w > h[c] && (h[c] = w);
+				let e = o[a], s = b[e];
+				if (D >= s || s > O) continue;
+				O = s, y[a] = 1;
+				let c = n || i[e] ? w.has(t < e ? t * T + e : e * T + t) ? C : S : x;
+				h[_] = 2 * e, g[_] = n ? c : X + c, _++;
+				let l = r + c;
+				l > v[e] && (v[e] = l);
 			}
+			_ === p && (h[_] = m, g[_] = n ? l : X + l, _++), f[s] = _;
 		}
-		let T = 2 * e, E = T + 1;
-		for (let e = 0; e < c; e++) {
-			let t = o[e];
-			g[e] || (d[m] = T, f[m] = 2 * t, p[m] = l, m++), _[e] || (i[t] ? (d[m] = 2 * t + 1, f[m] = E, p[m] = l) : (d[m] = 2 * t, f[m] = E, p[m] = X + l), m++);
-		}
-		this.xEdgeLen[e] = m, u[e] = w, a[e] = 0;
+		d[p] = _;
+		for (let e = 0; e < c; e++) y[e] || (h[_] = 2 * o[e], g[_] = l, _++);
+		f[p] = _, u[e] = E, a[e] = 0;
 	}
 	fillBoxes(e) {
 		let t = this.m, n = t.isGroup, r = t.kids, i = this.active, a = this.listBuf, o = this.boxSt, s = this.memb, c = ++this.membId, l = this.lastSolveFast && e === this.lastSolveS, u = this.lastSolveLen, d = 0, f = 0;
@@ -4408,104 +4414,86 @@ var Mn = class {
 				o[2 * t] = c, r[t] && (o[2 * t + 1] = c + n[t]);
 			}
 		} else return o[2 * e] = 0, this.sweepStamp++, this.curHasSweepTurn = !1, o;
-		let s = ++this.sweepStamp, c = !1, l = this.sweepTurnMark, u = n.rulesEdges[e], d = n.edges, f = this.memb, p = this.membId, m = this.pp, h = this.pm, g = this.layered, _ = this.orient, v = this.bandOf, y = this.rowTail, b = this.rowHead, x = this.prm.useShared, S = this.sharedLine, C = this.prm.staticRule, w = this.flowBuf, T = this.stillBuf, E = 0, D = 0, O = !1;
+		let s = ++this.sweepStamp, c = !1, l = this.sweepTurnMark, u = n.rulesEdges[e], d = n.eU, f = n.eV, p = n.eCu, m = n.eCv, h = n.eLca, g = n.eKind, _ = this.memb, v = this.membId, y = this.pp, b = this.pm, x = this.layered, S = this.orient, C = this.bandOf, w = this.rowTail, T = this.rowHead, E = this.prm.useShared, D = this.sharedLine, O = this.prm.staticRule, k = this.flowBuf, A = this.stillBuf, j = 0, M = 0, N = !1;
 		for (let e = 0; e < u.length; e++) {
-			let t = u[e], n = d[t];
-			if (f[n.u] !== p || f[n.v] !== p) continue;
-			let r = n.cu, i = n.cv;
-			if (m[r] < m[i] ? h[r] < h[i] : h[i] < h[r]) continue;
-			let a = n.lca;
-			g[a] && _[a] >= 2 && v[i] > v[r] ? v[i] === v[r] + 1 && y[r] === 1 && b[i] === 1 && (l[t] = s, c = !0) : x > 0 && S[t] === x || (n.kind === 0 ? (w[E++] = t, o[2 * n.v] < o[2 * n.u] && (O = !0)) : n.kind === 2 && C > 0 && (T[D++] = t, o[2 * n.v] < o[2 * n.u] && (O = !0)));
-		}
-		if (this.curHasSweepTurn = c, !O) return o;
-		for (let e = 0; e < D; e++) w[E++] = T[e];
-		let k = 2 * n.n, A = this.rxStart;
-		A.fill(0, 0, k + 1);
-		let j = this.xEdgeT, M = this.xEdgeH, N = this.xEdgeL, P = this.xEdgeLen, F = 0;
-		for (let e = 0; e < t; e++) {
-			let t = a[e];
-			if (!r[t]) continue;
-			let n = P[t];
-			if (n === 0) continue;
-			F += n;
-			let i = j[t];
-			for (let e = 0; e < n; e++) {
-				let t = i[e] + 1;
-				A[t] = A[t] + 1;
+			let t = u[e], n = d[t], r = f[t];
+			if (_[n] !== v || _[r] !== v) continue;
+			let i = p[t], a = m[t];
+			if (y[i] < y[a] ? b[i] < b[a] : b[a] < b[i]) continue;
+			let P = h[t];
+			if (x[P] && S[P] >= 2 && C[a] > C[i]) C[a] === C[i] + 1 && w[i] === 1 && T[a] === 1 && (l[t] = s, c = !0);
+			else if (!(E > 0 && D[t] === E)) {
+				let e = g[t];
+				e === 0 ? (k[j++] = t, o[2 * r] < o[2 * n] && (N = !0)) : e === 2 && O > 0 && (A[M++] = t, o[2 * r] < o[2 * n] && (N = !0));
 			}
 		}
-		for (let e = 0; e < k; e++) A[e + 1] = A[e + 1] + A[e];
-		if (F > this.rxOutHead.length) {
-			let e = this.rxOutHead.length * 2;
-			for (; e < F;) e *= 2;
-			this.rxOutHead = new Int32Array(e), this.rxOutLen = new Float64Array(e);
-		}
-		let ee = this.rxOutHead, te = this.rxOutLen, ne = this.rxFill;
-		for (let e = 0; e < k; e++) ne[e] = A[e];
-		for (let e = 0; e < t; e++) {
-			let t = a[e];
-			if (!r[t]) continue;
-			let n = P[t];
-			if (n === 0) continue;
-			let i = j[t], o = M[t], s = N[t];
-			for (let e = 0; e < n; e++) {
-				let t = i[e], n = ne[t];
-				ne[t] = n + 1, ee[n] = o[e], te[n] = s[e];
-			}
-		}
-		let I = this.rxMark, L = this.rxSt, R = this.rxInSt, z = this.rxExtraHead, B = this.rxExtraMark, V = this.rxExtraTo, re = this.rxExtraNext, H = ++this.rxExtraStamp, U = 0, W = this.rxReachStamp, G = this.rxRaiseStamp;
-		for (let e = 0; e < E; e++) {
-			let t = d[w[e]], n = 2 * t.u, r = 2 * t.v, i = o[n], a = o[r];
+		if (this.curHasSweepTurn = c, !N) return o;
+		for (let e = 0; e < M; e++) k[j++] = A[e];
+		let P = this.xEdgeH, F = this.xEdgeL, ee = this.vOwner, te = this.vStart, ne = this.vEnd, I = 2 * e + 1, L = this.rxMark, R = this.rxSt, z = this.rxInSt, B = this.rxExtraHead, V = this.rxExtraMark, re = this.rxExtraTo, H = this.rxExtraNext, U = ++this.rxExtraStamp, W = 0, G = this.rxReachStamp, K = this.rxRaiseStamp;
+		for (let e = 0; e < j; e++) {
+			let t = k[e], n = 2 * d[t], r = 2 * f[t], i = o[n], a = o[r];
 			if (a <= i) {
-				W++;
+				G++;
 				let e = 0;
-				L[e++] = r, I[r] = W;
+				R[e++] = r, L[r] = G;
 				let t = !1;
 				for (; e > 0;) {
-					let r = L[--e];
-					for (let a = A[r], s = A[r + 1]; a < s; a++) {
-						let r = ee[a];
-						if (r === n) {
-							t = !0;
-							break;
+					let r = R[--e];
+					if (r !== I) {
+						let a = te[r], s = ne[r];
+						if (a < s) {
+							let c = P[ee[r]];
+							for (let r = a; r < s; r++) {
+								let a = c[r];
+								if (a === n) {
+									t = !0;
+									break;
+								}
+								L[a] !== G && (L[a] = G, o[a] <= i && (R[e++] = a));
+							}
+							if (t) break;
 						}
-						I[r] !== W && (I[r] = W, o[r] <= i && (L[e++] = r));
 					}
-					if (t) break;
-					if (B[r] === H) {
-						for (let a = z[r]; a !== -1; a = re[a]) {
-							let r = V[a];
+					if (V[r] === U) {
+						for (let a = B[r]; a !== -1; a = H[a]) {
+							let r = re[a];
 							if (r === n) {
 								t = !0;
 								break;
 							}
-							I[r] !== W && (I[r] = W, o[r] <= i && (L[e++] = r));
+							L[r] !== G && (L[r] = G, o[r] <= i && (R[e++] = r));
 						}
 						if (t) break;
 					}
 				}
 				if (t) continue;
 			}
-			let s = U++;
-			if (V[s] = r, re[s] = B[n] === H ? z[n] : -1, B[n] = H, z[n] = s, a < i) {
-				o[r] = i, G++;
+			let s = W++;
+			if (re[s] = r, H[s] = V[n] === U ? B[n] : -1, V[n] = U, B[n] = s, a < i) {
+				o[r] = i, K++;
 				let e = 0;
-				for (L[e++] = r, R[r] = G; e > 0;) {
-					let t = L[--e];
-					R[t] = 0;
+				for (R[e++] = r, z[r] = K; e > 0;) {
+					let t = R[--e];
+					z[t] = 0;
 					let n = o[t];
-					for (let r = A[t], i = A[t + 1]; r < i; r++) {
-						let t = ee[r], i = n + te[r];
-						o[t] < i && (o[t] = i, R[t] !== G && (R[t] = G, L[e++] = t));
+					if (t !== I) {
+						let r = te[t], i = ne[t];
+						if (r < i) {
+							let a = ee[t], s = P[a], c = F[a];
+							for (let t = r; t < i; t++) {
+								let r = s[t], i = n + c[t];
+								o[r] < i && (o[r] = i, z[r] !== K && (z[r] = K, R[e++] = r));
+							}
+						}
 					}
-					if (B[t] === H) for (let r = z[t]; r !== -1; r = re[r]) {
-						let t = V[r];
-						o[t] < n && (o[t] = n, R[t] !== G && (R[t] = G, L[e++] = t));
+					if (V[t] === U) for (let r = B[t]; r !== -1; r = H[r]) {
+						let t = re[r];
+						o[t] < n && (o[t] = n, z[t] !== K && (z[t] = K, R[e++] = t));
 					}
 				}
 			}
 		}
-		return this.rxReachStamp = W, this.rxRaiseStamp = G, o;
+		return this.rxReachStamp = G, this.rxRaiseStamp = K, o;
 	}
 	updateY(e) {
 		let t = this.m, n = t.kids[e], r = this.active, i = t.isGroup, a = this.yDirty;

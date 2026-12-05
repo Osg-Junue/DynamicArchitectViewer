@@ -285,6 +285,15 @@ interface Model {
   subtreeEdges: Int32Array[];
   /** Parallel bitmask to subtreeEdges[s]: bit 1 = inU, bit 2 = inV. */
   subtreeEdgeMask: Uint8Array[];
+  /** Structure-of-Arrays edge fields for cache-friendly inner loops. */
+  eU: Int32Array;
+  eV: Int32Array;
+  eCu: Int32Array;
+  eCv: Int32Array;
+  eLca: Int32Array;
+  eKind: Uint8Array;
+  eMain: Uint8Array;
+  eW: Float64Array;
 }
 
 export function buildModel(doc: DavDocument, prm: FlowParams): Model {
@@ -790,6 +799,26 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const rulesEdges: Int32Array[] = rulesBuckets.map((b) => Int32Array.from(b));
   const subtreeEdges: Int32Array[] = subEdgeBuckets.map((b) => Int32Array.from(b));
   const subtreeEdgeMask: Uint8Array[] = subMaskBuckets.map((b) => Uint8Array.from(b));
+  const ne = edges.length;
+  const eU = new Int32Array(ne);
+  const eV = new Int32Array(ne);
+  const eCu = new Int32Array(ne);
+  const eCv = new Int32Array(ne);
+  const eLca = new Int32Array(ne);
+  const eKind = new Uint8Array(ne);
+  const eMain = new Uint8Array(ne);
+  const eW = new Float64Array(ne);
+  for (let ei = 0; ei < ne; ei++) {
+    const e = edges[ei] as Edge;
+    eU[ei] = e.u;
+    eV[ei] = e.v;
+    eCu[ei] = e.cu;
+    eCv[ei] = e.cv;
+    eLca[ei] = e.lca;
+    eKind[ei] = e.kind;
+    eMain[ei] = e.main ? 1 : 0;
+    eW[ei] = e.w;
+  }
   return {
     n,
     ids,
@@ -820,6 +849,14 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     rulesEdges,
     subtreeEdges,
     subtreeEdgeMask,
+    eU,
+    eV,
+    eCu,
+    eCv,
+    eLca,
+    eKind,
+    eMain,
+    eW,
   };
 }
 
@@ -1126,11 +1163,11 @@ export class Engine {
   private readonly xW: Float64Array;
   private readonly xRel: Float64Array;
   private readonly xHasIn: Uint8Array;
-  private readonly xHasOut: Uint8Array;
-  private readonly xEdgeT: Array<Int32Array | undefined>;
   private readonly xEdgeH: Array<Int32Array | undefined>;
   private readonly xEdgeL: Array<Float64Array | undefined>;
-  private readonly xEdgeLen: Int32Array;
+  private readonly vOwner: Int32Array;
+  private readonly vStart: Int32Array;
+  private readonly vEnd: Int32Array;
   private readonly listBuf: Int32Array;
   private readonly boxSt: Int32Array;
   private listLen = 0;
@@ -1138,11 +1175,7 @@ export class Engine {
   private sweepStamp = 0;
   private readonly flowBuf: Int32Array;
   private readonly stillBuf: Int32Array;
-  private readonly rxStart: Int32Array;
-  private readonly rxFill: Int32Array;
   private readonly rxX: Float64Array;
-  private rxOutHead: Int32Array;
-  private rxOutLen: Float64Array;
   private readonly rxMark: Int32Array;
   private rxReachStamp = 0;
   private readonly rxSt: Int32Array;
@@ -1432,24 +1465,27 @@ export class Engine {
     this.xW = new Float64Array(n);
     this.xRel = new Float64Array(n);
     this.xHasIn = new Uint8Array(n);
-    this.xHasOut = new Uint8Array(n);
-    this.xEdgeT = new Array(n).fill(undefined);
     this.xEdgeH = new Array(n).fill(undefined);
     this.xEdgeL = new Array(n).fill(undefined);
-    this.xEdgeLen = new Int32Array(n);
+    const nv = 2 * n;
+    this.vOwner = new Int32Array(nv);
+    this.vStart = new Int32Array(nv);
+    this.vEnd = new Int32Array(nv);
+    for (let b = 0; b < n; b++) {
+      if (m.isGroup[b]) {
+        this.vOwner[2 * b] = b;
+        if (b > 0) this.vOwner[2 * b + 1] = m.parent[b] as number;
+      } else {
+        this.vOwner[2 * b] = m.parent[b] as number;
+      }
+    }
     this.listBuf = new Int32Array(n);
     this.boxSt = new Int32Array(n);
     const maxE = Math.max(1, m.edges.length);
     this.sweepTurnMark = new Int32Array(maxE);
     this.flowBuf = new Int32Array(maxE);
     this.stillBuf = new Int32Array(maxE);
-    const nv = 2 * n;
-    this.rxStart = new Int32Array(nv + 1);
-    this.rxFill = new Int32Array(nv);
     this.rxX = new Float64Array(nv);
-    const initCap = Math.max(16, 4 * n);
-    this.rxOutHead = new Int32Array(initCap);
-    this.rxOutLen = new Float64Array(initCap);
     this.rxMark = new Int32Array(nv);
     this.rxSt = new Int32Array(nv);
     this.rxInSt = new Int32Array(nv);
@@ -1562,16 +1598,18 @@ export class Engine {
   }
 
   private ensureXCap(g: number, need: number): void {
-    const cur = this.xEdgeT[g];
+    const cur = this.xEdgeH[g];
     if (cur && cur.length >= need) return;
     let cap = cur ? cur.length * 2 : 16;
     while (cap < need) cap *= 2;
-    this.xEdgeT[g] = new Int32Array(cap);
     this.xEdgeH[g] = new Int32Array(cap);
     this.xEdgeL[g] = new Float64Array(cap);
   }
 
-  /** Computes relative child lefts, total width, and Hasse-reduced intra-group X constraints for group g. */
+  /**
+   * Computes relative child lefts, total width, and Hasse-reduced intra-group X constraints for group g,
+   * stored directly in per-vertex contiguous slices (vStart[v]..vEnd[v] into xEdgeH[g]/xEdgeL[g]).
+   */
   private updateX(g: number): void {
     const m = this.m;
     const kids = m.kids[g] as number[];
@@ -1599,34 +1637,34 @@ export class Engine {
     }
     const pad = g === 0 ? 0 : PAD;
     const xW = this.xW;
+    const vStart = this.vStart;
+    const vEnd = this.vEnd;
+    const g2 = 2 * g;
+    const g2r = g2 + 1;
     if (nk === 0) {
       const w = g === 0 ? 0 : EMPTY_GROUP_CONTENT.width + 2 * PAD;
       xW[g] = w;
+      vStart[g2] = 0;
       if (w > 0) {
         this.ensureXCap(g, 1);
-        (this.xEdgeT[g] as Int32Array)[0] = 2 * g;
-        (this.xEdgeH[g] as Int32Array)[0] = 2 * g + 1;
+        (this.xEdgeH[g] as Int32Array)[0] = g2r;
         (this.xEdgeL[g] as Float64Array)[0] = w;
-        this.xEdgeLen[g] = 1;
+        vEnd[g2] = 1;
       } else {
-        this.xEdgeLen[g] = 0;
+        vEnd[g2] = 0;
       }
       dirty[g] = 0;
       return;
     }
     this.ensureXCap(g, ((nk * (nk - 1)) >> 1) + 2 * nk);
-    const et = this.xEdgeT[g] as Int32Array;
     const eh = this.xEdgeH[g] as Int32Array;
     const el = this.xEdgeL[g] as Float64Array;
     let ec = 0;
     const rx = this.xRel;
     const hasIn = this.xHasIn;
-    const hasOut = this.xHasOut;
     for (let i = 0; i < nk; i++) {
-      const k = ord[i] as number;
-      rx[k] = pad;
+      rx[ord[i] as number] = pad;
       hasIn[i] = 0;
-      hasOut[i] = 0;
     }
     const pm = this.pm;
     const nodeGap = this.layered[g] && this.orient[g] === 1 ? this.prm.gapPeerX : this.prm.gapFlowX;
@@ -1642,6 +1680,8 @@ export class Engine {
       const rightPad = aRight + pad;
       if (rightPad > maxRight) maxRight = rightPad;
       const srcA = aGrp ? 2 * a + 1 : 2 * a;
+      const sPos = ec;
+      vStart[srcA] = sPos;
       const pmA = pm[a] as number;
       let minPm = 0x7fffffff;
       for (let j = i + 1; j < nk; j++) {
@@ -1650,7 +1690,6 @@ export class Engine {
         if (pmA >= pmB) continue;
         if (pmB > minPm) continue;
         minPm = pmB;
-        hasOut[i] = 1;
         hasIn[j] = 1;
         const gap =
           aGrp || isGroup[b]
@@ -1658,38 +1697,28 @@ export class Engine {
               ? gapLinked
               : gapBox
             : nodeGap;
-        et[ec] = srcA;
         eh[ec] = 2 * b;
         el[ec] = aGrp ? gap : NW + gap;
         ec++;
         const cand = aRight + gap;
         if (cand > (rx[b] as number)) rx[b] = cand;
       }
+      if (ec === sPos) {
+        eh[ec] = g2r;
+        el[ec] = aGrp ? pad : NW + pad;
+        ec++;
+      }
+      vEnd[srcA] = ec;
     }
-    const g2 = 2 * g;
-    const g2r = g2 + 1;
+    vStart[g2] = ec;
     for (let i = 0; i < nk; i++) {
-      const k = ord[i] as number;
       if (!hasIn[i]) {
-        et[ec] = g2;
-        eh[ec] = 2 * k;
+        eh[ec] = 2 * (ord[i] as number);
         el[ec] = pad;
         ec++;
       }
-      if (!hasOut[i]) {
-        if (isGroup[k]) {
-          et[ec] = 2 * k + 1;
-          eh[ec] = g2r;
-          el[ec] = pad;
-        } else {
-          et[ec] = 2 * k;
-          eh[ec] = g2r;
-          el[ec] = NW + pad;
-        }
-        ec++;
-      }
     }
-    this.xEdgeLen[g] = ec;
+    vEnd[g2] = ec;
     xW[g] = maxRight;
     dirty[g] = 0;
   }
@@ -1761,7 +1790,12 @@ export class Engine {
     let hasTurn = false;
     const sweepTurnMark = this.sweepTurnMark;
     const rules = m.rulesEdges[s] as Int32Array;
-    const edges = m.edges;
+    const eU = m.eU;
+    const eV = m.eV;
+    const eCu = m.eCu;
+    const eCv = m.eCv;
+    const eLca = m.eLca;
+    const eKind = m.eKind;
     const memb = this.memb;
     const mId = this.membId;
     const pp = this.pp;
@@ -1781,17 +1815,18 @@ export class Engine {
     let needRaise = false;
     for (let ri = 0; ri < rules.length; ri++) {
       const ei = rules[ri] as number;
-      const e = edges[ei] as Edge;
-      if (memb[e.u] !== mId || memb[e.v] !== mId) continue;
-      const cu = e.cu;
-      const cv = e.cv;
+      const u = eU[ei] as number;
+      const v = eV[ei] as number;
+      if (memb[u] !== mId || memb[v] !== mId) continue;
+      const cu = eCu[ei] as number;
+      const cv = eCv[ei] as number;
       if (
         (pp[cu] as number) < (pp[cv] as number)
           ? (pm[cu] as number) < (pm[cv] as number)
           : (pm[cv] as number) < (pm[cu] as number)
       )
         continue;
-      const box = e.lca;
+      const box = eLca[ei] as number;
       if (
         layered[box] &&
         (orient[box] as number) >= 2 &&
@@ -1802,67 +1837,28 @@ export class Engine {
           hasTurn = true;
         }
       } else if (useShared > 0 && sharedLine[ei] === useShared) {
-      } else if (e.kind === 0) {
-        flowBuf[nFlow++] = ei;
-        if ((x[2 * e.v] as number) < (x[2 * e.u] as number)) needRaise = true;
-      } else if (e.kind === 2 && staticRule > 0) {
-        stillBuf[nStill++] = ei;
-        if ((x[2 * e.v] as number) < (x[2 * e.u] as number)) needRaise = true;
+      } else {
+        const kind = eKind[ei] as number;
+        if (kind === 0) {
+          flowBuf[nFlow++] = ei;
+          if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
+        } else if (kind === 2 && staticRule > 0) {
+          stillBuf[nStill++] = ei;
+          if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
+        }
       }
     }
     this.curHasSweepTurn = hasTurn;
     if (!needRaise) return x;
     for (let i = 0; i < nStill; i++) flowBuf[nFlow++] = stillBuf[i] as number;
 
-    // Build compact CSR from cached Hasse-reduced intra-group edges of active groups in list.
-    const nv = 2 * m.n;
-    const start = this.rxStart;
-    start.fill(0, 0, nv + 1);
-    const xEdgeT = this.xEdgeT;
+    // Traverse cached per-vertex contiguous adjacency directly (no CSR build).
     const xEdgeH = this.xEdgeH;
     const xEdgeL = this.xEdgeL;
-    const xEdgeLen = this.xEdgeLen;
-    let nBase = 0;
-    for (let idx = 0; idx < listLen; idx++) {
-      const g = list[idx] as number;
-      if (!isGroup[g]) continue;
-      const len = xEdgeLen[g] as number;
-      if (len === 0) continue;
-      nBase += len;
-      const et = xEdgeT[g] as Int32Array;
-      for (let i = 0; i < len; i++) {
-        const t1 = (et[i] as number) + 1;
-        start[t1] = (start[t1] as number) + 1;
-      }
-    }
-    for (let i = 0; i < nv; i++) start[i + 1] = (start[i + 1] as number) + (start[i] as number);
-    if (nBase > this.rxOutHead.length) {
-      let cap = this.rxOutHead.length * 2;
-      while (cap < nBase) cap *= 2;
-      this.rxOutHead = new Int32Array(cap);
-      this.rxOutLen = new Float64Array(cap);
-    }
-    const outHead = this.rxOutHead;
-    const outLen = this.rxOutLen;
-    const fill = this.rxFill;
-    for (let i = 0; i < nv; i++) fill[i] = start[i] as number;
-    for (let idx = 0; idx < listLen; idx++) {
-      const g = list[idx] as number;
-      if (!isGroup[g]) continue;
-      const len = xEdgeLen[g] as number;
-      if (len === 0) continue;
-      const et = xEdgeT[g] as Int32Array;
-      const eh = xEdgeH[g] as Int32Array;
-      const el = xEdgeL[g] as Float64Array;
-      for (let i = 0; i < len; i++) {
-        const t = et[i] as number;
-        const pos = fill[t] as number;
-        fill[t] = pos + 1;
-        outHead[pos] = eh[i] as number;
-        outLen[pos] = el[i] as number;
-      }
-    }
-
+    const vOwner = this.vOwner;
+    const vStart = this.vStart;
+    const vEnd = this.vEnd;
+    const stopV = 2 * s + 1;
     const mark = this.rxMark;
     const st = this.rxSt;
     const inSt = this.rxInSt;
@@ -1876,9 +1872,9 @@ export class Engine {
     let qStamp = this.rxRaiseStamp;
 
     for (let fi = 0; fi < nFlow; fi++) {
-      const e = edges[flowBuf[fi] as number] as Edge;
-      const a = 2 * e.u;
-      const b = 2 * e.v;
+      const ei = flowBuf[fi] as number;
+      const a = 2 * (eU[ei] as number);
+      const b = 2 * (eV[ei] as number);
       const xa = x[a] as number;
       const xb = x[b] as number;
       if (xb <= xa) {
@@ -1890,18 +1886,25 @@ export class Engine {
         let found = false;
         while (top > 0) {
           const v = st[--top] as number;
-          for (let k = start[v] as number, end = start[v + 1] as number; k < end; k++) {
-            const h = outHead[k] as number;
-            if (h === a) {
-              found = true;
-              break;
-            }
-            if (mark[h] !== rStamp) {
-              mark[h] = rStamp;
-              if ((x[h] as number) <= xa) st[top++] = h;
+          if (v !== stopV) {
+            const kStart = vStart[v] as number;
+            const kEnd = vEnd[v] as number;
+            if (kStart < kEnd) {
+              const eh = xEdgeH[vOwner[v] as number] as Int32Array;
+              for (let k = kStart; k < kEnd; k++) {
+                const h = eh[k] as number;
+                if (h === a) {
+                  found = true;
+                  break;
+                }
+                if (mark[h] !== rStamp) {
+                  mark[h] = rStamp;
+                  if ((x[h] as number) <= xa) st[top++] = h;
+                }
+              }
+              if (found) break;
             }
           }
-          if (found) break;
           if (extraMark[v] === exStamp) {
             for (let idx = extraHead[v] as number; idx !== -1; idx = extraNext[idx] as number) {
               const h = extraTo[idx] as number;
@@ -1935,14 +1938,23 @@ export class Engine {
           const v = st[--top] as number;
           inSt[v] = 0;
           const xv = x[v] as number;
-          for (let k = start[v] as number, end = start[v + 1] as number; k < end; k++) {
-            const h = outHead[k] as number;
-            const cand = xv + (outLen[k] as number);
-            if ((x[h] as number) < cand) {
-              x[h] = cand;
-              if (inSt[h] !== qStamp) {
-                inSt[h] = qStamp;
-                st[top++] = h;
+          if (v !== stopV) {
+            const kStart = vStart[v] as number;
+            const kEnd = vEnd[v] as number;
+            if (kStart < kEnd) {
+              const own = vOwner[v] as number;
+              const eh = xEdgeH[own] as Int32Array;
+              const el = xEdgeL[own] as Float64Array;
+              for (let k = kStart; k < kEnd; k++) {
+                const h = eh[k] as number;
+                const cand = xv + (el[k] as number);
+                if ((x[h] as number) < cand) {
+                  x[h] = cand;
+                  if (inSt[h] !== qStamp) {
+                    inSt[h] = qStamp;
+                    st[top++] = h;
+                  }
+                }
               }
             }
           }
