@@ -1,0 +1,267 @@
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { LARGE_DIAGRAMS, readExample } from './helpers';
+import { type DrawnRail, railsOf, unwrittenReadings } from './readings';
+
+/** A rail through the given points, from `from` to `to`. */
+const rail = (
+  from: string,
+  to: string,
+  points: Array<[number, number]>,
+  opts?: { style?: string; bothWays?: boolean },
+): DrawnRail => ({
+  id: `${from}->${to}`,
+  from,
+  to,
+  style: opts?.style ?? 'solid',
+  bothWays: opts?.bothWays ?? false,
+  points: points.map(([x, y]) => ({ x, y })),
+});
+
+describe('what a drawing says beyond what is written', () => {
+  it('is nothing where rails leave one node, or reach one node, on one line', () => {
+    expect(
+      unwrittenReadings([
+        rail('a', 'x', [
+          [0, 0],
+          [300, 0],
+        ]),
+        rail('a', 'y', [
+          [0, 0],
+          [100, 0],
+          [100, 200],
+        ]),
+        rail('b', 'x', [
+          [200, -200],
+          [200, 0],
+          [300, 0],
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('is nothing where the rails on one line lead to each other as written', () => {
+    // a and b each lead to x and to y; the rails between the two rows share the rows' lines
+    expect(
+      unwrittenReadings([
+        rail('a', 'x', [
+          [0, 0],
+          [300, 0],
+        ]),
+        rail('b', 'y', [
+          [0, 200],
+          [300, 200],
+        ]),
+        rail('a', 'y', [
+          [0, 0],
+          [150, 0],
+          [150, 200],
+          [300, 200],
+        ]),
+        rail('b', 'x', [
+          [0, 200],
+          [140, 200],
+          [140, 0],
+          [300, 0],
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('is a connection from the first source to the last target of a chain on one line', () => {
+    // along the row: a starts it, d comes on, the rails to y leave, b comes on, the rails to z
+    // leave, and it ends in w. Every two rails that lie beside each other lead to each other as
+    // written, but the row as a whole leads from a to w
+    const chain = [
+      rail('a', 'y', [
+        [0, 0],
+        [200, 0],
+        [200, -200],
+      ]),
+      rail('d', 'y', [
+        [100, 300],
+        [100, 0],
+        [200, 0],
+        [200, -200],
+      ]),
+      rail('d', 'z', [
+        [100, 300],
+        [100, 0],
+        [600, 0],
+        [600, -200],
+      ]),
+      rail('b', 'z', [
+        [400, 300],
+        [400, 0],
+        [600, 0],
+        [600, -200],
+      ]),
+      rail('b', 'w', [
+        [400, 300],
+        [400, 0],
+        [900, 0],
+      ]),
+      rail('a', 'z', [
+        [0, -400],
+        [600, -400],
+      ]),
+      rail('d', 'w', [
+        [100, 600],
+        [900, 600],
+      ]),
+    ];
+    expect(unwrittenReadings(chain)).toEqual([
+      'a --> w is not written: a->y comes onto line h0.0 and b->w leaves it further on',
+    ]);
+    expect(
+      unwrittenReadings([
+        ...chain,
+        rail('a', 'w', [
+          [0, 900],
+          [900, 900],
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('is two connections where two unrelated rails turn back to back at one place', () => {
+    // p comes down and turns east; q comes from the west and turns down at the same place: drawn
+    // so, they are one line down the column and one line along the row
+    expect(
+      unwrittenReadings([
+        rail('p', 'r', [
+          [200, 0],
+          [200, 300],
+          [600, 300],
+        ]),
+        rail('q', 's', [
+          [0, 300],
+          [200, 300],
+          [200, 600],
+        ]),
+      ]),
+    ).toEqual([
+      'p --> s is not written: p->r comes onto line v200.0 and q->s leaves it further on',
+      'q --> r is not written: q->s comes onto line h300.0 and p->r leaves it further on',
+    ]);
+  });
+
+  it('follows a rail with an arrowhead at each end both ways', () => {
+    const into = rail('a', 'h', [
+      [0, 0],
+      [300, 0],
+    ]);
+    // h <-> b leaves h on the line that a -> h arrives on: both lead into h
+    const both = rail(
+      'h',
+      'b',
+      [
+        [300, 0],
+        [150, 0],
+        [150, 200],
+      ],
+      { bothWays: true },
+    );
+    expect(unwrittenReadings([into, both])).toEqual([]);
+    // one-way, the same drawing puts the arrowhead of a -> h on a line that h -> b leaves by
+    expect(unwrittenReadings([into, { ...both, bothWays: false }])).toEqual([
+      'a->h and h->b, heading against each other, lie on line h0.0',
+    ]);
+  });
+
+  it('is nothing where two rails of one node turn onto their trunk from two sides', () => {
+    // a <-> h comes down the column and b <-> h comes up it; both turn east to h where they meet
+    const fork = [
+      rail(
+        'a',
+        'h',
+        [
+          [200, 0],
+          [200, 300],
+          [600, 300],
+        ],
+        { bothWays: true },
+      ),
+      rail(
+        'b',
+        'h',
+        [
+          [200, 600],
+          [200, 300],
+          [600, 300],
+        ],
+        { bothWays: true },
+      ),
+    ];
+    expect(unwrittenReadings(fork)).toEqual([]);
+  });
+
+  it('is two styles on one line where a solid and a dashed rail lie on top of each other', () => {
+    expect(
+      unwrittenReadings([
+        rail('a', 'x', [
+          [0, 0],
+          [300, 0],
+        ]),
+        rail(
+          'a',
+          'y',
+          [
+            [0, 0],
+            [100, 0],
+            [100, 200],
+          ],
+          { style: 'dashed' },
+        ),
+      ]),
+    ).toEqual(['a->x and a->y, of two styles, lie on line h0.0']);
+  });
+});
+
+describe('the drawings of the diagrams', () => {
+  const examples = readdirSync(resolve(__dirname, '../../../../../examples')).sort();
+  const diagrams = [
+    ...examples.map((file) => [file, readExample(file)] as const),
+    ...LARGE_DIAGRAMS,
+  ];
+
+  it.each(diagrams)('%s: says no connection that is not written', (_id, dsl) => {
+    expect(unwrittenReadings(railsOf(dsl))).toEqual([]);
+  });
+
+  it('keeps two unrelated rails from standing end to end on one line', () => {
+    // `n3 -> n4` used to turn onto the line of `n0 -> n6` where that rail turned off it, and the
+    // two were drawn as one line from `n3` to `n6`.
+    const dsl = `title "rails end to end"
+
+group g0 "G0" {
+  node n0 "N0" [icon: container]
+  node n1 "N1" [icon: gateway]
+  node n2 "N2" [icon: search]
+  node n3 "N3" [icon: user]
+}
+group g1 "G1" {
+  node n4 "N4" [icon: gateway]
+  node n5 "N5" [icon: hub]
+  node n6 "N6" [icon: api]
+}
+
+step "all" {
+  animate n0 --> n4 : "c0"
+  static n0 --> n5 : "c1"
+  animate n0 --> n6 : "c2"
+  static n1 --> n4 : "c3"
+  animate n1 --> n6 : "c4"
+  static n2 --> n4 : "c5"
+  animate n2 --> n6 : "c6"
+  static n3 --> n4 : "c7"
+  animate n3 --> n5 : "c8"
+  static n0 --> g1 : "c9"
+  animate n1 --> g1 : "c10"
+  static n3 --> g1 : "c11"
+}
+`;
+    expect(unwrittenReadings(railsOf(dsl))).toEqual([]);
+  });
+});

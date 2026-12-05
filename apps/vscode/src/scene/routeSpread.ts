@@ -601,8 +601,9 @@ function buildTrunkUnits(
   // A stretch that runs from one hub to another belongs to the trunk at each of them: to the
   // rails that leave its start with it, and to the rails that come into its end with it. A trunk
   // made at one hub so takes in what joins one of its stretches at the other hub, where every two
-  // of its stretches then either may share a track at a hub of their own, or do not lie beside
-  // each other at all. Without this, of `A --> X`, `A --> Y`, `B --> X`, `B --> Y` each target
+  // of its stretches then either may share a track at a hub of their own, or lie beside each
+  // other where the connections that reading implies are drawn, or lie a clear way apart with the
+  // first leading on to where the later one goes. Without this, of `A --> X`, `A --> Y`, `B --> X`, `B --> Y` each target
   // got two arrowheads side by side: the rail that had left its source in a trunk could not join
   // the other rail into its target.
   const poolsOf: HubPool[][] = Array.from({ length: group.length }, () => []);
@@ -642,6 +643,25 @@ function buildTrunkUnits(
       noArrowCollision(sa, sb)
     );
   };
+  // Rails that lie a clear way apart on one track are still one line to the eye: what comes onto
+  // it first seems to lead on to where the later one goes. That reading has to be true as well:
+  // the two have one source or one target, or the connection from the source of the first to the
+  // target of the later one is drawn. Without this, each pair of a chain could pass while its
+  // ends did not: `A --> Y`, `D --> Y`, `D --> Z`, `B --> Z` and `B --> W` along one row read as
+  // `A --> W`.
+  const ledOn = (ia: number, ib: number): boolean => {
+    const sa = group[ia] as Stretch;
+    const sb = group[ib] as Stretch;
+    const aFirst = sa.travelDir === 1 ? sa.lo < sb.lo : sa.hi > sb.hi;
+    const first = byId.get((aFirst ? sa : sb).id);
+    const later = byId.get((aFirst ? sb : sa).id);
+    if (!first?.style || !later) return false;
+    return (
+      first.from === later.from ||
+      first.to === later.to ||
+      drawn.has(`${first.style}|${first.from}>${later.to}`)
+    );
+  };
   const membersOf = (idx: number): number[] =>
     (unitOf[idx] as number) >= 0 ? (comps[unitOf[idx] as number] as number[]) : [idx];
   /** A rail outside the two trunks that keeps to one side of one stretch and to the other side of the other. */
@@ -673,7 +693,10 @@ function buildTrunkUnits(
           const b = membersOf(j);
           if (
             !a.every((m) =>
-              b.every((c) => apartOnLine(m, c) || shareAtSomeHub(m, c) || crossLinked(m, c)),
+              b.every(
+                (c) =>
+                  shareAtSomeHub(m, c) || crossLinked(m, c) || (apartOnLine(m, c) && ledOn(m, c)),
+              ),
             )
           ) {
             continue;

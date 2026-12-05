@@ -12,6 +12,7 @@ import type { Rect } from '../layout';
 import type { Point } from './geometry';
 import {
   buildGrid,
+  cornersClash,
   type Grid,
   headingOf,
   occupy,
@@ -19,7 +20,7 @@ import {
   stationCenter,
   unoccupy,
 } from './routeGrid';
-import { REROUTE_SHARED_CROSS, RouteSearch, SHARED_STATION_CROSS } from './routeSearch';
+import { REROUTE_SHARED_CROSS, RouteSearch } from './routeSearch';
 import { apart, cornersOf, sides } from './routeSpread';
 
 export interface RouteNode {
@@ -148,6 +149,11 @@ function trunkMergesAt(
   return (mode === 1 && back === otherBack) || (mode === 2 && back === otherOn);
 }
 
+/** The two rails have no station in common. */
+function unrelated(a: RouteEdge, b: RouteEdge): boolean {
+  return a.from !== b.from && a.from !== b.to && a.to !== b.from && a.to !== b.to;
+}
+
 function pathTurns(path: readonly number[]): number {
   let turns = 0;
   for (let k = 1; k + 1 < path.length; k++) {
@@ -164,31 +170,19 @@ function evaluatePaths(
   grid: Grid,
   edges: readonly RouteEdge[],
   edgeIndex: ReadonlyMap<string, number>,
-): { score: number; gridCrossings: number; turnsByEdge: Int32Array; crossingsByEdge: Int32Array } {
-  const { xs, ys, W, vertexRoutes } = grid;
+): { turnsByEdge: Int32Array; crossingsByEdge: Int32Array } {
+  const { W, vertexRoutes } = grid;
   const turnsByEdge = new Int32Array(edges.length);
   const crossingsByEdge = new Int32Array(edges.length);
-  let windingCount = 0;
-  let totalTurns = 0;
-  let totalLength = 0;
-  let unrelCrossings = 0;
-  let sharedCrossings = 0;
 
   for (const [id, path] of paths) {
     const idx = edgeIndex.get(id) ?? -1;
     if (idx < 0) continue;
     const h = edges[idx] as RouteEdge;
-    const turns = pathTurns(path);
-    turnsByEdge[idx] = turns;
-    totalTurns += turns;
-    if (turns >= 3) windingCount++;
-    for (let k = 0; k + 1 < path.length; k++) {
+    turnsByEdge[idx] = pathTurns(path);
+    for (let k = 1; k + 1 < path.length; k++) {
       const p = path[k] as number;
       const q = path[k + 1] as number;
-      totalLength +=
-        Math.abs((xs[q % W] as number) - (xs[p % W] as number)) +
-        Math.abs((ys[(q / W) | 0] as number) - (ys[(p / W) | 0] as number));
-      if (k === 0) continue;
       const vList = vertexRoutes[p];
       if (!vList) continue;
       const d = headingOf(path[k - 1] as number, p, W);
@@ -204,6 +198,10 @@ function evaluatePaths(
         if ((h.from === v.from && h.to === v.to) || (h.from === v.to && h.to === v.from)) continue;
         const otherBack = (((entry >> 2) & 3) + 2) & 3;
         const otherOn = entry & 3;
+        if (cornersClash(back, nd, otherBack, otherOn) && unrelated(h, v)) {
+          crossingsByEdge[idx] = (crossingsByEdge[idx] ?? 0) + 1;
+          crossingsByEdge[vi] = (crossingsByEdge[vi] ?? 0) + 1;
+        }
         if (nd === otherBack || nd === otherOn) continue;
         if (trunkMergesAt(h, v, back, otherBack, otherOn)) continue;
         const crossed =
@@ -211,9 +209,6 @@ function evaluatePaths(
             ? straightNd && otherOn === ((otherBack + 2) & 3)
             : pathCrossesAt(vertexRoutes, entry, path, k, W, d, nd);
         if (crossed) {
-          const shares = h.from === v.from || h.from === v.to || h.to === v.from || h.to === v.to;
-          if (shares) sharedCrossings++;
-          else unrelCrossings++;
           crossingsByEdge[idx] = (crossingsByEdge[idx] ?? 0) + 1;
           crossingsByEdge[vi] = (crossingsByEdge[vi] ?? 0) + 1;
         }
@@ -221,17 +216,7 @@ function evaluatePaths(
     }
   }
 
-  return {
-    score:
-      unrelCrossings * EDGE_UNREL_CROSS_W +
-      sharedCrossings * EDGE_SHARED_CROSS_W +
-      windingCount * EDGE_WINDING_W +
-      totalTurns * EDGE_TURN_W +
-      totalLength * EDGE_LEN_W,
-    gridCrossings: unrelCrossings + sharedCrossings * SHARED_STATION_CROSS,
-    turnsByEdge,
-    crossingsByEdge,
-  };
+  return { turnsByEdge, crossingsByEdge };
 }
 
 export function routeEdges(
@@ -409,6 +394,7 @@ export function routeEdges(
             }
             const otherBack = (((entry >> 2) & 3) + 2) & 3;
             const otherOn = entry & 3;
+            if (cornersClash(back, nd, otherBack, otherOn) && unrelated(edge, v)) unrelCross++;
             if (nd === otherBack || nd === otherOn) continue;
             if (trunkMergesAt(edge, v, back, otherBack, otherOn)) continue;
             const crossed =
@@ -416,13 +402,8 @@ export function routeEdges(
                 ? straightNd && otherOn === ((otherBack + 2) & 3)
                 : pathCrossesAt(vertexRoutes, entry, path, k, W, d, nd);
             if (crossed) {
-              const shares =
-                edge.from === v.from ||
-                edge.from === v.to ||
-                edge.to === v.from ||
-                edge.to === v.to;
-              if (shares) sharedCross++;
-              else unrelCross++;
+              if (unrelated(edge, v)) unrelCross++;
+              else sharedCross++;
             }
           }
         }
