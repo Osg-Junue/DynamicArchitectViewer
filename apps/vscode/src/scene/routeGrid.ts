@@ -157,7 +157,7 @@ function gridLines(station: readonly number[], other: readonly number[]): number
  * A line through every station, beside every node (including wide labels), above the room of
  * every badge, on both sides of every zone's border, and on all four sides of every wall.
  */
-function linesOf(
+export function linesOf(
   nodes: readonly RouteNode[],
   groups: readonly RouteGroup[],
   walls: readonly Rect[],
@@ -223,7 +223,7 @@ function linesOf(
  * through a linked station that is only a little off them, and off-center vertical ports when
  * a wall (such as a zone label) sits over the node's centerline above the station.
  */
-function portsOf(
+export function portsOf(
   nodes: readonly RouteNode[],
   edges: readonly RouteEdge[],
   walls: readonly Rect[],
@@ -270,7 +270,7 @@ function portsOf(
 }
 
 /** The first of the sorted `values` that is greater than `value`; their number when none is. */
-function firstAbove(values: readonly number[], value: number): number {
+export function firstAbove(values: readonly number[], value: number): number {
   let lo = 0;
   let hi = values.length;
   while (lo < hi) {
@@ -293,7 +293,7 @@ function closeStretch(lane: Lane, i: number, who: number, door: boolean): void {
  * which may enter along the lines of `own`. When `skipLines` is given, stretches sitting on a
  * station's centerline are left untouched so wall padding never seals off a station port.
  */
-function close(
+export function close(
   grid: Grid,
   box: Rect,
   who: number,

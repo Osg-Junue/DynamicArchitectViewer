@@ -12,11 +12,16 @@ import type { Rect } from '../layout';
 import type { Point } from './geometry';
 import {
   buildGrid,
+  close,
   cornersClash,
+  firstAbove,
   type Grid,
   headingOf,
+  linesOf,
   occupy,
+  type Ports,
   pathCrossesAt,
+  portsOf,
   unoccupy,
 } from './routeGrid';
 import { REROUTE_SHARED_CROSS, RouteSearch } from './routeSearch';
@@ -257,6 +262,284 @@ function edgeSpan(nodes: readonly RouteNode[], e: RouteEdge): number {
   );
 }
 
+interface QuickBaseGrid {
+  grid: Grid;
+  xs: number[];
+  ys: number[];
+  nodes: readonly RouteNode[];
+  ports: Ports[];
+  groups: readonly RouteGroup[];
+  walls: readonly Rect[];
+  stationLines: { xs: ReadonlySet<number>; ys: ReadonlySet<number> };
+  edgeIds: string[];
+  edgeFrom: Int32Array;
+  edgeTo: Int32Array;
+  baseLvlBlock: Int32Array;
+  baseLvlDoor: Uint8Array;
+  baseUpBlock: Int32Array;
+  baseUpDoor: Uint8Array;
+  basePaths: Array<number[] | undefined>;
+  pMinX: Uint16Array;
+  pMaxX: Uint16Array;
+  pMinY: Uint16Array;
+  pMaxY: Uint16Array;
+  stampL: Uint32Array;
+  stampU: Uint32Array;
+  stampTag: number;
+  lastMissXs?: number[];
+  lastMissYs?: number[];
+}
+
+const quickBaseCache = new WeakMap<ReadonlyMap<string, GridCorners>, QuickBaseGrid>();
+
+const sameNumArr = (a: readonly number[], b: readonly number[]): boolean => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+
+const sameRect = (a: Rect, b: Rect): boolean =>
+  a === b || (a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+
+const sameOptRect = (a: Rect | undefined, b: Rect | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && sameRect(a, b));
+
+const sameNumSet = (a: ReadonlySet<number>, b: ReadonlySet<number>): boolean => {
+  if (a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+};
+
+const samePorts = (a: Ports, b: Ports): boolean => sameNumSet(a.xs, b.xs) && sameNumSet(a.ys, b.ys);
+
+const rectsHitSpan = (r: Rect, x0: number, x1: number, y0: number, y1: number): boolean =>
+  r.x < x1 && r.x + r.width > x0 && r.y < y1 && r.y + r.height > y0;
+
+function onGridPath(grid: Grid, edge: RouteEdge, corners: GridCorners): number[] | undefined {
+  const { xIndex, yIndex, W } = grid;
+  const lvlBlock = grid.level.block;
+  const upBlock = grid.upright.block;
+  const path: number[] = [];
+  const eFrom = edge.from;
+  const eTo = edge.to;
+  let lx = 0;
+  let ly = 0;
+  let last = 0;
+  for (let k = 0; k < corners.length; k++) {
+    const c = corners[k] as readonly [number, number];
+    const ix = xIndex.get(c[0]);
+    const iy = yIndex.get(c[1]);
+    if (ix === undefined || iy === undefined) return undefined;
+    const p = iy * W + ix;
+    if (k === 0) {
+      path.push(p);
+    } else if (ly === iy) {
+      const step = ix > lx ? 1 : -1;
+      for (let q = last; q !== p; q += step) {
+        const n = q + step;
+        const block = lvlBlock[step > 0 ? q : n] as number;
+        if (block === -2 || (block >= 0 && block !== eFrom && block !== eTo)) return undefined;
+        path.push(n);
+      }
+    } else if (lx === ix) {
+      const step = iy > ly ? W : -W;
+      for (let q = last; q !== p; q += step) {
+        const n = q + step;
+        const block = upBlock[step > 0 ? q : n] as number;
+        if (block === -2 || (block >= 0 && block !== eFrom && block !== eTo)) return undefined;
+        path.push(n);
+      }
+    } else {
+      return undefined;
+    }
+    lx = ix;
+    ly = iy;
+    last = p;
+  }
+  return path.length >= 2 ? path : undefined;
+}
+
+function pathStillOpen(grid: Grid, edge: RouteEdge, path: readonly number[]): boolean {
+  const lvlBlock = grid.level.block;
+  const upBlock = grid.upright.block;
+  const eFrom = edge.from;
+  const eTo = edge.to;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const p = path[i] as number;
+    const q = path[i + 1] as number;
+    const block = (Math.abs(p - q) === 1 ? lvlBlock : upBlock)[Math.min(p, q)] as number;
+    if (block === -2 || (block >= 0 && block !== eFrom && block !== eTo)) return false;
+  }
+  return true;
+}
+
+function buildQuickBase(
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[],
+  walls: readonly Rect[],
+  edges: readonly RouteEdge[],
+  keep: ReadonlyMap<string, GridCorners>,
+): QuickBaseGrid {
+  const grid = buildGrid(nodes, groups, walls, edges, false);
+  const size = grid.W * grid.H;
+  const stationLines = { xs: new Set<number>(), ys: new Set<number>() };
+  for (const n of nodes) {
+    if (n.groupBorder) continue;
+    stationLines.xs.add(n.station.x + n.station.width / 2);
+    stationLines.ys.add(n.station.y + n.station.height / 2);
+  }
+  const edgeIds = new Array<string>(edges.length);
+  const edgeFrom = new Int32Array(edges.length);
+  const edgeTo = new Int32Array(edges.length);
+  const basePaths: Array<number[] | undefined> = new Array(edges.length);
+  const pMinX = new Uint16Array(edges.length);
+  const pMaxX = new Uint16Array(edges.length);
+  const pMinY = new Uint16Array(edges.length);
+  const pMaxY = new Uint16Array(edges.length);
+  const { pToX, pToY } = grid;
+  for (let idx = 0; idx < edges.length; idx++) {
+    const e = edges[idx] as RouteEdge;
+    edgeIds[idx] = e.id;
+    edgeFrom[idx] = e.from;
+    edgeTo[idx] = e.to;
+    const corners = keep.get(e.id);
+    if (!corners) continue;
+    const path = onGridPath(grid, e, corners);
+    if (path) {
+      occupy(grid, path, idx);
+      basePaths[idx] = path;
+      let x0 = 65535;
+      let x1 = 0;
+      let y0 = 65535;
+      let y1 = 0;
+      for (let k = 0; k < path.length; k++) {
+        const p = path[k] as number;
+        const px = pToX[p] as number;
+        const py = pToY[p] as number;
+        if (px < x0) x0 = px;
+        if (px > x1) x1 = px;
+        if (py < y0) y0 = py;
+        if (py > y1) y1 = py;
+      }
+      pMinX[idx] = x0;
+      pMaxX[idx] = x1;
+      pMinY[idx] = y0;
+      pMaxY[idx] = y1;
+    }
+  }
+  return {
+    grid,
+    xs: grid.xs,
+    ys: grid.ys,
+    nodes,
+    ports: grid.ports,
+    groups,
+    walls,
+    stationLines,
+    edgeIds,
+    edgeFrom,
+    edgeTo,
+    baseLvlBlock: new Int32Array(grid.level.block),
+    baseLvlDoor: new Uint8Array(grid.level.door),
+    baseUpBlock: new Int32Array(grid.upright.block),
+    baseUpDoor: new Uint8Array(grid.upright.door),
+    basePaths,
+    pMinX,
+    pMaxX,
+    pMinY,
+    pMaxY,
+    stampL: new Uint32Array(size),
+    stampU: new Uint32Array(size),
+    stampTag: 0,
+  };
+}
+
+function matchQuickBase(
+  cached: QuickBaseGrid,
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[],
+  walls: readonly Rect[],
+  edges: readonly RouteEdge[],
+  ports: readonly Ports[],
+  xs: readonly number[],
+  ys: readonly number[],
+): number[] | undefined {
+  if (!sameNumArr(cached.xs, xs) || !sameNumArr(cached.ys, ys)) return undefined;
+  if (
+    cached.groups.length !== groups.length ||
+    cached.walls.length !== walls.length ||
+    cached.nodes.length !== nodes.length ||
+    cached.edgeIds.length !== edges.length
+  ) {
+    return undefined;
+  }
+  for (let i = 0; i < groups.length; i++) {
+    const a = cached.groups[i] as RouteGroup;
+    const b = groups[i] as RouteGroup;
+    if (a.depth !== b.depth || !sameRect(a.rect, b.rect)) return undefined;
+  }
+  for (let i = 0; i < walls.length; i++) {
+    if (!sameRect(cached.walls[i] as Rect, walls[i] as Rect)) return undefined;
+  }
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i] as RouteEdge;
+    if (cached.edgeIds[i] !== e.id || cached.edgeFrom[i] !== e.from || cached.edgeTo[i] !== e.to) {
+      return undefined;
+    }
+  }
+  const dirty: number[] = [];
+  for (let k = 0; k < nodes.length; k++) {
+    const a = cached.nodes[k] as RouteNode;
+    const b = nodes[k] as RouteNode;
+    if (Boolean(a.groupBorder) !== Boolean(b.groupBorder)) return undefined;
+    if (a.groupBorder && b.groupBorder) {
+      if (!sameRect(a.groupBorder, b.groupBorder)) return undefined;
+      continue;
+    }
+    if (
+      !sameRect(a.station, b.station) ||
+      !sameRect(a.area, b.area) ||
+      !sameOptRect(a.labelArea, b.labelArea) ||
+      !sameRect(a.badge, b.badge) ||
+      !samePorts(cached.ports[k] as Ports, ports[k] as Ports)
+    ) {
+      dirty.push(k);
+      if (dirty.length > 16) return undefined;
+    }
+  }
+  if (dirty.length > 0) {
+    // Verify badges and station centers of dirty nodes form identical multisets so `badge`,
+    // `plainBase`, `fullBase`, and wall `stationLines` stay 100% bit-for-bit identical.
+    const usedB = new Uint8Array(dirty.length);
+    const usedC = new Uint8Array(dirty.length);
+    for (let i = 0; i < dirty.length; i++) {
+      const nb = nodes[dirty[i] as number] as RouteNode;
+      const ncx = nb.station.x + nb.station.width / 2;
+      const ncy = nb.station.y + nb.station.height / 2;
+      let okB = false;
+      let okC = false;
+      for (let j = 0; j < dirty.length; j++) {
+        const ob = cached.nodes[dirty[j] as number] as RouteNode;
+        if (!okB && !usedB[j] && sameRect(ob.badge, nb.badge)) {
+          usedB[j] = 1;
+          okB = true;
+        }
+        if (
+          !okC &&
+          !usedC[j] &&
+          ob.station.x + ob.station.width / 2 === ncx &&
+          ob.station.y + ob.station.height / 2 === ncy
+        ) {
+          usedC[j] = 1;
+          okC = true;
+        }
+      }
+      if (!okB || !okC) return undefined;
+    }
+  }
+  return dirty;
+}
+
 /**
  * Routes again only the links in `redo`; every other link keeps the route it had on the grid
  * (`keep`), where that route still runs on lines of this grid and through no node it may not.
@@ -271,6 +554,215 @@ export function routeEdgesKeeping(
   keep: ReadonlyMap<string, GridCorners>,
   redo: ReadonlySet<string>,
 ): Map<string, RoutedRail> {
+  if (keep.size >= 8) {
+    let cached = quickBaseCache.get(keep);
+    let ports: Ports[];
+    let xs: number[];
+    let ys: number[];
+    let dirty: number[] | undefined;
+    if (!cached) {
+      cached = buildQuickBase(nodes, groups, walls, edges, keep);
+      quickBaseCache.set(keep, cached);
+      ports = cached.ports;
+      xs = cached.xs;
+      ys = cached.ys;
+      dirty = [];
+    } else {
+      ports = portsOf(nodes, edges, walls);
+      ({ xs, ys } = linesOf(nodes, groups, walls, ports));
+      dirty = matchQuickBase(cached, nodes, groups, walls, edges, ports, xs, ys);
+      if (
+        !dirty &&
+        cached.lastMissXs &&
+        cached.lastMissYs &&
+        sameNumArr(cached.lastMissXs, xs) &&
+        sameNumArr(cached.lastMissYs, ys)
+      ) {
+        cached = buildQuickBase(nodes, groups, walls, edges, keep);
+        quickBaseCache.set(keep, cached);
+        ports = cached.ports;
+        xs = cached.xs;
+        ys = cached.ys;
+        dirty = [];
+      }
+    }
+    if (!dirty) {
+      cached.lastMissXs = xs;
+      cached.lastMissYs = ys;
+    } else {
+      const g = cached.grid;
+      const { W, H } = g;
+      const tag = ++cached.stampTag;
+      if (tag >= 0x7fffffff) {
+        cached.stampL.fill(0);
+        cached.stampU.fill(0);
+        cached.stampTag = 1;
+      }
+      const curTag = cached.stampTag;
+      const dirtyCellL: number[] = [];
+      const dirtyCellU: number[] = [];
+      const dirtySpans: Array<readonly [number, number, number, number]> = [];
+      const dirtyIdxSpans: Array<readonly [number, number, number, number]> = [];
+      const clearBox = (box: Rect) => {
+        const right = box.x + box.width;
+        const bottom = box.y + box.height;
+        const firstX = Math.max(0, firstAbove(xs, box.x) - 1);
+        const firstY = Math.max(0, firstAbove(ys, box.y) - 1);
+        let maxIx = firstX;
+        let maxIy = firstY;
+        for (let iy = firstY; iy < H; iy++) {
+          const y = ys[iy] as number;
+          if (y >= bottom) break;
+          maxIy = iy;
+          const doL = y > box.y;
+          const doU = iy < H - 1 && (ys[iy + 1] as number) > box.y;
+          for (let ix = firstX; ix < W; ix++) {
+            const x = xs[ix] as number;
+            if (x >= right) break;
+            if (ix > maxIx) maxIx = ix;
+            const i = iy * W + ix;
+            if (doL && ix < W - 1 && (xs[ix + 1] as number) > box.x) {
+              if (cached.stampL[i] !== curTag) {
+                cached.stampL[i] = curTag;
+                dirtyCellL.push(i);
+                g.level.block[i] = -1;
+                g.level.door[i] = 0;
+              }
+            }
+            if (doU && x > box.x) {
+              if (cached.stampU[i] !== curTag) {
+                cached.stampU[i] = curTag;
+                dirtyCellU.push(i);
+                g.upright.block[i] = -1;
+                g.upright.door[i] = 0;
+              }
+            }
+          }
+        }
+        const gx1Idx = Math.min(W - 1, maxIx + 1);
+        const gy1Idx = Math.min(H - 1, maxIy + 1);
+        const gx0 = xs[firstX] as number;
+        const gx1 = xs[gx1Idx] as number;
+        const gy0 = ys[firstY] as number;
+        const gy1 = ys[gy1Idx] as number;
+        dirtySpans.push([gx0, gx1, gy0, gy1]);
+        dirtyIdxSpans.push([firstX, gx1Idx, firstY, gy1Idx]);
+      };
+
+      const unocc: number[] = [];
+      const extraOcc: Array<{ idx: number; path: number[] }> = [];
+      const freshRouted: Array<{ idx: number; path: number[] }> = [];
+      try {
+        if (dirty.length > 0) {
+          for (const k of dirty) {
+            const oldN = cached.nodes[k] as RouteNode;
+            const newN = nodes[k] as RouteNode;
+            clearBox(oldN.area);
+            if (oldN.labelArea) clearBox(oldN.labelArea);
+            clearBox(newN.area);
+            if (newN.labelArea) clearBox(newN.labelArea);
+          }
+          const touchesDirty = (r: Rect): boolean => {
+            for (const s of dirtySpans) if (rectsHitSpan(r, s[0], s[1], s[2], s[3])) return true;
+            return false;
+          };
+          for (let j = 0; j < nodes.length; j++) {
+            const n = nodes[j] as RouteNode;
+            if (n.groupBorder) continue;
+            if (touchesDirty(n.area)) close(g, n.area, j, ports[j]);
+            if (n.labelArea && touchesDirty(n.labelArea)) close(g, n.labelArea, j, ports[j]);
+          }
+          for (const w of walls) {
+            const padW = { x: w.x - 4, y: w.y - 4, width: w.width + 8, height: w.height + 8 };
+            if (!touchesDirty(padW)) continue;
+            close(g, w, -2);
+            close(g, padW, -2, undefined, cached.stationLines);
+          }
+        }
+
+        g.ports = ports;
+        const search = new RouteSearch(
+          g,
+          nodes,
+          edges.map((e) => [e.from, e.to] as const),
+          groups.length,
+          edges,
+        );
+        const paths = new Map<string, number[]>();
+        const fresh: Array<{ edge: RouteEdge; idx: number; span: number }> = [];
+        for (let idx = 0; idx < edges.length; idx++) {
+          const edge = edges[idx] as RouteEdge;
+          const bp = cached.basePaths[idx];
+          if (redo.has(edge.id)) {
+            if (bp) {
+              unoccupy(g, bp, idx);
+              unocc.push(idx);
+            }
+            fresh.push({ edge, idx, span: edgeSpan(nodes, edge) });
+            continue;
+          }
+          if (bp) {
+            let needsCheck = false;
+            if (dirtyIdxSpans.length > 0) {
+              const x0 = cached.pMinX[idx] as number;
+              const x1 = cached.pMaxX[idx] as number;
+              const y0 = cached.pMinY[idx] as number;
+              const y1 = cached.pMaxY[idx] as number;
+              for (const s of dirtyIdxSpans) {
+                if (x0 <= s[1] && x1 >= s[0] && y0 <= s[3] && y1 >= s[2]) {
+                  needsCheck = true;
+                  break;
+                }
+              }
+            }
+            if (!needsCheck || pathStillOpen(g, edge, bp)) {
+              search.recordPorts(edge, bp, idx);
+              paths.set(edge.id, bp);
+            } else {
+              unoccupy(g, bp, idx);
+              unocc.push(idx);
+              fresh.push({ edge, idx, span: edgeSpan(nodes, edge) });
+            }
+          } else {
+            const corners = keep.get(edge.id);
+            const path = corners ? onGridPath(g, edge, corners) : undefined;
+            if (path) {
+              occupy(g, path, idx);
+              extraOcc.push({ idx, path });
+              search.recordPorts(edge, path, idx);
+              paths.set(edge.id, path);
+            } else {
+              fresh.push({ edge, idx, span: edgeSpan(nodes, edge) });
+            }
+          }
+        }
+        fresh.sort((a, b) => a.span - b.span);
+        for (const { edge, idx } of fresh) {
+          const path = search.find(edge);
+          if (!path) continue;
+          occupy(g, path, idx);
+          freshRouted.push({ idx, path });
+          search.recordPorts(edge, path, idx);
+          paths.set(edge.id, path);
+        }
+        return spreadPaths(paths, g, edges, nodes, groups, walls);
+      } finally {
+        for (const { idx, path } of freshRouted) unoccupy(g, path, idx);
+        for (const { idx, path } of extraOcc) unoccupy(g, path, idx);
+        for (const idx of unocc) occupy(g, cached.basePaths[idx] as number[], idx);
+        for (const i of dirtyCellL) {
+          g.level.block[i] = cached.baseLvlBlock[i] as number;
+          g.level.door[i] = cached.baseLvlDoor[i] as number;
+        }
+        for (const i of dirtyCellU) {
+          g.upright.block[i] = cached.baseUpBlock[i] as number;
+          g.upright.door[i] = cached.baseUpDoor[i] as number;
+        }
+        g.ports = cached.ports;
+      }
+    }
+  }
+
   const grid = buildGrid(nodes, groups, walls, edges, true);
   const search = new RouteSearch(
     grid,
@@ -279,56 +771,12 @@ export function routeEdgesKeeping(
     groups.length,
     edges,
   );
-  const { xIndex, yIndex, W } = grid;
-  const lvlBlock = grid.level.block;
-  const upBlock = grid.upright.block;
-  /** The route through these corners on this grid, if it runs on its lines and is open to the link. */
-  const onGrid = (edge: RouteEdge, corners: GridCorners): number[] | undefined => {
-    const path: number[] = [];
-    const eFrom = edge.from;
-    const eTo = edge.to;
-    let lx = 0;
-    let ly = 0;
-    let last = 0;
-    for (let k = 0; k < corners.length; k++) {
-      const c = corners[k] as readonly [number, number];
-      const ix = xIndex.get(c[0]);
-      const iy = yIndex.get(c[1]);
-      if (ix === undefined || iy === undefined) return undefined;
-      const p = iy * W + ix;
-      if (k === 0) {
-        path.push(p);
-      } else if (ly === iy) {
-        const step = ix > lx ? 1 : -1;
-        for (let q = last; q !== p; q += step) {
-          const n = q + step;
-          const block = lvlBlock[step > 0 ? q : n] as number;
-          if (block === -2 || (block >= 0 && block !== eFrom && block !== eTo)) return undefined;
-          path.push(n);
-        }
-      } else if (lx === ix) {
-        const step = iy > ly ? W : -W;
-        for (let q = last; q !== p; q += step) {
-          const n = q + step;
-          const block = upBlock[step > 0 ? q : n] as number;
-          if (block === -2 || (block >= 0 && block !== eFrom && block !== eTo)) return undefined;
-          path.push(n);
-        }
-      } else {
-        return undefined;
-      }
-      lx = ix;
-      ly = iy;
-      last = p;
-    }
-    return path.length >= 2 ? path : undefined;
-  };
   const paths = new Map<string, number[]>();
   const fresh: Array<{ edge: RouteEdge; idx: number; span: number }> = [];
   for (let idx = 0; idx < edges.length; idx++) {
     const edge = edges[idx] as RouteEdge;
     const corners = redo.has(edge.id) ? undefined : keep.get(edge.id);
-    const path = corners ? onGrid(edge, corners) : undefined;
+    const path = corners ? onGridPath(grid, edge, corners) : undefined;
     if (!path) {
       fresh.push({ edge, idx, span: edgeSpan(nodes, edge) });
       continue;
