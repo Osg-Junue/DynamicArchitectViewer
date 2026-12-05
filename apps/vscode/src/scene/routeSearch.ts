@@ -118,6 +118,7 @@ let poolLevelDoor = new Uint8Array(0);
 let poolHDistY = new Float64Array(0);
 let poolTrunkHasY = new Uint32Array(0);
 let heapCostPool = new Float64Array(32768);
+heapCostPool[0] = Number.NEGATIVE_INFINITY;
 let heapStatePool = new Int32Array(32768);
 let vCrossL = 0;
 let vCrossR = 0;
@@ -1191,17 +1192,18 @@ export class RouteSearch {
         best[state] = cost;
         cameFrom[state] = -1;
         stamp[state] = openTag;
-        if (heapSize >= heapCostPool.length) growHeapPool();
+        if (heapSize + 1 >= heapCostPool.length) growHeapPool();
         const hc = heapCostPool;
         const hs = heapStatePool;
-        let hi = heapSize++;
-        while (hi > 0) {
-          const par = (hi - 1) >> 1;
-          const pc = hc[par] as number;
-          if (pc <= f) break;
+        let hi = ++heapSize;
+        let par = hi >> 1;
+        let pc = hc[par] as number;
+        while (pc > f) {
           hc[hi] = pc;
           hs[hi] = hs[par] as number;
           hi = par;
+          par = hi >> 1;
+          pc = hc[par] as number;
         }
         hc[hi] = f;
         hs[hi] = state;
@@ -1399,17 +1401,18 @@ export class RouteSearch {
     let heapCap = heapCost.length;
 
     while (heapSize > 0) {
-      if ((heapCost[0] as number) > cutoff) break;
-      const state = heapState[0] as number;
-      const last = --heapSize;
-      if (last > 0) {
+      if ((heapCost[1] as number) > cutoff) break;
+      const state = heapState[1] as number;
+      const last = heapSize--;
+      if (last > 1) {
         const lc = heapCost[last] as number;
         const ls = heapState[last] as number;
-        let i = 0;
-        for (;;) {
-          let ch = (i << 1) + 1;
-          if (ch >= last) break;
-          if (ch + 1 < last && (heapCost[ch + 1] as number) < (heapCost[ch] as number)) ch++;
+        heapCost[last] = Number.POSITIVE_INFINITY;
+        let i = 1;
+        const half = heapSize >> 1;
+        while (i <= half) {
+          const l = i << 1;
+          const ch = l + Number((heapCost[l + 1] as number) < (heapCost[l] as number));
           const cc = heapCost[ch] as number;
           if (cc >= lc) break;
           heapCost[i] = cc;
@@ -1628,20 +1631,21 @@ export class RouteSearch {
         best[next] = total;
         cameFrom[next] = state;
 
-        if (heapSize >= heapCap) {
+        if (heapSize + 1 >= heapCap) {
           growHeapPool();
           heapCost = heapCostPool;
           heapState = heapStatePool;
           heapCap = heapCost.length;
         }
-        let hi = heapSize++;
-        while (hi > 0) {
-          const par = (hi - 1) >> 1;
-          const pc = heapCost[par] as number;
-          if (pc <= f) break;
+        let hi = ++heapSize;
+        let par = hi >> 1;
+        let pc = heapCost[par] as number;
+        while (pc > f) {
           heapCost[hi] = pc;
           heapState[hi] = heapState[par] as number;
           hi = par;
+          par = hi >> 1;
+          pc = heapCost[par] as number;
         }
         heapCost[hi] = f;
         heapState[hi] = next;

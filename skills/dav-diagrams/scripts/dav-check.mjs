@@ -6211,7 +6211,9 @@ var Q = [
 	-1
 ], wi = 0, Ti = 1, Ei = 2, Di = 3, Oi = /* @__PURE__ */ new Int8Array(16);
 for (let e = 0; e < 4; e++) for (let t = 0; t < 4; t++) Oi[t << 2 | e] = t === e || t === (e + 2 & 3) ? 0 : t === (e + 3 & 3) ? -1 : 1;
-var ki = 0, Ai = 0, ji = /* @__PURE__ */ new Float64Array(), Mi = /* @__PURE__ */ new Int32Array(), Ni = /* @__PURE__ */ new Uint16Array(), Pi = 0, Fi = /* @__PURE__ */ new Float32Array(), Ii = /* @__PURE__ */ new Uint32Array(), Li = /* @__PURE__ */ new Uint32Array(), Ri = /* @__PURE__ */ new Uint32Array(), zi = /* @__PURE__ */ new Uint32Array(), Bi = /* @__PURE__ */ new Uint32Array(), Vi = /* @__PURE__ */ new Uint32Array(), Hi = /* @__PURE__ */ new Float64Array(), Ui = /* @__PURE__ */ new Float64Array(), Wi = /* @__PURE__ */ new Uint32Array(), Gi = /* @__PURE__ */ new Uint32Array(), Ki = /* @__PURE__ */ new Uint32Array(), qi = /* @__PURE__ */ new Float64Array(), Ji = 0, Yi = /* @__PURE__ */ new Uint32Array(), Xi = 0, Zi = /* @__PURE__ */ new Uint8Array(), Qi = /* @__PURE__ */ new Float64Array(), $i = /* @__PURE__ */ new Uint32Array(), ea = 0, ta = /* @__PURE__ */ new Uint8Array(), na = /* @__PURE__ */ new Float64Array(), ra = /* @__PURE__ */ new Uint32Array(), ia = /* @__PURE__ */ new Float64Array(32768), aa = /* @__PURE__ */ new Int32Array(32768), oa = 0, sa = 0;
+var ki = 0, Ai = 0, ji = /* @__PURE__ */ new Float64Array(), Mi = /* @__PURE__ */ new Int32Array(), Ni = /* @__PURE__ */ new Uint16Array(), Pi = 0, Fi = /* @__PURE__ */ new Float32Array(), Ii = /* @__PURE__ */ new Uint32Array(), Li = /* @__PURE__ */ new Uint32Array(), Ri = /* @__PURE__ */ new Uint32Array(), zi = /* @__PURE__ */ new Uint32Array(), Bi = /* @__PURE__ */ new Uint32Array(), Vi = /* @__PURE__ */ new Uint32Array(), Hi = /* @__PURE__ */ new Float64Array(), Ui = /* @__PURE__ */ new Float64Array(), Wi = /* @__PURE__ */ new Uint32Array(), Gi = /* @__PURE__ */ new Uint32Array(), Ki = /* @__PURE__ */ new Uint32Array(), qi = /* @__PURE__ */ new Float64Array(), Ji = 0, Yi = /* @__PURE__ */ new Uint32Array(), Xi = 0, Zi = /* @__PURE__ */ new Uint8Array(), Qi = /* @__PURE__ */ new Float64Array(), $i = /* @__PURE__ */ new Uint32Array(), ea = 0, ta = /* @__PURE__ */ new Uint8Array(), na = /* @__PURE__ */ new Float64Array(), ra = /* @__PURE__ */ new Uint32Array(), ia = /* @__PURE__ */ new Float64Array(32768);
+ia[0] = -Infinity;
+var aa = /* @__PURE__ */ new Int32Array(32768), oa = 0, sa = 0;
 function ca(e, t, n, r, i) {
 	e > Ai && (Ai = e, ji = new Float64Array(e), Mi = new Int32Array(e), Ni = new Uint16Array(e)), t > Pi && (Pi = t, Fi = new Float32Array(t * 2), Ii = new Uint32Array(t * 2), Li = new Uint32Array(t), Ri = new Uint32Array(t), zi = new Uint32Array(t), Bi = new Uint32Array(t), Vi = new Uint32Array(t), Hi = new Float64Array(t), Ui = new Float64Array(t), Wi = new Uint32Array(t), Gi = new Uint32Array(t), Ki = new Uint32Array(t), qi = new Float64Array(t * 4)), n > Ji && (Ji = n, Yi = new Uint32Array(n)), r > Xi && (Xi = r, Zi = new Uint8Array(r), Qi = new Float64Array(r), $i = new Uint32Array(r)), i > ea && (ea = i, ta = new Uint8Array(i), na = new Float64Array(i), ra = new Uint32Array(i));
 }
@@ -6651,13 +6653,9 @@ var fa = (e) => e === "in" ? 2 : +(e === "out"), pa = class {
 				let u = c + l;
 				if (u > a) continue;
 				let d = (k * 4 + s) * 4;
-				p[d] = c, m[d] = -1, h[d] = i, O >= ia.length && ua();
-				let f = ia, v = aa, y = O++;
-				for (; y > 0;) {
-					let e = y - 1 >> 1, t = f[e];
-					if (t <= u) break;
-					f[y] = t, v[y] = v[e], y = e;
-				}
+				p[d] = c, m[d] = -1, h[d] = i, O + 1 >= ia.length && ua();
+				let f = ia, v = aa, y = ++O, w = y >> 1, N = f[w];
+				for (; N > u;) f[y] = N, v[y] = v[w], y = w, w = y >> 1, N = f[w];
 				f[y] = u, v[y] = d;
 			}
 		}
@@ -6705,17 +6703,16 @@ var fa = (e) => e === "in" ? 2 : +(e === "out"), pa = class {
 		let h = this.#e, { W: g, H: _, vertexUse: v, vertexDirs: y, vertexStraightH: b, vertexStraightV: x, pToX: S, pToY: C } = h, w = this.#t[e.from], T = this.#t[e.to], E = !!T.groupBorder, D = !!w.groupBorder;
 		this.#W(e, t, r, o);
 		let O = ji, k = Mi, A = Ni, j = t * 2, M = j + 1, N = Ki, P = qi, F = Yi, ee = zi, te = ta, ne = Zi, I = Qi, L = na, R = this.#y, re = this.#b, z = this.#x, ie = this.#S, ae = this.#C, oe = this.#w, B = this.#T, V = this.#E, se = this.#D, ce = this.#O, le = this.#k, H = this.#A, ue = this.#j, de = Q[0], fe = Q[1], pe = Q[2], me = si, U = l, he = h.level.block, ge = h.level.door, _e = h.level.zone, ve = h.level.plainBase, ye = h.level.fullBase, be = h.level.nearUse, xe = Bi, Se = h.upright.block, Ce = h.upright.door, we = h.upright.zone, Te = h.upright.plainBase, Ee = h.upright.fullBase, De = h.upright.nearUse, Oe = Vi, ke = this.#o && this.#s < 1, Ae = this.#s, je = w.mountedAxis !== "y", Me = T.mountedAxis !== "y", Ne = w.mountedAxis !== "x", Pe = T.mountedAxis !== "x", Fe = e.contained === !0, Ie = e.from, Le = e.to, Re = m ? m[0] : 0, W = m ? m[1] : g - 1, ze = m ? m[2] : 0, Be = m ? m[3] : _ - 1, Ve = p <= 3, He = this.#G(n, s, c, E, j, U, p, Re, W, ze, Be), G = ia, Ue = aa, We = G.length;
-		for (; He > 0 && !(G[0] > U);) {
-			let e = Ue[0], n = --He;
-			if (n > 0) {
-				let e = G[n], t = Ue[n], r = 0;
-				for (;;) {
-					let t = (r << 1) + 1;
-					if (t >= n) break;
-					t + 1 < n && G[t + 1] < G[t] && t++;
-					let i = G[t];
+		for (; He > 0 && !(G[1] > U);) {
+			let e = Ue[1], n = He--;
+			if (n > 1) {
+				let e = G[n], t = Ue[n];
+				G[n] = Infinity;
+				let r = 1, i = He >> 1;
+				for (; r <= i;) {
+					let t = r << 1, n = t + Number(G[t + 1] < G[t]), i = G[n];
 					if (i >= e) break;
-					G[r] = i, Ue[r] = Ue[t], r = t;
+					G[r] = i, Ue[r] = Ue[n], r = n;
 				}
 				G[r] = e, Ue[r] = t;
 			}
@@ -6817,13 +6814,9 @@ var fa = (e) => e === "in" ? 2 : +(e === "out"), pa = class {
 				}
 				M = _ + (f + S), C && M + 1e-6 < U && (U = M + 1e-6);
 				let le = M + ce;
-				A[B] = j, O[B] = M, k[B] = e, He >= We && (ua(), G = ia, Ue = aa, We = G.length);
-				let H = He++;
-				for (; H > 0;) {
-					let e = H - 1 >> 1, t = G[e];
-					if (t <= le) break;
-					G[H] = t, Ue[H] = Ue[e], H = e;
-				}
+				A[B] = j, O[B] = M, k[B] = e, He + 1 >= We && (ua(), G = ia, Ue = aa, We = G.length);
+				let H = ++He, ue = H >> 1, je = G[ue];
+				for (; je > le;) G[H] = je, Ue[H] = Ue[ue], H = ue, ue = H >> 1, je = G[ue];
 				G[H] = le, Ue[H] = B;
 			}
 		}
