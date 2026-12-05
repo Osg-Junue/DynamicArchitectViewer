@@ -7,6 +7,8 @@ import { EXPORT_DATA_ELEMENT_ID } from '../runtime/constants';
 import playerStyles from '../runtime/generated/player.css?raw';
 import runtimeScript from '../runtime/generated/player.js?raw';
 import type { IconShapes } from '../scene/icons';
+import { type RoutedAhead, routeAhead } from '../scene/rails';
+import { resolveView } from '../scene/resolve';
 import { collectUsedIcons } from './icons';
 import { escapeHtml } from './xml';
 
@@ -24,6 +26,8 @@ export interface ExportPayload {
   layout: Layout;
   /** Artwork of the icons this document uses; the runtime bundles none. */
   icons: IconShapes;
+  /** The rails of the overview and of every step (one routing), routed here; the runtime routes none. */
+  rails: RoutedAhead;
   /** Start with representative edge labels visible on overview and steps. */
   showLabels?: boolean;
 }
@@ -46,14 +50,18 @@ export interface ExportOptions {
 export async function exportHtml(dsl: string, options: ExportOptions = {}): Promise<string> {
   const { document } = parse(dsl);
   const locale = options.locale ?? 'en';
+  const layout = computeLayout(document);
   const payload: ExportPayload = {
     format: EXPORT_FORMAT,
     version: EXPORT_FORMAT_VERSION,
     locale,
     dsl,
     document,
-    layout: computeLayout(document),
+    layout,
     icons: collectUsedIcons(document),
+    // One router serves every view of a layout and stays with it (`scene/resolve.ts`): the
+    // overview of a copy routes them all.
+    rails: routeAhead(() => resolveView(document, structuredClone(layout), null)),
     ...(options.labels ? { showLabels: true } : {}),
   };
 
