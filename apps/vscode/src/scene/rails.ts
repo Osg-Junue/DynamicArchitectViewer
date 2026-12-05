@@ -46,8 +46,7 @@ const STATION_CLEARANCE = 12;
 const LABEL_AREA_WIDTH = 96;
 
 /** The part of a node a rail must not cross: its station and the labels below it. */
-export function stationArea(node: ResolvedNode): Rect {
-  const station = stationRect(node.rect, node.icon);
+export function stationArea(node: ResolvedNode, station = stationRect(node.rect, node.icon)): Rect {
   const width = Math.max(station.width + STATION_CLEARANCE * 2, LABEL_AREA_WIDTH);
   const top = station.y - STATION_CLEARANCE;
   return {
@@ -135,8 +134,9 @@ interface StoredRail {
 /** The routed rails of one arrangement of a diagram, keyed by `unorderedPairKey`. */
 interface Routed {
   rails: Map<string, StoredRail>;
-  solidWalls: Rect[];
-  groupBorders: Array<{ a: Point; b: Point }>;
+  sw?: Rect[];
+  gb?: Array<{ a: Point; b: Point }>;
+  le?: { n: readonly ResolvedNode[]; g: ReadonlyArray<{ id: string; rect: Rect }>; w: Rect[] };
   groupRects: Map<string, Rect>;
   loopNodes: Set<string>;
 }
@@ -164,8 +164,11 @@ function wrapNodeLabelMetrics(node: ResolvedNode): {
 /**
  * The rectangle occupied by a node's label and sub-label below its station.
  */
-function nodeLabelRect(node: ResolvedNode, area = stationArea(node)): Rect {
-  const station = stationRect(node.rect, node.icon);
+function nodeLabelRect(
+  node: ResolvedNode,
+  area = stationArea(node),
+  station = stationRect(node.rect, node.icon),
+): Rect {
   const bottom = station.y + station.height;
   const cacheKey = `${node.label}\0${node.sub ?? ''}\0${node.rect.width}`;
   let measured = nodeLabelWidthCache.get(cacheKey);
@@ -269,11 +272,17 @@ export function zoneNameArea(label: string, zone: Rect, hasIcon = false): Rect {
   };
 }
 
+const zoneNamesCache = new WeakMap<Layout['groups'], { d: DavDocument; r: Rect[] }>();
+
 function zoneNameAreas(doc: DavDocument, layout: Layout): Rect[] {
-  return doc.groups.flatMap((g) => {
+  const hit = zoneNamesCache.get(layout.groups);
+  if (hit?.d === doc) return hit.r;
+  const r = doc.groups.flatMap((g) => {
     const rect = layout.groups[g.id];
     return rect ? [zoneNameArea(g.label, rect, Boolean(g.icon))] : [];
   });
+  zoneNamesCache.set(layout.groups, { d: doc, r });
+  return r;
 }
 
 /** How far above its station a node's badge starts, and how tall it is. */
@@ -302,8 +311,11 @@ export function badgeArea(node: ResolvedNode): Rect[] {
  * The room above a node's station that a badge is written in, as wide as the node's area. A step
  * may give any node a badge, and a rail keeps its course from step to step.
  */
-function badgeRoom(node: ResolvedNode, area: Rect): Rect {
-  const station = stationRect(node.rect, node.icon);
+function badgeRoom(
+  node: ResolvedNode,
+  area: Rect,
+  station = stationRect(node.rect, node.icon),
+): Rect {
   return {
     x: area.x,
     y: station.y - BADGE_RISE - BADGE_CLEARANCE,
@@ -658,6 +670,70 @@ function placeLabels(
  */
 let lastFound: { key: string; found: Map<string, RoutedRail> } | undefined;
 
+interface DocMeta {
+  c: ReturnType<typeof synthesizedConnections>;
+  gp: Map<string, string | undefined>;
+  np: Map<string, string | undefined>;
+  dn: Map<string, DavDocument['nodes'][number]>;
+  lp: Set<string>;
+  ll: Map<string, string>;
+  em: Map<string, Map<string, number>>;
+  gd: Map<string, number>;
+}
+
+const docMetaCache = new WeakMap<DavDocument, DocMeta>();
+
+function docMetaOf(doc: DavDocument): DocMeta {
+  let m = docMetaCache.get(doc);
+  if (m) return m;
+  const c = synthesizedConnections(doc);
+  const gp = parentMap(doc.groups);
+  const np = parentMap(doc.nodes);
+  const dn = new Map(doc.nodes.map((n) => [n.id, n]));
+  const lp = selfLoopNodeIds(doc);
+  const em = new Map<string, Map<string, number>>();
+  const mark = (pk: string, ep: string, hasArrow: boolean) => {
+    let byEp = em.get(pk);
+    if (!byEp) {
+      byEp = new Map();
+      em.set(pk, byEp);
+    }
+    byEp.set(ep, (byEp.get(ep) ?? 0) | (hasArrow ? 2 : 1));
+  };
+  for (const conn of c) {
+    const pk = unorderedPairKey(conn.from, conn.to);
+    mark(pk, conn.from, conn.direction === 'bidirectional');
+    mark(pk, conn.to, true);
+  }
+  const ll = new Map<string, string>();
+  const emptyCanon = new Map<string, string>();
+  for (const step of doc.steps) {
+    for (const sc of stepConnections(step, emptyCanon)) {
+      const pk = unorderedPairKey(sc.from, sc.to);
+      mark(pk, sc.from, sc.direction === 'bidirectional');
+      mark(pk, sc.to, true);
+    }
+    if (lp.size > 0) {
+      for (const s of step.statics) {
+        if (s.from === s.to && s.label && lp.has(s.from)) {
+          const prev = ll.get(s.from);
+          if (!prev || s.label.length > prev.length) ll.set(s.from, s.label);
+        }
+      }
+    }
+  }
+  const gd = new Map<string, number>();
+  for (const g of doc.groups) gd.set(g.id, ancestorIds(gp, gp.get(g.id)).length);
+  m = { c, gp, np, dn, lp, ll, em, gd };
+  docMetaCache.set(doc, m);
+  return m;
+}
+
+/** Cached synthesized overview connections for an immutable `DavDocument`. */
+export function docConnections(doc: DavDocument): ReturnType<typeof synthesizedConnections> {
+  return docMetaOf(doc).c;
+}
+
 function rectStr(r: Rect | undefined): string {
   return r ? `${r.x},${r.y},${r.width},${r.height}` : '';
 }
@@ -687,8 +763,7 @@ function buildRoutesKey(
 }
 
 function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRail> {
-  const [nodes, groups, walls, edges] = args;
-  const key = buildRoutesKey(nodes, groups, walls, edges);
+  const key = buildRoutesKey(...args);
   if (lastFound?.key !== key) lastFound = { key, found: routeEdges(...args) };
   return lastFound.found;
 }
@@ -699,6 +774,7 @@ function routeDiagram(
   nodes: readonly ResolvedNode[],
   connections: ReturnType<typeof synthesizedConnections>,
 ): Routed {
+  const meta = docMetaOf(doc);
   const endpointIndex = new Map(nodes.map((n, i) => [n.id, i]));
   const groups = doc.groups.flatMap((g) => {
     const rect = layout.groups[g.id];
@@ -706,8 +782,7 @@ function routeDiagram(
   });
   const groupIndex = new Map(groups.map((g, i) => [g.id, i]));
   const groupRectById = new Map(groups.map((g) => [g.id, g.rect]));
-  const groupParent = parentMap(doc.groups);
-  const nodeParent = parentMap(doc.nodes);
+  const { gp: groupParent, np: nodeParent, dn: docNodeById, lp: loopNodes, em: epArrowMask } = meta;
 
   // Append synthetic border-endpoint RouteNodes for any groups referenced as `static` or `animate` endpoints.
   const endpointGroups: Array<{ id: string; rect: Rect }> = [];
@@ -721,39 +796,15 @@ function routeDiagram(
     }
   }
 
+  const zonesCache = new Map<string, number[]>();
   const zonesAround = (id: string): number[] => {
-    if (groupRectById.has(id)) {
-      // A group endpoint stays outside its own interior, inheriting only strict ancestors.
-      return ancestorIds(groupParent, groupParent.get(id)).flatMap((g) => groupIndex.get(g) ?? []);
-    }
-    return ancestorIds(groupParent, nodeParent.get(id)).flatMap((g) => groupIndex.get(g) ?? []);
+    let zs = zonesCache.get(id);
+    if (zs) return zs;
+    const p = groupRectById.has(id) ? groupParent.get(id) : nodeParent.get(id);
+    zs = ancestorIds(groupParent, p).flatMap((g) => groupIndex.get(g) ?? []);
+    zonesCache.set(id, zs);
+    return zs;
   };
-
-  // Track per-endpoint arrowhead consistency across all steps: if an overview-promoted edge
-  // places an arrowhead on endpoint H in one step and leaves H without an arrowhead in another,
-  // suppress hub bundling at H so step views never inherit a sibling's arrowhead onto an exit stem.
-  const epArrowMask = new Map<string, Map<string, number>>();
-  const markEpArrow = (pk: string, ep: string, hasArrow: boolean) => {
-    let byEp = epArrowMask.get(pk);
-    if (!byEp) {
-      byEp = new Map();
-      epArrowMask.set(pk, byEp);
-    }
-    byEp.set(ep, (byEp.get(ep) ?? 0) | (hasArrow ? 2 : 1));
-  };
-  for (const conn of connections) {
-    const pk = unorderedPairKey(conn.from, conn.to);
-    markEpArrow(pk, conn.from, conn.direction === 'bidirectional');
-    markEpArrow(pk, conn.to, true);
-  }
-  const emptyCanon = new Map<string, string>();
-  for (const step of doc.steps) {
-    for (const sc of stepConnections(step, emptyCanon)) {
-      const pk = unorderedPairKey(sc.from, sc.to);
-      markEpArrow(pk, sc.from, sc.direction === 'bidirectional');
-      markEpArrow(pk, sc.to, true);
-    }
-  }
 
   const wanted: RouteEdge[] = [];
   const entries = new Map<string, { conn: (typeof connections)[number]; id: string }>();
@@ -796,33 +847,20 @@ function routeDiagram(
   });
 
   const names = zoneNameAreas(doc, layout);
-  const areas = nodes.map(stationArea);
-  const loopNodes = selfLoopNodeIds(doc);
-  const loopRoom = loopAreas(loopNodes, nodes, endpointIndex, groupRectById);
+  const loopRoom =
+    loopNodes.size > 0 ? loopAreas(loopNodes, nodes, endpointIndex, groupRectById) : [];
   // Reserve space above self-loops when any step attaches a static label to that loop.
   const loopLabels: Rect[] = [];
-  for (const id of loopNodes) {
+  for (const [id, longest] of meta.ll) {
     const node = nodes[endpointIndex.get(id) ?? -1];
     const station = node ? stationRect(node.rect, node.icon) : groupRectById.get(id);
-    if (!station) continue;
-    let longest: string | undefined;
-    for (const step of doc.steps) {
-      for (const s of step.statics) {
-        if (s.from === id && s.to === id && s.label) {
-          if (!longest || s.label.length > longest.length) longest = s.label;
-        }
-      }
-    }
-    if (longest) {
-      loopLabels.push(edgeLabelArea(longest, loopLabelSpot(station)));
-    }
+    if (station) loopLabels.push(edgeLabelArea(longest, loopLabelSpot(station)));
   }
 
-  const docNodeById = new Map(doc.nodes.map((n) => [n.id, n]));
   const routeNodes = [
-    ...nodes.map((n, i) => {
-      const area = areas[i] as Rect;
+    ...nodes.map((n) => {
       const station = stationRect(n.rect, n.icon);
+      const area = stationArea(n, station);
       let mountedAxis: 'x' | 'y' | undefined;
       const docNode = docNodeById.get(n.id);
       if (docNode?.mount === 'border' && docNode.parentId) {
@@ -840,9 +878,9 @@ function routeDiagram(
       return {
         station,
         area,
-        labelArea: nodeLabelRect(n, area),
+        labelArea: nodeLabelRect(n, area, station),
         hasLoop: loopNodes.has(n.id),
-        badge: badgeRoom(n, area),
+        badge: badgeRoom(n, area, station),
         ...(mountedAxis ? { mountedAxis } : {}),
       };
     }),
@@ -857,33 +895,35 @@ function routeDiagram(
 
   const routeGroups = groups.map((g) => ({
     rect: g.rect,
-    depth: ancestorIds(groupParent, groupParent.get(g.id)).length,
+    depth: meta.gd.get(g.id) ?? 0,
   }));
   // Other rails go round a loop as round a zone's name, instead of through it.
   const routeWalls = [...names, ...loopRoom, ...loopLabels];
   let found: Map<string, RoutedRail>;
-  if (quickMoved) {
+  if (quickRun) {
     // only the links at the nodes that moved are routed again; the rest keep the last full routing
     const moved = new Set<number>();
-    for (const id of quickMoved) {
+    for (const id of quickRun.moved) {
       const i = endpointIndex.get(id);
       if (i !== undefined) moved.add(i);
     }
     const redo = new Set(
       wanted.filter((e) => moved.has(e.from) || moved.has(e.to)).map((e) => e.id),
     );
-    const keep = lastFound ? routesOnGrid(lastFound.found) : undefined;
-    found = routeEdgesKeeping(routeNodes, routeGroups, routeWalls, wanted, keep ?? new Map(), redo);
+    const keep = lastFound ? quickRun.onGrid(lastFound.found) : undefined;
+    found = quickRun.route(routeNodes, routeGroups, routeWalls, wanted, keep ?? new Map(), redo);
   } else {
     found = routesFor(routeNodes, routeGroups, routeWalls, wanted);
   }
 
-  const endpointById = new Map<string, RailEndpoint>([
-    ...nodes.map((n): [string, RailEndpoint] => [n.id, n]),
-    ...endpointGroups.map((g): [string, RailEndpoint] => [g.id, { id: g.id, rect: g.rect }]),
-  ]);
-
   const rails = new Map<string, StoredRail>();
+  const epOf = (id: string): RailEndpoint | undefined => {
+    const idx = endpointIndex.get(id);
+    if (idx === undefined) return undefined;
+    if (idx < nodes.length) return nodes[idx];
+    const g = endpointGroups[idx - nodes.length];
+    return g ? { id: g.id, rect: g.rect } : undefined;
+  };
   for (const [key, { conn, id }] of entries) {
     const routed = found.get(id);
     if (routed) {
@@ -894,8 +934,8 @@ function routeDiagram(
         shared: routed.shared,
       });
     } else {
-      const a = endpointById.get(conn.from);
-      const b = endpointById.get(conn.to);
+      const a = epOf(conn.from);
+      const b = epOf(conn.to);
       if (a && b) {
         rails.set(key, {
           canonFrom: conn.from,
@@ -906,24 +946,9 @@ function routeDiagram(
       }
     }
   }
-  const groupBorders = groups.flatMap(({ rect: { x, y, width, height } }) => {
-    const [tl, tr, br, bl] = [
-      { x, y },
-      { x: x + width, y },
-      { x: x + width, y: y + height },
-      { x, y: y + height },
-    ];
-    return [
-      { a: tl, b: tr },
-      { a: tr, b: br },
-      { a: br, b: bl },
-      { a: bl, b: tl },
-    ];
-  });
   return {
     rails,
-    solidWalls: [...nodes.flatMap(nodeBody), ...names, ...loopLabels, ...loopRoom],
-    groupBorders,
+    le: { n: nodes, g: groups, w: routeWalls },
     groupRects: groupRectById,
     loopNodes,
   };
@@ -932,7 +957,13 @@ function routeDiagram(
 let lastRouted: { key: string; routed: Routed } | undefined;
 
 /** While set, the rails are drawn quickly: see `withQuickRouting`. */
-let quickMoved: ReadonlySet<string> | undefined;
+let quickRun:
+  | {
+      moved: ReadonlySet<string>;
+      route: typeof routeEdgesKeeping;
+      onGrid: typeof routesOnGrid;
+    }
+  | undefined;
 
 /**
  * Runs `run` with the rails drawn quickly: only the links at the `moved` nodes are routed again,
@@ -940,12 +971,12 @@ let quickMoved: ReadonlySet<string> | undefined;
  * read nor written.
  */
 export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
-  const was = quickMoved;
-  quickMoved = new Set(moved);
+  const was = quickRun;
+  quickRun = { moved: new Set(moved), route: routeEdgesKeeping, onGrid: routesOnGrid };
   try {
     return run();
   } finally {
-    quickMoved = was;
+    quickRun = was;
   }
 }
 
@@ -972,8 +1003,8 @@ function routedFor(
   nodes: readonly ResolvedNode[],
   conns?: ReturnType<typeof synthesizedConnections>,
 ): Routed {
-  const connections = conns ?? synthesizedConnections(doc);
-  if (quickMoved) return routeDiagram(doc, layout, nodes, connections);
+  const connections = conns ?? docConnections(doc);
+  if (quickRun) return routeDiagram(doc, layout, nodes, connections);
   const parts: string[] = [];
   parts.push(`N${nodes.length}`);
   for (let i = 0; i < nodes.length; i++) {
@@ -1076,11 +1107,30 @@ export class RailRouter {
       return { label: e.label, rail: e.path, shared };
     });
 
+    if (!this.#routed.sw && this.#routed.le) {
+      const { n, g, w } = this.#routed.le;
+      this.#routed.sw = [...n.flatMap(nodeBody), ...w];
+      this.#routed.gb = g.flatMap(({ rect: { x, y, width, height } }) => {
+        const [tl, tr, br, bl] = [
+          { x, y },
+          { x: x + width, y },
+          { x: x + width, y: y + height },
+          { x, y: y + height },
+        ];
+        return [
+          { a: tl, b: tr },
+          { a: tr, b: br },
+          { a: br, b: bl },
+          { a: bl, b: tl },
+        ];
+      });
+      delete this.#routed.le;
+    }
     const spots = placeLabels(
       labelInputs,
-      this.#routed.solidWalls,
+      this.#routed.sw ?? [],
       stepRails,
-      this.#routed.groupBorders,
+      this.#routed.gb ?? [],
       stopPoints,
     );
     edges.forEach((e, i) => {

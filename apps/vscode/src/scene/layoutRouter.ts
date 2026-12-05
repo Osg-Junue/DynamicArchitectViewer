@@ -1,10 +1,17 @@
 import type { Layout, Rect } from '../layout/metrics';
 import type { RailMeasure } from '../layout/routerHook';
-import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
 import { measureRailsFromEdges, type RoutedEdgeLike } from './crossings';
-import { RailRouter, restoreRouteCaches, snapshotRouteCaches, withQuickRouting } from './rails';
+import {
+  docConnections,
+  RailRouter,
+  restoreRouteCaches,
+  snapshotRouteCaches,
+  withQuickRouting,
+} from './rails';
 import type { ResolvedNode } from './resolve';
+
+const flowAskedCache = new WeakMap<ReadonlyArray<readonly [string, string]>, Set<string>>();
 
 /**
  * Evaluates a candidate whole-diagram layout using the real overview `RailRouter` directly
@@ -44,7 +51,7 @@ export function measureRoutedRails(
     if (rect) groupById.set(g.id, { id: g.id, rect });
   }
 
-  const connections = synthesizedConnections(doc);
+  const connections = docConnections(doc);
   const rails = new RailRouter(doc, layout, nodes, connections);
   const snap = snapshotRouteCaches();
 
@@ -71,7 +78,11 @@ export function measureRoutedRails(
   // How far the given lines of the flow lead to the left or upwards along their drawn rails.
   let flowAgainst: number | undefined;
   if (flow) {
-    const asked = new Set(flow.map(([from, to]) => `${from} > ${to}`));
+    let asked = flowAskedCache.get(flow);
+    if (!asked) {
+      asked = new Set(flow.map(([from, to]) => `${from} > ${to}`));
+      flowAskedCache.set(flow, asked);
+    }
     flowAgainst = 0;
     for (const edge of edges) {
       if (!('points' in edge.path)) continue;

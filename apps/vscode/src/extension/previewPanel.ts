@@ -60,9 +60,116 @@ function readInlineWebviewCss(webviewRootFsPath: string): string | null {
 
 export const PREVIEW_VIEW_TYPE = 'dav.canvasPreview';
 
+/** Minimal document shape read when building a `docChanged` message. */
+export interface PreviewDocumentSnapshot {
+  readonly uri: { toString(): string };
+  readonly version?: number;
+  readonly isClosed?: boolean;
+  getText(): string;
+}
+
+export type PreviewMessageSender = (
+  msg: HostToWebviewMessage,
+) => Thenable<boolean> | Promise<boolean> | boolean | undefined;
+
+/**
+ * Coalesces host-to-webview `docChanged` and `cursorMoved` messages while a `webview.postMessage`
+ * IPC send is in flight, without timers.
+ *
+ * When idle, messages are sent immediately and synchronously. While an IPC send is pending, only
+ * the latest document reference (deferring `getText()` until flush) and latest cursor offset are
+ * kept; a newer document discards any earlier buffered cursor offset so offsets never mismatch.
+ */
+export class PreviewMessageQueue {
+  private inFlight = false;
+  private generation = 0;
+  private pendingDoc: PreviewDocumentSnapshot | null = null;
+  private pendingCursor: number | null = null;
+
+  constructor(private readonly send: PreviewMessageSender) {}
+
+  postDocument(doc: PreviewDocumentSnapshot): void {
+    if (this.inFlight) {
+      this.pendingDoc = doc;
+      // Any cursor offset buffered for an earlier text is invalid for this newer text.
+      this.pendingCursor = null;
+      return;
+    }
+    this.dispatchDocument(doc);
+  }
+
+  postCursor(offset: number): void {
+    if (this.inFlight) {
+      this.pendingCursor = offset;
+      return;
+    }
+    this.dispatch({ type: 'cursorMoved', offset });
+  }
+
+  reset(): void {
+    this.generation += 1;
+    this.inFlight = false;
+    this.pendingDoc = null;
+    this.pendingCursor = null;
+  }
+
+  private dispatchDocument(doc: PreviewDocumentSnapshot): void {
+    if (doc.isClosed) {
+      this.pendingCursor = null;
+      this.inFlight = false;
+      return;
+    }
+    this.dispatch({
+      type: 'docChanged',
+      dsl: doc.getText(),
+      uri: doc.uri.toString(),
+      ...(typeof doc.version === 'number' ? { version: doc.version } : {}),
+    });
+  }
+
+  private dispatch(msg: HostToWebviewMessage): void {
+    const gen = this.generation;
+    this.inFlight = true;
+    let pending: ReturnType<PreviewMessageSender>;
+    try {
+      pending = this.send(msg);
+    } catch {
+      if (this.generation === gen) {
+        this.inFlight = false;
+        this.pendingDoc = null;
+        this.pendingCursor = null;
+      }
+      return;
+    }
+    Promise.resolve(pending).then(
+      () => this.onSettled(gen),
+      () => this.onSettled(gen),
+    );
+  }
+
+  private onSettled(gen: number): void {
+    if (this.generation !== gen) return;
+    if (this.pendingDoc !== null) {
+      const doc = this.pendingDoc;
+      this.pendingDoc = null;
+      // Keep `pendingCursor` so a cursor event for this document flushes right after it.
+      this.dispatchDocument(doc);
+      return;
+    }
+    if (this.pendingCursor !== null) {
+      const offset = this.pendingCursor;
+      this.pendingCursor = null;
+      this.dispatch({ type: 'cursorMoved', offset });
+      return;
+    }
+    this.inFlight = false;
+  }
+}
+
 /** The one preview panel, which shows the most recent `.dav` document. */
 export class CanvasPanelManager {
   private panel: vscode.WebviewPanel | null = null;
+  private messageQueue: PreviewMessageQueue | null = null;
   activeDocument: vscode.TextDocument | null = null;
   private disposables: vscode.Disposable[] = [];
 
@@ -118,10 +225,14 @@ export class CanvasPanelManager {
   private attach(panel: vscode.WebviewPanel, document: vscode.TextDocument): void {
     this.activeDocument = document;
     this.panel = panel;
+    this.messageQueue?.reset();
+    this.messageQueue = new PreviewMessageQueue((msg) => panel.webview.postMessage(msg));
     panel.webview.html = this.buildWebviewHtml(panel.webview, this.webviewRoot, document);
 
     this.disposables.push(
       panel.onDidDispose(() => {
+        this.messageQueue?.reset();
+        this.messageQueue = null;
         this.panel = null;
         this.activeDocument = null;
         for (const d of this.disposables) d.dispose();
@@ -135,6 +246,8 @@ export class CanvasPanelManager {
         });
       }),
       vscode.workspace.onDidChangeTextDocument((e) => {
+        // Save and dirty-state notifications fire with no contentChanges; skip redundant IPC.
+        if (Array.isArray(e.contentChanges) && e.contentChanges.length === 0) return;
         if (this.isActive(e.document)) this.postDocument(e.document);
       }),
       vscode.window.onDidChangeTextEditorSelection((e) => {
@@ -142,7 +255,7 @@ export class CanvasPanelManager {
           const offset = e.textEditor.document.offsetAt(
             e.selections[0]?.active ?? new vscode.Position(0, 0),
           );
-          this.postToWebview({ type: 'cursorMoved', offset });
+          this.postCursor(offset);
         }
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
@@ -166,16 +279,11 @@ export class CanvasPanelManager {
   }
 
   private postDocument(doc: vscode.TextDocument): void {
-    this.postToWebview({
-      type: 'docChanged',
-      dsl: doc.getText(),
-      uri: doc.uri.toString(),
-      ...(typeof doc.version === 'number' ? { version: doc.version } : {}),
-    });
+    this.messageQueue?.postDocument(doc);
   }
 
-  private postToWebview(msg: HostToWebviewMessage): void {
-    void this.panel?.webview.postMessage(msg);
+  private postCursor(offset: number): void {
+    this.messageQueue?.postCursor(offset);
   }
 
   private async onWebviewMessage(msg: WebviewToHostMessage): Promise<void> {

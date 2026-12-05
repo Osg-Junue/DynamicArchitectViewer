@@ -7,15 +7,7 @@ import {
   type RouteGroup,
   type RouteNode,
 } from './route';
-import {
-  type Grid,
-  headingOf,
-  pointOf,
-  RAIL_GAP,
-  RAIL_WIDTH,
-  stationCenter,
-  stretchKey,
-} from './routeGrid';
+import { type Grid, headingOf, pointOf, RAIL_GAP, RAIL_WIDTH, stretchKey } from './routeGrid';
 
 /** Distance between two routes on one line, and the most a group of them may take up. */
 const GAP = RAIL_GAP;
@@ -50,6 +42,12 @@ const LOOP_SIDE_WIDTH_AT_MOST = 20;
 const TIGHT_GAP = RAIL_WIDTH + 0.5;
 /** Minimum clearance kept between spread parallel rails and nearby zone borders. */
 const BORDER_KEEP_OUT = 5;
+/** What `sides` says of two routes whose run ends disagree: the far end has its way, weakly. */
+const WEAK = 0.5;
+/** Two stretches run beside each other where they overlap by more than this. */
+const BESIDE = 6;
+/** How often `separate` looks again for rails that moving others has brought too near. */
+const SEPARATE_ROUNDS = 4;
 
 /** A route as the search found it: on the lines of the grid, before any is moved aside. */
 export interface Found {
@@ -65,19 +63,65 @@ export function cornersOf(paths: ReadonlyMap<string, number[]>, grid: Grid): Map
   for (const [id, path] of paths) {
     const corners: Point[] = [];
     const cover: string[][] = [];
-    path.forEach((point, k) => {
+    for (let k = 0; k < path.length; k++) {
+      const p = path[k] as number;
       const prev = path[k - 1];
       const next = path[k + 1];
-      const straight = prev !== undefined && next !== undefined && point - prev === next - point;
-      if (!straight) {
-        corners.push(pointOf(grid, point));
+      if (prev === undefined || next === undefined || p - prev !== next - p) {
+        corners.push(pointOf(grid, p));
         if (next !== undefined) cover.push([]);
       }
-      if (next !== undefined) cover[cover.length - 1]?.push(stretchKey(point, next));
-    });
+      if (next !== undefined) cover[cover.length - 1]?.push(stretchKey(p, next));
+    }
     found.set(id, { corners, cover });
   }
   return found;
+}
+
+const turnCode = (out: number, facing: number): number =>
+  out < 0 || out === facing ? 0 : out === ((facing + 3) & 3) ? -1 : 1;
+
+function sharedRunLeft(
+  pathA: readonly number[],
+  pathB: readonly number[],
+  k: number,
+  at: number,
+  W: number,
+): { lo: number; hi: number; left: number } {
+  const lenA = pathA.length;
+  const lenB = pathB.length;
+  const step = pathB[at] === pathA[k] ? 1 : -1;
+  const bAtK = step === 1 ? at : at + 1;
+  let lo = k;
+  let bLo = bAtK;
+  while (lo > 0) {
+    const nb = bLo - step;
+    if (nb < 0 || nb >= lenB || pathB[nb] !== pathA[lo - 1]) break;
+    lo--;
+    bLo = nb;
+  }
+  let hi = k + 1;
+  let bHi = bAtK + step;
+  while (hi + 1 < lenA) {
+    const nb = bHi + step;
+    if (nb < 0 || nb >= lenB || pathB[nb] !== pathA[hi + 1]) break;
+    hi++;
+    bHi = nb;
+  }
+  const dir = (p: number, idx: number, arr: readonly number[]): number =>
+    idx >= 0 && idx < arr.length ? headingOf(p, arr[idx] as number, W) : -1;
+  const pHi = pathA[hi] as number;
+  const ahead = headingOf(pathA[hi - 1] as number, pHi, W);
+  const far =
+    turnCode(dir(pHi, hi + 1, pathA), ahead) - turnCode(dir(pHi, bHi + step, pathB), ahead);
+  const pLo = pathA[lo] as number;
+  const back = headingOf(pathA[lo + 1] as number, pLo, W);
+  const near =
+    turnCode(dir(pLo, bLo - step, pathB), back) - turnCode(dir(pLo, lo - 1, pathA), back);
+  const sf = Math.sign(far);
+  const sn = Math.sign(near);
+  const left = sf !== 0 && sn !== 0 && sf !== sn ? sf * 0.1 : sf && sn ? sf * 2 : sf || sn || -1;
+  return { lo, hi, left };
 }
 
 /**
@@ -85,15 +129,9 @@ export function cornersOf(paths: ReadonlyMap<string, number[]>, grid: Grid): Map
  *
  * Two routes that run together keep their sides for as long as they do, round every corner:
  * the one that turns off to the left at the end of the shared run is the left one all along.
- * The result maps `a|b|stretch` to where a goes from b: below zero nearer the line's start
- * (left of an upright line, above a level one), above zero further. The size says how much
- * the two ends of their run agree: 2 when both say so, 1 when one does or neither says
- * anything, 0.1 when they disagree and the far end has its way.
  */
 export function sides(paths: ReadonlyMap<string, number[]>, W: number): Map<string, number> {
-  const heading = (p: number, q: number) => headingOf(p, q, W);
-  const intKey = (p: number, q: number): number =>
-    Math.min(p, q) * 2 + (Math.abs(p - q) === 1 ? 0 : 1);
+  const intKey = (p: number, q: number) => Math.min(p, q) * 2 + (Math.abs(p - q) === 1 ? 0 : 1);
   const on = new Map<number, Array<{ id: string; at: number }>>();
   for (const [id, path] of paths) {
     for (let k = 0; k + 1 < path.length; k++) {
@@ -108,51 +146,24 @@ export function sides(paths: ReadonlyMap<string, number[]>, W: number): Map<stri
   }
   const rank = new Map([...paths.keys()].map((id, k) => [id, k]));
   const result = new Map<string, number>();
-  // -1 when `out` leaves to the left of someone facing `facing`, 1 to the right, 0 straight on or not at all.
-  const turn = (out: number | undefined, facing: number) =>
-    out === undefined || out === facing ? 0 : out === (facing + 3) % 4 ? -1 : 1;
   for (const [a, pathA] of paths) {
     const rankA = rank.get(a) ?? 0;
     for (let k = 0; k + 1 < pathA.length; k++) {
-      const ik = intKey(pathA[k] as number, pathA[k + 1] as number);
-      const list = on.get(ik);
+      const pk = pathA[k] as number;
+      const pk1 = pathA[k + 1] as number;
+      const list = on.get(intKey(pk, pk1));
       if (!list || list.length <= 1) continue;
-      const key = stretchKey(pathA[k] as number, pathA[k + 1] as number);
-      for (let oi = 0; oi < list.length; oi++) {
-        const other = list[oi] as { id: string; at: number };
+      const key = stretchKey(pk, pk1);
+      for (const other of list) {
         const b = other.id;
         if ((rank.get(b) ?? 0) <= rankA || result.has(`${a}|${b}|${key}`)) continue;
-        const pathB = paths.get(b) as number[];
-        // b may run along the shared stretch the other way.
-        const step = pathB[other.at] === pathA[k] ? 1 : -1;
-        const inB = (inA: number) => (step === 1 ? other.at : other.at + 1) + (inA - k) * step;
-        let lo = k;
-        let hi = k + 1;
-        while (lo > 0 && pathB[inB(lo - 1)] === pathA[lo - 1]) lo--;
-        while (hi + 1 < pathA.length && pathB[inB(hi + 1)] === pathA[hi + 1]) hi++;
-        const from = (point: number, next: number | undefined) =>
-          next === undefined ? undefined : heading(point, next);
-        // Where each goes on from the far end of the run, as seen by someone travelling with a...
-        const ahead = heading(pathA[hi - 1] as number, pathA[hi] as number);
-        const far =
-          turn(from(pathA[hi] as number, pathA[hi + 1]), ahead) -
-          turn(from(pathA[hi] as number, pathB[inB(hi) + step]), ahead);
-        // ...and where each came from, as seen by someone looking back: left and right swap.
-        const back = heading(pathA[lo + 1] as number, pathA[lo] as number);
-        const near =
-          turn(from(pathA[lo] as number, pathB[inB(lo) - step]), back) -
-          turn(from(pathA[lo] as number, pathA[lo - 1]), back);
-        // Below zero: a is on the left of b, for someone travelling with a. With nothing to
-        // tell them apart, any side will do, as long as it is the same one all along.
-        const sf = Math.sign(far);
-        const sn = Math.sign(near);
-        const left =
-          sf !== 0 && sn !== 0 && sf !== sn ? sf * 0.1 : sf && sn ? sf * 2 : sf || sn || -1;
+        const { lo, hi, left } = sharedRunLeft(pathA, paths.get(b) as number[], k, other.at, W);
         for (let m = lo; m < hi; m++) {
-          const d = heading(pathA[m] as number, pathA[m + 1] as number);
-          // Travelling right or up, the left is the side of the smaller coordinate.
+          const pm = pathA[m] as number;
+          const pm1 = pathA[m + 1] as number;
+          const d = headingOf(pm, pm1, W);
           const sign = d === 0 || d === 3 ? left : -left;
-          const shared = stretchKey(pathA[m] as number, pathA[m + 1] as number);
+          const shared = stretchKey(pm, pm1);
           result.set(`${a}|${b}|${shared}`, sign);
           result.set(`${b}|${a}|${shared}`, -sign);
         }
@@ -162,194 +173,121 @@ export function sides(paths: ReadonlyMap<string, number[]>, W: number): Map<stri
   return result;
 }
 
-/** The piece of a route between two of its corners. */
+/** The piece of a route between two of its corners (compact private fields for bundle size). */
 interface Stretch {
-  id: string;
-  index: number;
+  r: number;
+  e: RouteEdge | undefined;
   lo: number;
   hi: number;
-  cover: string[];
-  /** Which way the route turns off this stretch at each end: -1, 0 (it ends at a node) or 1. */
-  lean: number;
-  /**
-   * Where the route goes from the end at `lo` and from the end at `hi`: the coordinate across
-   * the line of the corner it turns to. Absent where the route ends.
-   */
-  leaves: readonly [number | undefined, number | undefined];
-  /** Adjacent perpendicular stretches at the `lo` and `hi` ends, for post-spread endpoint coords. */
-  adj: readonly [Stretch | undefined, Stretch | undefined];
-  /** Ends at a station. */
-  port: boolean;
-  /** Starts at the edge's source station. */
-  atStart: boolean;
-  /** Ends at the edge's target station. */
-  atEnd: boolean;
-  /** Places an arrowhead at the `lo` end of this stretch. */
-  arrowAtLo: boolean;
-  /** Places an arrowhead at the `hi` end of this stretch. */
-  arrowAtHi: boolean;
-  /** Travel direction from `from -> to` along the stretch axis (`+1` ascending, `-1` descending). */
-  travelDir: 1 | -1;
-  /** Non-zero when merged into a shared-endpoint same-style trunk on its grid line. */
-  trunkId: number;
-  /** How far the stretch is moved off its line. */
-  offset: number;
-  shared: boolean;
+  fx: number;
+  k0: number;
+  li: number;
+  xi: number;
+  cv?: string[];
+  ln: number;
+  l0: number | undefined;
+  l1: number | undefined;
+  a0: Stretch | undefined;
+  a1: Stretch | undefined;
+  pt: boolean;
+  as: boolean;
+  ae: boolean;
+  al: boolean;
+  ah: boolean;
+  td: 1 | -1;
+  tk: number;
+  o: number;
+  sh: boolean;
+  gi: number;
 }
 
-/** Every route cut into its stretches, and the stretches that lie on each line of the grid. */
-function stretchesOf(
-  found: ReadonlyMap<string, Found>,
-  byId: ReadonlyMap<string, RouteEdge>,
-): {
-  byRoute: Map<string, Stretch[]>;
-  byLine: Map<string, { upright: boolean; fixed: number; stretches: Stretch[] }>;
-} {
-  const byLine = new Map<string, { upright: boolean; fixed: number; stretches: Stretch[] }>();
-  const byRoute = new Map<string, Stretch[]>();
-  for (const [id, { corners: points, cover }] of found) {
-    const edge = byId.get(id);
-    const own: Stretch[] = [];
-    for (let i = 0; i + 1 < points.length; i++) {
-      const a = points[i] as Point;
-      const b = points[i + 1] as Point;
-      const upright = a.x === b.x;
-      const fixed = upright ? a.x : a.y;
-      const across = (other: Point | undefined) =>
-        other ? (upright ? other.x : other.y) : undefined;
-      const lean = (other: Point | undefined) =>
-        other ? Math.sign((upright ? other.x : other.y) - fixed) : 0;
-      const fromA = across(points[i - 1]);
-      const fromB = across(points[i + 2]);
-      const aAlong = upright ? a.y : a.x;
-      const bAlong = upright ? b.y : b.x;
-      const atStart = i === 0;
-      const atEnd = i + 2 === points.length;
-      const arrowAtA = atStart && Boolean(edge?.bothWays);
-      const arrowAtB = atEnd;
-      const stretch: Stretch = {
-        id,
-        index: i,
-        lo: Math.min(aAlong, bAlong),
-        hi: Math.max(aAlong, bAlong),
-        cover: cover[i] ?? [],
-        lean: lean(points[i - 1]) + lean(points[i + 2]),
-        leaves: aAlong <= bAlong ? [fromA, fromB] : [fromB, fromA],
-        adj: [undefined, undefined],
-        port: atStart || atEnd,
-        atStart,
-        atEnd,
-        arrowAtLo: aAlong <= bAlong ? arrowAtA : arrowAtB,
-        arrowAtHi: aAlong <= bAlong ? arrowAtB : arrowAtA,
-        travelDir: aAlong <= bAlong ? 1 : -1,
-        trunkId: 0,
-        offset: 0,
-        shared: false,
-      };
-      own.push(stretch);
-      const key = `${upright ? 'v' : 'h'}${fixed.toFixed(1)}`;
-      const entry = byLine.get(key);
-      if (entry) entry.stretches.push(stretch);
-      else byLine.set(key, { upright, fixed, stretches: [stretch] });
-    }
-    for (let i = 0; i < own.length; i++) {
-      const s = own[i] as Stretch;
-      s.adj = s.travelDir === 1 ? [own[i - 1], own[i + 1]] : [own[i + 1], own[i - 1]];
-    }
-    byRoute.set(id, own);
-  }
-  return { byRoute, byLine };
+interface LineEntry {
+  up: boolean;
+  fx: number;
+  st: Stretch[];
 }
 
 /** One atomic track unit on a grid line: either a single stretch or a merged single-hub star trunk. */
 interface TrunkUnit {
-  stretches: Stretch[];
+  st: Stretch[];
   lo: number;
   hi: number;
-  lean: number;
-  port: boolean;
-  ends: Array<readonly [number, number]>;
+  ln: number;
+  pt: boolean;
 }
 
-/** Whether at least two distinct track units place arrowheads onto the same station face. */
-function hasCrowdedArrowheads(
-  units: readonly TrunkUnit[],
-  byId: ReadonlyMap<string, RouteEdge>,
-): boolean {
+function hasCrowdedArrowheads(units: readonly TrunkUnit[]): boolean {
   const counts = new Map<number, number>();
-  const bump = (nodeId: number): boolean => {
-    const next = (counts.get(nodeId) ?? 0) + 1;
-    counts.set(nodeId, next);
-    return next >= 2;
+  const bump = (id: number) => {
+    const n = (counts.get(id) ?? 0) + 1;
+    counts.set(id, n);
+    return n >= 2;
   };
   for (const unit of units) {
     const seen = new Set<number>();
-    for (const s of unit.stretches) {
-      const edge = byId.get(s.id);
-      if (!edge) continue;
-      if (s.atEnd && !seen.has(edge.to)) {
-        seen.add(edge.to);
-        if (bump(edge.to)) return true;
+    for (const s of unit.st) {
+      const e = s.e;
+      if (!e) continue;
+      if (s.ae && !seen.has(e.to)) {
+        seen.add(e.to);
+        if (bump(e.to)) return true;
       }
-      if (s.atStart && edge.bothWays && !seen.has(edge.from)) {
-        seen.add(edge.from);
-        if (bump(edge.from)) return true;
+      if (s.as && e.bothWays && !seen.has(e.from)) {
+        seen.add(e.from);
+        if (bump(e.from)) return true;
       }
     }
   }
   return false;
 }
 
-/**
- * Available horizontal room below a node's label block when a vertical port group meets the
- * bottom of a station (and does not also touch the narrow top face of any station).
- */
 function bottomPortSpan(
   group: readonly Stretch[],
-  upright: boolean,
-  fixed: number,
+  up: boolean,
+  fx: number,
   nodes: readonly RouteNode[],
 ): number | undefined {
-  if (!upright) return undefined;
-  let touchesBottom = false;
-  let maxSpan = Number.POSITIVE_INFINITY;
+  if (!up) return undefined;
+  let hit = false;
+  let span = Number.POSITIVE_INFINITY;
   for (const n of nodes) {
     if (n.groupBorder) continue;
-    const c = stationCenter(n);
-    if (Math.abs(fixed - c.x) > n.station.width / 2) continue;
+    const cx = n.station.x + n.station.width / 2;
+    if (Math.abs(fx - cx) > n.station.width / 2) continue;
+    const cy = n.station.y + n.station.height / 2;
+    const onX = Math.abs(fx - cx) < 1;
     for (const s of group) {
-      if (!s.port) continue;
-      if (Math.abs(s.hi - c.y) < 1 && s.lo < c.y - 0.5) return undefined;
-      if (Math.abs(fixed - c.x) < 1 && Math.abs(s.lo - c.y) < 1 && s.hi > c.y + 0.5) {
-        touchesBottom = true;
-        maxSpan = Math.min(maxSpan, n.area.width);
+      if (!s.pt) continue;
+      if (Math.abs(s.hi - cy) < 1 && s.lo < cy - 0.5) return undefined;
+      if (onX && Math.abs(s.lo - cy) < 1 && s.hi > cy + 0.5) {
+        hit = true;
+        if (n.area.width < span) span = n.area.width;
       }
     }
   }
-  return touchesBottom && maxSpan > PORT_WIDTH_AT_MOST ? maxSpan : undefined;
+  return hit && span > PORT_WIDTH_AT_MOST ? span : undefined;
 }
 
-/** Whether a spread group touches the top-right quadrant of a node that carries a self-loop. */
 function loopBias(
   group: readonly Stretch[],
-  upright: boolean,
-  fixed: number,
-  nodes: readonly RouteNode[],
+  up: boolean,
+  fx: number,
+  loopNodes: readonly RouteNode[],
 ): 'negative' | 'positive' | undefined {
-  for (const n of nodes) {
-    if (!n.hasLoop || n.groupBorder) continue;
-    const c = stationCenter(n);
+  for (const n of loopNodes) {
+    const cx = n.station.x + n.station.width / 2;
+    const cy = n.station.y + n.station.height / 2;
     if (
-      upright &&
-      Math.abs(fixed - c.x) < 1 &&
-      group.some((s) => s.lo < c.y - 0.5 && Math.abs(s.hi - c.y) < 1)
+      up &&
+      Math.abs(fx - cx) < 1 &&
+      group.some((s) => s.lo < cy - 0.5 && Math.abs(s.hi - cy) < 1)
     ) {
       return 'negative';
     }
     if (
-      !upright &&
-      Math.abs(fixed - c.y) < 1 &&
-      group.some((s) => s.hi > c.x + 0.5 && Math.abs(s.lo - c.x) < 1)
+      !up &&
+      Math.abs(fx - cy) < 1 &&
+      group.some((s) => s.hi > cx + 0.5 && Math.abs(s.lo - cx) < 1)
     ) {
       return 'positive';
     }
@@ -357,234 +295,210 @@ function loopBias(
   return undefined;
 }
 
-/** What `sides` says of two routes whose run ends disagree: the far end has its way, weakly. */
-const WEAK = 0.5;
+function unitSharesStation(a: TrunkUnit, b: TrunkUnit): boolean {
+  for (const sa of a.st) {
+    const ea = sa.e;
+    if (!ea) continue;
+    for (const sb of b.st) {
+      const eb = sb.e;
+      if (
+        eb &&
+        (ea.from === eb.from || ea.from === eb.to || ea.to === eb.from || ea.to === eb.to)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
-const shareStation = (a?: readonly [number, number], b?: readonly [number, number]): boolean =>
-  !!a && !!b && (a[0] === b[0] || a[0] === b[1] || a[1] === b[0] || a[1] === b[1]);
-
-const unitSharesStation = (a: TrunkUnit, b: TrunkUnit): boolean =>
-  a.ends.some((ea) => b.ends.some((eb) => shareStation(ea, eb)));
-
-/**
- * Two routes whose run ends disagree cross either way; `sides` has the far end choose. Where
- * one of them is a rail of a bundle (rails that share a station) and the other is not, the
- * other goes on the side of the bundle it is on from the bundle's other rails, so that it
- * crosses the bundle instead of running inside it.
- */
-function keepBundles(units: readonly TrunkUnit[], pref: number[][]): void {
-  const n = units.length;
+function keepBundles(units: readonly TrunkUnit[], pref: Float64Array, n: number): void {
   const decided: Array<[number, number, number]> = [];
   for (let i = 0; i < n; i++) {
     const ui = units[i] as TrunkUnit;
+    const row = i * n;
     for (let j = 0; j < n; j++) {
-      const w = (pref[i] as number[])[j] ?? 0;
+      const w = pref[row + j] as number;
       if (i === j || w === 0 || Math.abs(w) >= WEAK) continue;
       const uj = units[j] as TrunkUnit;
       if (unitSharesStation(ui, uj)) continue;
       let vote = 0;
       for (let k = 0; k < n; k++) {
         if (k === i || k === j || !unitSharesStation(units[k] as TrunkUnit, uj)) continue;
-        const v = (pref[i] as number[])[k] ?? 0;
+        const v = pref[row + k] as number;
         if (Math.abs(v) >= WEAK) vote += Math.sign(v);
       }
       if (vote !== 0) decided.push([i, j, Math.sign(vote) * Math.abs(w)]);
     }
   }
   for (const [i, j, w] of decided) {
-    (pref[i] as number[])[j] = w;
-    (pref[j] as number[])[i] = -w;
+    pref[i * n + j] = w;
+    pref[j * n + i] = -w;
   }
 }
 
-/** True when neither stretch places an arrowhead strictly inside the other stretch's span. */
 function noArrowCollision(a: Stretch, b: Stretch): boolean {
-  if (a.arrowAtLo && b.lo < a.lo - 1 && b.hi > a.lo + 1) return false;
-  if (a.arrowAtHi && b.lo < a.hi - 1 && b.hi > a.hi + 1) return false;
-  if (b.arrowAtLo && a.lo < b.lo - 1 && a.hi > b.lo + 1) return false;
-  if (b.arrowAtHi && a.lo < b.hi - 1 && a.hi > b.hi + 1) return false;
-  return true;
+  return !(
+    (a.al && b.lo < a.lo - 1 && b.hi > a.lo + 1) ||
+    (a.ah && b.lo < a.hi - 1 && b.hi > a.hi + 1) ||
+    (b.al && a.lo < b.lo - 1 && a.hi > b.lo + 1) ||
+    (b.ah && a.lo < b.hi - 1 && a.hi > b.hi + 1)
+  );
 }
 
-/**
- * Partitions overlapping stretches on one grid line into atomic track units: same-style,
- * same-directionality stretches that share one common hub endpoint (forming a pure fan-out or
- * fan-in star) collapse onto a single shared trunk unit, while differing styles, unrelated edges,
- * and arrowhead-colliding runs remain separate tracks.
- */
+function makeUnit(st: Stretch[]): TrunkUnit {
+  let lo = Number.POSITIVE_INFINITY;
+  let hi = Number.NEGATIVE_INFINITY;
+  let ln = 0;
+  let pt = false;
+  for (const s of st) {
+    if (s.lo < lo) lo = s.lo;
+    if (s.hi > hi) hi = s.hi;
+    ln += s.ln;
+    if (s.pt) pt = true;
+  }
+  return { st, lo, hi, ln: ln / st.length, pt };
+}
+
 function buildTrunkUnits(
   group: readonly Stretch[],
   nodes: readonly RouteNode[],
-  ends: ReadonlyMap<string, readonly [number, number]>,
-  byId: ReadonlyMap<string, RouteEdge>,
-  beside: (s: Stretch, t: Stretch) => number,
+  drawn: ReadonlySet<number>,
+  stride: number,
+  besideIdx: (ia: number, ib: number) => number,
   allocTrunkId: () => number,
 ): TrunkUnit[] {
-  interface HubPool {
-    hub: number;
-    roleRank: number;
-    indices: number[];
+  interface Pool {
+    h: number;
+    rr: number;
+    is: number[];
+    th: number;
+    sp: number;
+    cx: number;
+    cy: number;
   }
-  const pools = new Map<string, HubPool>();
-  const addPool = (key: string, hub: number, roleRank: number, idx: number) => {
-    let pool = pools.get(key);
-    if (!pool) {
-      pool = { hub, roleRank, indices: [] };
-      pools.set(key, pool);
+  const m = group.length;
+  const pools = new Map<number, Pool>();
+  const addPool = (key: number, h: number, rr: number, idx: number) => {
+    let p = pools.get(key);
+    if (!p) {
+      p = { h, rr, is: [], th: 0, sp: 0, cx: 0, cy: 0 };
+      pools.set(key, p);
     }
-    pool.indices.push(idx);
+    p.is.push(idx);
   };
 
-  for (let i = 0; i < group.length; i++) {
-    const s = group[i] as Stretch;
-    const e = byId.get(s.id);
+  for (let i = 0; i < m; i++) {
+    const e = (group[i] as Stretch).e;
     if (!e?.style) continue;
-    // Match by whether the edge places an arrowhead onto the shared hub (Mermaid/ELK port rule):
-    // - `out:H`: unidirectional outgoing from H (no arrowhead at H)
-    // - `in:H`: incoming to H or bidirectional touching H (arrowhead at H)
-    // - `none`: arrowhead presence varies across steps -> never bundle at H
-    const fromRole = edgeHubRole(e, false);
-    const toRole = edgeHubRole(e, true);
-    if (fromRole !== 'none') {
-      addPool(`${e.style}|${fromRole}:${e.from}`, e.from, fromRole === 'in' ? 1 : 0, i);
+    const sb = e.style === 'dashed' ? 1 : 0;
+    const fr = edgeHubRole(e, false);
+    const tr = edgeHubRole(e, true);
+    if (fr !== 'none') {
+      const rr = fr === 'in' ? 1 : 0;
+      addPool((e.from * 2 + rr) * 2 + sb, e.from, rr, i);
     }
-    if (toRole !== 'none' && (e.to !== e.from || toRole !== fromRole)) {
-      addPool(`${e.style}|${toRole}:${e.to}`, e.to, toRole === 'in' ? 1 : 0, i);
+    if (tr !== 'none' && (e.to !== e.from || tr !== fr)) {
+      const rr = tr === 'in' ? 1 : 0;
+      addPool((e.to * 2 + rr) * 2 + sb, e.to, rr, i);
     }
   }
 
-  const ranked = [...pools.values()]
-    .filter((p) => p.indices.length >= 2)
-    .map((p) => {
-      let minLo = Number.POSITIVE_INFINITY;
-      let maxHi = Number.NEGATIVE_INFINITY;
-      let touchesHub = 0;
-      for (const idx of p.indices) {
-        const s = group[idx] as Stretch;
-        const e = byId.get(s.id);
-        if (s.lo < minLo) minLo = s.lo;
-        if (s.hi > maxHi) maxHi = s.hi;
-        if (e && ((e.from === p.hub && s.atStart) || (e.to === p.hub && s.atEnd))) touchesHub = 1;
-      }
-      const center = nodes[p.hub] ? stationCenter(nodes[p.hub] as RouteNode) : { x: 0, y: 0 };
-      return {
-        ...p,
-        touchesHub,
-        span: maxHi - minLo,
-        cx: center.x,
-        cy: center.y,
-      };
-    })
-    .sort(
-      (a, b) =>
-        b.indices.length - a.indices.length ||
-        b.touchesHub - a.touchesHub ||
-        b.span - a.span ||
-        a.cx - b.cx ||
-        a.cy - b.cy ||
-        a.roleRank - b.roleRank,
-    );
-
-  const sameUnorderedPair = (ea: RouteEdge, eb: RouteEdge): boolean =>
-    (ea.from === eb.from && ea.to === eb.to) || (ea.from === eb.to && ea.to === eb.from);
-
-  const hubTravelDir = (s: Stretch, e: RouteEdge, hub: number, roleRank: number): 1 | -1 =>
-    roleRank === 0 ? s.travelDir : e.to === hub ? s.travelDir : s.travelDir === 1 ? -1 : 1;
-
-  const canShareTrack = (ia: number, ib: number, hub: number, roleRank: number): boolean => {
-    const sa = group[ia] as Stretch;
-    const sb = group[ib] as Stretch;
-    const ea = byId.get(sa.id);
-    const eb = byId.get(sb.id);
-    if (!ea || !eb || sa.id === sb.id) return false;
-    if (sameUnorderedPair(ea, eb)) return false;
-    // Do not merge opposite-heading loops on a shared corridor (e.g. `A --> H` moving left vs
-    // `B <-> H` moving right, which would visually bridge `A` straight into `B`'s arrowhead).
-    if (hubTravelDir(sa, ea, hub, roleRank) !== hubTravelDir(sb, eb, hub, roleRank)) return false;
-    return noArrowCollision(sa, sb);
-  };
-
-  const canPair = (ia: number, ib: number, hub: number, roleRank: number): boolean => {
-    const sa = group[ia] as Stretch;
-    const sb = group[ib] as Stretch;
-    if (Math.min(sa.hi, sb.hi) - Math.max(sa.lo, sb.lo) <= 0.5) return false;
-    return canShareTrack(ia, ib, hub, roleRank);
-  };
-
-  const assigned = new Uint8Array(group.length);
-  const units: TrunkUnit[] = [];
-  /** The stretches of each trunk, and which trunk a stretch is in (-1: none). */
-  const comps: number[][] = [];
-  const unitOf = new Int32Array(group.length).fill(-1);
-  const makeUnit = (members: Stretch[]): TrunkUnit => {
+  const ranked: Pool[] = [];
+  for (const p of pools.values()) {
+    if (p.is.length < 2) continue;
     let lo = Number.POSITIVE_INFINITY;
     let hi = Number.NEGATIVE_INFINITY;
-    let leanSum = 0;
-    let port = false;
-    const unitEnds: Array<readonly [number, number]> = [];
-    for (const s of members) {
+    for (const idx of p.is) {
+      const s = group[idx] as Stretch;
       if (s.lo < lo) lo = s.lo;
       if (s.hi > hi) hi = s.hi;
-      leanSum += s.lean;
-      if (s.port) port = true;
-      const pair = ends.get(s.id);
-      if (pair) unitEnds.push(pair);
+      if (s.e && ((s.e.from === p.h && s.as) || (s.e.to === p.h && s.ae))) p.th = 1;
     }
-    return {
-      stretches: members,
-      lo,
-      hi,
-      lean: leanSum / members.length,
-      port,
-      ends: unitEnds,
-    };
+    const hn = nodes[p.h];
+    p.sp = hi - lo;
+    if (hn) {
+      p.cx = hn.station.x + hn.station.width / 2;
+      p.cy = hn.station.y + hn.station.height / 2;
+    }
+    ranked.push(p);
+  }
+  if (ranked.length === 0)
+    return group.map((s) => ({ st: [s], lo: s.lo, hi: s.hi, ln: s.ln, pt: s.pt }));
+  ranked.sort(
+    (a, b) =>
+      b.is.length - a.is.length ||
+      b.th - a.th ||
+      b.sp - a.sp ||
+      a.cx - b.cx ||
+      a.cy - b.cy ||
+      a.rr - b.rr,
+  );
+
+  const hubDir = (s: Stretch, e: RouteEdge, h: number, rr: number) =>
+    rr === 0 ? s.td : e.to === h ? s.td : -s.td;
+
+  const canShare = (ia: number, ib: number, h: number, rr: number): boolean => {
+    const sa = group[ia] as Stretch;
+    const sb = group[ib] as Stretch;
+    const ea = sa.e;
+    const eb = sb.e;
+    return (
+      !!ea &&
+      !!eb &&
+      sa.r !== sb.r &&
+      !((ea.from === eb.from && ea.to === eb.to) || (ea.from === eb.to && ea.to === eb.from)) &&
+      hubDir(sa, ea, h, rr) === hubDir(sb, eb, h, rr) &&
+      noArrowCollision(sa, sb)
+    );
   };
 
+  const canPair = (ia: number, ib: number, h: number, rr: number): boolean => {
+    const sa = group[ia] as Stretch;
+    const sb = group[ib] as Stretch;
+    return Math.min(sa.hi, sb.hi) - Math.max(sa.lo, sb.lo) > 0.5 && canShare(ia, ib, h, rr);
+  };
+
+  const assigned = new Uint8Array(m);
+  const availFlag = new Uint8Array(m);
+  const visited = new Uint8Array(m);
+  const comps: number[][] = [];
+  const unitOf = new Int32Array(m).fill(-1);
+
   for (const pool of ranked) {
-    const avail = pool.indices.filter((idx) => !assigned[idx]);
+    const avail = pool.is.filter((idx) => !assigned[idx]);
     if (avail.length < 2) continue;
-    const availSet = new Set(avail);
-    // Do not merge two branches across a rail that cannot join the same trunk unit and strictly
-    // avoids crossing BOTH (`|w| >= WEAK` on opposite sides); weak `0.1` ties never split a trunk.
-    const splitByStrictOther = (ia: number, ib: number): boolean => {
-      const sa = group[ia] as Stretch;
-      const sb = group[ib] as Stretch;
-      for (let oi = 0; oi < group.length; oi++) {
-        if (oi === ia || oi === ib) continue;
+    availFlag.fill(0);
+    visited.fill(0);
+    for (const idx of avail) availFlag[idx] = 1;
+    const splitStrict = (ia: number, ib: number): boolean => {
+      for (let oi = 0; oi < m; oi++) {
         if (
-          availSet.has(oi) &&
-          canShareTrack(ia, oi, pool.hub, pool.roleRank) &&
-          canShareTrack(ib, oi, pool.hub, pool.roleRank)
+          oi === ia ||
+          oi === ib ||
+          (availFlag[oi] && canShare(ia, oi, pool.h, pool.rr) && canShare(ib, oi, pool.h, pool.rr))
         ) {
           continue;
         }
-        const other = group[oi] as Stretch;
-        const wa = beside(sa, other);
+        const wa = besideIdx(ia, oi);
         if (Math.abs(wa) < WEAK) continue;
-        const wb = beside(sb, other);
+        const wb = besideIdx(ib, oi);
         if (Math.abs(wb) >= WEAK && Math.sign(wa) !== Math.sign(wb)) return true;
       }
       return false;
     };
-    const visited = new Set<number>();
     for (const seed of avail) {
-      if (visited.has(seed)) continue;
-      const comp: number[] = [seed];
-      visited.add(seed);
+      if (visited[seed]) continue;
+      const comp = [seed];
+      visited[seed] = 1;
       for (let q = 0; q < comp.length; q++) {
         const cur = comp[q] as number;
         for (const cand of avail) {
-          if (visited.has(cand)) continue;
-          if (!canPair(cur, cand, pool.hub, pool.roleRank)) continue;
-          if (
-            !comp.every(
-              (m) =>
-                canShareTrack(m, cand, pool.hub, pool.roleRank) && !splitByStrictOther(m, cand),
-            )
-          ) {
+          if (visited[cand] || !canPair(cur, cand, pool.h, pool.rr)) continue;
+          if (!comp.every((k) => canShare(k, cand, pool.h, pool.rr) && !splitStrict(k, cand))) {
             continue;
           }
-          visited.add(cand);
+          visited[cand] = 1;
           comp.push(cand);
         }
       }
@@ -598,139 +512,107 @@ function buildTrunkUnits(
     }
   }
 
-  // A stretch that runs from one hub to another belongs to the trunk at each of them: to the
-  // rails that leave its start with it, and to the rails that come into its end with it. A trunk
-  // made at one hub so takes in what joins one of its stretches at the other hub, where every two
-  // of its stretches then either may share a track at a hub of their own, or lie beside each
-  // other where the connections that reading implies are drawn, or lie a clear way apart with the
-  // first leading on to where the later one goes. Without this, of `A --> X`, `A --> Y`, `B --> X`, `B --> Y` each target
-  // got two arrowheads side by side: the rail that had left its source in a trunk could not join
-  // the other rail into its target.
-  const poolsOf: HubPool[][] = Array.from({ length: group.length }, () => []);
-  for (const pool of ranked) for (const idx of pool.indices) (poolsOf[idx] as HubPool[]).push(pool);
-  // Apart means a clear way apart, not end to end: where one rail turned off the line at the
-  // place another came onto it, the two corners would read as one rail that runs on, from the
-  // source of the rail that comes in to the target of the rail that leaves.
-  const apartOnLine = (ia: number, ib: number): boolean => {
-    const sa = group[ia] as Stretch;
-    const sb = group[ib] as Stretch;
-    return Math.max(sa.lo, sb.lo) - Math.min(sa.hi, sb.hi) >= JOIN_CLEAR;
-  };
-  const shareAtSomeHub = (ia: number, ib: number): boolean =>
-    (poolsOf[ia] as HubPool[]).some(
-      (pool) => pool.indices.includes(ib) && canShareTrack(ia, ib, pool.hub, pool.roleRank),
-    );
-  // Two rails that run the same way on one track read as if the source of each led to the target
-  // of the other as well. Where both of those connections are drawn too, in the same style, that
-  // reading is true, and the two may lie on one track: `A --> Y` and `B --> X` beside `A --> X`
-  // and `B --> Y`.
-  const drawn = new Set<string>();
-  for (const e of byId.values()) {
-    if (!e.style) continue;
-    drawn.add(`${e.style}|${e.from}>${e.to}`);
-    if (e.bothWays) drawn.add(`${e.style}|${e.to}>${e.from}`);
-  }
-  const crossLinked = (ia: number, ib: number): boolean => {
-    const sa = group[ia] as Stretch;
-    const sb = group[ib] as Stretch;
-    const ea = byId.get(sa.id);
-    const eb = byId.get(sb.id);
-    if (!ea?.style || !eb || ea.style !== eb.style || sa.travelDir !== sb.travelDir) return false;
-    if (ea.bothWays || eb.bothWays) return false;
-    return (
-      drawn.has(`${ea.style}|${ea.from}>${eb.to}`) &&
-      drawn.has(`${ea.style}|${eb.from}>${ea.to}`) &&
-      noArrowCollision(sa, sb)
-    );
-  };
-  // Rails that lie a clear way apart on one track are still one line to the eye: what comes onto
-  // it first seems to lead on to where the later one goes. That reading has to be true as well:
-  // the two have one source or one target, or the connection from the source of the first to the
-  // target of the later one is drawn. Without this, each pair of a chain could pass while its
-  // ends did not: `A --> Y`, `D --> Y`, `D --> Z`, `B --> Z` and `B --> W` along one row read as
-  // `A --> W`.
-  const ledOn = (ia: number, ib: number): boolean => {
-    const sa = group[ia] as Stretch;
-    const sb = group[ib] as Stretch;
-    const aFirst = sa.travelDir === 1 ? sa.lo < sb.lo : sa.hi > sb.hi;
-    const first = byId.get((aFirst ? sa : sb).id);
-    const later = byId.get((aFirst ? sb : sa).id);
-    if (!first?.style || !later) return false;
-    return (
-      first.from === later.from ||
-      first.to === later.to ||
-      drawn.has(`${first.style}|${first.from}>${later.to}`)
-    );
-  };
-  const membersOf = (idx: number): number[] =>
-    (unitOf[idx] as number) >= 0 ? (comps[unitOf[idx] as number] as number[]) : [idx];
-  /** A rail outside the two trunks that keeps to one side of one stretch and to the other side of the other. */
-  const splitBetween = (ia: number, ib: number, own: ReadonlySet<number>): boolean => {
-    const sa = group[ia] as Stretch;
-    const sb = group[ib] as Stretch;
-    for (let oi = 0; oi < group.length; oi++) {
-      if (own.has(oi)) continue;
-      const other = group[oi] as Stretch;
-      const wa = beside(sa, other);
-      if (Math.abs(wa) < WEAK) continue;
-      const wb = beside(sb, other);
-      if (Math.abs(wb) >= WEAK && Math.sign(wa) !== Math.sign(wb)) return true;
-    }
-    return false;
-  };
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const pool of ranked) {
-      for (const i of pool.indices) {
-        for (const j of pool.indices) {
-          if (j <= i) continue;
-          const ui = unitOf[i] as number;
-          const uj = unitOf[j] as number;
-          // two stretches that are in no trunk were tried at this hub already
-          if ((ui < 0 && uj < 0) || (ui >= 0 && ui === uj)) continue;
-          if (!canPair(i, j, pool.hub, pool.roleRank)) continue;
-          const a = membersOf(i);
-          const b = membersOf(j);
-          if (
-            !a.every((m) =>
-              b.every(
-                (c) =>
-                  shareAtSomeHub(m, c) || crossLinked(m, c) || (apartOnLine(m, c) && ledOn(m, c)),
-              ),
-            )
-          ) {
-            continue;
+  if (comps.length > 0) {
+    const poolsOf: Pool[][] = Array.from({ length: m }, () => []);
+    for (const pool of ranked) for (const idx of pool.is) (poolsOf[idx] as Pool[]).push(pool);
+    const apartOnLine = (ia: number, ib: number) =>
+      Math.max((group[ia] as Stretch).lo, (group[ib] as Stretch).lo) -
+        Math.min((group[ia] as Stretch).hi, (group[ib] as Stretch).hi) >=
+      JOIN_CLEAR;
+    const shareHub = (ia: number, ib: number) =>
+      (poolsOf[ia] as Pool[]).some((p) => p.is.includes(ib) && canShare(ia, ib, p.h, p.rr));
+    const hasDrawn = (from: number, to: number, style: 'solid' | 'dashed') =>
+      drawn.has((from * stride + to) * 2 + (style === 'dashed' ? 1 : 0));
+    const crossLinked = (ia: number, ib: number): boolean => {
+      const sa = group[ia] as Stretch;
+      const sb = group[ib] as Stretch;
+      const ea = sa.e;
+      const eb = sb.e;
+      return (
+        !!ea?.style &&
+        !!eb &&
+        ea.style === eb.style &&
+        sa.td === sb.td &&
+        !ea.bothWays &&
+        !eb.bothWays &&
+        hasDrawn(ea.from, eb.to, ea.style) &&
+        hasDrawn(eb.from, ea.to, ea.style) &&
+        noArrowCollision(sa, sb)
+      );
+    };
+    const ledOn = (ia: number, ib: number): boolean => {
+      const sa = group[ia] as Stretch;
+      const sb = group[ib] as Stretch;
+      const aFirst = sa.td === 1 ? sa.lo < sb.lo : sa.hi > sb.hi;
+      const first = (aFirst ? sa : sb).e;
+      const later = (aFirst ? sb : sa).e;
+      return (
+        !!first?.style &&
+        !!later &&
+        (first.from === later.from ||
+          first.to === later.to ||
+          hasDrawn(first.from, later.to, first.style))
+      );
+    };
+    const splitBetween = (ia: number, ib: number, own: ReadonlySet<number>): boolean => {
+      for (let oi = 0; oi < m; oi++) {
+        if (own.has(oi)) continue;
+        const wa = besideIdx(ia, oi);
+        if (Math.abs(wa) < WEAK) continue;
+        const wb = besideIdx(ib, oi);
+        if (Math.abs(wb) >= WEAK && Math.sign(wa) !== Math.sign(wb)) return true;
+      }
+      return false;
+    };
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const pool of ranked) {
+        for (const i of pool.is) {
+          for (const j of pool.is) {
+            if (j <= i) continue;
+            const ui = unitOf[i] as number;
+            const uj = unitOf[j] as number;
+            if ((ui < 0 && uj < 0) || (ui >= 0 && ui === uj)) continue;
+            if (!canPair(i, j, pool.h, pool.rr)) continue;
+            const a = ui >= 0 ? (comps[ui] as number[]) : [i];
+            const b = uj >= 0 ? (comps[uj] as number[]) : [j];
+            if (
+              !a.every((ma) =>
+                b.every(
+                  (mc) =>
+                    shareHub(ma, mc) ||
+                    crossLinked(ma, mc) ||
+                    (apartOnLine(ma, mc) && ledOn(ma, mc)),
+                ),
+              )
+            ) {
+              continue;
+            }
+            const both = [...a, ...b];
+            const hd = (group[i] as Stretch).td;
+            if (
+              !both.every(
+                (idx) => (group[idx] as Stretch).td === hd && !(group[idx] as Stretch).e?.bothWays,
+              )
+            ) {
+              continue;
+            }
+            if (splitBetween(i, j, new Set(both))) continue;
+            const at = ui >= 0 ? ui : uj;
+            if (ui >= 0 && uj >= 0) comps[uj] = [];
+            comps[at] = both;
+            for (const idx of both) {
+              unitOf[idx] = at;
+              assigned[idx] = 1;
+            }
+            grew = true;
           }
-          const both = [...a, ...b];
-          // Only rails that run one way, all the same way along the line: a rail with an
-          // arrowhead at each end, or two fans that head for opposite ends of one rail, would
-          // read as leading on to the far hub.
-          const heading = (group[i] as Stretch).travelDir;
-          if (
-            !both.every((idx) => {
-              const s = group[idx] as Stretch;
-              return s.travelDir === heading && byId.get(s.id)?.bothWays !== true;
-            })
-          ) {
-            continue;
-          }
-          if (splitBetween(i, j, new Set(both))) continue;
-          let at = ui >= 0 ? ui : uj;
-          if (ui >= 0 && uj >= 0) {
-            comps[uj] = [];
-            at = ui;
-          }
-          comps[at] = both;
-          for (const idx of both) {
-            unitOf[idx] = at;
-            assigned[idx] = 1;
-          }
-          grew = true;
         }
       }
     }
   }
 
+  const units: TrunkUnit[] = [];
   for (const comp of comps) {
     if (comp.length < 2) continue;
     const tid = allocTrunkId();
@@ -738,110 +620,122 @@ function buildTrunkUnits(
       makeUnit(
         comp.map((idx) => {
           const s = group[idx] as Stretch;
-          s.trunkId = tid;
+          s.tk = tid;
           return s;
         }),
       ),
     );
   }
-  for (let i = 0; i < group.length; i++) {
-    if (!assigned[i]) units.push(makeUnit([group[i] as Stretch]));
+  for (let i = 0; i < m; i++) {
+    if (!assigned[i]) {
+      const s = group[i] as Stretch;
+      units.push({ st: [s], lo: s.lo, hi: s.hi, ln: s.ln, pt: s.pt });
+    }
   }
   return units;
 }
 
-/**
- * Gives the stretches that overlap on one line an offset each, so that they run side by side:
- * each as far over as the routes beside it ask, and those that never run beside each other by
- * which way they turn off.
- */
+let sideScratch = new Float64Array(256);
+
 function spread(
-  line: { upright: boolean; fixed: number; stretches: Stretch[] },
-  side: ReadonlyMap<string, number>,
+  line: LineEntry,
+  rawBeside: (s: Stretch, t: Stretch, up: boolean) => number,
   nodes: readonly RouteNode[],
-  ends: ReadonlyMap<string, readonly [number, number]>,
-  byId: ReadonlyMap<string, RouteEdge>,
+  loopNodes: readonly RouteNode[],
+  drawn: ReadonlySet<number>,
+  stride: number,
   groups: readonly RouteGroup[],
   walls: readonly Rect[],
   allocTrunkId: () => number,
 ): void {
-  /** The sign of where `s` belongs relative to `t`; 0 when they do not run side by side. */
-  const beside = (s: Stretch, t: Stretch): number => {
-    const theirs = new Set(t.cover);
-    const common = s.cover.find((key) => theirs.has(key));
-    return common === undefined ? 0 : (side.get(`${s.id}|${t.id}|${common}`) ?? 0);
-  };
-  const besideUnits = (a: TrunkUnit, b: TrunkUnit): number => {
-    let strongSum = 0;
-    let strongCount = 0;
-    let weakSum = 0;
-    let weakCount = 0;
-    for (const s of a.stretches) {
-      for (const t of b.stretches) {
-        const w = beside(s, t);
-        if (w === 0) continue;
-        if (Math.abs(w) >= WEAK) {
-          strongSum += w;
-          strongCount++;
-        } else {
-          weakSum += w;
-          weakCount++;
-        }
-      }
-    }
-    if (strongCount > 0 && strongSum !== 0) return strongSum;
-    return weakCount > 0 ? weakSum / weakCount : 0;
-  };
+  const { up, fx } = line;
   const settle = (group: Stretch[]) => {
-    if (group.length < 2) return;
-    const units = buildTrunkUnits(group, nodes, ends, byId, beside, allocTrunkId);
-    for (const u of units) {
-      if (u.stretches.length > 1) {
-        for (const s of u.stretches) s.shared = true;
+    const m = group.length;
+    if (m < 2) return;
+    for (let i = 0; i < m; i++) (group[i] as Stretch).gi = i;
+    const m2 = m * m;
+    if (sideScratch.length < m2)
+      sideScratch = new Float64Array(Math.max(m2, sideScratch.length * 2));
+    const mat = sideScratch;
+    mat.fill(9, 0, m2);
+    const besideIdx = (ia: number, ib: number): number => {
+      if (ia === ib) return 0;
+      const slot = ia * m + ib;
+      let v = mat[slot] as number;
+      if (v === 9) {
+        v = rawBeside(group[ia] as Stretch, group[ib] as Stretch, up);
+        mat[slot] = v;
+        mat[ib * m + ia] = v === 0 ? 0 : -v;
       }
-    }
+      return v;
+    };
+
+    const units = buildTrunkUnits(group, nodes, drawn, stride, besideIdx, allocTrunkId);
+    for (const u of units) if (u.st.length > 1) for (const s of u.st) s.sh = true;
     const n = units.length;
     if (n < 2) return;
-    const pref: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+
+    const pref = new Float64Array(n * n);
     for (let i = 0; i < n; i++) {
+      const sa = (units[i] as TrunkUnit).st;
       for (let j = i + 1; j < n; j++) {
-        const w = besideUnits(units[i] as TrunkUnit, units[j] as TrunkUnit);
-        (pref[i] as number[])[j] = w;
-        (pref[j] as number[])[i] = -w;
+        let sSum = 0;
+        let sCnt = 0;
+        let wSum = 0;
+        let wCnt = 0;
+        for (const s of sa) {
+          for (const t of (units[j] as TrunkUnit).st) {
+            const w = besideIdx(s.gi, t.gi);
+            if (w === 0) continue;
+            if (Math.abs(w) >= WEAK) {
+              sSum += w;
+              sCnt++;
+            } else {
+              wSum += w;
+              wCnt++;
+            }
+          }
+        }
+        const w = sCnt > 0 && sSum !== 0 ? sSum : wCnt > 0 ? wSum / wCnt : 0;
+        pref[i * n + j] = w;
+        pref[j * n + i] = w === 0 ? 0 : -w;
       }
     }
-    keepBundles(units, pref);
-    const remaining = new Set(Array.from({ length: n }, (_, i) => i));
+    keepBundles(units, pref, n);
+
+    const rem = Array.from({ length: n }, (_, i) => i);
     const ordered: number[] = [];
-    while (remaining.size > 0) {
+    while (rem.length > 0) {
+      let bestPos = 0;
       let bestIdx = -1;
       let bestIn = Number.POSITIVE_INFINITY;
       let bestNet = Number.POSITIVE_INFINITY;
-      for (const i of remaining) {
-        let inWeight = 0;
+      for (let ri = 0; ri < rem.length; ri++) {
+        const i = rem[ri] as number;
+        const row = i * n;
+        let inW = 0;
         let net = 0;
-        for (const j of remaining) {
+        for (const j of rem) {
           if (i === j) continue;
-          const w = (pref[i] as number[])[j] ?? 0;
-          if (w > 0) inWeight += w;
+          const w = pref[row + j] as number;
+          if (w > 0) inW += w;
           net += w;
         }
         const ui = units[i] as TrunkUnit;
         const ub = bestIdx >= 0 ? (units[bestIdx] as TrunkUnit) : undefined;
         if (
-          inWeight < bestIn - 1e-9 ||
-          (Math.abs(inWeight - bestIn) <= 1e-9 &&
+          inW < bestIn - 1e-9 ||
+          (Math.abs(inW - bestIn) <= 1e-9 &&
             (net < bestNet - 1e-9 ||
-              (Math.abs(net - bestNet) <= 1e-9 &&
-                ub !== undefined &&
-                (ui.lean - ub.lean || ui.lo - ub.lo) < 0)))
+              (Math.abs(net - bestNet) <= 1e-9 && ub && (ui.ln - ub.ln || ui.lo - ub.lo) < 0)))
         ) {
+          bestPos = ri;
           bestIdx = i;
-          bestIn = inWeight;
+          bestIn = inW;
           bestNet = net;
         }
       }
-      remaining.delete(bestIdx);
+      rem.splice(bestPos, 1);
       ordered.push(bestIdx);
     }
     for (let pass = 0; pass < n; pass++) {
@@ -849,7 +743,7 @@ function spread(
       for (let k = 0; k + 1 < n; k++) {
         const i = ordered[k] as number;
         const j = ordered[k + 1] as number;
-        if (((pref[i] as number[])[j] ?? 0) > 1e-9) {
+        if ((pref[i * n + j] as number) > 1e-9) {
           ordered[k] = j;
           ordered[k + 1] = i;
           swapped = true;
@@ -857,11 +751,14 @@ function spread(
       }
       if (!swapped) break;
     }
+
     const sortedUnits = ordered.map((i) => units[i] as TrunkUnit);
-    const tracks = new Array<number>(n).fill(0);
+    const tracks = new Int32Array(n);
     let maxTrack = 0;
+    let port = false;
     for (let i = 0; i < n; i++) {
       const ui = sortedUnits[i] as TrunkUnit;
+      if (ui.pt) port = true;
       let t = 0;
       for (let j = 0; j < i; j++) {
         const uj = sortedUnits[j] as TrunkUnit;
@@ -873,27 +770,21 @@ function spread(
       if (t > maxTrack) maxTrack = t;
     }
     if (maxTrack === 0) return;
-    const bias = loopBias(group, line.upright, line.fixed, nodes);
-    const port = sortedUnits.some((u) => u.port);
-    const bottomSpan =
-      port && !bias ? bottomPortSpan(group, line.upright, line.fixed, nodes) : undefined;
+
+    const bias = loopNodes.length > 0 ? loopBias(group, up, fx, loopNodes) : undefined;
+    const bottomSpan = port && !bias ? bottomPortSpan(group, up, fx, nodes) : undefined;
+    const maxR = bottomSpan !== undefined ? Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan) : 0;
     const room = bias
       ? Math.min(LOOP_SIDE_WIDTH_AT_MOST, Math.max(LOOP_SIDE_WIDTH, maxTrack * MIN_GAP))
       : bottomSpan !== undefined
-        ? (() => {
-            const maxRoom = Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan);
-            return Math.min(
-              maxRoom,
-              Math.max(Math.min(BOTTOM_PORT_WIDTH, maxRoom), maxTrack * MIN_GAP),
-            );
-          })()
+        ? Math.min(maxR, Math.max(Math.min(BOTTOM_PORT_WIDTH, maxR), maxTrack * MIN_GAP))
         : port
           ? Math.min(PORT_WIDTH_AT_MOST, Math.max(PORT_WIDTH, maxTrack * MIN_GAP))
           : Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
     const preferredGap =
       bottomSpan !== undefined
         ? BOTTOM_PORT_GAP
-        : port && !bias && maxTrack <= 2 && hasCrowdedArrowheads(sortedUnits, byId)
+        : port && !bias && maxTrack <= 2 && hasCrowdedArrowheads(sortedUnits)
           ? PORT_ARROW_GAP
           : GAP;
     let gap = Math.min(preferredGap, room / maxTrack);
@@ -901,54 +792,58 @@ function spread(
     if (!bias) {
       let minOff = -room;
       let maxOff = room;
-      const gLo = Math.min(...group.map((s) => s.lo)) + 1;
-      const gHi = Math.max(...group.map((s) => s.hi)) - 1;
-      const axisSpan = (r: { x: number; y: number; width: number; height: number }) =>
-        line.upright
-          ? ([r.y, r.y + r.height, r.x, r.x + r.width] as const)
-          : ([r.x, r.x + r.width, r.y, r.y + r.height] as const);
-      for (const { area, labelArea, groupBorder } of nodes) {
-        if (groupBorder) continue;
-        for (const box of labelArea ? [area, labelArea] : [area]) {
-          const [par0, par1, perp0, perp1] = axisSpan(box);
-          if (gHi <= par0 || gLo >= par1) continue;
-          if (perp1 <= line.fixed) minOff = Math.max(minOff, perp1 + 1.5 - line.fixed);
-          else if (perp0 >= line.fixed) maxOff = Math.min(maxOff, perp0 - 1.5 - line.fixed);
-        }
+      let gLo = Number.POSITIVE_INFINITY;
+      let gHi = Number.NEGATIVE_INFINITY;
+      for (const s of group) {
+        if (s.lo < gLo) gLo = s.lo;
+        if (s.hi > gHi) gHi = s.hi;
       }
+      gLo += 1;
+      gHi -= 1;
+      const clampBox = (box: Rect, pad: number) => {
+        const par0 = up ? box.y : box.x;
+        const par1 = par0 + (up ? box.height : box.width);
+        if (gHi <= par0 || gLo >= par1) return;
+        const perp0 = up ? box.x : box.y;
+        const perp1 = perp0 + (up ? box.width : box.height);
+        if (perp1 <= fx) minOff = Math.max(minOff, perp1 + pad - fx);
+        else if (perp0 >= fx) maxOff = Math.min(maxOff, perp0 - pad - fx);
+      };
+      for (const nd of nodes) {
+        if (nd.groupBorder) continue;
+        clampBox(nd.area, 1.5);
+        if (nd.labelArea) clampBox(nd.labelArea, 1.5);
+      }
+      const clampB = (b: number) => {
+        if (b < fx) minOff = Math.max(minOff, b + BORDER_KEEP_OUT - fx);
+        else if (b > fx) maxOff = Math.min(maxOff, b - BORDER_KEEP_OUT - fx);
+      };
       for (const { rect } of groups) {
-        const [par0, par1, perp0, perp1] = axisSpan(rect);
-        if (gHi <= par0 || gLo >= par1) continue;
-        for (const b of [perp0, perp1]) {
-          if (b < line.fixed) minOff = Math.max(minOff, b + BORDER_KEEP_OUT - line.fixed);
-          else if (b > line.fixed) maxOff = Math.min(maxOff, b - BORDER_KEEP_OUT - line.fixed);
-        }
+        const par0 = up ? rect.y : rect.x;
+        if (gHi <= par0 || gLo >= par0 + (up ? rect.height : rect.width)) continue;
+        const p0 = up ? rect.x : rect.y;
+        clampB(p0);
+        clampB(p0 + (up ? rect.width : rect.height));
       }
-      for (const w of walls) {
-        const [par0, par1, perp0, perp1] = axisSpan(w);
-        if (gHi <= par0 || gLo >= par1) continue;
-        if (perp1 <= line.fixed) minOff = Math.max(minOff, perp1 + 2 - line.fixed);
-        else if (perp0 >= line.fixed) maxOff = Math.min(maxOff, perp0 - 2 - line.fixed);
-      }
+      for (const w of walls) clampBox(w, 2);
       if (port && bottomSpan === undefined) {
         const clampStation = (nd: RouteNode | undefined, s: Stretch) => {
           if (!nd || nd.groupBorder) return;
-          const c = stationCenter(nd);
-          if (line.upright && Math.abs(s.lo - c.y) < 1 && s.hi > c.y + 0.5) return;
-          const p0 = (line.upright ? nd.station.x : nd.station.y) + 2;
-          const p1 =
-            (line.upright ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
-          if (line.fixed >= p0 - 1 && line.fixed <= p1 + 1) {
-            minOff = Math.max(minOff, p0 - line.fixed);
-            maxOff = Math.min(maxOff, p1 - line.fixed);
+          if (up) {
+            const cy = nd.station.y + nd.station.height / 2;
+            if (Math.abs(s.lo - cy) < 1 && s.hi > cy + 0.5) return;
+          }
+          const p0 = (up ? nd.station.x : nd.station.y) + 2;
+          const p1 = (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
+          if (fx >= p0 - 1 && fx <= p1 + 1) {
+            minOff = Math.max(minOff, p0 - fx);
+            maxOff = Math.min(maxOff, p1 - fx);
           }
         };
         for (const s of group) {
-          if (!s.port) continue;
-          const edge = byId.get(s.id);
-          if (!edge) continue;
-          if (s.atStart) clampStation(nodes[edge.from], s);
-          if (s.atEnd) clampStation(nodes[edge.to], s);
+          if (!s.pt || !s.e) continue;
+          if (s.as) clampStation(nodes[s.e.from], s);
+          if (s.ae) clampStation(nodes[s.e.to], s);
         }
       }
       if (maxOff - minOff >= maxTrack * (TIGHT_GAP + 0.05)) {
@@ -958,7 +853,7 @@ function spread(
         else if (half > maxOff) shift = maxOff - half;
       }
     }
-    sortedUnits.forEach((u, i) => {
+    for (let i = 0; i < n; i++) {
       const k = tracks[i] as number;
       const offset =
         bias === 'negative'
@@ -966,53 +861,44 @@ function spread(
           : bias === 'positive'
             ? k * gap
             : (k - maxTrack / 2) * gap + shift;
-      for (const s of u.stretches) {
-        s.offset = offset;
-        s.shared = true;
+      for (const s of (sortedUnits[i] as TrunkUnit).st) {
+        s.o = offset;
+        s.sh = true;
       }
-    });
+    }
   };
-  line.stretches.sort((a, b) => a.lo - b.lo);
+  if (line.st.length < 2) return;
+  line.st.sort((a, b) => a.lo - b.lo);
   let group: Stretch[] = [];
   let end = Number.NEGATIVE_INFINITY;
-  for (const stretch of line.stretches) {
+  for (const stretch of line.st) {
     if (stretch.lo < end - 0.5) group.push(stretch);
     else {
-      settle(group);
+      if (group.length >= 2) settle(group);
       group = [stretch];
     }
-    end = Math.max(end, stretch.hi);
+    if (stretch.hi > end) end = stretch.hi;
   }
-  settle(group);
+  if (group.length >= 2) settle(group);
 }
 
-/** Two stretches run beside each other where they overlap by more than this. */
-const BESIDE = 6;
-/** How often `separate` looks again for rails that moving others has brought too near. */
-const SEPARATE_ROUNDS = 4;
-
-/**
- * Positions no nearer to each other than `gaps` asks, in the order given, that are as near
- * to `wanted` as that allows (least squares): `gaps[i]` is kept between `i` and `i + 1`.
- */
 function keepApart(wanted: readonly number[], gaps: readonly number[]): number[] {
-  // With the gaps taken out, the positions only have to stay in order: runs that are out of
-  // order are pooled into their mean.
-  const before: number[] = [0];
-  for (let i = 0; i + 1 < wanted.length; i++) {
+  const before = [0];
+  for (let i = 0; i + 1 < wanted.length; i++)
     before.push((before[i] as number) + (gaps[i] as number));
-  }
   const pools: Array<{ sum: number; count: number }> = [];
-  wanted.forEach((at, i) => {
-    let pool = { sum: at - (before[i] as number), count: 1 };
-    for (;;) {
-      const last = pools[pools.length - 1];
-      if (!last || last.sum / last.count <= pool.sum / pool.count) break;
-      pool = { sum: last.sum + pool.sum, count: last.count + pool.count };
+  for (let i = 0; i < wanted.length; i++) {
+    let sum = (wanted[i] as number) - (before[i] as number);
+    let count = 1;
+    while (pools.length > 0) {
+      const last = pools[pools.length - 1] as { sum: number; count: number };
+      if (last.sum / last.count <= sum / count) break;
+      sum += last.sum;
+      count += last.count;
       pools.pop();
     }
-    pools.push(pool);
-  });
+    pools.push({ sum, count });
+  }
   const result: number[] = [];
   for (const { sum, count } of pools) {
     for (let k = 0; k < count; k++) result.push(sum / count + (before[result.length] as number));
@@ -1020,166 +906,125 @@ function keepApart(wanted: readonly number[], gaps: readonly number[]): number[]
   return result;
 }
 
-const stretchLo = (s: Stretch): number => s.lo + (s.adj[0]?.offset ?? 0);
-const stretchHi = (s: Stretch): number => s.hi + (s.adj[1]?.offset ?? 0);
-
-/**
- * Which side of rail `b` (at `bAt`) rail `a` has to be on not to cross it where one of them
- * turns off: below zero the side of the smaller coordinate, above zero the other, 0 when
- * neither turns off within the other's length, or the two ends disagree.
- */
 function sideToTurnOff(a: Stretch, aAt: number, b: Stretch, bAt: number): number {
   let vote = 0;
-  const aLo = stretchLo(a);
-  const aHi = stretchHi(a);
-  const bLo = stretchLo(b);
-  const bHi = stretchHi(b);
-  // A rail that turns off where the other runs on goes on the side of the other that it turns
-  // towards: from the far side, its turn would cross the other.
-  const from = (
-    s: Stretch,
-    sLo: number,
-    sHi: number,
-    otherLo: number,
-    otherHi: number,
-    otherAt: number,
-    sign: number,
+  const aLo = a.lo + (a.a0?.o ?? 0);
+  const aHi = a.hi + (a.a1?.o ?? 0);
+  const bLo = b.lo + (b.a0?.o ?? 0);
+  const bHi = b.hi + (b.a1?.o ?? 0);
+  const check = (
+    end: number,
+    to: number | undefined,
+    oLo: number,
+    oHi: number,
+    oAt: number,
+    sgn: number,
   ) => {
-    [sLo, sHi].forEach((end, k) => {
-      const to = s.leaves[k];
-      if (to === undefined || end <= otherLo + 0.5 || end >= otherHi - 0.5) return;
-      const way = Math.sign(to - otherAt);
-      if (way === 0) return;
-      vote += sign * way;
-    });
+    if (to !== undefined && end > oLo + 0.5 && end < oHi - 0.5) vote += sgn * Math.sign(to - oAt);
   };
-  from(a, aLo, aHi, bLo, bHi, bAt, 1);
-  from(b, bLo, bHi, aLo, aHi, aAt, -1);
-  // Two rails turning off at the exact same endpoint toward opposite sides avoid crossing when
-  // each sits on the side it turns towards.
-  for (const k of [0, 1] as const) {
-    const endA = k === 0 ? aLo : aHi;
-    const endB = k === 0 ? bLo : bHi;
-    if (Math.abs(endA - endB) > 0.5) continue;
-    const toA = a.leaves[k];
-    const toB = b.leaves[k];
-    if (toA === undefined || toB === undefined) continue;
-    const wayA = Math.sign(toA - bAt);
-    const wayB = Math.sign(toB - aAt);
-    if (wayA !== 0 && wayB !== 0 && wayA !== wayB) {
-      vote += wayA;
-    }
-  }
+  check(aLo, a.l0, bLo, bHi, bAt, 1);
+  check(aHi, a.l1, bLo, bHi, bAt, 1);
+  check(bLo, b.l0, aLo, aHi, aAt, -1);
+  check(bHi, b.l1, aLo, aHi, aAt, -1);
+  const sameEnd = (eA: number, eB: number, toA: number | undefined, toB: number | undefined) => {
+    if (Math.abs(eA - eB) > 0.5 || toA === undefined || toB === undefined) return;
+    const wA = Math.sign(toA - bAt);
+    const wB = Math.sign(toB - aAt);
+    if (wA !== 0 && wB !== 0 && wA !== wB) vote += wA;
+  };
+  sameEnd(aLo, bLo, a.l0, b.l0);
+  sameEnd(aHi, bHi, a.l1, b.l1);
   return vote;
 }
 
 interface SepItem {
-  stretches: Stretch[];
-  ids: Set<string>;
-  line: number;
+  st: Stretch[];
+  r: number;
+  rs: Set<number> | undefined;
+  fx: number;
   lo: number;
   hi: number;
 }
 
-function sideToTurnOffItems(a: SepItem, aAt: number, b: SepItem, bAt: number): number {
-  let vote = 0;
-  for (const sa of a.stretches) {
-    for (const sb of b.stretches) {
-      vote += sideToTurnOff(sa, aAt, sb, bAt);
-    }
-  }
-  return Math.sign(vote);
-}
-
-/**
- * Lines of the grid can stand nearer to each other than rails are set apart, and each line
- * spreads its rails without looking at the next: a rail of one line can end up on a rail of
- * another. Moves such rails `GAP` apart, each as little as that takes, in the order they are
- * in. Rails of one line keep the distance `spread` gave them, and collapsed trunks stay atomic
- * as a single unit; a rail of another line is put between them in the order that keeps a rail
- * that turns off from crossing the others.
- */
-function separate(
-  lines: Iterable<{ upright: boolean; fixed: number; stretches: Stretch[] }>,
-): void {
-  const all = [...lines];
-  for (const upright of [false, true]) {
+function separate(lines: readonly LineEntry[]): void {
+  const shares = (a: SepItem, b: SepItem): boolean => {
+    if (!a.rs && !b.rs) return a.r === b.r;
+    if (!a.rs) return (b.rs as Set<number>).has(a.r);
+    if (!b.rs) return a.rs.has(b.r);
+    for (const id of a.rs) if (b.rs.has(id)) return true;
+    return false;
+  };
+  const turnItems = (a: SepItem, aAt: number, b: SepItem, bAt: number): number => {
+    let vote = 0;
+    for (const sa of a.st) for (const sb of b.st) vote += sideToTurnOff(sa, aAt, sb, bAt);
+    return Math.sign(vote);
+  };
+  for (const up of [false, true]) {
     const items: SepItem[] = [];
-    for (const line of all) {
-      if (line.upright !== upright) continue;
-      const byTrunk = new Map<number, Stretch[]>();
-      for (const stretch of line.stretches) {
-        if (stretch.trunkId > 0) {
-          let list = byTrunk.get(stretch.trunkId);
-          if (!list) {
-            list = [];
-            byTrunk.set(stretch.trunkId, list);
-          }
-          list.push(stretch);
+    for (const line of lines) {
+      if (line.up !== up) continue;
+      let byTrunk: Map<number, Stretch[]> | undefined;
+      for (const s of line.st) {
+        if (s.tk > 0) {
+          byTrunk ??= new Map();
+          const list = byTrunk.get(s.tk);
+          if (list) list.push(s);
+          else byTrunk.set(s.tk, [s]);
         } else {
-          items.push({
-            stretches: [stretch],
-            ids: new Set([stretch.id]),
-            line: line.fixed,
-            lo: stretch.lo,
-            hi: stretch.hi,
-          });
+          items.push({ st: [s], r: s.r, rs: undefined, fx: line.fx, lo: s.lo, hi: s.hi });
         }
       }
-      for (const list of byTrunk.values()) {
-        let lo = Number.POSITIVE_INFINITY;
-        let hi = Number.NEGATIVE_INFINITY;
-        const ids = new Set<string>();
-        for (const s of list) {
-          if (s.lo < lo) lo = s.lo;
-          if (s.hi > hi) hi = s.hi;
-          ids.add(s.id);
+      if (byTrunk) {
+        for (const st of byTrunk.values()) {
+          let lo = Number.POSITIVE_INFINITY;
+          let hi = Number.NEGATIVE_INFINITY;
+          const rs = new Set<number>();
+          for (const s of st) {
+            if (s.lo < lo) lo = s.lo;
+            if (s.hi > hi) hi = s.hi;
+            rs.add(s.r);
+          }
+          items.push({ st, r: -1, rs, fx: line.fx, lo, hi });
         }
-        items.push({ stretches: list, ids, line: line.fixed, lo, hi });
       }
     }
-    const at = (item: SepItem) => item.line + (item.stretches[0]?.offset ?? 0);
-    const sharesRouteId = (a: SepItem, b: SepItem): boolean => {
-      for (const id of a.ids) if (b.ids.has(id)) return true;
-      return false;
+    const len = items.length;
+    if (len < 2) continue;
+    const at = (item: SepItem) => item.fx + (item.st[0] as Stretch).o;
+    const cluster = new Int32Array(len);
+    const root = (i: number): number => {
+      let r = i;
+      while (cluster[r] !== r) r = cluster[r] as number;
+      cluster[i] = r;
+      return r;
     };
     for (let round = 0; round < SEPARATE_ROUNDS; round++) {
-      items.sort((a, b) => at(a) - at(b) || a.line - b.line || a.lo - b.lo);
-      // Rails that run beside each other within a gap form one cluster, which is solved as a
-      // whole wherever two of its rails from different lines are too near.
-      const cluster = items.map((_, i) => i);
-      const root = (i: number): number => {
-        let r = i;
-        while (cluster[r] !== r) r = cluster[r] as number;
-        cluster[i] = r;
-        return r;
-      };
-      const tooNear = new Set<number>();
-      items.forEach((a, i) => {
-        for (let j = i + 1; j < items.length; j++) {
+      items.sort((a, b) => at(a) - at(b) || a.fx - b.fx || a.lo - b.lo);
+      for (let i = 0; i < len; i++) cluster[i] = i;
+      const tooNear: number[] = [];
+      for (let i = 0; i < len; i++) {
+        const a = items[i] as SepItem;
+        const aAt = at(a);
+        for (let j = i + 1; j < len; j++) {
           const b = items[j] as SepItem;
-          const distance = at(b) - at(a);
-          if (distance > GAP + 0.01) break;
-          const beside = Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > BESIDE;
-          if (!beside || sharesRouteId(a, b)) continue;
+          const dist = at(b) - aAt;
+          if (dist > GAP + 0.01) break;
+          if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) <= BESIDE || shares(a, b)) continue;
           cluster[root(j)] = root(i);
-          if (a.line !== b.line && distance < GAP - 0.01) tooNear.add(i);
+          if (a.fx !== b.fx && dist < GAP - 0.01) tooNear.push(i);
         }
-      });
-      if (tooNear.size === 0) break;
-      const solve = new Set([...tooNear].map(root));
+      }
+      if (tooNear.length === 0) break;
+      const solve = new Set(tooNear.map(root));
       const members = new Map<number, number[]>();
-      items.forEach((_, i) => {
+      for (let i = 0; i < len; i++) {
         const r = root(i);
-        if (!solve.has(r)) return;
+        if (!solve.has(r)) continue;
         const list = members.get(r);
         if (list) list.push(i);
         else members.set(r, [i]);
-      });
+      }
       for (const list of members.values()) {
-        // Only rails of different lines change places: `spread` has set those of one line.
-        // Allow an item to shift left past neutral different-line items when an earlier item asks
-        // to sit after it, without disturbing the relative order of any two items on the same line.
         for (let pass = 0; pass < list.length; pass++) {
           let moved = false;
           for (let k = 1; k < list.length; k++) {
@@ -1188,8 +1033,8 @@ function separate(
             let target = -1;
             for (let j = k - 1; j >= 0; j--) {
               const a = items[list[j] as number] as SepItem;
-              if (a.line === b.line) break;
-              const pref = sideToTurnOffItems(a, at(a), b, at(b));
+              if (a.fx === b.fx) break;
+              const pref = turnItems(a, at(a), b, at(b));
               if (pref < 0) break;
               if (pref > 0) target = j;
             }
@@ -1205,14 +1050,14 @@ function separate(
         const gaps = list.slice(0, -1).map((i, k) => {
           const a = items[i] as SepItem;
           const b = items[list[k + 1] as number] as SepItem;
-          return a.line === b.line ? (wanted[k + 1] as number) - (wanted[k] as number) : GAP;
+          return a.fx === b.fx ? (wanted[k + 1] as number) - (wanted[k] as number) : GAP;
         });
         keepApart(wanted, gaps).forEach((position, k) => {
           const item = items[list[k] as number] as SepItem;
-          const nextOffset = position - item.line;
-          for (const s of item.stretches) {
-            s.offset = nextOffset;
-            s.shared = true;
+          const nextOffset = position - item.fx;
+          for (const s of item.st) {
+            s.o = nextOffset;
+            s.sh = true;
           }
         });
       }
@@ -1220,20 +1065,267 @@ function separate(
   }
 }
 
-/** Where a route that ends at `end`, coming from `towards`, stops: at the edge of the station; below a node, under its labels. */
 function cutAtStation(end: Point, towards: Point, node: RouteNode): Point {
-  const upright = end.x === towards.x;
-  const way = Math.sign(upright ? towards.y - end.y : towards.x - end.x);
+  const up = end.x === towards.x;
+  const way = Math.sign(up ? towards.y - end.y : towards.x - end.x);
   if (node.groupBorder) {
-    return upright ? { x: end.x, y: end.y + way * 2 } : { x: end.x + way * 2, y: end.y };
+    return up ? { x: end.x, y: end.y + way * 2 } : { x: end.x + way * 2, y: end.y };
   }
-  const center = stationCenter(node);
-  if (upright && way > 0) return { x: end.x, y: node.area.y + node.area.height + 2 };
-  const off = upright ? end.x - center.x : end.y - center.y;
-  const round = node.station.width === node.station.height;
-  const half = (upright ? node.station.height : node.station.width) / 2;
-  const out = (round ? Math.sqrt(Math.max(half * half - off * off, 0)) : half) + 2;
-  return upright ? { x: end.x, y: center.y + way * out } : { x: center.x + way * out, y: end.y };
+  const cx = node.station.x + node.station.width / 2;
+  const cy = node.station.y + node.station.height / 2;
+  if (up && way > 0) return { x: end.x, y: node.area.y + node.area.height + 2 };
+  const off = up ? end.x - cx : end.y - cy;
+  const half = (up ? node.station.height : node.station.width) / 2;
+  const out =
+    (node.station.width === node.station.height
+      ? Math.sqrt(Math.max(half * half - off * off, 0))
+      : half) + 2;
+  return up ? { x: end.x, y: cy + way * out } : { x: cx + way * out, y: end.y };
+}
+
+function lineBuckets(coords: readonly number[]): Int32Array {
+  const b = new Int32Array(coords.length);
+  for (let i = 1; i < coords.length; i++) {
+    const p = coords[i - 1] as number;
+    const c = coords[i] as number;
+    b[i] = c - p < 0.2 && c.toFixed(1) === p.toFixed(1) ? (b[i - 1] as number) : i;
+  }
+  return b;
+}
+
+function makeStretch(
+  r: number,
+  e: RouteEdge | undefined,
+  points: readonly Point[],
+  i: number,
+  fx: number,
+  k0: number,
+  li: number,
+  xi: number,
+): Stretch {
+  const a = points[i] as Point;
+  const b = points[i + 1] as Point;
+  const up = a.x === b.x;
+  const fixed = up ? a.x : a.y;
+  const prevPt = points[i - 1];
+  const nextPt = points[i + 2];
+  const fA = prevPt ? (up ? prevPt.x : prevPt.y) : undefined;
+  const fB = nextPt ? (up ? nextPt.x : nextPt.y) : undefined;
+  const aAlong = up ? a.y : a.x;
+  const bAlong = up ? b.y : b.x;
+  const asc = aAlong <= bAlong;
+  const as = i === 0;
+  const ae = i + 2 === points.length;
+  const arA = as && Boolean(e?.bothWays);
+  return {
+    r,
+    e,
+    lo: asc ? aAlong : bAlong,
+    hi: asc ? bAlong : aAlong,
+    fx,
+    k0,
+    li,
+    xi,
+    ln:
+      (fA !== undefined ? Math.sign(fA - fixed) : 0) +
+      (fB !== undefined ? Math.sign(fB - fixed) : 0),
+    l0: asc ? fA : fB,
+    l1: asc ? fB : fA,
+    a0: undefined,
+    a1: undefined,
+    pt: as || ae,
+    as,
+    ae,
+    al: asc ? arA : ae,
+    ah: asc ? ae : arA,
+    td: asc ? 1 : -1,
+    tk: 0,
+    o: 0,
+    sh: false,
+    gi: 0,
+  };
+}
+
+function linkAdj(own: readonly Stretch[]): void {
+  for (let i = 0; i < own.length; i++) {
+    const s = own[i] as Stretch;
+    s.a0 = s.td === 1 ? own[i - 1] : own[i + 1];
+    s.a1 = s.td === 1 ? own[i + 1] : own[i - 1];
+  }
+}
+
+function finishSpread(
+  ids: readonly string[],
+  cornersArr: readonly Point[][],
+  byRoute: readonly Stretch[][],
+  edgeArr: ReadonlyArray<RouteEdge | undefined>,
+  linesList: readonly LineEntry[],
+  rawBeside: (s: Stretch, t: Stretch, up: boolean) => number,
+  byId: ReadonlyMap<string, RouteEdge>,
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[],
+  walls: readonly Rect[],
+): Map<string, RoutedRail> {
+  const loopNodes = nodes.filter((n) => n.hasLoop && !n.groupBorder);
+  const stride = nodes.length + 1;
+  const drawn = new Set<number>();
+  for (const e of byId.values()) {
+    if (!e.style) continue;
+    const sb = e.style === 'dashed' ? 1 : 0;
+    drawn.add((e.from * stride + e.to) * 2 + sb);
+    if (e.bothWays) drawn.add((e.to * stride + e.from) * 2 + sb);
+  }
+  let nextTrunkId = 1;
+  const allocTrunkId = () => nextTrunkId++;
+  for (const line of linesList) {
+    spread(line, rawBeside, nodes, loopNodes, drawn, stride, groups, walls, allocTrunkId);
+  }
+  separate(linesList);
+
+  const routes = new Map<string, RoutedRail>();
+  for (let r = 0; r < ids.length; r++) {
+    const edge = edgeArr[r];
+    const own = byRoute[r] as Stretch[];
+    if (!edge || own.length === 0) continue;
+    const points = cornersArr[r] as Point[];
+    const moved = points.map((pt, i) => {
+      let x = pt.x;
+      let y = pt.y;
+      if (i > 0) {
+        const s = own[i - 1] as Stretch;
+        if ((points[i - 1] as Point).x === pt.x) x = pt.x + s.o;
+        else y = pt.y + s.o;
+      }
+      if (i < own.length) {
+        const s = own[i] as Stretch;
+        if (pt.x === (points[i + 1] as Point).x) x = pt.x + s.o;
+        else y = pt.y + s.o;
+      }
+      return { x, y };
+    });
+    const last = moved.length - 1;
+    moved[0] = cutAtStation(moved[0] as Point, moved[1] as Point, nodes[edge.from] as RouteNode);
+    moved[last] = cutAtStation(
+      moved[last] as Point,
+      moved[last - 1] as Point,
+      nodes[edge.to] as RouteNode,
+    );
+    routes.set(ids[r] as string, { points: moved, shared: own.map((s) => s.sh) });
+  }
+  return routes;
+}
+
+/**
+ * Fast path used by `route.ts`: spreads grid paths directly without building string `cover`
+ * arrays or eager `sides()` string-keyed maps, computing exact side relations on demand.
+ */
+export function spreadPaths(
+  paths: ReadonlyMap<string, number[]>,
+  grid: Grid,
+  edges: readonly RouteEdge[],
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[] = [],
+  walls: readonly Rect[] = [],
+): Map<string, RoutedRail> {
+  const { xs, ys, W } = grid;
+  const byId = new Map(edges.map((e) => [e.id, e]));
+  const xB = lineBuckets(xs);
+  const yB = lineBuckets(ys);
+  const vLines: Array<LineEntry | undefined> = new Array(xs.length);
+  const hLines: Array<LineEntry | undefined> = new Array(ys.length);
+  const linesList: LineEntry[] = [];
+  const ids: string[] = [];
+  const pathsArr: number[][] = [];
+  const cornersArr: Point[][] = [];
+  const byRoute: Stretch[][] = [];
+  const edgeArr: Array<RouteEdge | undefined> = [];
+
+  for (const [id, path] of paths) {
+    const r = ids.length;
+    const edge = byId.get(id);
+    ids.push(id);
+    pathsArr.push(path);
+    edgeArr.push(edge);
+    const cK: number[] = [];
+    const cX: number[] = [];
+    const cY: number[] = [];
+    const pts: Point[] = [];
+    for (let k = 0; k < path.length; k++) {
+      const p = path[k] as number;
+      if (
+        k === 0 ||
+        k + 1 === path.length ||
+        p - (path[k - 1] as number) !== (path[k + 1] as number) - p
+      ) {
+        const iy = (p / W) | 0;
+        const ix = p - iy * W;
+        cK.push(k);
+        cX.push(ix);
+        cY.push(iy);
+        pts.push({ x: xs[ix] as number, y: ys[iy] as number });
+      }
+    }
+    cornersArr.push(pts);
+    const own: Stretch[] = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i] as Point;
+      const b = pts[i + 1] as Point;
+      const up = a.x === b.x;
+      const aIx = cX[i] as number;
+      const aIy = cY[i] as number;
+      const bIx = cX[i + 1] as number;
+      const bIy = cY[i + 1] as number;
+      const stretch = makeStretch(
+        r,
+        edge,
+        pts,
+        i,
+        up ? aIx : aIy,
+        cK[i] as number,
+        up ? Math.min(aIy, bIy) : Math.min(aIx, bIx),
+        up ? Math.max(aIy, bIy) : Math.max(aIx, bIx),
+      );
+      own.push(stretch);
+      const bkt = up ? (xB[aIx] as number) : (yB[aIy] as number);
+      const arr = up ? vLines : hLines;
+      let entry = arr[bkt];
+      if (entry) entry.st.push(stretch);
+      else {
+        entry = { up, fx: up ? a.x : a.y, st: [stretch] };
+        arr[bkt] = entry;
+        linesList.push(entry);
+      }
+    }
+    linkAdj(own);
+    byRoute.push(own);
+  }
+
+  const besideDirect = (s: Stretch, t: Stretch, up: boolean): number => {
+    if (s.r === t.r || s.fx !== t.fx) return 0;
+    const ovLo = Math.max(s.li, t.li);
+    if (ovLo >= Math.min(s.xi, t.xi)) return 0;
+    const flip = s.r > t.r;
+    const a = flip ? t : s;
+    const b = flip ? s : t;
+    const k = a.td === 1 ? a.k0 + (ovLo - a.li) : a.k0 + (a.xi - ovLo - 1);
+    const at = b.td === 1 ? b.k0 + (ovLo - b.li) : b.k0 + (b.xi - ovLo - 1);
+    const { left } = sharedRunLeft(pathsArr[a.r] as number[], pathsArr[b.r] as number[], k, at, W);
+    const sign = (up ? a.td === -1 : a.td === 1) ? left : -left;
+    return flip ? -sign : sign;
+  };
+
+  return finishSpread(
+    ids,
+    cornersArr,
+    byRoute,
+    edgeArr,
+    linesList,
+    besideDirect,
+    byId,
+    nodes,
+    groups,
+    walls,
+  );
 }
 
 /** Moves the routes that run on one line apart, and cuts each route at its stations' edges. */
@@ -1245,40 +1337,58 @@ export function apart(
   groups: readonly RouteGroup[] = [],
   walls: readonly Rect[] = [],
 ): Map<string, RoutedRail> {
-  const ends = new Map(edges.map((e) => [e.id, [e.from, e.to] as const]));
   const byId = new Map(edges.map((e) => [e.id, e]));
-  const { byRoute, byLine } = stretchesOf(found, byId);
-  let nextTrunkId = 1;
-  const allocTrunkId = () => nextTrunkId++;
-  for (const line of byLine.values())
-    spread(line, side, nodes, ends, byId, groups, walls, allocTrunkId);
-  separate(byLine.values());
+  const byLine = new Map<string, LineEntry>();
+  const linesList: LineEntry[] = [];
+  const ids: string[] = [];
+  const cornersArr: Point[][] = [];
+  const byRoute: Stretch[][] = [];
+  const edgeArr: Array<RouteEdge | undefined> = [];
 
-  const routes = new Map<string, RoutedRail>();
-  for (const [id, { corners: points }] of found) {
-    const own = byRoute.get(id) ?? [];
+  for (const [id, { corners: pts, cover }] of found) {
+    const r = ids.length;
     const edge = byId.get(id);
-    if (!edge || own.length === 0) continue;
-    // A corner moves with both of the stretches that meet in it.
-    const moved = points.map((point, i) => {
-      const result = { ...point };
-      for (const stretch of [own[i - 1], own[i]]) {
-        if (!stretch) continue;
-        const a = points[stretch.index] as Point;
-        const b = points[stretch.index + 1] as Point;
-        if (a.x === b.x) result.x = a.x + stretch.offset;
-        else result.y = a.y + stretch.offset;
+    ids.push(id);
+    cornersArr.push(pts);
+    edgeArr.push(edge);
+    const own: Stretch[] = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i] as Point;
+      const b = pts[i + 1] as Point;
+      const up = a.x === b.x;
+      const fx = up ? a.x : a.y;
+      const stretch = makeStretch(r, edge, pts, i, -1, 0, 0, 0);
+      stretch.cv = cover[i] ?? [];
+      own.push(stretch);
+      const key = `${up ? 'v' : 'h'}${fx.toFixed(1)}`;
+      let entry = byLine.get(key);
+      if (entry) entry.st.push(stretch);
+      else {
+        entry = { up, fx, st: [stretch] };
+        byLine.set(key, entry);
+        linesList.push(entry);
       }
-      return result;
-    });
-    const last = moved.length - 1;
-    moved[0] = cutAtStation(moved[0] as Point, moved[1] as Point, nodes[edge.from] as RouteNode);
-    moved[last] = cutAtStation(
-      moved[last] as Point,
-      moved[last - 1] as Point,
-      nodes[edge.to] as RouteNode,
-    );
-    routes.set(id, { points: moved, shared: own.map((s) => s.shared) });
+    }
+    linkAdj(own);
+    byRoute.push(own);
   }
-  return routes;
+
+  const besideMap = (s: Stretch, t: Stretch): number => {
+    const theirs = new Set(t.cv);
+    const common = s.cv?.find((key) => theirs.has(key));
+    return common === undefined ? 0 : (side.get(`${ids[s.r]}|${ids[t.r]}|${common}`) ?? 0);
+  };
+
+  return finishSpread(
+    ids,
+    cornersArr,
+    byRoute,
+    edgeArr,
+    linesList,
+    besideMap,
+    byId,
+    nodes,
+    groups,
+    walls,
+  );
 }
