@@ -119,6 +119,8 @@ let poolHDistY = new Float64Array(0);
 let poolTrunkHasY = new Uint32Array(0);
 let heapCostPool = new Float64Array(32768);
 let heapStatePool = new Int32Array(32768);
+let vCrossL = 0;
+let vCrossR = 0;
 
 function ensurePool(states: number, size: number, zones: number, W: number, H: number): void {
   if (states > poolStates) {
@@ -521,9 +523,15 @@ export class RouteSearch {
         unrelated += oList.length;
         return;
       }
+      if (!list) {
+        for (let i = 0; i < oList.length; i++) {
+          if (friend[oList[i] as number] === 0) unrelated++;
+        }
+        return;
+      }
       for (let i = 0; i < oList.length; i++) {
         const idx = oList[i] as number;
-        if ((!checkFriends || friend[idx] === 0) && !list?.includes(idx)) unrelated++;
+        if ((!checkFriends || friend[idx] === 0) && !list.includes(idx)) unrelated++;
       }
     };
     if (at > 0 && near[at - 1] === 1) addSide(stretch - step);
@@ -555,13 +563,20 @@ export class RouteSearch {
   #crossingsAt(state: number, p: number, d: number, nd: number, maxCount: number): number {
     const vertexRoutes = this.#grid.vertexRoutes;
     const list = vertexRoutes[p];
-    if (!list) return 0;
+    if (!list) {
+      vCrossL = 0;
+      vCrossR = 0;
+      return 0;
+    }
     const friend = this.#friend;
     const cameFrom = poolCameFrom;
     const back = (d + 2) & 3;
+    const splitBoth = nd < 0;
     const straightNd = nd === d;
-    const ndSide = SIDE_OF[(nd << 2) | d] as number;
+    const ndSide = splitBoth ? 0 : (SIDE_OF[(nd << 2) | d] as number);
     let count = 0;
+    let cL = 0;
+    let cR = 0;
     for (let m = 0; m < list.length; m++) {
       const other = list[m] as number;
       const route = other >> 4;
@@ -569,7 +584,7 @@ export class RouteSearch {
       if (shared === 2) continue;
       const otherBack = (((other >> 2) & 3) + 2) & 3;
       const otherOn = other & 3;
-      if (nd === otherBack || nd === otherOn) continue;
+      if (!splitBoth && (nd === otherBack || nd === otherOn)) continue;
       if (back !== otherBack && back !== otherOn) {
         if (straightNd && otherOn === ((otherBack + 2) & 3)) {
           count += shared !== 0 ? this.#sharedCrossShare : 1;
@@ -586,7 +601,7 @@ export class RouteSearch {
       const parting = ndSide - (SIDE_OF[(otherArm << 2) | d] as number);
       let forward = d;
       let walk = cameFrom[state] as number;
-      let crossed = false;
+      let joinDiff = 9;
       while (walk !== -1) {
         const wList = vertexRoutes[walk >> 4];
         let there = -1;
@@ -605,20 +620,30 @@ export class RouteSearch {
         const thereBack = (((there >> 2) & 3) + 2) & 3;
         const otherFrom = thereBack === forward ? there & 3 : thereBack;
         if (cameArm !== otherFrom) {
-          const joinDiff =
+          joinDiff =
             (SIDE_OF[(cameArm << 2) | forward] as number) -
             (SIDE_OF[(otherFrom << 2) | forward] as number);
-          crossed =
-            (joinDiff > 0 ? 1 : joinDiff < 0 ? -1 : 0) !== (parting > 0 ? 1 : parting < 0 ? -1 : 0);
           break;
         }
         forward = into;
         walk = cameFrom[walk] as number;
       }
-      if (crossed) {
-        count += shared !== 0 ? this.#sharedCrossShare : 1;
-        if (count > maxCount) return count;
+      if (joinDiff !== 9) {
+        const w = shared !== 0 ? this.#sharedCrossShare : 1;
+        if (splitBoth) {
+          if (joinDiff >= 0) cL += w;
+          if (joinDiff <= 0) cR += w;
+        } else if (
+          (joinDiff > 0 ? 1 : joinDiff < 0 ? -1 : 0) !== (parting > 0 ? 1 : parting < 0 ? -1 : 0)
+        ) {
+          count += w;
+          if (count > maxCount) return count;
+        }
       }
+    }
+    if (splitBoth) {
+      vCrossL = cL;
+      vCrossR = cR;
     }
     return count;
   }
@@ -1267,29 +1292,6 @@ export class RouteSearch {
     return count;
   }
 
-  #vertexCrossCnt(
-    state: number,
-    p: number,
-    d: number,
-    nd: number,
-    isUp: 0 | 1,
-    vMask: number,
-    revDBit: number,
-    run: number,
-    maxCount: number,
-  ): number {
-    if ((vMask & revDBit) !== 0) {
-      return this.#crossingsAt(state, p, d, nd, maxCount);
-    }
-    if (nd !== d) return 0;
-    if (poolFriendVertexRun[p] !== run) {
-      return isUp === 0
-        ? (this.#grid.vertexStraightV[p] as number)
-        : (this.#grid.vertexStraightH[p] as number);
-    }
-    return (vMask & (1 << ((d + 1) & 3))) !== 0 ? this.#friendlyStraightCross(p, nd, isUp, run) : 0;
-  }
-
   #findPrepared(
     edge: RouteEdge,
     run: number,
@@ -1308,7 +1310,7 @@ export class RouteSearch {
     searchBox?: readonly [number, number, number, number],
   ): number[] | undefined {
     const grid = this.#grid;
-    const { W, H, vertexUse, vertexDirs, pToX, pToY } = grid;
+    const { W, H, vertexUse, vertexDirs, vertexStraightH, vertexStraightV, pToX, pToY } = grid;
     const startNode = this.#nodes[edge.from] as RouteNode;
     const goalNode = this.#nodes[edge.to] as RouteNode;
     const goalIsBorder = Boolean(goalNode.groupBorder);
@@ -1324,6 +1326,7 @@ export class RouteSearch {
     const goalRun = poolGoalRun;
     const goalCost = poolGoalCost;
     const homeRun = poolHomeRun;
+    const friendVertexRun = poolFriendVertexRun;
     const levelDoor = poolLevelDoor;
     const uprightDoor = poolUprightDoor;
     const hDistX = poolHDistX;
@@ -1440,7 +1443,18 @@ export class RouteSearch {
       const revD = (d + 2) & 3;
       const rowIsCenter = (iy === startY && startNotMountedY) || (iy === goalY && goalNotMountedY);
       const colIsCenter = (ix === startX && startNotMountedX) || (ix === goalX && goalNotMountedX);
-      const vMask = !leaving && vertexUse[p] !== 0 ? (vertexDirs[p] as number) : 0;
+      const vUse = !leaving ? (vertexUse[p] as number) : 0;
+      let vMask = 0;
+      let vStrH = 0;
+      let vStrV = 0;
+      let vStrOnly = false;
+      let splitDone = false;
+      if (vUse !== 0) {
+        vMask = vertexDirs[p] as number;
+        vStrH = vertexStraightH[p] as number;
+        vStrV = vertexStraightV[p] as number;
+        vStrOnly = vUse < 255 && vUse === vStrH + vStrV;
+      }
       const revDBit = 1 << revD;
       const isNearEnd =
         (ix >= sEndX0 && ix <= sEndX1 && iy >= sEndY0 && iy <= sEndY1) ||
@@ -1578,19 +1592,28 @@ export class RouteSearch {
         step += bendExtra;
 
         if (vMask !== 0) {
-          const maxAllowed = Math.min(cutoff - h, bestCap);
-          let crossCnt = this.#vertexCrossCnt(
-            state,
-            p,
-            d,
-            nd,
-            isUp,
-            vMask,
-            revDBit,
-            run,
-            (maxAllowed - total) / CROSS + 1e-9,
-          );
-          if (nd !== d) crossCnt += CLASH * this.#clashesAt(p, d, nd);
+          let crossCnt: number;
+          if (nd === d && (vStrOnly || (vMask & revDBit) === 0)) {
+            const perpStr = isUp === 0 ? vStrV : vStrH;
+            crossCnt =
+              perpStr === 0 && vUse < 255
+                ? 0
+                : friendVertexRun[p] !== run
+                  ? perpStr
+                  : this.#friendlyStraightCross(p, nd, isUp, run);
+          } else if ((vMask & revDBit) === 0) {
+            crossCnt = 0;
+          } else if (vStrOnly) {
+            if (!splitDone) {
+              this.#crossingsAt(state, p, d, -1, 0);
+              splitDone = true;
+            }
+            crossCnt = nd === ((d + 3) & 3) ? vCrossL : vCrossR;
+          } else {
+            const maxAllowed = Math.min(cutoff - h, bestCap);
+            crossCnt = this.#crossingsAt(state, p, d, nd, (maxAllowed - total) / CROSS + 1e-9);
+          }
+          if (nd !== d && !vStrOnly) crossCnt += CLASH * this.#clashesAt(p, d, nd);
           if (crossCnt > 0) {
             step += CROSS * crossCnt;
             total = cost + (step + endExtra);
