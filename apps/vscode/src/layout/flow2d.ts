@@ -1089,6 +1089,16 @@ interface Cons {
   soft: number[];
 }
 
+/**
+ * The search for an arrangement. Each box (a group, or the root 0) orders its children twice, as a
+ * sequence pair: `P[g]` and `M[g]`, with `pp[c]` and `pm[c]` a child's places in them. A child that
+ * comes first in both stands left of the other, one that comes first in `P` only stands above it
+ * (`rel`). A box may instead be laid in stages (`layered[g]`, the stages in `ranks[g]`), in the
+ * direction `orient[g]` (see `setLayered`), its two orders then written from the stages.
+ * `solve(s)` packs the subtree of `s` from these orders into `gx`, `gr` (left, right) and `gy`,
+ * `gb` (top, bottom), with `s` at 0, 0; `cost(s)` judges the result, and the search keeps the
+ * orders that cost least. `finish` works the final rectangles out, the labels counted.
+ */
 export class Engine {
   readonly m: Model;
   readonly prm: FlowParams;
@@ -1104,14 +1114,8 @@ export class Engine {
   readonly gr: Float64Array;
   readonly gy: Float64Array;
   readonly gb: Float64Array;
-  /** The last whole-diagram solution, used as the surroundings of a box while it is improved. */
-  readonly Gx: Float64Array;
-  readonly Gr: Float64Array;
-  readonly Gy: Float64Array;
-  readonly Gb: Float64Array;
   readonly axisBuf: Uint8Array;
   readonly areaBuf: Float64Array;
-  readonly segBuf: Float64Array;
   readonly rootIso: Uint8Array;
   readonly piece: Int32Array;
   pieces: number[][] = [];
@@ -1131,11 +1135,6 @@ export class Engine {
   /** A box of groups that is laid in stages folded into rows, and its children without any line. */
   readonly rowsOfGroups: Uint8Array;
   readonly isoOf: Array<number[] | undefined>;
-  /**
-   * Lines inside a folded box that go to a lower row (1), and among them the one that turns from
-   * the end of a row to the start of the next (2). Set by rulesX, read by cost.
-   */
-  readonly sweep: Uint8Array;
   /** How many boxes hold a single line of children too large for the screen: what can be folded. */
   lines = 0;
   /** True when at least one border-mounted node exists in the model. */
@@ -1154,10 +1153,16 @@ export class Engine {
   readonly peers = new Map<number, Array<{ box: number; to: Map<number, number> }>>();
   readonly ordBuf: Int32Array;
   readonly minxBuf: Float64Array;
-  /** Pre-allocated scratch buffers for hierarchical Y/X solves and zero-alloc rulesX. */
+  /**
+   * Whether the search may pack boxes the fast way (`updateX`, `updateY`, `rulesXFast`,
+   * `blockedFast`) instead of by the full rules (`consX`, `consY`, `rulesX`, `blocked`), which
+   * must give the same places: the gaps are whole numbers, and for X none is so large that the
+   * per-group cache would miss a rule; no line ends at a phantom. True with the default gaps.
+   */
   private readonly intGapY: boolean;
   private readonly fastX: boolean;
   private readonly noPhantomEdges: boolean;
+  /** Pre-allocated scratch buffers for hierarchical Y/X solves and zero-alloc rulesX. */
   private readonly yDirty: Uint8Array;
   private readonly yH: Float64Array;
   private readonly yRel: Float64Array;
@@ -1174,6 +1179,10 @@ export class Engine {
   private readonly listBuf: Int32Array;
   private readonly boxSt: Int32Array;
   private listLen = 0;
+  /**
+   * The lines inside a folded box that turn from the end of a row to the start of the next: marked
+   * with the current `sweepStamp` by rulesX and rulesXFast, read by cost.
+   */
   private readonly sweepTurnMark: Int32Array;
   private sweepStamp = 0;
   private readonly flowBuf: Int32Array;
@@ -1227,9 +1236,6 @@ export class Engine {
   private lastCostS = -1;
   private lastCrossings = 0;
   private readonly lastHit: Int32Array;
-  lastList: number[] = [];
-  byY: number[] = [];
-  byX: number[] = [];
   /** Which nodes were in the last solution. */
   readonly nodeMark: Int32Array;
   nodeStamp = 0;
@@ -1254,13 +1260,8 @@ export class Engine {
     this.gr = new Float64Array(n);
     this.gy = new Float64Array(n);
     this.gb = new Float64Array(n);
-    this.Gx = new Float64Array(n);
-    this.Gr = new Float64Array(n);
-    this.Gy = new Float64Array(n);
-    this.Gb = new Float64Array(n);
     this.axisBuf = new Uint8Array(4 * n);
     this.areaBuf = new Float64Array(n);
-    this.segBuf = new Float64Array(6 * Math.max(1, m.edges.length));
     this.memb = new Int32Array(n);
     this.hasInnerFlow = new Uint8Array(n);
     for (const e of m.edges) {
@@ -1411,7 +1412,6 @@ export class Engine {
     this.rowTail = new Uint8Array(n);
     this.rowsOfGroups = new Uint8Array(n);
     this.isoOf = new Array(n).fill(undefined);
-    this.sweep = new Uint8Array(Math.max(1, m.edges.length));
     // A node on the border stands outermost in its group, on the side its lines leave by.
     this.pinSide = new Int8Array(n).fill(-1);
     this.pinsOf = new Array(n).fill(undefined);
@@ -1750,9 +1750,9 @@ export class Engine {
   }
 
   /**
-   * Zero-allocation fast path for rulesX during search (lean=true, withLabels=false, surround=false).
+   * Zero-allocation fast path for rulesX during search (lean=true, withLabels=false).
    * Uses hierarchical cached Hasse-reduced X-constraints and skips CSR/reach/raise whenever all
-   * vertical flow/static edges already satisfy x[2*v] >= x[2*u].
+   * vertical flow/static edges already satisfy x[2*v] >= x[2*u]. `s` is a group (the root is one).
    */
   private rulesXFast(s: number, listLen: number): Float64Array {
     const m = this.m;
@@ -1760,23 +1760,16 @@ export class Engine {
     const parent = m.parent;
     const list = this.listBuf;
     const x = this.rxX;
-    if (isGroup[s]) {
-      if (this.xDirty[s]) this.updateX(s);
-      const xW = this.xW;
-      const xRel = this.xRel;
-      x[2 * s] = 0;
-      x[2 * s + 1] = xW[s] as number;
-      for (let idx = 1; idx < listLen; idx++) {
-        const b = list[idx] as number;
-        const xb = (x[2 * (parent[b] as number)] as number) + (xRel[b] as number);
-        x[2 * b] = xb;
-        if (isGroup[b]) x[2 * b + 1] = xb + (xW[b] as number);
-      }
-    } else {
-      x[2 * s] = 0;
-      this.sweepStamp++;
-      this.curHasSweepTurn = false;
-      return x;
+    if (this.xDirty[s]) this.updateX(s);
+    const xW = this.xW;
+    const xRel = this.xRel;
+    x[2 * s] = 0;
+    x[2 * s + 1] = xW[s] as number;
+    for (let idx = 1; idx < listLen; idx++) {
+      const b = list[idx] as number;
+      const xb = (x[2 * (parent[b] as number)] as number) + (xRel[b] as number);
+      x[2 * b] = xb;
+      if (isGroup[b]) x[2 * b + 1] = xb + (xW[b] as number);
     }
 
     const swStamp = ++this.sweepStamp;
@@ -2303,7 +2296,7 @@ export class Engine {
     const pins = this.pinsOf[g];
     if (!pins) return false;
     let changed = false;
-    let base = this.evaluate(0, false);
+    let base = this.evaluate(0);
     for (const k of pins) {
       const was = this.pinSide[k] as number;
       let best = was;
@@ -2311,7 +2304,7 @@ export class Engine {
         if (sd === was) continue;
         this.pinSide[k] = sd;
         this.reindex(g);
-        const cost = this.evaluate(0, false);
+        const cost = this.evaluate(0);
         if (cost < base - 1e-6) {
           base = cost;
           best = sd;
@@ -2495,7 +2488,7 @@ export class Engine {
    * its start (the lines of the flow are asked first, then the static ones). A rule of the last
    * kind that cannot hold together with the others is left out.
    */
-  rulesX(s: number, list: number[], surround: boolean): { cons: Cons; x: Float64Array } {
+  rulesX(s: number, list: number[]): { cons: Cons; x: Float64Array } {
     const m = this.m;
     const c = this.consX(list);
     const lean = this.lean;
@@ -2511,7 +2504,6 @@ export class Engine {
     const flow: number[] = [];
     /** Static lines between two boxes standing one above the other: asked after the lines of the flow. */
     const still: number[] = [];
-    this.sweep.fill(0);
     const swStamp = ++this.sweepStamp;
     let hasTurn = false;
     this.lastSolveFast = false;
@@ -2554,7 +2546,6 @@ export class Engine {
           this.bandOf[e.cv] === (this.bandOf[e.cu] as number) + 1 &&
           this.rowTail[e.cu] === 1 &&
           this.rowHead[e.cv] === 1;
-        this.sweep[ei] = isTurn ? 2 : 1;
         if (isTurn) {
           this.sweepTurnMark[ei] = swStamp;
           hasTurn = true;
@@ -2565,17 +2556,6 @@ export class Engine {
     }
     this.curHasSweepTurn = hasTurn;
     for (const ei of still) flow.push(ei);
-    if (surround && s !== 0) {
-      // A line that comes down (or up) into the box from outside: its end is not left of its start.
-      for (const e of m.edges) {
-        if (e.kind !== 0 || m.isGroup[e.u] || m.isGroup[e.v]) continue;
-        if (this.inside(e.u, s) || !this.inside(e.v, s)) continue;
-        const r = this.rel(e.cu, e.cv);
-        if (r !== ABOVE && r !== BELOW) continue;
-        const bound = (this.Gx[e.u] as number) - (this.Gx[s] as number);
-        if (bound > 0) push(2 * s, 2 * e.v, bound);
-      }
-    }
     // Pack to the left, then add the flow rules one by one, keeping the packing up to date.
     const nv = 2 * m.n;
     const nBase = c.tail.length;
@@ -2736,8 +2716,11 @@ export class Engine {
     return x;
   }
 
-  /** Packs the subtree of s to the top left; the result is in gx, gr, gy, gb, with s at 0, 0. */
-  solve(s: number, surround = false): void {
+  /**
+   * Packs the subtree of s to the top left; the result is in gx, gr, gy, gb, with s at 0, 0. `s` is
+   * a group: the search only ever solves boxes, and the root counts as one.
+   */
+  solve(s: number): void {
     const m = this.m;
     const isGroup = m.isGroup;
     const phantom = m.phantom;
@@ -2745,7 +2728,7 @@ export class Engine {
     const gr = this.gr;
     const gy = this.gy;
     const gb = this.gb;
-    if (!this.withLabels && !surround && this.fastX && this.intGapY) {
+    if (!this.withLabels && this.fastX && this.intGapY) {
       const sameList = this.fillBoxes(s);
       const listLen = this.listLen;
       const list = this.listBuf;
@@ -2765,28 +2748,23 @@ export class Engine {
       }
       let nodeYChanged = !sameList;
       if (sameList) {
-        if (isGroup[s]) {
-          if (this.yDirty[s]) this.updateY(s);
-          const yH = this.yH;
-          const yRel = this.yRel;
-          const parent = m.parent;
-          gy[s] = 0;
-          gb[s] = yH[s] as number;
-          for (let idx = 1; idx < listLen; idx++) {
-            const b = list[idx] as number;
-            const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
-            if (isGroup[b]) {
-              gy[b] = y;
-              gb[b] = y + (yH[b] as number);
-            } else {
-              if (!nodeYChanged && (gy[b] as number) !== y) nodeYChanged = true;
-              gy[b] = y;
-              gb[b] = y + NH;
-            }
+        if (this.yDirty[s]) this.updateY(s);
+        const yH = this.yH;
+        const yRel = this.yRel;
+        const parent = m.parent;
+        gy[s] = 0;
+        gb[s] = yH[s] as number;
+        for (let idx = 1; idx < listLen; idx++) {
+          const b = list[idx] as number;
+          const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+          if (isGroup[b]) {
+            gy[b] = y;
+            gb[b] = y + (yH[b] as number);
+          } else {
+            if (!nodeYChanged && (gy[b] as number) !== y) nodeYChanged = true;
+            gy[b] = y;
+            gb[b] = y + NH;
           }
-        } else {
-          gy[s] = 0;
-          gb[s] = NH;
         }
         const nn = this.nNodes;
         if (!nodeXChanged && !nodeYChanged) {
@@ -2871,33 +2849,24 @@ export class Engine {
       this.nodeStamp++;
       const stamp = this.nodeStamp;
       const nodeMark = this.nodeMark;
-      if (isGroup[s]) {
-        if (this.yDirty[s]) this.updateY(s);
-        const yH = this.yH;
-        const yRel = this.yRel;
-        const parent = m.parent;
-        gy[s] = 0;
-        gb[s] = yH[s] as number;
-        for (let idx = 1; idx < listLen; idx++) {
-          const b = list[idx] as number;
-          const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
-          gy[b] = y;
-          if (isGroup[b]) {
-            gb[b] = y + (yH[b] as number);
-          } else {
-            gb[b] = y + NH;
-            if (!phantom[b]) {
-              nodes[nn++] = b;
-              nodeMark[b] = stamp;
-            }
+      if (this.yDirty[s]) this.updateY(s);
+      const yH = this.yH;
+      const yRel = this.yRel;
+      const parent = m.parent;
+      gy[s] = 0;
+      gb[s] = yH[s] as number;
+      for (let idx = 1; idx < listLen; idx++) {
+        const b = list[idx] as number;
+        const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+        gy[b] = y;
+        if (isGroup[b]) {
+          gb[b] = y + (yH[b] as number);
+        } else {
+          gb[b] = y + NH;
+          if (!phantom[b]) {
+            nodes[nn++] = b;
+            nodeMark[b] = stamp;
           }
-        }
-      } else {
-        gy[s] = 0;
-        gb[s] = NH;
-        if (!phantom[s]) {
-          nodes[nn++] = s;
-          nodeMark[s] = stamp;
         }
       }
       this.rebuildNodeIndex(nn, stamp);
@@ -2912,12 +2881,11 @@ export class Engine {
     const stamp = this.nodeStamp;
     const nodeMark = this.nodeMark;
     const list = this.boxesOf(s);
-    this.lastList = list;
     this.listLen = list.length;
     for (let i = 0; i < list.length; i++) this.listBuf[i] = list[i] as number;
     // Only the places are wanted here: what the final coordinates read of a rule is left out.
     this.lean = true;
-    const x = this.rulesX(s, list, surround).x;
+    const x = this.rulesX(s, list).x;
     const x0 = x[2 * s] as number;
     for (const b of list) {
       gx[b] = (x[2 * b] as number) - x0;
@@ -2925,33 +2893,24 @@ export class Engine {
     }
     if (!this.withLabels && this.intGapY) {
       this.lean = false;
-      if (isGroup[s]) {
-        if (this.yDirty[s]) this.updateY(s);
-        const yH = this.yH;
-        const yRel = this.yRel;
-        const parent = m.parent;
-        gy[s] = 0;
-        gb[s] = yH[s] as number;
-        for (let idx = 1; idx < list.length; idx++) {
-          const b = list[idx] as number;
-          const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
-          gy[b] = y;
-          if (isGroup[b]) {
-            gb[b] = y + (yH[b] as number);
-          } else {
-            gb[b] = y + NH;
-            if (!phantom[b]) {
-              nodes[nn++] = b;
-              nodeMark[b] = stamp;
-            }
+      if (this.yDirty[s]) this.updateY(s);
+      const yH = this.yH;
+      const yRel = this.yRel;
+      const parent = m.parent;
+      gy[s] = 0;
+      gb[s] = yH[s] as number;
+      for (let idx = 1; idx < list.length; idx++) {
+        const b = list[idx] as number;
+        const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+        gy[b] = y;
+        if (isGroup[b]) {
+          gb[b] = y + (yH[b] as number);
+        } else {
+          gb[b] = y + NH;
+          if (!phantom[b]) {
+            nodes[nn++] = b;
+            nodeMark[b] = stamp;
           }
-        }
-      } else {
-        gy[s] = 0;
-        gb[s] = NH;
-        if (!phantom[s]) {
-          nodes[nn++] = s;
-          nodeMark[s] = stamp;
         }
       }
     } else {
@@ -3047,16 +3006,13 @@ export class Engine {
 
   /**
    * How long and how unnatural the lines of the subtree of s are, after solve(s). Lines that
-   * leave the subtree are judged by a hint (surround === false: entries on the left, exits on the
-   * right) or against the last whole-diagram solution (surround === true).
+   * leave the subtree are judged by a hint: entries on the left, exits on the right.
    */
-  cost(s: number, surround: boolean): number {
+  cost(s: number): number {
     const m = this.m;
     const prm = this.prm;
     const px = NW + prm.gapFlowX;
     const py = NH + prm.gapFlowY;
-    const ox = surround ? (this.Gx[s] as number) : 0;
-    const oy = surround ? (this.Gy[s] as number) : 0;
     let total = 0;
     const segAy = this.segAy;
     const segBy = this.segBy;
@@ -3091,8 +3047,8 @@ export class Engine {
     const sweepTurnMark = this.sweepTurnMark;
     const swStamp = this.sweepStamp;
     const hasTurn = this.curHasSweepTurn;
-    const reuseGeom = !surround && this.lastCostValid && this.lastCostS === s && !hasTurn;
-    const useBlockedFast = !surround && this.fastX && this.intGapY && this.noPhantomEdges;
+    const reuseGeom = this.lastCostValid && this.lastCostS === s && !hasTurn;
+    const useBlockedFast = this.fastX && this.intGapY && this.noPhantomEdges;
     const lastHit = this.lastHit;
     const useShared = prm.useShared;
     const sharedLine = this.sharedLine;
@@ -3165,10 +3121,10 @@ export class Engine {
             if (eMain[ei] && r === ABOVE) total += prmMain;
           }
         }
-        const ux = ox + (gx[u] as number) + NW / 2;
-        const uy = oy + (gy[u] as number) + CY;
-        const vx = ox + (gx[v] as number) + NW / 2;
-        const vy = oy + (gy[v] as number) + CY;
+        const ux = (gx[u] as number) + NW / 2;
+        const uy = (gy[u] as number) + CY;
+        const vx = (gx[v] as number) + NW / 2;
+        const vy = (gy[v] as number) + CY;
         const dx = vx - ux;
         const dy = vy - uy;
         const turn = hasTurn && sweepTurnMark[ei] === swStamp;
@@ -3182,7 +3138,7 @@ export class Engine {
           } else {
             hit = useBlockedFast
               ? this.blockedFast(u, v, ux, uy, vx, vy)
-              : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
+              : this.blocked(u, v, ux, uy, vx, vy);
             lastHit[si] = hit;
           }
           if (hit > 0) total += prmBlock * (1 + 0.25 * (hit - 1));
@@ -3216,7 +3172,8 @@ export class Engine {
       let uy: number;
       let vx: number;
       let vy: number;
-      let goesUp = false;
+      // Here at least one end is a group or outside s: a line between two nodes of s has both
+      // ends strictly below their common box (mask 19), and takes the path above.
       if ((mask & 19) === 19) {
         const cu = eCu[ei] as number;
         const cv = eCv[ei] as number;
@@ -3254,7 +3211,6 @@ export class Engine {
                   ? RIGHT
                   : BELOW;
           }
-          goesUp = r === BELOW;
           if (kind === 0) {
             const vertical = r === ABOVE || r === BELOW ? 1 : 0;
             const ku = 4 * cu;
@@ -3272,29 +3228,15 @@ export class Engine {
       const uGrp = (mask & 4) !== 0;
       const vGrp = (mask & 8) !== 0;
       if (inU) {
-        ux = ox + (uGrp ? ((gx[u] as number) + (gr[u] as number)) / 2 : (gx[u] as number) + NW / 2);
-        uy = oy + (uGrp ? ((gy[u] as number) + (gb[u] as number)) / 2 : (gy[u] as number) + CY);
-      } else if (surround) {
-        ux = uGrp
-          ? ((this.Gx[u] as number) + (this.Gr[u] as number)) / 2
-          : (this.Gx[u] as number) + NW / 2;
-        uy = uGrp
-          ? ((this.Gy[u] as number) + (this.Gb[u] as number)) / 2
-          : (this.Gy[u] as number) + CY;
+        ux = uGrp ? ((gx[u] as number) + (gr[u] as number)) / 2 : (gx[u] as number) + NW / 2;
+        uy = uGrp ? ((gy[u] as number) + (gb[u] as number)) / 2 : (gy[u] as number) + CY;
       } else {
         if (kind === 0 && !vGrp) total += prm.hint * (eW[ei] as number) * ((gx[v] as number) / px);
         continue;
       }
       if (inV) {
-        vx = ox + (vGrp ? ((gx[v] as number) + (gr[v] as number)) / 2 : (gx[v] as number) + NW / 2);
-        vy = oy + (vGrp ? ((gy[v] as number) + (gb[v] as number)) / 2 : (gy[v] as number) + CY);
-      } else if (surround) {
-        vx = vGrp
-          ? ((this.Gx[v] as number) + (this.Gr[v] as number)) / 2
-          : (this.Gx[v] as number) + NW / 2;
-        vy = vGrp
-          ? ((this.Gy[v] as number) + (this.Gb[v] as number)) / 2
-          : (this.Gy[v] as number) + CY;
+        vx = vGrp ? ((gx[v] as number) + (gr[v] as number)) / 2 : (gx[v] as number) + NW / 2;
+        vy = vGrp ? ((gy[v] as number) + (gb[v] as number)) / 2 : (gy[v] as number) + CY;
       } else {
         if (kind === 0 && !uGrp) {
           total +=
@@ -3302,44 +3244,13 @@ export class Engine {
         }
         continue;
       }
+      // A line with a group at an end: only its length counts here, not obstacles or direction.
       const dx = vx - ux;
       const dy = vy - uy;
       const turn = hasTurn && sweepTurnMark[ei] === swStamp;
       total +=
         (eW[ei] as number) *
         (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
-      if (inU && inV && !turn && !uGrp && !vGrp) {
-        let hit: number;
-        if (reuseGeom) {
-          hit = lastHit[si] as number;
-        } else {
-          hit = useBlockedFast
-            ? this.blockedFast(u, v, ux, uy, vx, vy)
-            : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
-          lastHit[si] = hit;
-        }
-        if (hit > 0) total += prmBlock * (1 + 0.25 * (hit - 1));
-        if (!reuseGeom && ns < maxSeg) {
-          if (ux <= vx) {
-            segMinX[ns] = ux;
-            segAy[ns] = uy;
-            segMaxX[ns] = vx;
-            segBy[ns] = vy;
-          } else {
-            segMinX[ns] = vx;
-            segAy[ns] = vy;
-            segMaxX[ns] = ux;
-            segBy[ns] = uy;
-          }
-          ns++;
-        }
-      }
-      const free = useShared > 0 && sharedLine[ei] === useShared;
-      if (kind !== 1 && !free && !uGrp && !vGrp) {
-        const share = kind === 0 ? 1 : prmStaticDir;
-        if (dx < -8 && !turn) total += share * (prmLeftFix + (prmLeftPer * -dx) / px);
-        if (goesUp) total += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
-      }
     }
     for (let ti = 0; ti < nTouched; ti++) {
       const k = 4 * (touched[ti] as number);
@@ -3525,7 +3436,7 @@ export class Engine {
       if (h > 0 && w > 2400 && w / h > prm.wide) total += prm.strip * (w / h - prm.wide);
       if (w > 0 && h > 1800 && h / w > prm.tall) total += prm.strip * 3 * (h / w - prm.tall);
     }
-    if (!surround && this.lastSolveFast && !hasTurn) {
+    if (this.lastSolveFast && !hasTurn) {
       this.lastCostValid = true;
       this.lastCostS = s;
     } else {
@@ -3635,7 +3546,6 @@ export class Engine {
     return b;
   }
 
-  /** How many nodes stand in the way of the straight (or once-bent) line from u to v. */
   /** How many nodes a line across at height y, from x1 to x2, runs through; u and v are its ends. */
   hitH(u: number, v: number, y: number, x1: number, x2: number): number {
     const byYTop = this.byYTop;
@@ -3695,6 +3605,7 @@ export class Engine {
     return c;
   }
 
+  /** How many nodes stand in the way of the straight (or once-bent) line from u to v. */
   blocked(u: number, v: number, ux: number, uy: number, vx: number, vy: number): number {
     if (Math.abs(uy - vy) <= 8) return this.hitH(u, v, uy, ux, vx);
     if (Math.abs(ux - vx) <= 8) return this.hitV(u, v, ux, uy, vy);
@@ -3706,9 +3617,9 @@ export class Engine {
     return Math.min(a, b);
   }
 
-  evaluate(s: number, surround: boolean): number {
-    this.solve(s, surround);
-    return this.cost(s, surround);
+  evaluate(s: number): number {
+    this.solve(s);
+    return this.cost(s);
   }
 
   /** How many times too large for the screen the subtree of s is, after solve(s): 1 when it fits. */
@@ -3738,7 +3649,7 @@ export class Engine {
     for (let k = 1; k <= Math.min(stages, 12); k++) {
       this.orient[g] = k === 1 ? 0 : k;
       this.setLayered(g);
-      const cost = this.evaluate(s, false);
+      const cost = this.evaluate(s);
       const o = this.over(s);
       if (o < over - 1e-6 && cost + this.prm.fit * o < least - 1e-6) {
         least = cost + this.prm.fit * o;
@@ -3862,11 +3773,11 @@ export class Engine {
           if (sameVI && j === skipJ) continue;
           M.splice(j, 0, c);
           this.reindex(g);
-          let cost = this.evaluate(scope, false);
+          let cost = this.evaluate(scope);
           let ranks: number[][] | undefined;
           const was = refit ? this.fitOrder(c) : undefined;
           if (was) {
-            const fitted = this.evaluate(scope, false);
+            const fitted = this.evaluate(scope);
             if (fitted < cost - 1e-9) {
               cost = fitted;
               ranks = this.ranks[c] as number[][];
@@ -4058,7 +3969,7 @@ export class Engine {
         this.P[g] = [...cand.P];
         this.M[g] = [...cand.M];
         this.reindex(g);
-        const cost = this.evaluate(g, false);
+        const cost = this.evaluate(g);
         if (cost < best.cost - 1e-6) {
           best.cost = cost;
           best.P = cand.P;
@@ -4111,7 +4022,6 @@ export class Engine {
       return;
     }
     // Children without any line go in a row below the rest.
-    for (const c of all) this.active[c] = 1;
     this.P[g] = [...best.P, ...iso];
     this.M[g] = [...iso, ...best.M];
     this.reindex(g);
@@ -4154,12 +4064,12 @@ export class Engine {
     this.setLayered(g);
     if (g === 0 && this.mayTurn(g)) {
       let best = 0;
-      let bestCost = this.evaluate(g, false);
+      let bestCost = this.evaluate(g);
       for (const v of this.variants(g)) {
         if (v <= 0) continue;
         this.orient[g] = v;
         this.setLayered(g);
-        const cost = this.evaluate(g, false);
+        const cost = this.evaluate(g);
         if (cost < bestCost) {
           bestCost = cost;
           best = v;
@@ -4175,7 +4085,7 @@ export class Engine {
     )
       this.lines++;
     if (this.prm.fold > 0 && this.orient[g] === 0 && ranks.every((rank) => rank.length === 1)) {
-      const plain = this.evaluate(g, false);
+      const plain = this.evaluate(g);
       const over = this.over(g);
       if (over > 1 + 1e-6) this.foldToFit(g, g, over, plain);
     }
@@ -4205,7 +4115,7 @@ export class Engine {
   improveFree(g: number): boolean {
     const m = this.m;
     let changed = false;
-    let base = this.evaluate(0, false);
+    let base = this.evaluate(0);
     for (const c of [...(this.P[g] as number[])]) {
       if (!m.connected[c]) continue;
       const P = this.P[g] as number[];
@@ -4273,7 +4183,7 @@ export class Engine {
     if (conn.length <= 2) return false;
     const stages = this.stagesOf(g, conn);
     if (stages.length < 2 || stages.length !== conn.length) return false;
-    const plain = this.evaluate(0, false);
+    const plain = this.evaluate(0);
     const over = this.over(0);
     if (over <= 1 + 1e-6) return false;
     const P0 = this.P[g] as number[];
@@ -4322,14 +4232,14 @@ export class Engine {
     }
     if (!hasOtherVar && !hasMultiRank) return false;
     let changed = false;
-    let base = this.evaluate(0, false);
+    let base = this.evaluate(0);
     if (hasOtherVar) {
       let best = o;
       for (const v of vars) {
         if (v < 0 || v === o) continue;
         this.orient[g] = v;
         this.setLayered(g);
-        const cost = this.evaluate(0, false);
+        const cost = this.evaluate(0);
         if (cost < base - 1e-6) {
           base = cost;
           best = v;
@@ -4348,7 +4258,7 @@ export class Engine {
             rank[i] = rank[i + 1] as number;
             rank[i + 1] = a;
             this.setLayered(g);
-            const cost = this.evaluate(0, false);
+            const cost = this.evaluate(0);
             if (cost < base - 1e-6) {
               base = cost;
               moved = true;
@@ -4366,10 +4276,10 @@ export class Engine {
     return changed;
   }
 
-  improveAll(start = 0): void {
+  improveAll(): void {
     const m = this.m;
     const order: number[] = [];
-    const q = [start];
+    const q = [0];
     for (let h = 0; h < q.length; h++) {
       const g = q[h] as number;
       if (this.kidsOf(g).length > 0 && !m.isFollower[g]) order.push(g);
@@ -4514,10 +4424,9 @@ export class Engine {
     const top = new Float64Array(n);
     const bottom = new Float64Array(n);
     this.withLabels = true;
-    const cx = this.rulesX(0, list, false).cons;
+    const cx = this.rulesX(0, list).cons;
     /** The soft rules of cx that were given up for groups drawn alike. */
     const dropped = new Uint8Array(cx.tail.length);
-    let cy: Cons | undefined;
     const solveBoth = (
       aX: Int32Array,
       oX: Float64Array,
@@ -4535,7 +4444,6 @@ export class Engine {
       const cyNow = this.consY(list, l2, r2);
       const y = run(cyNow, true, aY, oY);
       if (!y) return false;
-      cy = cyNow;
       for (const b of list) {
         left[b] = l2[b] as number;
         right[b] = r2[b] as number;
@@ -4630,7 +4538,6 @@ export class Engine {
         }
       }
     }
-    void cy;
     this.withLabels = false;
     // A node on a border: the nodes of one side stand in line, and the side is drawn through the
     // middle of their stations. An empty place kept for a group drawn alike counts as a node.
@@ -4689,7 +4596,6 @@ export class Engine {
   }
 }
 
-/** Cuts stages that run from left to right into rows of nearly the same number of stages. */
 /** Sorts index slice arr[0..len-1] by key[arr[i]] ascending in place; fast when nearly sorted. */
 function insertionSortIdx(arr: Int32Array, len: number, key: Float64Array): void {
   for (let i = 1; i < len; i++) {
@@ -4787,6 +4693,7 @@ function sortIdxByKey(arr: Int32Array, len: number, key: Float64Array): void {
   else quicksortIdx(arr, 0, len - 1, key);
 }
 
+/** Cuts stages that run from left to right into rows of nearly the same number of stages. */
 function foldRows(stages: number[][], rows: number): number[][][] {
   const count = Math.max(1, Math.min(rows, stages.length));
   const out: number[][][] = [];
@@ -4933,12 +4840,11 @@ function polishOrder(
   prm: FlowParams,
   layout: Layout,
   drawn: (layout: Layout) => Drawn,
-  glance?: (layout: Layout, moved: readonly string[]) => Drawn,
-  sharedModel?: Model,
+  glance: ((layout: Layout, moved: readonly string[]) => Drawn) | undefined,
+  model: Model,
 ): { layout: Layout; drawn: Drawn; tried: number; looked: number; taken: number; swaps: string[] } {
   const swaps: string[] = [];
   const start = drawn(layout);
-  const model = sharedModel ?? buildModel(doc, prm);
   const twinsOf = new Map<string, string[]>();
   const following = new Set<string>();
   for (const pair of model.twinPairs) {
@@ -5213,7 +5119,7 @@ export function computeFlowLayout(
   };
   const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Layout => {
     const plainOthers: Tried[] = [];
-    const plain = layoutOnce(doc, { ...p, fold: 0 }, into, others ? plainOthers : undefined, model);
+    const plain = layoutOnce({ ...p, fold: 0 }, into, others ? plainOthers : undefined, model);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
       others?.push(...plainOthers);
@@ -5221,7 +5127,7 @@ export function computeFlowLayout(
     }
     const folded: FlowLayoutStats = {};
     const foldedOthers: Tried[] = [];
-    const fitted = layoutOnce(doc, p, folded, others ? foldedOthers : undefined, model);
+    const fitted = layoutOnce(p, folded, others ? foldedOthers : undefined, model);
     if (over(fitted) >= over(plain) - 1e-6) {
       others?.push(...plainOthers);
       return plain;
@@ -5329,21 +5235,19 @@ interface Tried {
 }
 
 function layoutOnce(
-  doc: DavDocument,
   prm: FlowParams,
-  stats?: FlowLayoutStats,
-  others?: Tried[],
-  sharedModel?: Model,
+  stats: FlowLayoutStats,
+  others: Tried[] | undefined,
+  model: Model,
 ): Layout {
-  const model = sharedModel ?? buildModel(doc, prm);
   const own: FlowLayoutStats = {};
-  const layout = layoutWith(doc, prm, false, own, others, model);
-  if (stats) Object.assign(stats, own);
+  const layout = layoutWith(prm, false, own, others, model);
+  Object.assign(stats, own);
   if (others && prm.likeLate > 0 && (own.alike ?? 0) > 0) {
     // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
     const lateStats: FlowLayoutStats = {};
     const more: Tried[] = [];
-    const late = layoutWith(doc, prm, true, lateStats, more, model);
+    const late = layoutWith(prm, true, lateStats, more, model);
     const sides = lateStats.mountSides;
     others.unshift({
       what: 'late',
@@ -5361,14 +5265,12 @@ function layoutOnce(
  * lines alone, and the rule that they stand one above the other is applied to that arrangement.
  */
 function layoutWith(
-  doc: DavDocument,
   prm: FlowParams,
   lineFirst: boolean,
-  stats?: FlowLayoutStats,
-  others?: Tried[],
-  sharedModel?: Model,
+  stats: FlowLayoutStats,
+  others: Tried[] | undefined,
+  model: Model,
 ): Layout {
-  const model = sharedModel ?? buildModel(doc, prm);
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm });
   const names = ['left', 'right', 'top', 'bottom'] as const;
@@ -5390,7 +5292,7 @@ function layoutWith(
     first();
     if (!late) return;
     eng.prm.likeOff = 0;
-    eng.improveAll(0);
+    eng.improveAll();
   };
   if (late) eng.prm.likeOff = 1;
   eng.arrangeAll();
@@ -5402,7 +5304,7 @@ function layoutWith(
   let mainSides = eng.pinSide.slice();
   const again: Array<{ what: Tried['what']; box: string; layout: Layout; sides: Int8Array }> = [];
   if (mainFirst) {
-    settle(() => eng.improveAll(0));
+    settle(() => eng.improveAll());
     main = eng.finish();
     mainSides = eng.pinSide.slice();
     const stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
@@ -5414,7 +5316,7 @@ function layoutWith(
         eng.prm.usePeers = peers;
         eng.prm.useShared = shared;
         if (shared > 0) eng.flatten(eng.sharedBoxes[shared - 1]?.box ?? 0);
-        eng.improveAll(0);
+        eng.improveAll();
         const box = shared > 0 ? (model.ids[eng.sharedBoxes[shared - 1]?.box ?? 0] ?? '') : '';
         again.push({ what, box, layout: eng.finish(), sides: eng.pinSide.slice() });
         eng.prm.usePeers = 0;
@@ -5430,7 +5332,7 @@ function layoutWith(
     eng.usePiece(i);
     settle(() => {
       eng.arrangeRoot();
-      eng.improveAll(0);
+      eng.improveAll();
     });
     parts.push(eng.finish());
   }
@@ -5483,13 +5385,11 @@ function layoutWith(
       stats: { mountSides: sides(t.sides) },
     });
   const layout = whole(main);
-  if (stats) {
-    stats.evals = eng.evals;
-    stats.lines = eng.lines;
-    stats.copies = eng.copies.length;
-    stats.shared = eng.sharedBoxes.length;
-    stats.alike = eng.alike.length;
-    stats.mountSides = sides(mainSides);
-  }
+  stats.evals = eng.evals;
+  stats.lines = eng.lines;
+  stats.copies = eng.copies.length;
+  stats.shared = eng.sharedBoxes.length;
+  stats.alike = eng.alike.length;
+  stats.mountSides = sides(mainSides);
   return layout;
 }

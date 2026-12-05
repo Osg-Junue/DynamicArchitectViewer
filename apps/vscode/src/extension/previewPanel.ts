@@ -209,6 +209,11 @@ export class CanvasPanelManager {
       panel.dispose();
       return;
     }
+    // A preview opened while the document was being opened is the one preview.
+    if (this.panel) {
+      panel.dispose();
+      return;
+    }
     panel.webview.options = this.webviewOptions();
     panel.title = previewTitle(document);
     this.attach(panel, document);

@@ -4,9 +4,12 @@ import type { DavDocument } from '../../model/types';
 import { topLevelGroups } from '../../model/zones';
 import {
   adoptLayout,
+  bareLayout,
   computeLayout,
   type Layout,
   NODE_SIZE,
+  pendingLayout,
+  planLayout,
   type Rect,
   rectContains,
   rectOverlaps,
@@ -336,6 +339,36 @@ step "S" {
         for (const g of doc.groups) expect(Object.hasOwn(lay.groups, g.id)).toBe(true);
         expect(({} as Record<string, unknown>).polluted).toBeUndefined();
       }
+    });
+
+    it('gives prototype-keyed IDs back their plain keys in a layout copied by a worker or JSON', () => {
+      const rect = { x: 1, y: 2, width: 3, height: 4 };
+      const json = JSON.stringify(rect);
+      const copies: Layout[] = [
+        structuredClone({ nodes: { a: rect }, groups: { constructor: rect } }),
+        JSON.parse(`{"nodes":{"a":${json}},"groups":{"constructor":${json},"__proto__":${json}}}`),
+      ];
+      for (const copy of copies) {
+        // a plain object answers for names it does not hold
+        expect(copy.nodes.toString).toBeDefined();
+        const bare = bareLayout(copy);
+        expect(bare.nodes.toString).toBeUndefined();
+        expect(bare.nodes.constructor).toBeUndefined();
+        expect(bare.nodes.a).toEqual(rect);
+        expect(bare.groups.constructor).toEqual(rect);
+      }
+      expect(Object.hasOwn(bareLayout(copies[1] as Layout).groups, '__proto__')).toBe(true);
+
+      // what the preview adopts from its worker
+      const nodes = Array.from({ length: 9 }, (_, i) => `  node n${i} "N${i}" [icon: server]`);
+      const doc = parse(`group constructor "C" {\n${nodes.join('\n')}\n}\n`).document;
+      const job = pendingLayout(doc);
+      expect(job).toBeDefined();
+      adoptLayout(job?.key ?? '', structuredClone(planLayout(doc)));
+      const adopted = computeLayout(doc);
+      expect(adopted.nodes.toString).toBeUndefined();
+      expect(Object.hasOwn(adopted.groups, 'constructor')).toBe(true);
+      adoptLayout('', undefined);
     });
   });
 

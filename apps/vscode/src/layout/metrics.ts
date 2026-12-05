@@ -87,6 +87,17 @@ export function rectRecord(): Record<string, Rect> {
   return Object.create(null);
 }
 
+/**
+ * A layout with prototype-less records again. A structured clone (to and from a worker) or JSON
+ * gives plain objects back, where a node or group named `constructor` reads `Object.prototype`'s.
+ */
+export function bareLayout(layout: Layout): Layout {
+  return {
+    nodes: Object.assign(rectRecord(), layout.nodes),
+    groups: Object.assign(rectRecord(), layout.groups),
+  };
+}
+
 export const rightOf = (r: Rect): number => r.x + r.width;
 export const bottomOf = (r: Rect): number => r.y + r.height;
 

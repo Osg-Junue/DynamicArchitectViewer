@@ -107,15 +107,6 @@ export const stationCenter = (n: RouteNode): Point => ({
   y: n.station.y + n.station.height / 2,
 });
 
-export const pointOf = (grid: Grid, p: number): Point => ({
-  x: grid.xs[p % grid.W] as number,
-  y: grid.ys[(p / grid.W) | 0] as number,
-});
-
-/** The stretch between two neighboring crossings, as a key: `h` level, `v` upright. */
-export const stretchKey = (p: number, q: number): string =>
-  `${Math.abs(p - q) === 1 ? 'h' : 'v'}${Math.min(p, q)}`;
-
 type Mark = [at: number, throughStation: boolean];
 
 /** Sorted lines of the grid; a line through a station is kept as it is. */
@@ -445,6 +436,11 @@ interface GridBufferPool {
   vertexRoutes: Array<number[] | undefined>;
 }
 
+/**
+ * The buffers of the last grid built, used again by the next one: only one pooled grid can be in
+ * use at a time (a quick base grid is built without the pool). `poolW` here is the width the lanes
+ * were laid out for, not the width of `routeSearch`'s pools.
+ */
 const gridPoolBox: { current: GridBufferPool | undefined } = { current: undefined };
 let poolW = -1;
 let poolPTo = 0;
@@ -475,6 +471,8 @@ function slicePooledLane(p: Lane, size: number, reset: boolean, dirty: number[])
     nearUse.fill(0);
     badge.fill(0);
     border.fill(0);
+    // `unrelCrowd` keeps the last grid's values, marked clean: the search reads one only where
+    // `nearUse` is not 0, and `bumpNear`, the one way to raise it, marks the value dirty.
     unrelCrowdDirty.fill(0);
     clearDirty(p.routes, dirty);
   }

@@ -1,12 +1,14 @@
 // Generated from apps/vscode/src/skill/outlineEntry.ts. Do not edit.
 import { readFileSync as e } from "node:fs";
 // src/model/text.ts
-var t = /\p{White_Space}+$/u, n = /\P{White_Space}/u;
+var t = /\p{White_Space}/u, n = /\P{White_Space}/u;
 function r(e) {
 	return !n.test(e);
 }
 function i(e) {
-	return e.replace(t, "");
+	let n = e.length;
+	for (; n > 0 && t.test(e.charAt(n - 1));) n--;
+	return n === e.length ? e : e.slice(0, n);
 }
 function a(e, t) {
 	let n = e.replace(/\r\n?/g, "\n").replace(/\t/g, "  ").split("\n"), a = (e) => e !== void 0 && r(e);
@@ -2039,31 +2041,33 @@ var Ge = {
 	direction: "forward"
 }, Ke = /^\s*dav\s+\d+(?:\.\d+)?\s*(?:\/\/.*)?$/, qe = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*(?:-->|\.\.>|<->|<\.>)\s*[A-Za-z_][A-Za-z0-9_]*/;
 function Je(e, t) {
-	let n = [], r = 0;
-	for (let i of e.split("\n")) {
-		let e = r + i.length, a = i.replace(/\r$/, ""), o = Ke.test(a), s = o ? null : qe.exec(a), c = t.some((t) => t.code === "syntax-error" && t.from >= r && t.from <= e);
-		if ((o || s) && c) {
-			let t = /^\S+/.exec(a.trimStart())?.[0] ?? "", i = s?.[0]?.trim().replace(/\s+/g, " ") ?? "";
+	let n = [], r = t.filter((e) => e.code === "syntax-error").map((e) => e.from).sort((e, t) => e - t), i = 0, a = 0;
+	for (let t of e.split("\n")) {
+		let e = a + t.length, o = t.replace(/\r$/, ""), s = Ke.test(o), c = s ? null : qe.exec(o);
+		for (; i < r.length && r[i] < a;) i++;
+		let l = i < r.length && r[i] <= e;
+		if ((s || c) && l) {
+			let t = /^\S+/.exec(o.trimStart())?.[0] ?? "", r = c?.[0]?.trim().replace(/\s+/g, " ") ?? "";
 			n.push({
-				start: r,
+				start: a,
 				end: e,
 				error: {
 					code: "syntax-error",
 					severity: "error",
-					from: r + (a.length - a.trimStart().length),
-					to: r + a.trimEnd().length,
-					args: o ? {
+					from: a + (o.length - o.trimStart().length),
+					to: a + o.trimEnd().length,
+					args: s ? {
 						token: t,
 						hint: "v1-header"
 					} : {
 						token: t,
 						hint: "v1-edge",
-						title: i
+						title: r
 					}
 				}
 			});
 		}
-		r = e + 1;
+		a = e + 1;
 	}
 	return n;
 }
@@ -2126,10 +2130,10 @@ var Xe = class {
 		};
 	}
 	collectSyntaxErrors(e) {
-		let t = /* @__PURE__ */ new Set(), n = e.cursor();
+		let t = /* @__PURE__ */ new Set(), n = e.cursor(), r = i(this.text).length;
 		do {
 			if (!n.type.isError || t.has(n.from)) continue;
-			if (t.add(n.from), n.from >= i(this.text).length) {
+			if (t.add(n.from), n.from >= r) {
 				if (t.size > 1) continue;
 				let e = this.text.length;
 				this.report("unexpected-eof", "error", {
@@ -2138,14 +2142,14 @@ var Xe = class {
 				});
 				continue;
 			}
-			let e = n.to > n.from ? X(this.text, n) : /^\S+/.exec(this.text.slice(n.from))?.[0] ?? "", r = (e) => (e.length > 24 ? `${e.slice(0, 24)}…` : e).split("\n")[0] ?? "", a = n.node.prevSibling, o = n.node.parent?.name === "Code" && !n.node.parent.getChild("CodeFence") && a?.name === "String" && e.startsWith("\"") && !this.text.slice(a.to, n.from).includes("\n") ? X(this.text, a) : void 0;
+			let e = n.to > n.from ? X(this.text, n) : /^\S+/.exec(this.text.slice(n.from))?.[0] ?? "", i = (e) => (e.length > 24 ? `${e.slice(0, 24)}…` : e).split("\n")[0] ?? "", a = n.node.prevSibling, o = n.node.parent?.name === "Code" && !n.node.parent.getChild("CodeFence") && a?.name === "String" && e.startsWith("\"") && !this.text.slice(a.to, n.from).includes("\n") ? X(this.text, a) : void 0;
 			this.report("syntax-error", "error", {
 				from: n.from,
 				to: Math.max(n.to, n.from + e.length)
-			}, o === void 0 ? { token: r(e) } : {
-				token: r(e),
+			}, o === void 0 ? { token: i(e) } : {
+				token: i(e),
 				hint: "code-title",
-				title: `"${r(o.slice(1, -1))}"`
+				title: `"${i(o.slice(1, -1))}"`
 			});
 		} while (n.next());
 	}
@@ -2531,7 +2535,7 @@ function ct(e) {
 	return [...t.values()].map((e) => st(e));
 }
 // src/skill/lines.ts
-var lt = (e) => e.replace(/\p{Cc}+/gu, (e) => /^\t+$/.test(e) ? e : " "), ut = "Usage: node dav-outline.mjs [--json] <file.dav>", Q = 0, dt = 1, ft = 2, $ = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
+var lt = (e) => e.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, (e) => /^\t+$/.test(e) ? e : " "), ut = "Usage: node dav-outline.mjs [--json] <file.dav>", Q = 0, dt = 1, ft = 2, $ = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
 function pt(e, t) {
 	let n = e.steps.find((e) => e.states.some((e) => e.target === t && e.visible) || e.animations.some((e) => e.from === t || e.to === t) || e.statics.some((e) => e.from === t || e.to === t));
 	return n ? n.index + 1 : 0;

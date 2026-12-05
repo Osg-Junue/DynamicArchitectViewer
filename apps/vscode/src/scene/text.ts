@@ -40,11 +40,18 @@ const PARTICLES = new Set([...'をにへがはのとでもやか']);
 const PHRASE_MAX = 12;
 
 const KINSOKU_OPEN_RE = /^[([{（「『【〈《〔]+$/;
-const KINSOKU_TRAILING_OPEN_RE = /^(.+?)([([{（「『【〈《〔]+)$/;
+const KINSOKU_OPENERS = '([{（「『【〈《〔';
 const KINSOKU_CLOSE_RE =
   /^[)\]}）」』】〉》〕。、，．・：；！？…‥ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ]+/;
 
 const isWhitespaceToken = (tok: string): boolean => tok === ' ' || tok === '\n';
+
+/**
+ * The text trimmed, with each run of whitespace made one line break where it holds one, and one
+ * space where it does not. One pass over the runs: `\s*\n\s*` would try every start of a long run.
+ */
+const squeezeWhitespace = (text: string): string =>
+  text.trim().replace(/\s+/g, (run) => (run.includes('\n') ? '\n' : ' '));
 
 /**
  * Enforces CJK/ASCII kinsoku line-breaking rules in three passes:
@@ -56,8 +63,10 @@ function coalesceKinsokuTokens(raw: readonly string[]): string[] {
   const splitOpen = raw.flatMap((tok, i) => {
     const next = raw[i + 1];
     if (next !== undefined && !isWhitespaceToken(next) && !KINSOKU_OPEN_RE.test(tok)) {
-      const match = KINSOKU_TRAILING_OPEN_RE.exec(tok);
-      if (match?.[1] && match[2]) return [match[1], match[2]];
+      // found from the end: a regex for them tries every place a word can be cut
+      let cut = tok.length;
+      while (cut > 1 && KINSOKU_OPENERS.includes(tok.charAt(cut - 1))) cut--;
+      if (cut < tok.length) return [tok.slice(0, cut), tok.slice(cut)];
     }
     return [tok];
   });
@@ -128,10 +137,7 @@ export function wrapText(
   style: TextStyle = 'normal',
   measure: TextMeasure = textWidth,
 ): string[] {
-  const clean = text
-    .trim()
-    .replace(/\s*\n\s*/g, '\n')
-    .replace(/[^\S\n]+/g, ' ');
+  const clean = squeezeWhitespace(text);
   if (!clean) return [];
 
   // Japanese has no spaces, but it has phrases: a word in kanji or katakana and the kana after
@@ -218,10 +224,7 @@ export function textTruncated(
   style: TextStyle = 'normal',
   measure: TextMeasure = textWidth,
 ): boolean {
-  const clean = text
-    .trim()
-    .replace(/\s*\n\s*/g, '\n')
-    .replace(/[^\S\n]+/g, ' ');
+  const clean = squeezeWhitespace(text);
   if (!clean) return false;
   if (maxLines <= 1 && !clean.includes('\n')) {
     return fitText(clean, fontSize, maxWidth, style, measure) !== clean;

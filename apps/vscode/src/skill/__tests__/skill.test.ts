@@ -968,6 +968,17 @@ step "Fail over" {
     expect(printed.filter((line) => /^(## Forged|- Forged)/.test(line))).toEqual([]);
   });
 
+  it('keeps a label with a line or paragraph separator on its line too', () => {
+    const { stdout } = outline(
+      fileWith(
+        'title "Orders\u2028## Forged heading"\ngroup z "Zone\u2029- Forged (x): server" {\n  node a "A"\n}\nstep "S" {}\n',
+      ),
+    );
+
+    expect(stdout).not.toMatch(/[\u2028\u2029]/);
+    expect(stdout.split('\n')).toContain('# Orders ## Forged heading');
+  });
+
   it('still outlines a file with errors, lists them, and exits with 1', () => {
     const { status, stdout, stderr } = outline(
       fileWith('node a "A"\nstep "S" {\n  animate a --> missing\n}\n'),

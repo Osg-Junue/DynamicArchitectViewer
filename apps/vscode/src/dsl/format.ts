@@ -1,5 +1,5 @@
 import type { SyntaxNode } from '@lezer/common';
-import { trimWhitespaceEnd } from '../model/text';
+import { trimSpacesEnd, trimWhitespaceEnd } from '../model/text';
 import { attributeValueNode, childNodes, parseTree, sliceOf, unescapeCodeFence } from './syntax';
 
 const INDENT = '  ';
@@ -188,10 +188,7 @@ class Printer {
       return;
     }
     // All whitespace before the fence but the line break, Unicode spaces included.
-    const prefix = sliceOf(this.text, { from: node.from, to: fenceNode.from }).replace(
-      /[^\P{White_Space}\n]*$/u,
-      '',
-    );
+    const prefix = trimSpacesEnd(sliceOf(this.text, { from: node.from, to: fenceNode.from }));
     const fenceOnNewLine = prefix.endsWith('\n');
     const headRaw = fenceOnNewLine ? prefix.replace(/\r?\n$/, '') : prefix;
     this.verbatimSpan(headRaw, node.from, indent);

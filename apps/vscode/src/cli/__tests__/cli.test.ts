@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { format } from '../../dsl';
 import { importContent } from '../../exporter';
+import { pathKey } from '../export';
 import { runCli } from '../main';
 
 const ROOT = resolve(__dirname, '../../../../..');
@@ -328,6 +329,27 @@ describe('dav export', () => {
     expect(status).toBe(1);
     expect(readFileSync(file, 'utf8')).toBe(DIAGRAM);
   });
+
+  it('takes two names of one file as one where the case of a name does not matter', () => {
+    expect(pathKey('one/DIAGRAM.DAV', 'win32')).toBe(pathKey('one/diagram.dav', 'win32'));
+    expect(pathKey('one/DIAGRAM.DAV', 'darwin')).toBe(pathKey('one/diagram.dav', 'darwin'));
+    expect(pathKey('one/DIAGRAM.DAV', 'linux')).not.toBe(pathKey('one/diagram.dav', 'linux'));
+  });
+
+  it.runIf(process.platform === 'win32' || process.platform === 'darwin')(
+    'does not replace the diagram through a name in other case, nor write two diagrams to one',
+    async () => {
+      const file = fileWith(DIAGRAM, 'one/diagram.dav');
+      const { status } = await dav('export', file, '-o', join(dir, 'one', 'DIAGRAM.DAV'));
+      expect(status).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe(DIAGRAM);
+
+      const out = join(dir, 'out');
+      const two = fileWith(DIAGRAM, 'two/Diagram.dav');
+      expect((await dav('export', '--out-dir', out, file, two)).status).toBe(2);
+      expect(existsSync(out)).toBe(false);
+    },
+  );
 
   describe('--check', () => {
     it('passes for a file that is what the diagram exports, and writes nothing', async () => {

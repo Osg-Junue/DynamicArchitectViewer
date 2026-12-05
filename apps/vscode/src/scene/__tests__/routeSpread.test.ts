@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RouteEdge, RouteNode } from '../route';
 import type { Grid } from '../routeGrid';
-import { apart, cornersOf, sides } from '../routeSpread';
+import { spreadPaths } from '../routeSpread';
 
 /** A grid of crossings 100 apart, ten by ten: crossing `y * 10 + x` stands at (100x, 100y). */
 const W = 10;
@@ -57,7 +57,7 @@ describe('rails that share a line', () => {
       ['sr', run([0, 3], [6, 3], [6, 6])],
       ['la', run([9, 3], [3, 3], [3, 8])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const levelAt = (id: string) => rails.get(id)?.points[0]?.y as number;
     const lsl = levelAt('sl');
     const lsr = levelAt('sr');
@@ -87,7 +87,7 @@ describe('rails on two lines close together', () => {
       ['a', run([2, 0], [2, 3], [9, 3])],
       ['b', run([5, 0], [5, 4], [9, 4])],
     ]);
-    const rails = apart(cornersOf(paths, near), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, near, edges, nodes);
     const levelAt = (id: string) => rails.get(id)?.points[1]?.y as number;
     expect(levelAt('b')).toBeLessThan(levelAt('a'));
     expect(levelAt('a') - levelAt('b')).toBeGreaterThanOrEqual(7 - 0.01);
@@ -108,7 +108,7 @@ describe('rails on two lines close together', () => {
       ['d2', run([3, 0], [3, 3], [9, 3])],
       ['u', run([0, 4], [9, 4])],
     ]);
-    const rails = apart(cornersOf(paths, near), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, near, edges, nodes);
     const yD1 = rails.get('d1')?.points[1]?.y as number;
     const yD2 = rails.get('d2')?.points[1]?.y as number;
     const yU = rails.get('u')?.points[0]?.y as number;
@@ -133,7 +133,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['d1', run([0, 3], [7, 3], [7, 0])],
       ['d2', run([0, 3], [9, 3], [9, 0])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const yOf = (id: string) => rails.get(id)?.points[0]?.y as number;
 
     // Solid trunk merges; dashed trunk merges; solid NEVER merges onto dashed.
@@ -161,7 +161,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['bc', run([1, 0], [1, 3], [7, 3])],
       ['xy', run([0, 6], [0, 3], [9, 3], [9, 6])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const trunkY = (id: string) => {
       const pts = rails.get(id)?.points ?? [];
       return pts.find((_, i) => i + 1 < pts.length && pts[i]?.y === pts[i + 1]?.y)?.y as number;
@@ -190,7 +190,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['right', run([5, 3], [5, 5], [9, 5])],
       ['mid', run([5, 9], [5, 3])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const xLeft = rails.get('left')?.points[0]?.x as number;
     const xRight = rails.get('right')?.points[0]?.x as number;
     const xMid = rails.get('mid')?.points[0]?.x as number;
@@ -209,7 +209,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['uni', run([0, 0], [0, 3], [7, 3])],
       ['bi', run([2, 0], [2, 3], [7, 3])],
     ]);
-    const inRails = apart(cornersOf(inPaths, grid), sides(inPaths, W), inEdges, inNodes);
+    const inRails = spreadPaths(inPaths, grid, inEdges, inNodes);
     const inYUni = inRails.get('uni')?.points[2]?.y as number;
     const inYBi = inRails.get('bi')?.points[2]?.y as number;
     expect(Math.abs(inYUni - inYBi)).toBeLessThan(0.001);
@@ -225,7 +225,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['outUni', run([0, 3], [5, 3], [5, 0])],
       ['outBi', run([0, 3], [7, 3], [7, 0])],
     ]);
-    const outRails = apart(cornersOf(outPaths, grid), sides(outPaths, W), outEdges, outNodes);
+    const outRails = spreadPaths(outPaths, grid, outEdges, outNodes);
     const outYUni = outRails.get('outUni')?.points[0]?.y as number;
     const outYBi = outRails.get('outBi')?.points[0]?.y as number;
     expect(Math.abs(outYUni - outYBi)).toBeGreaterThanOrEqual(7 - 0.01);
@@ -240,7 +240,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['uni', run([0, 0], [0, 3], [7, 3])],
       ['revBi', run([7, 3], [2, 3], [2, 0])],
     ]);
-    const revRails = apart(cornersOf(revPaths, grid), sides(revPaths, W), revEdges, inNodes);
+    const revRails = spreadPaths(revPaths, grid, revEdges, inNodes);
     expect(
       Math.abs(
         (revRails.get('uni')?.points[2]?.y as number) -
@@ -276,7 +276,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['M2', run([9, 7], [5, 7], [5, 9])],
       ['M3', run([1, 8], [5, 8], [5, 9])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const xL = rails.get('L')?.points[1]?.x as number;
     const xMid = rails.get('MID')?.points[0]?.x as number;
     const xR = rails.get('R')?.points[1]?.x as number;
@@ -294,7 +294,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['e1', run([8, 2], [3, 2], [3, 6], [5, 6])],
       ['e2', run([2, 2], [7, 2], [7, 6], [5, 6])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const y1 = rails.get('e1')?.points[0]?.y as number;
     const y2 = rails.get('e2')?.points[0]?.y as number;
     expect(Math.abs(y1 - y2)).toBeGreaterThanOrEqual(7 - 0.01);
@@ -337,7 +337,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['dashed', [offAt(3, 3), offAt(3, 2), offAt(5, 2)]],
     ]);
     const walls = [{ x: 100, y: 220, width: 107, height: 30 }];
-    const rails = apart(cornersOf(paths, offGrid), sides(paths, 6), edges, nodes, [], walls);
+    const rails = spreadPaths(paths, offGrid, edges, nodes, [], walls);
     for (const id of ['solid', 'dashed']) {
       const start = rails.get(id)?.points[0];
       expect(start).toBeDefined();
@@ -366,7 +366,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['bd', run([1, 2], [1, 3], [8, 3], [8, 1], [9, 1])],
       ['ob', run([0, 2], [0, 3], [9, 3], [9, 6])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const yAd = rails.get('ad')?.points[2]?.y as number;
     const yBd = rails.get('bd')?.points[2]?.y as number;
     expect(yAd).toBeLessThan(yBd);
@@ -409,7 +409,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['u2', closeRun([0, 1], [2, 1], [2, 3], [6, 3], [6, 5])],
       ['outer', closeRun([0, 2], [2, 2], [2, 4], [7, 4], [7, 2], [9, 2])],
     ]);
-    const rails = apart(cornersOf(paths, closeGrid), sides(paths, 10), edges, nodes);
+    const rails = spreadPaths(paths, closeGrid, edges, nodes);
     const yU1 = rails.get('u1')?.points[2]?.y as number;
     const yOuter = rails.get('outer')?.points[2]?.y as number;
     expect(yU1).toBeLessThan(yOuter);
@@ -430,7 +430,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['goDown', run([0, 3], [6, 3], [6, 6])],
       ['goUp', run([0, 4], [6, 4], [6, 1])],
     ]);
-    const rails = apart(cornersOf(paths, nearGrid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, nearGrid, edges, nodes);
     expect(rails.get('goUp')?.points[1]?.y as number).toBeLessThan(
       rails.get('goDown')?.points[1]?.y as number,
     );
@@ -452,7 +452,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['bh', run([1, 6], [1, 3], [5, 3])],
       ['ch', run([9, 3], [0, 3], [0, 5], [5, 5], [5, 3])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const yAh = rails.get('ah')?.points[1]?.y as number;
     const yCh = rails.get('ch')?.points[0]?.y as number;
     const yBh = rails.get('bh')?.points[1]?.y as number;
@@ -478,7 +478,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['bx', run([1, 6], [5, 6], [5, 3], [8, 3])],
       ['by', run([1, 6], [8, 6])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
     expect(Math.abs(last('ax') - last('bx'))).toBeLessThan(0.01);
     expect(Math.abs(last('ay') - last('by'))).toBeLessThan(0.01);
@@ -502,7 +502,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['ay', run([1, 3], [6, 3], [6, 1])],
       ['bx', run([3, 6], [3, 3], [8, 3])],
     ]);
-    const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+    const rails = spreadPaths(paths, grid, edges, nodes);
     const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
     expect(Math.abs(last('ax') - last('bx'))).toBeGreaterThanOrEqual(7 - 0.01);
   });
@@ -523,7 +523,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
         ['ay', run([1, 3], [leaves, 3], [leaves, 1])],
         ['bx', run([joins, 6], [joins, 3], [8, 3])],
       ]);
-      const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+      const rails = spreadPaths(paths, grid, edges, nodes);
       const last = (id: string) => rails.get(id)?.points.at(-1)?.y as number;
       return Math.abs(last('ax') - last('bx'));
     };
@@ -559,7 +559,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
       ['bw', run([4, 6], [4, 3], [9, 3])],
     ]);
     const onRow = (edges: RouteEdge[]) => {
-      const rails = apart(cornersOf(paths, grid), sides(paths, W), edges, nodes);
+      const rails = spreadPaths(paths, grid, edges, nodes);
       const first = rails.get('ay')?.points[0]?.y as number;
       const last = rails.get('bw')?.points.at(-1)?.y as number;
       return Math.abs(first - last);
