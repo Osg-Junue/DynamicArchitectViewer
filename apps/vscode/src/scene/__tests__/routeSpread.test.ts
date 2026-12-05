@@ -570,3 +570,44 @@ describe('shared-endpoint same-style trunk bundling', () => {
     expect(onRow([...chain, edge('aw', a, w, { style: 'solid' })])).toBeLessThan(0.01);
   });
 });
+
+describe('rails that run side by side', () => {
+  // As `grid`, with one more row 9 below the fourth: rows through stations can stand that near.
+  const nearRows = {
+    W,
+    xs: Array.from({ length: W }, (_, i) => i * 100),
+    ys: [0, 100, 200, 300, 309, 400, 500, 600, 700, 800],
+  } as unknown as Grid;
+  // A browser and an app above, a front door and a sign-in below, and each of the two leads to
+  // both: the two lines across cross, and run on the two near rows the whole way across.
+  const nodes = [node(1, 1), node(8, 1), node(1, 5), node(8, 5)];
+  const [web, app, door, signIn] = [0, 1, 2, 3];
+  const paths = new Map([
+    ['webDoor', run([1, 1], [1, 6])],
+    ['appSignIn', run([8, 1], [8, 6])],
+    ['webSignIn', run([1, 1], [1, 4], [8, 4], [8, 6])],
+    ['appDoor', run([8, 1], [8, 3], [1, 3], [1, 6])],
+  ]);
+  const edges = (doorStyle: 'solid' | 'dashed') => [
+    edge('webDoor', web, door, { style: 'solid' }),
+    edge('appSignIn', app, signIn, { style: 'solid' }),
+    edge('webSignIn', web, signIn, { style: 'solid' }),
+    edge('appDoor', app, door, { style: doorStyle }),
+  ];
+  const gap = (rails: ReturnType<typeof spreadPaths>) =>
+    (rails.get('webSignIn')?.points[1]?.y as number) -
+    (rails.get('appDoor')?.points[1]?.y as number);
+
+  it('are moved apart, so that they do not read as one double line', () => {
+    expect(gap(spreadPaths(paths, nearRows, edges('solid'), nodes))).toBeCloseTo(40, 5);
+  });
+
+  it('stay where there is no room between the nodes beside them', () => {
+    const between = [...nodes, node(4.5, 2.7), node(4.5, 3.4)];
+    expect(gap(spreadPaths(paths, nearRows, edges('solid'), between))).toBeCloseTo(9, 5);
+  });
+
+  it('stay where they are drawn unlike, one solid and one dashed', () => {
+    expect(gap(spreadPaths(paths, nearRows, edges('dashed'), nodes))).toBeCloseTo(9, 5);
+  });
+});

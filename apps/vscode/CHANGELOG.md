@@ -21,7 +21,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - `group ... [border: dashed]` draws the frame of a zone dashed, such as for an availability zone.
 - `group b ... [like: a]` draws a group as another is drawn: the same arrangement inside, with the nodes paired by icon, connections and written order, and an empty place where it lacks a node the other has. Under one parent the two also stand one above the other in the order they are written, with the same size, unless one only follows the other in the flow, as the stages of a pipeline do.
 - `group ... [icon: cloud]` draws an icon beside the name of a group.
-- Lines of one kind that meet at one node share a trunk and one arrowhead, and where two lines cross at right angles a gap is cut in the lower one.
+- Lines of one kind that meet at one node share a trunk and one arrowhead, and where two lines cross at right angles a gap is cut in the lower one. Two lines drawn alike that may not share a track, and would run side by side a few units apart for a long way, are set apart where there is room, so that they do not read as one double line.
 - `node ... [mount: border]` puts a node of a zone on its border, on the side its connections leave by, such as a gateway. A side lengthens when more nodes are mounted on it than it holds, and room opens where a mounted node would cover a node or a frame beside it.
 - `dav export --still --labels` draws the labels of the connections on a still SVG: on the overview the first label of each pair, and with `--step` the `animate` labels of that step as well.
 
