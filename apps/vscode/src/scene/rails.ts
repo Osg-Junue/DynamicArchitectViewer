@@ -21,7 +21,13 @@ import {
   selfLoop,
 } from './geometry';
 import type { ResolvedEdge, ResolvedNode } from './resolve';
-import { type RoutedRail, type RouteEdge, routeEdges } from './route';
+import {
+  type RoutedRail,
+  type RouteEdge,
+  routeEdges,
+  routeEdgesKeeping,
+  routesOnGrid,
+} from './route';
 import {
   BADGE_MAX_WIDTH,
   BADGE_SIZE,
@@ -849,16 +855,28 @@ function routeDiagram(
     })),
   ];
 
-  const found = routesFor(
-    routeNodes,
-    groups.map((g) => ({
-      rect: g.rect,
-      depth: ancestorIds(groupParent, groupParent.get(g.id)).length,
-    })),
-    // Other rails go round a loop as round a zone's name, instead of through it.
-    [...names, ...loopRoom, ...loopLabels],
-    wanted,
-  );
+  const routeGroups = groups.map((g) => ({
+    rect: g.rect,
+    depth: ancestorIds(groupParent, groupParent.get(g.id)).length,
+  }));
+  // Other rails go round a loop as round a zone's name, instead of through it.
+  const routeWalls = [...names, ...loopRoom, ...loopLabels];
+  let found: Map<string, RoutedRail>;
+  if (quickMoved) {
+    // only the links at the nodes that moved are routed again; the rest keep the last full routing
+    const moved = new Set<number>();
+    for (const id of quickMoved) {
+      const i = endpointIndex.get(id);
+      if (i !== undefined) moved.add(i);
+    }
+    const redo = new Set(
+      wanted.filter((e) => moved.has(e.from) || moved.has(e.to)).map((e) => e.id),
+    );
+    const keep = lastFound ? routesOnGrid(lastFound.found) : undefined;
+    found = routeEdgesKeeping(routeNodes, routeGroups, routeWalls, wanted, keep ?? new Map(), redo);
+  } else {
+    found = routesFor(routeNodes, routeGroups, routeWalls, wanted);
+  }
 
   const endpointById = new Map<string, RailEndpoint>([
     ...nodes.map((n): [string, RailEndpoint] => [n.id, n]),
@@ -913,6 +931,24 @@ function routeDiagram(
 
 let lastRouted: { key: string; routed: Routed } | undefined;
 
+/** While set, the rails are drawn quickly: see `withQuickRouting`. */
+let quickMoved: ReadonlySet<string> | undefined;
+
+/**
+ * Runs `run` with the rails drawn quickly: only the links at the `moved` nodes are routed again,
+ * and every other link keeps the route of the last layout routed in full. The caches are neither
+ * read nor written.
+ */
+export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
+  const was = quickMoved;
+  quickMoved = new Set(moved);
+  try {
+    return run();
+  } finally {
+    quickMoved = was;
+  }
+}
+
 /** Snapshot of the 1-slot route caches so a selected winner can be pinned back in O(1). */
 export interface RouteCacheSnapshot {
   routed: { key: string; routed: Routed } | undefined;
@@ -937,6 +973,7 @@ function routedFor(
   conns?: ReturnType<typeof synthesizedConnections>,
 ): Routed {
   const connections = conns ?? synthesizedConnections(doc);
+  if (quickMoved) return routeDiagram(doc, layout, nodes, connections);
   const parts: string[] = [];
   parts.push(`N${nodes.length}`);
   for (let i = 0; i < nodes.length; i++) {

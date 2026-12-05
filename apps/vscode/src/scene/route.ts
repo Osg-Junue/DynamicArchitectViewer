@@ -219,6 +219,128 @@ function evaluatePaths(
   return { turnsByEdge, crossingsByEdge };
 }
 
+/** The corners of a route on the grid, before the routes on one line were moved apart. */
+export type GridCorners = ReadonlyArray<readonly [number, number]>;
+
+const gridCornersOf = new WeakMap<Map<string, RoutedRail>, Map<string, GridCorners>>();
+
+/** The routes as they were found on the grid, before they were moved apart. */
+export function routesOnGrid(
+  found: Map<string, RoutedRail>,
+): ReadonlyMap<string, GridCorners> | undefined {
+  return gridCornersOf.get(found);
+}
+
+function withGridCorners(
+  found: Map<string, RoutedRail>,
+  paths: ReadonlyMap<string, number[]>,
+  grid: Grid,
+): Map<string, RoutedRail> {
+  const { xs, ys, W } = grid;
+  const all = new Map<string, GridCorners>();
+  for (const [id, path] of paths) {
+    const corners: Array<readonly [number, number]> = [];
+    for (let k = 0; k < path.length; k++) {
+      const p = path[k] as number;
+      const prev = path[k - 1];
+      const next = path[k + 1];
+      if (prev === undefined || next === undefined || p - prev !== next - p)
+        corners.push([xs[p % W] as number, ys[(p / W) | 0] as number]);
+    }
+    all.set(id, corners);
+  }
+  gridCornersOf.set(found, all);
+  return found;
+}
+
+/**
+ * Routes again only the links in `redo`; every other link keeps the route it had on the grid
+ * (`keep`), where that route still runs on lines of this grid and through no node it may not.
+ * Nothing is searched a second time and no trunk is gathered: a quick picture of what moving a
+ * few nodes does to the lines, to choose what is worth routing in full.
+ */
+export function routeEdgesKeeping(
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[],
+  walls: readonly Rect[],
+  edges: readonly RouteEdge[],
+  keep: ReadonlyMap<string, GridCorners>,
+  redo: ReadonlySet<string>,
+): Map<string, RoutedRail> {
+  const grid = buildGrid(nodes, groups, walls, edges, true);
+  const edgeIndex = new Map(edges.map((e, i) => [e.id, i]));
+  const search = new RouteSearch(
+    grid,
+    nodes,
+    edges.map((e) => [e.from, e.to] as const),
+    groups.length,
+    edges.map((e) => ({
+      ...(e.style ? { style: e.style } : {}),
+      ...(e.bothWays ? { bothWays: true } : {}),
+      ...(e.bundleFrom ? { bundleFrom: e.bundleFrom } : {}),
+      ...(e.bundleTo ? { bundleTo: e.bundleTo } : {}),
+    })),
+  );
+  const { xIndex, yIndex, W, level, upright } = grid;
+  /** The route through these corners on this grid, if it runs on its lines and is open to the link. */
+  const onGrid = (edge: RouteEdge, corners: GridCorners): number[] | undefined => {
+    const path: number[] = [];
+    for (let k = 0; k < corners.length; k++) {
+      const [x, y] = corners[k] as readonly [number, number];
+      const ix = xIndex.get(x);
+      const iy = yIndex.get(y);
+      if (ix === undefined || iy === undefined) return undefined;
+      const p = iy * W + ix;
+      if (k === 0) {
+        path.push(p);
+        continue;
+      }
+      const last = path[path.length - 1] as number;
+      const lx = last % W;
+      const ly = (last / W) | 0;
+      if (lx !== ix && ly !== iy) return undefined;
+      const step = lx !== ix ? Math.sign(ix - lx) : Math.sign(iy - ly) * W;
+      for (let q = last; q !== p; q += step) {
+        const n = q + step;
+        const lane = Math.abs(step) === 1 ? level : upright;
+        const block = lane.block[Math.min(q, n)] as number;
+        if (block === -2 || (block >= 0 && block !== edge.from && block !== edge.to))
+          return undefined;
+        path.push(n);
+      }
+    }
+    return path.length >= 2 ? path : undefined;
+  };
+  const paths = new Map<string, number[]>();
+  const fresh: RouteEdge[] = [];
+  for (const edge of edges) {
+    const corners = redo.has(edge.id) ? undefined : keep.get(edge.id);
+    const path = corners ? onGrid(edge, corners) : undefined;
+    if (!path) {
+      fresh.push(edge);
+      continue;
+    }
+    const idx = edgeIndex.get(edge.id) ?? -1;
+    occupy(grid, path, idx);
+    search.recordPorts(edge, path, idx);
+    paths.set(edge.id, path);
+  }
+  const span = (e: RouteEdge): number => {
+    const a = stationCenter(nodes[e.from] as RouteNode);
+    const b = stationCenter(nodes[e.to] as RouteNode);
+    return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  };
+  for (const edge of fresh.sort((a, b) => span(a) - span(b))) {
+    const path = search.find(edge);
+    if (!path) continue;
+    const idx = edgeIndex.get(edge.id) ?? -1;
+    occupy(grid, path, idx);
+    search.recordPorts(edge, path, idx);
+    paths.set(edge.id, path);
+  }
+  return apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups, walls);
+}
+
 export function routeEdges(
   nodes: readonly RouteNode[],
   groups: readonly RouteGroup[],
@@ -809,5 +931,9 @@ export function routeEdges(
     }
   }
 
-  return apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups, walls);
+  return withGridCorners(
+    apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups, walls),
+    paths,
+    grid,
+  );
 }

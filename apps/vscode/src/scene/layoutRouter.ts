@@ -3,7 +3,7 @@ import type { RailMeasure } from '../layout/routerHook';
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
 import { measureRailsFromEdges, type RoutedEdgeLike } from './crossings';
-import { RailRouter, restoreRouteCaches, snapshotRouteCaches } from './rails';
+import { RailRouter, restoreRouteCaches, snapshotRouteCaches, withQuickRouting } from './rails';
 import type { ResolvedNode } from './resolve';
 
 /**
@@ -91,4 +91,20 @@ export function measureRoutedRails(
     ...(flowAgainst !== undefined ? { flowAgainst } : {}),
     pin: () => restoreRouteCaches(snap),
   };
+}
+
+/**
+ * Measures a layout quickly, against the last layout measured in full: only the links at the
+ * `moved` nodes are routed again (see `withQuickRouting`). For choosing what to measure in full.
+ */
+export function measureRoutedRailsQuickly(
+  doc: DavDocument,
+  layout: Layout,
+  moved: readonly string[],
+  flow?: ReadonlyArray<readonly [string, string]>,
+): RailMeasure {
+  const { pin: _pin, ...measured } = withQuickRouting(moved, () =>
+    measureRoutedRails(doc, layout, flow),
+  );
+  return measured;
 }
