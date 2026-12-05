@@ -116,27 +116,20 @@ export const pointOf = (grid: Grid, p: number): Point => ({
 export const stretchKey = (p: number, q: number): string =>
   `${Math.abs(p - q) === 1 ? 'h' : 'v'}${Math.min(p, q)}`;
 
+type Mark = [at: number, throughStation: boolean];
+
 /** Sorted lines of the grid; a line through a station is kept as it is. */
-function gridLines(station: readonly number[], other: readonly number[]): number[] {
-  const s = Float64Array.from(station).sort();
-  const o = Float64Array.from(other).sort();
-  const coords: number[] = [];
-  let lastSt = false;
-  for (let si = 0, oi = 0; si < s.length || oi < o.length; ) {
-    const st = oi >= o.length || (si < s.length && (s[si] as number) <= (o[oi] as number));
-    const v = (st ? s[si++] : o[oi++]) as number;
-    const prev = coords[coords.length - 1];
-    if (prev === undefined || v - prev >= MERGE) {
-      coords.push(v);
-      lastSt = st;
-    } else if (st && !lastSt) {
-      coords[coords.length - 1] = v;
-      lastSt = true;
-    } else if (st && lastSt && v !== prev) {
-      coords.push(v);
-    }
+function gridLines(marks: Mark[]): number[] {
+  marks.sort((a, b) => a[0] - b[0]);
+  const out: Mark[] = [];
+  for (const mark of marks) {
+    const last = out[out.length - 1];
+    if (!last || mark[0] - last[0] >= MERGE) out.push(mark);
+    else if (mark[1] && !last[1]) out[out.length - 1] = mark;
+    else if (mark[1] && last[1] && mark[0] !== last[0]) out.push(mark);
   }
   // Add evenly spaced interior tracks across wide gaps so unrelated rails do not all stack on border lines.
+  const coords = out.map((m) => m[0]);
   const expanded: number[] = [];
   for (let i = 0; i < coords.length; i++) {
     const a = coords[i] as number;
@@ -163,59 +156,64 @@ export function linesOf(
   walls: readonly Rect[],
   ports: readonly Ports[],
 ): { xs: number[]; ys: number[] } {
-  const xSt: number[] = [];
-  const xOt: number[] = [];
-  const ySt: number[] = [];
-  const yOt: number[] = [];
+  const xMarks: Mark[] = [];
+  const yMarks: Mark[] = [];
   nodes.forEach((n, k) => {
     if (n.groupBorder) {
       const r = n.groupBorder;
       // Keep the group endpoint's exact border coordinates as guaranteed grid lines for border doors.
-      xSt.push(r.x, r.x + r.width);
-      xOt.push(r.x + r.width / 2);
-      ySt.push(r.y, r.y + r.height);
-      yOt.push(r.y + r.height / 2);
+      xMarks.push([r.x, true], [r.x + r.width, true], [r.x + r.width / 2, false]);
+      yMarks.push([r.y, true], [r.y + r.height, true], [r.y + r.height / 2, false]);
       return;
     }
     const c = stationCenter(n);
-    for (const x of ports[k]?.xs ?? [c.x]) xSt.push(x);
-    for (const y of ports[k]?.ys ?? [c.y]) ySt.push(y);
-    xOt.push(n.area.x - NODE_MARGIN, n.area.x + n.area.width + NODE_MARGIN);
+    for (const x of ports[k]?.xs ?? [c.x]) xMarks.push([x, true]);
+    for (const y of ports[k]?.ys ?? [c.y]) yMarks.push([y, true]);
+    xMarks.push([n.area.x - NODE_MARGIN, false], [n.area.x + n.area.width + NODE_MARGIN, false]);
     if (n.labelArea) {
-      xOt.push(n.labelArea.x - LABEL_MARGIN, n.labelArea.x + n.labelArea.width + LABEL_MARGIN);
+      xMarks.push(
+        [n.labelArea.x - LABEL_MARGIN, false],
+        [n.labelArea.x + n.labelArea.width + LABEL_MARGIN, false],
+      );
     }
-    yOt.push(n.badge.y, n.area.y - NODE_MARGIN, n.area.y + n.area.height + NODE_MARGIN);
+    yMarks.push(
+      [n.badge.y, false],
+      [n.area.y - NODE_MARGIN, false],
+      [n.area.y + n.area.height + NODE_MARGIN, false],
+    );
   });
   for (const g of groups) {
     for (const side of [-ZONE_MARGIN, ZONE_MARGIN]) {
-      xOt.push(g.rect.x + side, g.rect.x + g.rect.width + side);
-      yOt.push(g.rect.y + side, g.rect.y + g.rect.height + side);
+      xMarks.push([g.rect.x + side, false], [g.rect.x + g.rect.width + side, false]);
+      yMarks.push([g.rect.y + side, false], [g.rect.y + g.rect.height + side, false]);
     }
   }
   // Add midpoints between nested parallel borders (12..24px apart, e.g. GROUP_PADDING = 16)
   // so corridors between nested frames have a centered border-clear track.
-  const addBorderMidpoints = (coords: number[], marks: number[]) => {
-    const s = Float64Array.from(coords).sort();
-    for (let i = 1; i < s.length; i++) {
-      const a = s[i - 1] as number;
-      const b = s[i] as number;
+  const addBorderMidpoints = (coords: number[], marks: Mark[]) => {
+    const uniq = [...new Set(coords)].sort((a, b) => a - b);
+    for (let i = 0; i + 1 < uniq.length; i++) {
+      const a = uniq[i] as number;
+      const b = uniq[i + 1] as number;
       const d = b - a;
-      if (d >= BORDER_CLEARANCE * 2 + 2 && d <= ZONE_MARGIN * 2) marks.push((a + b) / 2);
+      if (d >= BORDER_CLEARANCE * 2 + 2 && d <= ZONE_MARGIN * 2) {
+        marks.push([(a + b) / 2, false]);
+      }
     }
   };
   addBorderMidpoints(
     groups.flatMap((g) => [g.rect.x, g.rect.x + g.rect.width]),
-    xOt,
+    xMarks,
   );
   addBorderMidpoints(
     groups.flatMap((g) => [g.rect.y, g.rect.y + g.rect.height]),
-    yOt,
+    yMarks,
   );
   for (const w of walls) {
-    xOt.push(w.x - 6, w.x + w.width + 6);
-    yOt.push(w.y - 6, w.y + w.height + 6);
+    xMarks.push([w.x - 6, false], [w.x + w.width + 6, false]);
+    yMarks.push([w.y - 6, false], [w.y + w.height + 6, false]);
   }
-  return { xs: gridLines(xSt, xOt), ys: gridLines(ySt, yOt) };
+  return { xs: gridLines(xMarks), ys: gridLines(yMarks) };
 }
 
 /**

@@ -540,6 +540,78 @@ function matchQuickBase(
   return dirty;
 }
 
+function sameQuickNodeBoxes(
+  cached: QuickBaseGrid,
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[],
+  walls: readonly Rect[],
+  edges: readonly RouteEdge[],
+): boolean {
+  if (
+    cached.groups.length !== groups.length ||
+    cached.walls.length !== walls.length ||
+    cached.nodes.length !== nodes.length ||
+    cached.edgeIds.length !== edges.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < groups.length; i++) {
+    const a = cached.groups[i] as RouteGroup;
+    const b = groups[i] as RouteGroup;
+    if (a.depth !== b.depth || !sameRect(a.rect, b.rect)) return false;
+  }
+  for (let i = 0; i < walls.length; i++) {
+    if (!sameRect(cached.walls[i] as Rect, walls[i] as Rect)) return false;
+  }
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i] as RouteEdge;
+    if (cached.edgeIds[i] !== e.id || cached.edgeFrom[i] !== e.from || cached.edgeTo[i] !== e.to) {
+      return false;
+    }
+  }
+  const moved: number[] = [];
+  for (let k = 0; k < nodes.length; k++) {
+    const a = cached.nodes[k] as RouteNode;
+    const b = nodes[k] as RouteNode;
+    if (Boolean(a.groupBorder) !== Boolean(b.groupBorder)) return false;
+    if (a.groupBorder && b.groupBorder) {
+      if (!sameRect(a.groupBorder, b.groupBorder)) return false;
+      continue;
+    }
+    if (
+      !sameRect(a.station, b.station) ||
+      !sameRect(a.area, b.area) ||
+      !sameOptRect(a.labelArea, b.labelArea) ||
+      !sameRect(a.badge, b.badge)
+    ) {
+      moved.push(k);
+      if (moved.length > 16) return false;
+    }
+  }
+  if (moved.length === 0) return true;
+  const used = new Uint8Array(moved.length);
+  for (let i = 0; i < moved.length; i++) {
+    const nb = nodes[moved[i] as number] as RouteNode;
+    let found = false;
+    for (let j = 0; j < moved.length; j++) {
+      if (used[j]) continue;
+      const ob = cached.nodes[moved[j] as number] as RouteNode;
+      if (
+        sameRect(ob.station, nb.station) &&
+        sameRect(ob.area, nb.area) &&
+        sameOptRect(ob.labelArea, nb.labelArea) &&
+        sameRect(ob.badge, nb.badge)
+      ) {
+        used[j] = 1;
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
 /**
  * Routes again only the links in `redo`; every other link keeps the route it had on the grid
  * (`keep`), where that route still runs on lines of this grid and through no node it may not.
@@ -569,7 +641,12 @@ export function routeEdgesKeeping(
       dirty = [];
     } else {
       ports = portsOf(nodes, edges, walls);
-      ({ xs, ys } = linesOf(nodes, groups, walls, ports));
+      if (sameQuickNodeBoxes(cached, nodes, groups, walls, edges)) {
+        xs = cached.xs;
+        ys = cached.ys;
+      } else {
+        ({ xs, ys } = linesOf(nodes, groups, walls, ports));
+      }
       dirty = matchQuickBase(cached, nodes, groups, walls, edges, ports, xs, ys);
       if (
         !dirty &&
@@ -1134,23 +1211,13 @@ export function routeEdges(
   // Layer 2: bounded single-pass trunk consolidation for edges belonging to a hub-style star
   // of size >= 2 whose Pass-0 order ran before longer siblings laid down their shared trunk.
   const trunkSibs: number[][] = Array.from({ length: nEdges }, () => []);
-  const byHub: number[][] = Array.from({ length: nodes.length }, () => []);
   for (let i = 0; i < nEdges; i++) {
     const ei = edges[i] as RouteEdge;
     if (!ei.style) continue;
-    byHub[ei.from]?.push(i);
-    if (ei.to !== ei.from) byHub[ei.to]?.push(i);
-  }
-  for (const list of byHub) {
-    for (let a = 0; a < list.length; a++) {
-      const i = list[a] as number;
-      const ei = edges[i] as RouteEdge;
-      for (let b = a + 1; b < list.length; b++) {
-        const j = list[b] as number;
-        if (isTrunkCompat(ei, edges[j] as RouteEdge)) {
-          trunkSibs[i]?.push(j);
-          trunkSibs[j]?.push(i);
-        }
+    for (let j = i + 1; j < nEdges; j++) {
+      if (isTrunkCompat(ei, edges[j] as RouteEdge)) {
+        trunkSibs[i]?.push(j);
+        trunkSibs[j]?.push(i);
       }
     }
   }

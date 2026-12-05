@@ -175,7 +175,6 @@ export function sides(paths: ReadonlyMap<string, number[]>, W: number): Map<stri
 
 /** The piece of a route between two of its corners (compact private fields for bundle size). */
 interface Stretch {
-  id: string;
   r: number;
   e: RouteEdge | undefined;
   lo: number;
@@ -184,7 +183,7 @@ interface Stretch {
   k0: number;
   li: number;
   xi: number;
-  cv: string[] | undefined;
+  cv?: string[];
   ln: number;
   l0: number | undefined;
   l1: number | undefined;
@@ -774,16 +773,11 @@ function spread(
 
     const bias = loopNodes.length > 0 ? loopBias(group, up, fx, loopNodes) : undefined;
     const bottomSpan = port && !bias ? bottomPortSpan(group, up, fx, nodes) : undefined;
+    const maxR = bottomSpan !== undefined ? Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan) : 0;
     const room = bias
       ? Math.min(LOOP_SIDE_WIDTH_AT_MOST, Math.max(LOOP_SIDE_WIDTH, maxTrack * MIN_GAP))
       : bottomSpan !== undefined
-        ? Math.min(
-            Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan),
-            Math.max(
-              Math.min(BOTTOM_PORT_WIDTH, Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan)),
-              maxTrack * MIN_GAP,
-            ),
-          )
+        ? Math.min(maxR, Math.max(Math.min(BOTTOM_PORT_WIDTH, maxR), maxTrack * MIN_GAP))
         : port
           ? Math.min(PORT_WIDTH_AT_MOST, Math.max(PORT_WIDTH, maxTrack * MIN_GAP))
           : Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
@@ -820,16 +814,16 @@ function spread(
         clampBox(nd.area, 1.5);
         if (nd.labelArea) clampBox(nd.labelArea, 1.5);
       }
+      const clampB = (b: number) => {
+        if (b < fx) minOff = Math.max(minOff, b + BORDER_KEEP_OUT - fx);
+        else if (b > fx) maxOff = Math.min(maxOff, b - BORDER_KEEP_OUT - fx);
+      };
       for (const { rect } of groups) {
         const par0 = up ? rect.y : rect.x;
-        const par1 = par0 + (up ? rect.height : rect.width);
-        if (gHi <= par0 || gLo >= par1) continue;
+        if (gHi <= par0 || gLo >= par0 + (up ? rect.height : rect.width)) continue;
         const p0 = up ? rect.x : rect.y;
-        const p1 = p0 + (up ? rect.width : rect.height);
-        if (p0 < fx) minOff = Math.max(minOff, p0 + BORDER_KEEP_OUT - fx);
-        else if (p0 > fx) maxOff = Math.min(maxOff, p0 - BORDER_KEEP_OUT - fx);
-        if (p1 < fx) minOff = Math.max(minOff, p1 + BORDER_KEEP_OUT - fx);
-        else if (p1 > fx) maxOff = Math.min(maxOff, p1 - BORDER_KEEP_OUT - fx);
+        clampB(p0);
+        clampB(p0 + (up ? rect.width : rect.height));
       }
       for (const w of walls) clampBox(w, 2);
       if (port && bottomSpan === undefined) {
@@ -1100,7 +1094,6 @@ function lineBuckets(coords: readonly number[]): Int32Array {
 }
 
 function makeStretch(
-  id: string,
   r: number,
   e: RouteEdge | undefined,
   points: readonly Point[],
@@ -1109,7 +1102,6 @@ function makeStretch(
   k0: number,
   li: number,
   xi: number,
-  cv: string[] | undefined,
 ): Stretch {
   const a = points[i] as Point;
   const b = points[i + 1] as Point;
@@ -1126,7 +1118,6 @@ function makeStretch(
   const ae = i + 2 === points.length;
   const arA = as && Boolean(e?.bothWays);
   return {
-    id,
     r,
     e,
     lo: asc ? aAlong : bAlong,
@@ -1135,7 +1126,6 @@ function makeStretch(
     k0,
     li,
     xi,
-    cv,
     ln:
       (fA !== undefined ? Math.sign(fA - fixed) : 0) +
       (fB !== undefined ? Math.sign(fB - fixed) : 0),
@@ -1286,7 +1276,6 @@ export function spreadPaths(
       const bIx = cX[i + 1] as number;
       const bIy = cY[i + 1] as number;
       const stretch = makeStretch(
-        id,
         r,
         edge,
         pts,
@@ -1295,7 +1284,6 @@ export function spreadPaths(
         cK[i] as number,
         up ? Math.min(aIy, bIy) : Math.min(aIx, bIx),
         up ? Math.max(aIy, bIy) : Math.max(aIx, bIx),
-        undefined,
       );
       own.push(stretch);
       const bkt = up ? (xB[aIx] as number) : (yB[aIy] as number);
@@ -1369,7 +1357,8 @@ export function apart(
       const b = pts[i + 1] as Point;
       const up = a.x === b.x;
       const fx = up ? a.x : a.y;
-      const stretch = makeStretch(id, r, edge, pts, i, -1, 0, 0, 0, cover[i] ?? []);
+      const stretch = makeStretch(r, edge, pts, i, -1, 0, 0, 0);
+      stretch.cv = cover[i] ?? [];
       own.push(stretch);
       const key = `${up ? 'v' : 'h'}${fx.toFixed(1)}`;
       let entry = byLine.get(key);
@@ -1387,7 +1376,7 @@ export function apart(
   const besideMap = (s: Stretch, t: Stretch): number => {
     const theirs = new Set(t.cv);
     const common = s.cv?.find((key) => theirs.has(key));
-    return common === undefined ? 0 : (side.get(`${s.id}|${t.id}|${common}`) ?? 0);
+    return common === undefined ? 0 : (side.get(`${ids[s.r]}|${ids[t.r]}|${common}`) ?? 0);
   };
 
   return finishSpread(
