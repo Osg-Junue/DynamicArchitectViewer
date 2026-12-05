@@ -1,4 +1,5 @@
 import { bareLayout } from '../layout/metrics';
+import { type RoutedAhead, useRoutedAhead } from '../scene/rails';
 import { EXPORT_DATA_ELEMENT_ID } from './constants';
 import type { ViewerLocale } from './i18n';
 import { Player, type PlayerData } from './player';
@@ -14,8 +15,11 @@ function boot(): void {
   const payload = JSON.parse(source.textContent) as PlayerData & {
     locale?: ViewerLocale;
     showLabels?: boolean;
+    rails?: RoutedAhead;
   };
   payload.layout = bareLayout(payload.layout);
+  // The exporter routed every rail this player shows; its bundle has no router (vite.runtime.config.ts).
+  useRoutedAhead(payload.rails);
   const options = {
     globalKeyboard: true,
     ...(payload.locale ? { locale: payload.locale } : {}),

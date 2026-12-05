@@ -24,6 +24,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Lines of one kind that meet at one node share a trunk and one arrowhead, and where two lines cross at right angles a gap is cut in the lower one. Two lines drawn alike that may not share a track, and would run side by side a few units apart for a long way, are set apart where there is room, so that they do not read as one double line.
 - `node ... [mount: border]` puts a node of a zone on its border, on the side its connections leave by, such as a gateway. A side lengthens when more nodes are mounted on it than it holds, and room opens where a mounted node would cover a node or a frame beside it.
 - `dav export --still --labels` draws the labels of the connections on a still SVG: on the overview the first label of each pair, and with `--step` the `animate` labels of that step as well.
+- An exported HTML file is about a quarter smaller (a median of 166 KB against 117 KB over 105 test diagrams): it carries its rails, routed when it is exported, and the player in it no longer routes them. The pictures are the same.
 
 **Checker**
 

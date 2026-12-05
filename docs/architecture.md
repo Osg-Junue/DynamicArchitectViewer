@@ -34,6 +34,8 @@ flowchart LR
 
 **Callouts are measured where a browser is there.** An estimate must leave room, and room around the text of a callout shows as empty space. So a callout asks for its widths through a measure that can be replaced (`measureCalloutsWith` in `scene/calloutMeasure.ts`). `Player` hands in `browserTextMeasure` (`runtime/measure.ts`), which measures on a canvas in the fonts the page is styled with, and a callout in the preview or in exported HTML is as wide as its text is drawn, in any font. The scene still has no DOM: without a browser, as in the SVG export, in `dav-check` and in the unit tests, the estimate is the measure. The layout and every label outside a callout always go by the estimate, so that the arrangement of a diagram does not depend on the reader's fonts.
 
+**Exported HTML carries its rails.** The rails go by the estimate alone too, so they come out the same wherever they are routed. An exported HTML file carries them as it carries its layout, both worked out when it is exported: one routing serves every view of a layout, and `routeAhead` in `scene/rails.ts` records it while the overview is resolved. Its player reads them (`useRoutedAhead`) and has no router of its own: `vite.runtime.config.ts` puts a stub that is never called (`runtime/noRouter.ts`) in place of `scene/route.ts`, which leaves out more than a third of the player. The preview and the SVG export route as before.
+
 ## Repository layout
 
 ```text

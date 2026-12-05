@@ -670,6 +670,51 @@ function placeLabels(
  */
 let lastFound: { key: string; found: Map<string, RoutedRail> } | undefined;
 
+/**
+ * Rails routed ahead, as an exported diagram carries them, for a player that has no router: for
+ * each routing, by a hash of all it was given, each rail's points as `x, y, x, y, ...` and, for
+ * each stretch, whether another route runs beside it (`1`) or not (`0`).
+ */
+export type RoutedAhead = Record<string, Record<string, [number[], string]>>;
+
+/** Read instead of routing, while set: see `useRoutedAhead`. */
+let ahead: RoutedAhead | undefined;
+/** Every routing is written here too, while set: see `routeAhead`. */
+let recording: RoutedAhead | undefined;
+
+/**
+ * Runs `run` and gives the rails of every routing it asked for, to be carried with an exported
+ * diagram (`useRoutedAhead`).
+ */
+export function routeAhead(run: () => void): RoutedAhead {
+  const was = recording;
+  recording = {};
+  try {
+    run();
+    return recording;
+  } finally {
+    recording = was;
+  }
+}
+
+/** Has routing read the rails an exported diagram carries (`routeAhead`), or route again (`undefined`). */
+export function useRoutedAhead(routed: RoutedAhead | undefined): void {
+  ahead = routed;
+  lastFound = undefined;
+}
+
+/** A short name for everything a routing is given: two 32-bit hashes of its key. */
+function keyHash(key: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x9747b28c;
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x5bd1e995);
+  }
+  return `${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
+}
+
 interface DocMeta {
   c: ReturnType<typeof synthesizedConnections>;
   gp: Map<string, string | undefined>;
@@ -764,7 +809,35 @@ function buildRoutesKey(
 
 function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRail> {
   const key = buildRoutesKey(...args);
-  if (lastFound?.key !== key) lastFound = { key, found: routeEdges(...args) };
+  const name = ahead || recording ? keyHash(key) : '';
+  if (lastFound?.key !== key) {
+    const routed = ahead?.[name];
+    lastFound = {
+      key,
+      found: routed
+        ? new Map(
+            Object.entries(routed).map(([id, [xy, beside]]) => [
+              id,
+              {
+                points: Array.from({ length: xy.length / 2 }, (_, i) => ({
+                  x: xy[2 * i] as number,
+                  y: xy[2 * i + 1] as number,
+                })),
+                shared: [...beside].map((c) => c === '1'),
+              },
+            ]),
+          )
+        : routeEdges(...args),
+    };
+  }
+  if (recording) {
+    recording[name] = Object.fromEntries(
+      [...lastFound.found].map(([id, r]) => [
+        id,
+        [r.points.flatMap((p) => [p.x, p.y]), r.shared.map((s) => (s ? '1' : '0')).join('')],
+      ]),
+    );
+  }
   return lastFound.found;
 }
 
