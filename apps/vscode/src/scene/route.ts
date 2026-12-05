@@ -21,7 +21,7 @@ import {
   unoccupy,
 } from './routeGrid';
 import { REROUTE_SHARED_CROSS, RouteSearch } from './routeSearch';
-import { apart, cornersOf, sides } from './routeSpread';
+import { spreadPaths } from './routeSpread';
 
 export interface RouteNode {
   /** The station symbol: a route starts and ends at its center. */
@@ -338,7 +338,7 @@ export function routeEdgesKeeping(
     search.recordPorts(edge, path, idx);
     paths.set(edge.id, path);
   }
-  return apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups, walls);
+  return spreadPaths(paths, grid, edges, nodes, groups, walls);
 }
 
 export function routeEdges(
@@ -931,9 +931,5 @@ export function routeEdges(
     }
   }
 
-  return withGridCorners(
-    apart(cornersOf(paths, grid), sides(paths, grid.W), edges, nodes, groups, walls),
-    paths,
-    grid,
-  );
+  return withGridCorners(spreadPaths(paths, grid, edges, nodes, groups, walls), paths, grid);
 }
