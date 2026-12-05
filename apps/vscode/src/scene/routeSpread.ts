@@ -1,4 +1,5 @@
 import type { Rect } from '../layout';
+import { boundsOf } from './bounds';
 import type { Point } from './geometry';
 import {
   edgeHubRole,
@@ -870,48 +871,56 @@ interface SepItem {
   hi: number;
 }
 
+/** The rails on the lines of one way (`up`): each a stretch of its own, or a trunk as one. */
+function sepItems(lines: readonly LineEntry[], up: boolean): SepItem[] {
+  const items: SepItem[] = [];
+  for (const line of lines) {
+    if (line.up !== up) continue;
+    let byTrunk: Map<number, Stretch[]> | undefined;
+    for (const s of line.st) {
+      if (s.tk > 0) {
+        byTrunk ??= new Map();
+        const list = byTrunk.get(s.tk);
+        if (list) list.push(s);
+        else byTrunk.set(s.tk, [s]);
+      } else {
+        items.push({ st: [s], r: s.r, rs: undefined, fx: line.fx, lo: s.lo, hi: s.hi });
+      }
+    }
+    if (byTrunk) {
+      for (const st of byTrunk.values()) {
+        let lo = Number.POSITIVE_INFINITY;
+        let hi = Number.NEGATIVE_INFINITY;
+        const rs = new Set<number>();
+        for (const s of st) {
+          if (s.lo < lo) lo = s.lo;
+          if (s.hi > hi) hi = s.hi;
+          rs.add(s.r);
+        }
+        items.push({ st, r: -1, rs, fx: line.fx, lo, hi });
+      }
+    }
+  }
+  return items;
+}
+
+/** Whether two items carry a route in common. */
+function sharesRoute(a: SepItem, b: SepItem): boolean {
+  if (!a.rs && !b.rs) return a.r === b.r;
+  if (!a.rs) return (b.rs as Set<number>).has(a.r);
+  if (!b.rs) return a.rs.has(b.r);
+  for (const id of a.rs) if (b.rs.has(id)) return true;
+  return false;
+}
+
 function separate(lines: readonly LineEntry[]): void {
-  const shares = (a: SepItem, b: SepItem): boolean => {
-    if (!a.rs && !b.rs) return a.r === b.r;
-    if (!a.rs) return (b.rs as Set<number>).has(a.r);
-    if (!b.rs) return a.rs.has(b.r);
-    for (const id of a.rs) if (b.rs.has(id)) return true;
-    return false;
-  };
   const turnItems = (a: SepItem, aAt: number, b: SepItem, bAt: number): number => {
     let vote = 0;
     for (const sa of a.st) for (const sb of b.st) vote += sideToTurnOff(sa, aAt, sb, bAt);
     return Math.sign(vote);
   };
   for (const up of [false, true]) {
-    const items: SepItem[] = [];
-    for (const line of lines) {
-      if (line.up !== up) continue;
-      let byTrunk: Map<number, Stretch[]> | undefined;
-      for (const s of line.st) {
-        if (s.tk > 0) {
-          byTrunk ??= new Map();
-          const list = byTrunk.get(s.tk);
-          if (list) list.push(s);
-          else byTrunk.set(s.tk, [s]);
-        } else {
-          items.push({ st: [s], r: s.r, rs: undefined, fx: line.fx, lo: s.lo, hi: s.hi });
-        }
-      }
-      if (byTrunk) {
-        for (const st of byTrunk.values()) {
-          let lo = Number.POSITIVE_INFINITY;
-          let hi = Number.NEGATIVE_INFINITY;
-          const rs = new Set<number>();
-          for (const s of st) {
-            if (s.lo < lo) lo = s.lo;
-            if (s.hi > hi) hi = s.hi;
-            rs.add(s.r);
-          }
-          items.push({ st, r: -1, rs, fx: line.fx, lo, hi });
-        }
-      }
-    }
+    const items = sepItems(lines, up);
     const len = items.length;
     if (len < 2) continue;
     const at = (item: SepItem) => item.fx + (item.st[0] as Stretch).o;
@@ -933,7 +942,7 @@ function separate(lines: readonly LineEntry[]): void {
           const b = items[j] as SepItem;
           const dist = at(b) - aAt;
           if (dist > GAP + 0.01) break;
-          if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) <= BESIDE || shares(a, b)) continue;
+          if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) <= BESIDE || sharesRoute(a, b)) continue;
           cluster[root(j)] = root(i);
           if (a.fx !== b.fx && dist < GAP - 0.01) tooNear.push(i);
         }
@@ -985,6 +994,162 @@ function separate(lines: readonly LineEntry[]): void {
           }
         });
       }
+    }
+  }
+}
+
+/** Two rails run side by side where they run beside each other along this much. */
+const LONG_BESIDE = 300;
+/** Nearer than this, two rails drawn alike read as one double line. */
+const DOUBLE_LINE = 2 * GAP;
+/** How far apart two rails that run side by side are moved, where there is room. */
+const WIDE_GAP = 40;
+/** The least that moving them apart must give, or they stay where they are. */
+const WIDE_AT_LEAST = 20;
+/** The least a leg keeps between its two corners, or between its corner and its node. */
+const LEG_LEAST = JOIN_CLEAR;
+/** The least a leg keeps that ends in an arrowhead: its corner, the arrowhead, and a little. */
+const ARROW_LEG_LEAST = 24;
+/** How near a moved rail may come to a node, a zone's border and a wall: as near as the grid's lines. */
+const NODE_CLEAR = 8;
+const ZONE_CLEAR = 12;
+const WALL_CLEAR = 6;
+/** How far out of the drawing a moved rail may go: as far as a bundle on its outermost line. */
+const OUTSIDE_AT_MOST = ZONE_CLEAR + BUNDLE_WIDTH;
+
+/**
+ * Moves two rails apart that may not share a track and still run side by side, a few units
+ * apart: drawn alike (solid or dashed), they read as one double line, and where they turn into
+ * other rails it cannot be told which goes where. Each is moved off the other, towards
+ * `WIDE_GAP` between them, as far as there is room: no nearer to a node, a zone's border or a
+ * wall than the grid's lines are, nor nearer to another rail beside it than `GAP` (`WIDE_GAP` to
+ * one beside it as long); no leg shorter than its corners, or its arrowhead; and no crossing
+ * with another rail made or undone. A rail that meets a node on the line stays.
+ */
+function widen(
+  lines: readonly LineEntry[],
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[],
+  walls: readonly Rect[],
+): void {
+  // what a rail keeps clear of, and how far: of a zone, the borders
+  const blocks: Array<[Rect, number]> = [];
+  for (const n of nodes) {
+    if (n.groupBorder) continue;
+    blocks.push([n.area, NODE_CLEAR]);
+    if (n.labelArea) blocks.push([n.labelArea, NODE_CLEAR]);
+  }
+  for (const w of walls) blocks.push([w, WALL_CLEAR]);
+  for (const g of groups) blocks.push([g.rect, ZONE_CLEAR]);
+  // and the drawing's box, from inside
+  blocks.push([
+    boundsOf(
+      blocks.map((b) => b[0]),
+      OUTSIDE_AT_MOST,
+      0,
+    ),
+    0,
+  ]);
+  const at = (item: SepItem) => item.fx + (item.st[0] as Stretch).o;
+  const span = (item: SepItem): [number, number] => [
+    Math.min(...item.st.map((s) => s.lo + (s.a0?.o ?? 0))),
+    Math.max(...item.st.map((s) => s.hi + (s.a1?.o ?? 0))),
+  ];
+  const movable = (item: SepItem) => !item.st.some((s) => s.pt);
+  const look = (item: SepItem) => (item.st[0] as Stretch).e?.style;
+  type Near = { item: SepItem; span: [number, number] };
+  for (const up of [false, true]) {
+    // the rails on these lines in the order they stand, with how far they reach along them
+    const items: Near[] = sepItems(lines, up)
+      .map((item) => ({ item, span: span(item) }))
+      .sort((a, b) => at(a.item) - at(b.item));
+    // the rails across these lines, with where they stand along them
+    const across = lines.flatMap((line) =>
+      line.up === up ? [] : line.st.map((t) => ({ t, pos: line.fx + t.o })),
+    );
+    /** How far `item` may move towards `d` (+1: right or down). */
+    const room = ({ item, span: [l0, l1] }: Near, d: number): number => {
+      const p = at(item);
+      const ahead = (v: number) => d * (v - p);
+      let most = Number.POSITIVE_INFINITY;
+      for (const [r, clear] of blocks) {
+        const a0 = up ? r.y : r.x;
+        if (a0 + (up ? r.height : r.width) < l0 - clear || a0 > l1 + clear) continue;
+        // the nearest side ahead: of a zone the rail runs in (or the box), the far one
+        const p0 = ahead(up ? r.x : r.y);
+        const p1 = ahead(up ? r.x + r.width : r.y + r.height);
+        const side = Math.min(p0, p1) < 0 ? Math.max(p0, p1) : Math.min(p0, p1);
+        if (side >= 0) most = Math.min(most, side - clear);
+      }
+      // its legs into nodes keep their corners, and arrowheads
+      for (const s of item.st) {
+        for (const leg of [s.a0, s.a1]) {
+          if (!leg?.pt || !s.e) continue;
+          // the leg is the first of its route (before `s`) or the last: it ends at a node
+          const before = (leg === s.a0) === (s.td === 1);
+          const along = (leg === s.a0 ? s.lo : s.hi) + leg.o;
+          const far = leg.a0 === s ? leg.hi : leg.lo;
+          const cut = cutAtStation(
+            up ? { x: far, y: along } : { x: along, y: far },
+            up ? { x: p, y: along } : { x: along, y: p },
+            nodes[before ? s.e.from : s.e.to] as RouteNode,
+          );
+          const end = ahead(up ? cut.x : cut.y);
+          const least = before && !s.e.bothWays ? LEG_LEAST : ARROW_LEG_LEAST;
+          if (end > 0) most = Math.min(most, end - least);
+        }
+      }
+      for (const {
+        item: other,
+        span: [o0, o1],
+      } of items) {
+        const dist = ahead(at(other));
+        const over = Math.min(l1, o1) - Math.max(l0, o0);
+        if (dist > 0.01 && over > 0) {
+          most = Math.min(most, dist - (over >= LONG_BESIDE ? WIDE_GAP : GAP));
+        }
+      }
+      // rails across it, its own legs too: crossed (or met) as before, and none reached
+      for (const { t, pos } of across) {
+        if (pos < l0 - 0.5 || pos > l1 + 0.5) continue;
+        const t0 = ahead(t.lo + (t.a0?.o ?? 0));
+        const t1 = ahead(t.hi + (t.a1?.o ?? 0));
+        const far = Math.max(t0, t1);
+        const near = Math.min(t0, t1);
+        if (far > 0.01) most = Math.min(most, (near < 0.01 ? far : near) - LEG_LEAST);
+      }
+      return Math.max(0, most);
+    };
+    const pairs: Array<[Near, Near, number]> = [];
+    items.forEach((a, i) => {
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j] as Near;
+        const dist = at(b.item) - at(a.item);
+        if (dist >= DOUBLE_LINE) break;
+        const over = Math.min(a.span[1], b.span[1]) - Math.max(a.span[0], b.span[0]);
+        if (
+          dist > 0.5 &&
+          over >= LONG_BESIDE &&
+          (movable(a.item) || movable(b.item)) &&
+          look(a.item) === look(b.item) &&
+          !sharesRoute(a.item, b.item)
+        )
+          pairs.push([a, b, over]);
+      }
+    });
+    pairs.sort((p, q) => q[2] - p[2]);
+    for (const [a, b] of pairs) {
+      const [low, high] = at(a.item) <= at(b.item) ? [a, b] : [b, a];
+      const dist = at(high.item) - at(low.item);
+      if (dist >= DOUBLE_LINE) continue;
+      const need = WIDE_GAP - dist;
+      const roomLow = movable(low.item) ? room(low, -1) : 0;
+      const roomHigh = movable(high.item) ? room(high, 1) : 0;
+      const moveLow = Math.min(roomLow, need - Math.min(roomHigh, need / 2));
+      const moveHigh = Math.min(roomHigh, need - moveLow);
+      if (dist + moveLow + moveHigh < WIDE_AT_LEAST) continue;
+      for (const s of low.item.st) s.o -= moveLow;
+      for (const s of high.item.st) s.o += moveHigh;
     }
   }
 }
@@ -1105,6 +1270,7 @@ function finishSpread(
     spread(line, rawBeside, nodes, loopNodes, drawn, stride, groups, walls, allocTrunkId);
   }
   separate(linesList);
+  widen(linesList, nodes, groups, walls);
 
   const routes = new Map<string, RoutedRail>();
   for (let r = 0; r < ids.length; r++) {
