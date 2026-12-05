@@ -62,8 +62,10 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
  *
  * Where sibling groups are copies of one another at the same stage of the flow, the diagram is
  * laid out a second time with the copies one above the other; where groups drawn alike share a
- * box, with that box between them. The lines of each picture are drawn, and another picture is
- * taken only if its lines are no worse in any respect and better in one.
+ * box, with that box between them. The longest line is also tried shorter, the boxes inside
+ * following (`Engine.reachLines`). The lines of each picture are drawn, and another picture is
+ * taken only if its lines are no worse in any respect and better in one (`drawnBetter`; a bend
+ * more passes for each crossing fewer).
  */
 export function computeFlowLayout(
   doc: DavDocument,
@@ -151,7 +153,7 @@ export function computeFlowLayout(
     judged = { first: count(firstDrawn), tried: [] };
     for (const t of others) {
       const d = drawn(t.layout);
-      const taken = drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen);
+      const taken = drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen, prm.bendPerCross);
       judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
       if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
     }
@@ -268,7 +270,8 @@ function layoutWith(
     mainSides = eng.pinSide.slice();
     const stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
     const share = prm.shared > 0 && prm.useShared <= 0 && eng.sharedBoxes.length > 0;
-    if (others && (stack || share)) {
+    const reach = prm.reach > 0 && !lineFirst;
+    if (others && (stack || share || reach)) {
       // The same picture laid out another way, and what follows from that.
       const back = eng.keep();
       const lay = (what: Tried['what'], peers: number, shared: number): void => {
@@ -284,6 +287,19 @@ function layoutWith(
       };
       if (stack) lay('stacked', 1, 0);
       if (share) for (let k = 1; k <= eng.sharedBoxes.length; k++) lay('shared', 0, k);
+      if (reach) {
+        // The longest lines tried shorter, the boxes inside following (once, not again for the
+        // arrangement made for the lines alone where groups are written `like`).
+        if (eng.reachLines(prm.reach, prm.reachRounds)) {
+          again.push({
+            what: 'reached',
+            box: '',
+            layout: eng.finish(),
+            sides: eng.pinSide.slice(),
+          });
+        }
+        back();
+      }
     }
   }
   const parts: Layout[] = [];

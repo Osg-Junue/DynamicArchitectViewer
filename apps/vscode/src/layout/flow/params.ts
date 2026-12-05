@@ -118,6 +118,12 @@ export interface FlowParams {
    */
   bendFor: number;
   /**
+   * Where two arrangements of the whole diagram are compared on their drawn lines (not when nodes
+   * are swapped at the end), a crossing weighs more than a bend: a picture may have this many
+   * bends more for each crossing fewer. 0 lets no bend pass for crossings.
+   */
+  bendPerCross: number;
+  /**
    * What is not seen when two pictures are compared: this part more (a tenth) of the way the flow
    * leads against its natural direction, and of the size against the screen, and a tenth of it
    * (a hundredth) more of the crossings counted with the crossed bundles. 0: a node's pitch, a
@@ -132,6 +138,14 @@ export interface FlowParams {
    * this may take, counted in full drawings of the diagram's lines. 0: never.
    */
   polish: number;
+  /**
+   * The longest lines are also tried shorter, with the boxes inside following (`reachLines`): how
+   * many lines. The picture so found is taken where its drawn lines are no worse in any respect
+   * and better in one. 0: never.
+   */
+  reach: number;
+  /** The rounds of the improvement passes at most, each time they run while lines are tried shorter. */
+  reachRounds: number;
   wFlow: number;
   wBack: number;
   wStatic: number;
@@ -183,8 +197,11 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   useShared: 0,
   sharedTries: 2,
   bendFor: 0.1,
+  bendPerCross: 1,
   unseen: 0.1,
   polish: 4,
+  reach: 1,
+  reachRounds: 1,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,
