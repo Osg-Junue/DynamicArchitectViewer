@@ -19,7 +19,6 @@ function iconHistogram(nodes: readonly DavNode[]): Map<string, number> {
 
 export interface TemplateNodeSlot {
   readonly slotId: string;
-  readonly parentSlotId: string;
   readonly icon: string;
   mount?: NodeMount;
   readonly memberNodes: Map<string, string>;
@@ -27,7 +26,6 @@ export interface TemplateNodeSlot {
 
 export interface TemplateGroupSlot {
   readonly slotId: string;
-  readonly parentSlotId: string | undefined;
   readonly memberGroups: Map<string, string>;
   readonly childGroupSlots: TemplateGroupSlot[];
   readonly nodeSlots: TemplateNodeSlot[];
@@ -35,21 +33,15 @@ export interface TemplateGroupSlot {
 
 export interface LikeClassMapping {
   readonly rootSlot: TemplateGroupSlot;
-  readonly groupSlotByActual: Map<string, TemplateGroupSlot>;
   readonly nodeSlotByActual: Map<string, TemplateNodeSlot>;
-  readonly ownerMemberByGroup: Map<string, string>;
-  readonly ownerMemberByNode: Map<string, string>;
 }
 
 export interface LikeClass {
   readonly id: string;
   /** Member group IDs: anchor target first, then declaration order. */
   readonly members: readonly string[];
-  /** Shared parent group ID (`null` for top-level), or `undefined` if members have different parents. */
-  readonly parentId: string | null | undefined;
-  /** True when all members share a parent and do not form a strictly one-way serial pipeline. */
+  /** True when all members share a parent. */
   readonly isParallelSiblings: boolean;
-  readonly maxDepth: number;
   readonly mapping: LikeClassMapping;
 }
 
@@ -57,19 +49,16 @@ interface DirectedEdgeInfo {
   readonly from: string;
   readonly to: string;
   readonly animate: boolean;
-  readonly solid: boolean;
 }
 
 interface DocLikeIndex {
   readonly groupById: Map<string, DavGroup>;
   readonly nodeById: Map<string, DavNode>;
   readonly groupDeclIdx: Map<string, number>;
-  readonly nodeDeclIdx: Map<string, number>;
   readonly directNodes: Map<string, DavNode[]>;
   readonly childGroups: Map<string, string[]>;
   readonly descNodes: Map<string, DavNode[]>;
   readonly descGroups: Map<string, string[]>;
-  readonly edges: DirectedEdgeInfo[];
   readonly outByNode: Map<string, DirectedEdgeInfo[]>;
   readonly inByNode: Map<string, DirectedEdgeInfo[]>;
 }
@@ -115,11 +104,9 @@ function buildDocLikeIndex(doc: DavDocument): DocLikeIndex {
   }
 
   const nodeById = new Map<string, DavNode>();
-  const nodeDeclIdx = new Map<string, number>();
   for (let i = 0; i < doc.nodes.length; i++) {
     const n = doc.nodes[i] as DavNode;
     nodeById.set(n.id, n);
-    nodeDeclIdx.set(n.id, i);
     if (n.parentId !== undefined && groupById.has(n.parentId)) {
       directNodes.get(n.parentId)?.push(n);
       for (
@@ -132,25 +119,22 @@ function buildDocLikeIndex(doc: DavDocument): DocLikeIndex {
     }
   }
 
-  const edgeMap = new Map<string, { from: string; to: string; animate: boolean; solid: boolean }>();
-  const addEdge = (from: string, to: string, animate: boolean, solid: boolean) => {
+  const edgeMap = new Map<string, { from: string; to: string; animate: boolean }>();
+  const addEdge = (from: string, to: string, animate: boolean) => {
     if (from === to) return;
     const k = `${from}\0${to}`;
     const cur = edgeMap.get(k);
-    if (!cur) edgeMap.set(k, { from, to, animate, solid });
-    else {
-      if (animate) cur.animate = true;
-      if (solid) cur.solid = true;
-    }
+    if (!cur) edgeMap.set(k, { from, to, animate });
+    else if (animate) cur.animate = true;
   };
   for (const st of doc.steps) {
     for (const a of st.animations) {
-      addEdge(a.from, a.to, true, a.style === 'solid');
-      if (a.direction === 'bidirectional') addEdge(a.to, a.from, true, a.style === 'solid');
+      addEdge(a.from, a.to, true);
+      if (a.direction === 'bidirectional') addEdge(a.to, a.from, true);
     }
     for (const s of st.statics) {
-      addEdge(s.from, s.to, false, s.style === 'solid');
-      if (s.direction === 'bidirectional') addEdge(s.to, s.from, false, s.style === 'solid');
+      addEdge(s.from, s.to, false);
+      if (s.direction === 'bidirectional') addEdge(s.to, s.from, false);
     }
   }
   const edges = [...edgeMap.values()];
@@ -165,12 +149,10 @@ function buildDocLikeIndex(doc: DavDocument): DocLikeIndex {
     groupById,
     nodeById,
     groupDeclIdx,
-    nodeDeclIdx,
     directNodes,
     childGroups,
     descNodes,
     descGroups,
-    edges,
     outByNode,
     inByNode,
   };
@@ -194,8 +176,9 @@ function groupDepth(groupById: ReadonlyMap<string, DavGroup>, id: string): numbe
 }
 
 /**
- * Exact small assignment solver maximizing `(matchedCount, totalScore, -inversions, -absRankDiff)`.
- * Guarantees 100% deterministic, ID-independent optimal matching with declaration order tie-break.
+ * Assignment solver maximizing `(matchedCount, totalScore, -inversions, -absRankDiff)`: exact for up
+ * to 8 rows and 8 columns, greedy above. Deterministic, independent of IDs, ties broken by the
+ * order of declaration.
  */
 function solveOptimalAssignment(
   nRows: number,
@@ -306,10 +289,7 @@ function buildLikeClassMapping(
   let nextGroupSlotNum = 0;
   let nextNodeSlotNum = 0;
 
-  const groupSlotByActual = new Map<string, TemplateGroupSlot>();
   const nodeSlotByActual = new Map<string, TemplateNodeSlot>();
-  const ownerMemberByGroup = new Map<string, string>();
-  const ownerMemberByNode = new Map<string, string>();
 
   const anchorId = members[0] as string;
   const slotPrefix = '__like_slot';
@@ -317,40 +297,34 @@ function buildLikeClassMapping(
   const registerSubtreeAsNewSlots = (
     memberRootId: string,
     actualGroupId: string,
-    parentSlotId: string | undefined,
   ): TemplateGroupSlot => {
     const slotId = `${slotPrefix}_g_${nextGroupSlotNum++}`;
     const slot: TemplateGroupSlot = {
       slotId,
-      parentSlotId,
       memberGroups: new Map([[memberRootId, actualGroupId]]),
       childGroupSlots: [],
       nodeSlots: [],
     };
-    groupSlotByActual.set(actualGroupId, slot);
-    ownerMemberByGroup.set(actualGroupId, memberRootId);
 
     for (const n of idx.directNodes.get(actualGroupId) ?? []) {
       const nSlotId = `${slotPrefix}_n_${nextNodeSlotNum++}`;
       const nSlot: TemplateNodeSlot = {
         slotId: nSlotId,
-        parentSlotId: slotId,
         icon: n.icon.toLowerCase(),
         ...(n.mount ? { mount: n.mount } : {}),
         memberNodes: new Map([[memberRootId, n.id]]),
       };
       slot.nodeSlots.push(nSlot);
       nodeSlotByActual.set(n.id, nSlot);
-      ownerMemberByNode.set(n.id, memberRootId);
     }
 
     for (const chG of idx.childGroups.get(actualGroupId) ?? []) {
-      slot.childGroupSlots.push(registerSubtreeAsNewSlots(memberRootId, chG, slotId));
+      slot.childGroupSlots.push(registerSubtreeAsNewSlots(memberRootId, chG));
     }
     return slot;
   };
 
-  const rootSlot = registerSubtreeAsNewSlots(anchorId, anchorId, undefined);
+  const rootSlot = registerSubtreeAsNewSlots(anchorId, anchorId);
 
   // Precompute all explicit `like` pairs across groups for locking nested explicit child `like`
   const explicitLikeUndirected = new Map<string, Set<string>>();
@@ -420,8 +394,6 @@ function buildLikeClassMapping(
 
     const matchChildGroupsRecursive = (tplSlot: TemplateGroupSlot, actualGroupId: string): void => {
       tplSlot.memberGroups.set(memberRootId, actualGroupId);
-      groupSlotByActual.set(actualGroupId, tplSlot);
-      ownerMemberByGroup.set(actualGroupId, memberRootId);
       matchedGroupPairs.push([tplSlot, actualGroupId]);
 
       const tplChildren = tplSlot.childGroupSlots;
@@ -430,7 +402,7 @@ function buildLikeClassMapping(
 
       if (tplChildren.length === 0) {
         for (const chG of candChildren) {
-          tplChildren.push(registerSubtreeAsNewSlots(memberRootId, chG, tplSlot.slotId));
+          tplChildren.push(registerSubtreeAsNewSlots(memberRootId, chG));
         }
         return;
       }
@@ -504,7 +476,7 @@ function buildLikeClassMapping(
       for (let c = 0; c < candChildren.length; c++) {
         if (matchedCandToTplSlot.has(c)) continue;
         const chG = candChildren[c] as string;
-        const newSlot = registerSubtreeAsNewSlots(memberRootId, chG, tplSlot.slotId);
+        const newSlot = registerSubtreeAsNewSlots(memberRootId, chG);
         let insertAt = tplChildren.length;
         for (let pc = c - 1; pc >= 0; pc--) {
           const prevSlot = matchedCandToTplSlot.get(pc);
@@ -702,12 +674,10 @@ function buildLikeClassMapping(
           matchedSlot.memberNodes.set(memberRootId, cn.id);
           if (!matchedSlot.mount && cn.mount) matchedSlot.mount = cn.mount;
           nodeSlotByActual.set(cn.id, matchedSlot);
-          ownerMemberByNode.set(cn.id, memberRootId);
         } else {
           const nSlotId = `${slotPrefix}_n_${nextNodeSlotNum++}`;
           const newSlot: TemplateNodeSlot = {
             slotId: nSlotId,
-            parentSlotId: tplSlot.slotId,
             icon: cn.icon.toLowerCase(),
             ...(cn.mount ? { mount: cn.mount } : {}),
             memberNodes: new Map([[memberRootId, cn.id]]),
@@ -725,19 +695,12 @@ function buildLikeClassMapping(
           }
           tplSlot.nodeSlots.splice(insertAt, 0, newSlot);
           nodeSlotByActual.set(cn.id, newSlot);
-          ownerMemberByNode.set(cn.id, memberRootId);
         }
       }
     }
   }
 
-  return {
-    rootSlot,
-    groupSlotByActual,
-    nodeSlotByActual,
-    ownerMemberByGroup,
-    ownerMemberByNode,
-  };
+  return { rootSlot, nodeSlotByActual };
 }
 
 /**
@@ -868,9 +831,7 @@ export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
     out.push({
       id: item.members[0] as string,
       members: item.members,
-      parentId: sameParent ? firstPar : undefined,
       isParallelSiblings,
-      maxDepth: item.maxDepth,
       mapping,
     });
   }
@@ -878,5 +839,3 @@ export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
   likeClassCache.set(doc, out);
   return out;
 }
-
-/** Set of all node IDs belonging to any `like` class subtree (protected from solo straightening). */

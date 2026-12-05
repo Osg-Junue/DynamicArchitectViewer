@@ -1,10 +1,11 @@
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
 import { computeFlowLayout, type FlowParams } from './flow2d';
-import type { Layout } from './metrics';
+import { bareLayout, type Layout } from './metrics';
 
 export { countCrossings } from './links';
 export {
+  bareLayout,
   type Layout,
   NODE_SIZE,
   type Rect,
@@ -122,7 +123,10 @@ export function planLayout(doc: DavDocument): Layout {
   return computeFlowLayout(doc, trialParams());
 }
 
-/** Takes a layout worked out elsewhere; without one, or without a key, forgets the last. */
+/**
+ * Takes a layout worked out elsewhere, such as in a worker, whose records come back as plain
+ * objects; without one, or without a key, forgets the last.
+ */
 export function adoptLayout(key: string, layout: Layout | undefined): void {
-  known = layout && key !== '' ? { key, layout } : undefined;
+  known = layout && key !== '' ? { key, layout: bareLayout(layout) } : undefined;
 }

@@ -722,6 +722,18 @@ describe('extension commands', () => {
       expect(host.webviewHtml).toContain('Doc A');
     });
 
+    it('closes the restored panel when a preview was opened while its document was opened', async () => {
+      host.openable.set('file:///a.dav', docA);
+      host.activeTextEditor = { document: docA };
+      const restored = makePanel();
+      const restoring = host.restorePanel?.(restored, { uri: 'file:///a.dav' });
+      await run('dav.openPreview');
+      await restoring;
+
+      expect(restored.disposed).toBe(true);
+      expect(host.panelOptions[2]).toEqual({ viewColumn: -2, preserveFocus: true });
+    });
+
     it.each([
       ['no state', undefined],
       ['a state without a URI', { uri: 42 }],

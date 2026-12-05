@@ -113,7 +113,7 @@ export function isWide(ch: string): boolean {
 }
 
 /** Unicode's whitespace, which is the whitespace of the language. */
-const WHITESPACE_AT_END = /\p{White_Space}+$/u;
+const WHITESPACE = /\p{White_Space}/u;
 const NOT_WHITESPACE = /\P{White_Space}/u;
 
 /** Whether a text holds nothing but whitespace, whitespace as the language counts it. */
@@ -121,9 +121,21 @@ export function isBlank(text: string): boolean {
   return !NOT_WHITESPACE.test(text);
 }
 
-/** Removes the whitespace at the end of a text, whitespace as the language counts it. */
+/**
+ * Removes the whitespace at the end of a text, whitespace as the language counts it. A loop from
+ * the end, since `/\p{White_Space}+$/` tries every start of a long run in the middle of a text.
+ */
 export function trimWhitespaceEnd(text: string): string {
-  return text.replace(WHITESPACE_AT_END, '');
+  let end = text.length;
+  while (end > 0 && WHITESPACE.test(text.charAt(end - 1))) end--;
+  return end === text.length ? text : text.slice(0, end);
+}
+
+/** Removes the whitespace at the end of a text but the line breaks, as `trimWhitespaceEnd` does. */
+export function trimSpacesEnd(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charAt(end - 1) !== '\n' && WHITESPACE.test(text.charAt(end - 1))) end--;
+  return end === text.length ? text : text.slice(0, end);
 }
 
 /**

@@ -12,14 +12,17 @@ export function importContent(content: string): ImportResult {
   // No DSL statement starts with `<`, so anything that does is markup.
   if (!content.trimStart().startsWith('<')) return { ok: true, dsl: content, source: 'dsl' };
 
-  const match = new RegExp(
-    `<script type="application/json" id="${EXPORT_DATA_ELEMENT_ID}">([\\s\\S]*?)</script>`,
-  ).exec(content);
-  if (!match?.[1]) return { ok: false, reason: 'unrecognized-html' };
+  // The first data element and the first end of a script after it: found with indexOf, since a
+  // regex for them would scan to the end of the file from every opening tag without an end.
+  const open = `<script type="application/json" id="${EXPORT_DATA_ELEMENT_ID}">`;
+  const start = content.indexOf(open);
+  const end = start < 0 ? -1 : content.indexOf('</script>', start + open.length);
+  const json = end < 0 ? '' : content.slice(start + open.length, end);
+  if (!json) return { ok: false, reason: 'unrecognized-html' };
 
   let payload: unknown;
   try {
-    payload = JSON.parse(match[1]);
+    payload = JSON.parse(json);
   } catch {
     return { ok: false, reason: 'corrupt' };
   }

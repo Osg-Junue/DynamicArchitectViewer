@@ -7,7 +7,7 @@ import {
   type RouteGroup,
   type RouteNode,
 } from './route';
-import { type Grid, headingOf, pointOf, RAIL_GAP, RAIL_WIDTH, stretchKey } from './routeGrid';
+import { type Grid, headingOf, RAIL_GAP, RAIL_WIDTH } from './routeGrid';
 
 /** Distance between two routes on one line, and the most a group of them may take up. */
 const GAP = RAIL_GAP;
@@ -42,41 +42,15 @@ const LOOP_SIDE_WIDTH_AT_MOST = 20;
 const TIGHT_GAP = RAIL_WIDTH + 0.5;
 /** Minimum clearance kept between spread parallel rails and nearby zone borders. */
 const BORDER_KEEP_OUT = 5;
-/** What `sides` says of two routes whose run ends disagree: the far end has its way, weakly. */
+/**
+ * A side given with less weight than this is weak: `sharedRunLeft` gives 0.1 where the two ends of
+ * a shared run disagree, and the far end has its way.
+ */
 const WEAK = 0.5;
 /** Two stretches run beside each other where they overlap by more than this. */
 const BESIDE = 6;
 /** How often `separate` looks again for rails that moving others has brought too near. */
 const SEPARATE_ROUNDS = 4;
-
-/** A route as the search found it: on the lines of the grid, before any is moved aside. */
-export interface Found {
-  /** Start, corners and end. */
-  corners: Point[];
-  /** For each stretch between two corners, the stretches of the grid it runs on. */
-  cover: string[][];
-}
-
-/** Each path as its corners, with the stretches of the grid between them. */
-export function cornersOf(paths: ReadonlyMap<string, number[]>, grid: Grid): Map<string, Found> {
-  const found = new Map<string, Found>();
-  for (const [id, path] of paths) {
-    const corners: Point[] = [];
-    const cover: string[][] = [];
-    for (let k = 0; k < path.length; k++) {
-      const p = path[k] as number;
-      const prev = path[k - 1];
-      const next = path[k + 1];
-      if (prev === undefined || next === undefined || p - prev !== next - p) {
-        corners.push(pointOf(grid, p));
-        if (next !== undefined) cover.push([]);
-      }
-      if (next !== undefined) cover[cover.length - 1]?.push(stretchKey(p, next));
-    }
-    found.set(id, { corners, cover });
-  }
-  return found;
-}
 
 const turnCode = (out: number, facing: number): number =>
   out < 0 || out === facing ? 0 : out === ((facing + 3) & 3) ? -1 : 1;
@@ -124,55 +98,6 @@ function sharedRunLeft(
   return { lo, hi, left };
 }
 
-/**
- * Which of two routes goes on which side, wherever they run on the same line.
- *
- * Two routes that run together keep their sides for as long as they do, round every corner:
- * the one that turns off to the left at the end of the shared run is the left one all along.
- */
-export function sides(paths: ReadonlyMap<string, number[]>, W: number): Map<string, number> {
-  const intKey = (p: number, q: number) => Math.min(p, q) * 2 + (Math.abs(p - q) === 1 ? 0 : 1);
-  const on = new Map<number, Array<{ id: string; at: number }>>();
-  for (const [id, path] of paths) {
-    for (let k = 0; k + 1 < path.length; k++) {
-      const key = intKey(path[k] as number, path[k + 1] as number);
-      let list = on.get(key);
-      if (!list) {
-        list = [];
-        on.set(key, list);
-      }
-      list.push({ id, at: k });
-    }
-  }
-  const rank = new Map([...paths.keys()].map((id, k) => [id, k]));
-  const result = new Map<string, number>();
-  for (const [a, pathA] of paths) {
-    const rankA = rank.get(a) ?? 0;
-    for (let k = 0; k + 1 < pathA.length; k++) {
-      const pk = pathA[k] as number;
-      const pk1 = pathA[k + 1] as number;
-      const list = on.get(intKey(pk, pk1));
-      if (!list || list.length <= 1) continue;
-      const key = stretchKey(pk, pk1);
-      for (const other of list) {
-        const b = other.id;
-        if ((rank.get(b) ?? 0) <= rankA || result.has(`${a}|${b}|${key}`)) continue;
-        const { lo, hi, left } = sharedRunLeft(pathA, paths.get(b) as number[], k, other.at, W);
-        for (let m = lo; m < hi; m++) {
-          const pm = pathA[m] as number;
-          const pm1 = pathA[m + 1] as number;
-          const d = headingOf(pm, pm1, W);
-          const sign = d === 0 || d === 3 ? left : -left;
-          const shared = stretchKey(pm, pm1);
-          result.set(`${a}|${b}|${shared}`, sign);
-          result.set(`${b}|${a}|${shared}`, -sign);
-        }
-      }
-    }
-  }
-  return result;
-}
-
 /** The piece of a route between two of its corners (compact private fields for bundle size). */
 interface Stretch {
   r: number;
@@ -183,7 +108,6 @@ interface Stretch {
   k0: number;
   li: number;
   xi: number;
-  cv?: string[];
   ln: number;
   l0: number | undefined;
   l1: number | undefined;
@@ -1216,8 +1140,9 @@ function finishSpread(
 }
 
 /**
- * Fast path used by `route.ts`: spreads grid paths directly without building string `cover`
- * arrays or eager `sides()` string-keyed maps, computing exact side relations on demand.
+ * Moves the routes that run on one line apart, and cuts each route at its stations' edges: the
+ * spreading of the paths `route.ts` found, with the side of two routes on a shared run worked out
+ * when it is asked for.
  */
 export function spreadPaths(
   paths: ReadonlyMap<string, number[]>,
@@ -1321,71 +1246,6 @@ export function spreadPaths(
     edgeArr,
     linesList,
     besideDirect,
-    byId,
-    nodes,
-    groups,
-    walls,
-  );
-}
-
-/** Moves the routes that run on one line apart, and cuts each route at its stations' edges. */
-export function apart(
-  found: ReadonlyMap<string, Found>,
-  side: ReadonlyMap<string, number>,
-  edges: readonly RouteEdge[],
-  nodes: readonly RouteNode[],
-  groups: readonly RouteGroup[] = [],
-  walls: readonly Rect[] = [],
-): Map<string, RoutedRail> {
-  const byId = new Map(edges.map((e) => [e.id, e]));
-  const byLine = new Map<string, LineEntry>();
-  const linesList: LineEntry[] = [];
-  const ids: string[] = [];
-  const cornersArr: Point[][] = [];
-  const byRoute: Stretch[][] = [];
-  const edgeArr: Array<RouteEdge | undefined> = [];
-
-  for (const [id, { corners: pts, cover }] of found) {
-    const r = ids.length;
-    const edge = byId.get(id);
-    ids.push(id);
-    cornersArr.push(pts);
-    edgeArr.push(edge);
-    const own: Stretch[] = [];
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const a = pts[i] as Point;
-      const b = pts[i + 1] as Point;
-      const up = a.x === b.x;
-      const fx = up ? a.x : a.y;
-      const stretch = makeStretch(r, edge, pts, i, -1, 0, 0, 0);
-      stretch.cv = cover[i] ?? [];
-      own.push(stretch);
-      const key = `${up ? 'v' : 'h'}${fx.toFixed(1)}`;
-      let entry = byLine.get(key);
-      if (entry) entry.st.push(stretch);
-      else {
-        entry = { up, fx, st: [stretch] };
-        byLine.set(key, entry);
-        linesList.push(entry);
-      }
-    }
-    linkAdj(own);
-    byRoute.push(own);
-  }
-
-  const besideMap = (s: Stretch, t: Stretch): number => {
-    const theirs = new Set(t.cv);
-    const common = s.cv?.find((key) => theirs.has(key));
-    return common === undefined ? 0 : (side.get(`${ids[s.r]}|${ids[t.r]}|${common}`) ?? 0);
-  };
-
-  return finishSpread(
-    ids,
-    cornersArr,
-    byRoute,
-    edgeArr,
-    linesList,
-    besideMap,
     byId,
     nodes,
     groups,

@@ -98,14 +98,23 @@ function targetOf(file: string, plan: ExportPlan): string {
   return join(plan.outDir ?? dirname(file), name);
 }
 
+/**
+ * What two names of one file have in common. Windows and macOS find a file by its name in any case,
+ * so there `Diagram.dav` and `diagram.dav` are one file.
+ */
+export function pathKey(file: string, platform: NodeJS.Platform = process.platform): string {
+  const full = resolve(file);
+  return platform === 'win32' || platform === 'darwin' ? full.toLowerCase() : full;
+}
+
 /** Two diagrams of one name, sent to one directory, would be one file: the second replacing the first. */
 function rejectSharedTargets(files: readonly string[], plan: ExportPlan): void {
   const sources = new Map<string, string>();
   for (const file of files) {
     const target = targetOf(file, plan);
-    const first = sources.get(resolve(target));
-    if (first === undefined) sources.set(resolve(target), file);
-    else if (resolve(first) !== resolve(file)) {
+    const first = sources.get(pathKey(target));
+    if (first === undefined) sources.set(pathKey(target), file);
+    else if (pathKey(first) !== pathKey(file)) {
       throw new UsageError(`${first} and ${file} would both be written to ${target}`);
     }
   }
@@ -153,7 +162,7 @@ async function exportFile(file: string, plan: ExportPlan): Promise<boolean> {
   }
 
   const target = targetOf(file, plan);
-  if (resolve(target) === resolve(file)) {
+  if (pathKey(target) === pathKey(file)) {
     console.error(`${file}: not exported, because the export would replace the diagram itself`);
     return false;
   }

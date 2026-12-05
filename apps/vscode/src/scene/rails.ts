@@ -954,8 +954,6 @@ function routeDiagram(
   };
 }
 
-let lastRouted: { key: string; routed: Routed } | undefined;
-
 /** While set, the rails are drawn quickly: see `withQuickRouting`. */
 let quickRun:
   | {
@@ -967,8 +965,8 @@ let quickRun:
 
 /**
  * Runs `run` with the rails drawn quickly: only the links at the `moved` nodes are routed again,
- * and every other link keeps the route of the last layout routed in full. The caches are neither
- * read nor written.
+ * and every other link keeps the route of the last layout routed in full (read from `lastFound`).
+ * Nothing is written to the cache.
  */
 export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
   const was = quickRun;
@@ -980,67 +978,19 @@ export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
   }
 }
 
-/** Snapshot of the 1-slot route caches so a selected winner can be pinned back in O(1). */
+/** The route cache as it stands, so that a chosen layout can have its routes put back. */
 export interface RouteCacheSnapshot {
-  routed: { key: string; routed: Routed } | undefined;
   found: { key: string; found: Map<string, RoutedRail> } | undefined;
 }
 
-/** Captures the current 1-slot route cache references. */
+/** Captures the route cache. */
 export function snapshotRouteCaches(): RouteCacheSnapshot {
-  return { routed: lastRouted, found: lastFound };
+  return { found: lastFound };
 }
 
-/** Restores the 1-slot route caches to a previously captured snapshot. */
+/** Puts back a route cache captured before. */
 export function restoreRouteCaches(snapshot: RouteCacheSnapshot): void {
-  lastRouted = snapshot.routed;
   lastFound = snapshot.found;
-}
-
-function routedFor(
-  doc: DavDocument,
-  layout: Layout,
-  nodes: readonly ResolvedNode[],
-  conns?: ReturnType<typeof synthesizedConnections>,
-): Routed {
-  const connections = conns ?? docConnections(doc);
-  if (quickRun) return routeDiagram(doc, layout, nodes, connections);
-  const parts: string[] = [];
-  parts.push(`N${nodes.length}`);
-  for (let i = 0; i < nodes.length; i++) {
-    const n = nodes[i] as ResolvedNode;
-    parts.push(
-      `${n.id}\x1f${n.icon}\x1f${n.label}\x1f${n.sub ?? ''}\x1f${n.rect.x},${n.rect.y},${n.rect.width},${n.rect.height}`,
-    );
-  }
-  parts.push(`D${doc.nodes.length}`);
-  for (let i = 0; i < doc.nodes.length; i++) {
-    const dn = doc.nodes[i] as DavDocument['nodes'][number];
-    parts.push(`${dn.parentId ?? ''}\x1f${dn.mount ?? ''}`);
-  }
-  parts.push(`G${doc.groups.length}`);
-  for (let i = 0; i < doc.groups.length; i++) {
-    const g = doc.groups[i] as DavDocument['groups'][number];
-    parts.push(`${g.id}\x1f${g.parentId ?? ''}\x1f${g.label}\x1f${rectStr(layout.groups[g.id])}`);
-  }
-  parts.push(`C${connections.length}`);
-  for (let i = 0; i < connections.length; i++) {
-    const c = connections[i] as (typeof connections)[number];
-    parts.push(`${c.from}\x1f${c.to}\x1f${c.direction}\x1f${c.style}`);
-  }
-  parts.push(`S${doc.steps.length}`);
-  for (let i = 0; i < doc.steps.length; i++) {
-    const stList = (doc.steps[i] as DavDocument['steps'][number]).statics;
-    for (let j = 0; j < stList.length; j++) {
-      const st = stList[j] as (typeof stList)[number];
-      parts.push(`${i}:${st.from}\x1f${st.to}\x1f${st.label ?? ''}`);
-    }
-  }
-  const key = parts.join('\x1e');
-  if (lastRouted?.key !== key) {
-    lastRouted = { key, routed: routeDiagram(doc, layout, nodes, connections) };
-  }
-  return lastRouted.routed;
 }
 
 /**
@@ -1060,7 +1010,10 @@ export class RailRouter {
     nodes: readonly ResolvedNode[],
     connections?: ReturnType<typeof synthesizedConnections>,
   ) {
-    this.#routed = routedFor(doc, layout, nodes, connections);
+    // Only the routing itself is remembered (`lastFound`, keyed by everything it is given). What
+    // leads up to it reads much of the document; a key written for it by hand left out some of
+    // that (the lines of the steps, a node's badge, a zone's icon) and kept old rails.
+    this.#routed = routeDiagram(doc, layout, nodes, connections ?? docConnections(doc));
   }
 
   /** The routed rail from `from` to `to`, oriented in the caller's direction. */

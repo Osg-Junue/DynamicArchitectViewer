@@ -73,15 +73,20 @@ const V1_EDGE = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*(?:-->|\.\.>|<->|<\.>)\s*[A-Za-z_]
  */
 function versionOneLines(text: string, diagnostics: readonly Diagnostic[]) {
   const found: Array<{ start: number; end: number; error: Diagnostic }> = [];
+  // Where the parser rejected something, in order: each line only looks at what is not before it.
+  const rejectedAt = diagnostics
+    .filter((d) => d.code === 'syntax-error')
+    .map((d) => d.from)
+    .sort((a, b) => a - b);
+  let next = 0;
   let start = 0;
   for (const raw of text.split('\n')) {
     const end = start + raw.length;
     const line = raw.replace(/\r$/, '');
     const header = V1_HEADER.test(line);
     const edge = header ? null : V1_EDGE.exec(line);
-    const rejected = diagnostics.some(
-      (d) => d.code === 'syntax-error' && d.from >= start && d.from <= end,
-    );
+    while (next < rejectedAt.length && (rejectedAt[next] as number) < start) next++;
+    const rejected = next < rejectedAt.length && (rejectedAt[next] as number) <= end;
     if ((header || edge) && rejected) {
       const token = /^\S+/.exec(line.trimStart())?.[0] ?? '';
       const title = edge?.[0]?.trim().replace(/\s+/g, ' ') ?? '';
@@ -205,12 +210,13 @@ class Analyzer {
   private collectSyntaxErrors(top: SyntaxNode): void {
     const seen = new Set<number>();
     const cursor = top.cursor();
+    const contentEnd = trimWhitespaceEnd(this.text).length;
     do {
       if (!cursor.type.isError) continue;
       if (seen.has(cursor.from)) continue;
       seen.add(cursor.from);
 
-      if (cursor.from >= trimWhitespaceEnd(this.text).length) {
+      if (cursor.from >= contentEnd) {
         // An EOF error after an earlier syntax error is usually a cascade of it.
         if (seen.size > 1) continue;
         const end = this.text.length;

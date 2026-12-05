@@ -144,7 +144,7 @@ This section is for changing the layout code in [`layout/`](../apps/vscode/src/l
 
 ### The placement
 
-`computeLayout` (`layout/index.ts`) calls `computeFlowLayout` (`layout/flow2d.ts`). It is written from one sentence: short lines, a natural flow (left to right, top to bottom; responses may run the other way), and no cluttered complexity.
+`computeLayout` (`layout/index.ts`) calls `computeFlowLayout` (`layout/flow2d.ts`). It is written from one sentence: short lines, a natural flow (left to right, top to bottom; responses may run the other way), and no cluttered complexity. Its parts are in `layout/flow/`: the lines and boxes (`model.ts`), the search and the coordinates (`engine.ts`, with `networkSimplex.ts` and `order.ts`), the comparison of two pictures (`judge.ts`), the swaps at the end (`polish.ts`) and the numbers it is tuned by (`params.ts`).
 
 1. **The lines** (`buildModel`). Every pair of endpoints is one line. An `animate` line runs with the flow, in the direction of the first statement that joins the pair. One that leads back to where the lines before it already led from closes a loop: it is a way back, and takes no direction cost. A `static` line weighs 0.7 of a line of the flow and takes half of the direction costs; one that would close a loop is turned round.
 2. **Boxes.** Every group is a box, and the diagram is the outermost box. The children of a box stand left of or above one another: a box of groups holds two orders of its children (a sequence pair), and a box of nodes holds its nodes in ranks along the flow, as columns from left to right or as rows from top to bottom.

@@ -164,7 +164,8 @@ describe('DocumentSession', () => {
     own.nodes[id] = { ...rect, y: rect.y + 1000 };
     worker.onmessage?.({ data: { key: request.key, layout: own } });
     expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok', 'show 9 nodes', 'show 9 nodes']);
-    expect(session.valid.layout).toBe(own);
+    // what the worker sent, with records that have no prototype again
+    expect(session.valid.layout).toEqual(own);
   });
 
   it('places a cursor at once in a text drawn on the layout it had', () => {

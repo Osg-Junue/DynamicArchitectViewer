@@ -87,7 +87,25 @@ for (let fwd = 0; fwd < 4; fwd++) {
   }
 }
 
-/** Module-level grow-only typed-array pool to eliminate multi-MB allocations & GC pauses per search. */
+/**
+ * Arrays reused from one search to the next, so that a search allocates nothing; they only grow
+ * (`ensurePool`). One search runs at a time: a search started inside another would overwrite them.
+ *
+ * How an entry is known to belong to the search under way:
+ * - `poolBest`, `poolCameFrom`: where `poolStamp` holds the tag of this search (`nextStampTag`,
+ *   steps of 4 so that 2 more tags fit; all cleared before the byte would overflow).
+ * - The arrays read through a `...Run` array (crowding, friends, trunks, goals, straight crossings):
+ *   where that array holds the number of this run (`nextGlobalRun`, once per edge searched). Growth
+ *   fills them with 0, which no run has. An array added to these must also be cleared in
+ *   `nextGlobalRun`, where the counter starts again.
+ * - `poolHomeMult`, the door rows and the 1D distances: filled again for every search.
+ * - `poolStraightCrossVal` is a Float32Array, and a value is read back from it on the first call
+ *   as on later ones, so that a crossing share a float cannot hold does not make the first call of a
+ *   run differ from the others.
+ * - `heapCostPool[0]` is a sentinel (-Infinity) that `growHeapPool` keeps.
+ * - `vCross*` and `sc*`: what the crossing check and `#setupGoalsAndBounds` give back, read right
+ *   after the call.
+ */
 let poolRun = 0;
 let poolStampTag = 0;
 let poolStates = 0;
@@ -137,15 +155,15 @@ let scGEndX1 = -1;
 let scGEndY0 = 0;
 let scGEndY1 = -1;
 
+// Each size is set after its arrays: an allocation that throws leaves the pool as it was.
 function ensurePool(states: number, size: number, zones: number, W: number, H: number): void {
   if (states > poolStates) {
-    poolStates = states;
     poolBest = new Float64Array(states);
     poolCameFrom = new Int32Array(states);
     poolStamp = new Uint8Array(states);
+    poolStates = states;
   }
   if (size > poolSize) {
-    poolSize = size;
     poolStraightCrossVal = new Float32Array(size * 2);
     poolStraightCrossRun = new Uint32Array(size * 2);
     poolFriendCrowdRun0 = new Uint32Array(size);
@@ -159,22 +177,23 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolCrowdRun1 = new Uint32Array(size);
     poolGoalRun = new Uint32Array(size);
     poolGoalCost = new Float64Array(size * 4);
+    poolSize = size;
   }
   if (zones + 1 > poolZones) {
-    poolZones = zones + 1;
     poolHomeMult = new Float64Array(zones + 1);
+    poolZones = zones + 1;
   }
   if (W > poolW) {
-    poolW = W;
     poolUprightDoor = new Uint8Array(W);
     poolHDistX = new Float64Array(W);
     poolTrunkHasX = new Uint32Array(W);
+    poolW = W;
   }
   if (H > poolH) {
-    poolH = H;
     poolLevelDoor = new Uint8Array(H);
     poolHDistY = new Float64Array(H);
     poolTrunkHasY = new Uint32Array(H);
+    poolH = H;
   }
 }
 
@@ -1255,7 +1274,7 @@ export class RouteSearch {
     }
     poolStraightCrossRun[scKey] = run;
     poolStraightCrossVal[scKey] = crossCnt;
-    return crossCnt;
+    return poolStraightCrossVal[scKey] as number;
   }
 
   #extractPath(state: number, cost: number): number[] {
@@ -1513,6 +1532,7 @@ export class RouteSearch {
         let nextTurns = turns;
         if (nd !== d) {
           if (limitTurns && turns >= maxTurns) continue;
+          // BEND_COSTS written out: change both together
           bendExtra = turns === 0 ? 40 : turns === 1 ? 52 : 115;
           nextTurns = limitTurns ? turns + 1 : turns < 2 ? turns + 1 : 2;
           if (isNearEnd) bendExtra += this.#endTurnExtra(eFrom, eTo, ix, iy, revD, nd);
@@ -1560,6 +1580,8 @@ export class RouteSearch {
 
         let bendRem = 0;
         if (!goalIsBorder && !isGoalHit) {
+          // The turns still needed to reach the goal (0, 1, 2), as `#seedStarts` counts them for
+          // a start: the two must count alike for the estimate to stay below the true cost.
           const more =
             isUp === 0
               ? nd === RIGHT
@@ -1594,6 +1616,9 @@ export class RouteSearch {
 
         if ((isUp === 0 ? lvlNearUse[stretch] : upNearUse[stretch]) !== 0) {
           const lane = isUp === 0 ? grid.level : grid.upright;
+          // The first case of `#laneCrowd` written out. `unrelCrowd` is only read past the check
+          // above: on a grid taken again from the pool it keeps old values marked clean, and a
+          // stretch gets a `nearUse` only through `bumpNear`, which marks it dirty.
           const crowd =
             (isUp === 0 ? poolFriendCrowdRun0 : poolFriendCrowdRun1)[stretch] !== run &&
             lane.unrelCrowdDirty[stretch] === 0

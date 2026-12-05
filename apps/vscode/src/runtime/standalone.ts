@@ -1,3 +1,4 @@
+import { bareLayout } from '../layout/metrics';
 import { EXPORT_DATA_ELEMENT_ID } from './constants';
 import type { ViewerLocale } from './i18n';
 import { Player, type PlayerData } from './player';
@@ -14,6 +15,7 @@ function boot(): void {
     locale?: ViewerLocale;
     showLabels?: boolean;
   };
+  payload.layout = bareLayout(payload.layout);
   const options = {
     globalKeyboard: true,
     ...(payload.locale ? { locale: payload.locale } : {}),

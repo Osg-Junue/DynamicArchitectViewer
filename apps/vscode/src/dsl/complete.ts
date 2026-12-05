@@ -177,6 +177,18 @@ function attributeOwner(statementHead: string): AttrOwner | null {
 }
 
 /**
+ * How long the name that ends `text` is: what `/[A-Za-z_][A-Za-z0-9_]*$/` matches, found from the
+ * end, since that regex tries every start of a long word that something else follows.
+ */
+function trailingWordLength(text: string): number {
+  let start = text.length;
+  while (start > 0 && /\w/.test(text.charAt(start - 1))) start--;
+  // a name starts with a letter or `_`
+  while (start < text.length && /\d/.test(text.charAt(start))) start++;
+  return text.length - start;
+}
+
+/**
  * Computes context-aware completions at character offset `pos` in a `.dav` document.
  * Pure and editor-agnostic (used by the VS Code CompletionItemProvider and unit tests).
  */
@@ -192,8 +204,8 @@ export function computeCompletions(
   const lineStart = text.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
   const beforeOnLine = text.slice(lineStart, pos);
 
-  const wordMatch = /[A-Za-z_][A-Za-z0-9_]*$/.exec(beforeOnLine);
-  const from = wordMatch ? pos - wordMatch[0].length : pos;
+  const wordLength = trailingWordLength(beforeOnLine);
+  const from = pos - wordLength;
 
   // 1. Inside an attribute block, which may span lines.
   const open = ctx.openBracket;
@@ -291,7 +303,7 @@ export function computeCompletions(
     const stmtStart = Math.max(lineStart, ctx.lastOpenBrace + 1);
     const stmtBefore = text.slice(stmtStart, pos).replace(/"(?:[^"\\]|\\.)*"/g, '""');
     if (/^\s*(?:desc|code)(?:\s|"|`)/.test(stmtBefore)) return null;
-    if (!wordMatch && !explicit) return null;
+    if (wordLength === 0 && !explicit) return null;
     return {
       from,
       to: pos,
@@ -324,7 +336,7 @@ export function computeCompletions(
   }
   if (CONNECTION_STMT_RE.test(code)) return null;
 
-  if (!wordMatch && !explicit) return null;
+  if (wordLength === 0 && !explicit) return null;
 
   return {
     from,
