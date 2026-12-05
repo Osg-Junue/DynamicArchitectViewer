@@ -279,6 +279,21 @@ interface Model {
    * its end back to its start.
    */
   closing: Array<{ u: number; v: number; way: number[] }>;
+  /** For each group s: edge indices (ascending) with node endpoints and e.lca inside s, e.cu/cv !== e.lca. */
+  rulesEdges: Int32Array[];
+  /** For each box s: edge indices (ascending) with (inside(u, s) && u !== s) || (inside(v, s) && v !== s). */
+  subtreeEdges: Int32Array[];
+  /** Parallel bitmask to subtreeEdges[s]: bit 1=inU, bit 2=inV, bit 4=uGrp, bit 8=vGrp, bit 16=(cu!=lca && cv!=lca). */
+  subtreeEdgeMask: Uint8Array[];
+  /** Structure-of-Arrays edge fields for cache-friendly inner loops. */
+  eU: Int32Array;
+  eV: Int32Array;
+  eCu: Int32Array;
+  eCv: Int32Array;
+  eLca: Int32Array;
+  eKind: Uint8Array;
+  eMain: Uint8Array;
+  eW: Float64Array;
 }
 
 export function buildModel(doc: DavDocument, prm: FlowParams): Model {
@@ -743,6 +758,69 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       minW[f.target] = wide;
     }
   }
+  // Precompute per-group edge index lists for rulesX and cost in exact ascending ei order.
+  const rulesBuckets: number[][] = Array.from({ length: n }, () => []);
+  const subEdgeBuckets: number[][] = Array.from({ length: n }, () => []);
+  const subMaskBuckets: number[][] = Array.from({ length: n }, () => []);
+  const ancMark = new Int32Array(n);
+  const ancMask = new Uint8Array(n);
+  const ancTouched = new Int32Array(n);
+  for (let ei = 0; ei < edges.length; ei++) {
+    const e = edges[ei] as Edge;
+    if (!isGroup[e.u] && !isGroup[e.v] && e.cu !== e.lca && e.cv !== e.lca) {
+      for (let g = e.lca; g >= 0; g = parent[g] as number) (rulesBuckets[g] as number[]).push(ei);
+    }
+    const stamp = ei + 1;
+    let nt = 0;
+    for (let g = parent[e.u] as number; g >= 0; g = parent[g] as number) {
+      if (ancMark[g] !== stamp) {
+        ancMark[g] = stamp;
+        ancMask[g] = 1;
+        ancTouched[nt++] = g;
+      } else {
+        ancMask[g] = (ancMask[g] as number) | 1;
+      }
+    }
+    for (let g = parent[e.v] as number; g >= 0; g = parent[g] as number) {
+      if (ancMark[g] !== stamp) {
+        ancMark[g] = stamp;
+        ancMask[g] = 2;
+        ancTouched[nt++] = g;
+      } else {
+        ancMask[g] = (ancMask[g] as number) | 2;
+      }
+    }
+    const eFlags =
+      (isGroup[e.u] ? 4 : 0) | (isGroup[e.v] ? 8 : 0) | (e.cu !== e.lca && e.cv !== e.lca ? 16 : 0);
+    for (let i = 0; i < nt; i++) {
+      const g = ancTouched[i] as number;
+      (subEdgeBuckets[g] as number[]).push(ei);
+      (subMaskBuckets[g] as number[]).push((ancMask[g] as number) | eFlags);
+    }
+  }
+  const rulesEdges: Int32Array[] = rulesBuckets.map((b) => Int32Array.from(b));
+  const subtreeEdges: Int32Array[] = subEdgeBuckets.map((b) => Int32Array.from(b));
+  const subtreeEdgeMask: Uint8Array[] = subMaskBuckets.map((b) => Uint8Array.from(b));
+  const ne = edges.length;
+  const eU = new Int32Array(ne);
+  const eV = new Int32Array(ne);
+  const eCu = new Int32Array(ne);
+  const eCv = new Int32Array(ne);
+  const eLca = new Int32Array(ne);
+  const eKind = new Uint8Array(ne);
+  const eMain = new Uint8Array(ne);
+  const eW = new Float64Array(ne);
+  for (let ei = 0; ei < ne; ei++) {
+    const e = edges[ei] as Edge;
+    eU[ei] = e.u;
+    eV[ei] = e.v;
+    eCu[ei] = e.cu;
+    eCv[ei] = e.cv;
+    eLca[ei] = e.lca;
+    eKind[ei] = e.kind;
+    eMain[ei] = e.main ? 1 : 0;
+    eW[ei] = e.w;
+  }
   return {
     n,
     ids,
@@ -770,6 +848,17 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     linked,
     boxLinked,
     closing,
+    rulesEdges,
+    subtreeEdges,
+    subtreeEdgeMask,
+    eU,
+    eV,
+    eCu,
+    eCv,
+    eLca,
+    eKind,
+    eMain,
+    eW,
   };
 }
 
@@ -1049,6 +1138,8 @@ export class Engine {
   readonly sweep: Uint8Array;
   /** How many boxes hold a single line of children too large for the screen: what can be folded. */
   lines = 0;
+  /** True when at least one border-mounted node exists in the model. */
+  private readonly hasAnyPin: boolean;
   readonly pinsOf: Array<number[] | undefined>;
   /** Pairs of sibling groups built the same way that stand at the same stage of the flow, the one written first named first. */
   readonly copies: Array<[number, number]> = [];
@@ -1063,6 +1154,79 @@ export class Engine {
   readonly peers = new Map<number, Array<{ box: number; to: Map<number, number> }>>();
   readonly ordBuf: Int32Array;
   readonly minxBuf: Float64Array;
+  /** Pre-allocated scratch buffers for hierarchical Y/X solves and zero-alloc rulesX. */
+  private readonly intGapY: boolean;
+  private readonly fastX: boolean;
+  private readonly noPhantomEdges: boolean;
+  private readonly yDirty: Uint8Array;
+  private readonly yH: Float64Array;
+  private readonly yRel: Float64Array;
+  private readonly yOrdBuf: Int32Array;
+  private readonly xDirty: Uint8Array;
+  private readonly xW: Float64Array;
+  private readonly xRel: Float64Array;
+  private readonly xHasIn: Uint8Array;
+  private readonly xEdgeH: Array<Int32Array | undefined>;
+  private readonly xEdgeL: Array<Float64Array | undefined>;
+  private readonly vOwner: Int32Array;
+  private readonly vStart: Int32Array;
+  private readonly vEnd: Int32Array;
+  private readonly listBuf: Int32Array;
+  private readonly boxSt: Int32Array;
+  private listLen = 0;
+  private readonly sweepTurnMark: Int32Array;
+  private sweepStamp = 0;
+  private readonly flowBuf: Int32Array;
+  private readonly stillBuf: Int32Array;
+  private readonly rxX: Float64Array;
+  private readonly rxMark: Int32Array;
+  private rxReachStamp = 0;
+  private readonly rxSt: Int32Array;
+  private readonly rxInSt: Int32Array;
+  private rxRaiseStamp = 0;
+  private readonly rxExtraHead: Int32Array;
+  private readonly rxExtraMark: Int32Array;
+  private readonly rxExtraTo: Int32Array;
+  private readonly rxExtraNext: Int32Array;
+  private rxExtraStamp = 0;
+  /** Packed sorted node arrays and O(1) per-node two-pointer band ranges for hitH / hitV. */
+  private readonly nodesBuf: Int32Array;
+  private readonly byYId: Int32Array;
+  private readonly byYTop: Float64Array;
+  private readonly byYLeft: Float64Array;
+  private readonly byXId: Int32Array;
+  private readonly byXLeft: Float64Array;
+  private readonly byXTop: Float64Array;
+  private nNodes = 0;
+  private readonly nodeYLo: Int32Array;
+  private readonly nodeYHi: Int32Array;
+  private readonly nodeXLo: Int32Array;
+  private readonly nodeXHi: Int32Array;
+  /** Pre-allocated scratch buffers for cost() axis tracking and packed crossing sweep. */
+  private readonly touchedBuf: Int32Array;
+  private readonly segAy: Float64Array;
+  private readonly segBy: Float64Array;
+  private readonly segMaxX: Float64Array;
+  private readonly pMinX: Float64Array;
+  private readonly pMaxX: Float64Array;
+  private readonly pMinY: Float64Array;
+  private readonly pMaxY: Float64Array;
+  private readonly pAy: Float64Array;
+  private readonly pBy: Float64Array;
+  private readonly pDx: Float64Array;
+  private readonly pDy: Float64Array;
+  private readonly pC: Float64Array;
+  private lastSegS = -1;
+  private lastSegN = -1;
+  /** Exact reuse state across consecutive solve()/cost() calls when node geometry is unchanged. */
+  private lastSolveS = -1;
+  private lastSolveLen = -1;
+  private lastSolveFast = false;
+  private curHasSweepTurn = false;
+  private lastCostValid = false;
+  private lastCostS = -1;
+  private lastCrossings = 0;
+  private readonly lastHit: Int32Array;
   lastList: number[] = [];
   byY: number[] = [];
   byX: number[] = [];
@@ -1251,8 +1415,10 @@ export class Engine {
     // A node on the border stands outermost in its group, on the side its lines leave by.
     this.pinSide = new Int8Array(n).fill(-1);
     this.pinsOf = new Array(n).fill(undefined);
+    let anyPin = false;
     for (let k = 1; k < n; k++) {
       if (!m.mounted[k]) continue;
+      anyPin = true;
       const g = m.parent[k] as number;
       let ins = 0;
       let outs = 0;
@@ -1268,6 +1434,92 @@ export class Engine {
     }
     for (const list of this.pinsOf)
       list?.sort((a, b) => (m.flowIdx[a] as number) - (m.flowIdx[b] as number) || a - b);
+    this.hasAnyPin = anyPin;
+    this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
+    this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
+    this.intGapY =
+      Number.isInteger(prm.gapLinked) &&
+      Number.isInteger(prm.gapBox) &&
+      Number.isInteger(prm.gapFlowY) &&
+      Number.isInteger(prm.gapPeerY);
+    const minGapX = Math.min(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
+    const maxGapX = Math.max(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
+    this.fastX =
+      Number.isInteger(prm.gapLinked) &&
+      Number.isInteger(prm.gapBox) &&
+      Number.isInteger(prm.gapFlowX) &&
+      Number.isInteger(prm.gapPeerX) &&
+      minGapX >= 0 &&
+      NW + minGapX >= maxGapX;
+    let noPh = true;
+    for (let ei = 0; ei < m.edges.length; ei++) {
+      if (m.phantom[m.eU[ei] as number] || m.phantom[m.eV[ei] as number]) {
+        noPh = false;
+        break;
+      }
+    }
+    this.noPhantomEdges = noPh;
+    this.yDirty = new Uint8Array(n).fill(1);
+    this.yH = new Float64Array(n);
+    this.yRel = new Float64Array(n);
+    this.yOrdBuf = new Int32Array(n);
+    this.xDirty = new Uint8Array(n).fill(1);
+    this.xW = new Float64Array(n);
+    this.xRel = new Float64Array(n);
+    this.xHasIn = new Uint8Array(n);
+    this.xEdgeH = new Array(n).fill(undefined);
+    this.xEdgeL = new Array(n).fill(undefined);
+    const nv = 2 * n;
+    this.vOwner = new Int32Array(nv);
+    this.vStart = new Int32Array(nv);
+    this.vEnd = new Int32Array(nv);
+    for (let b = 0; b < n; b++) {
+      if (m.isGroup[b]) {
+        this.vOwner[2 * b] = b;
+        if (b > 0) this.vOwner[2 * b + 1] = m.parent[b] as number;
+      } else {
+        this.vOwner[2 * b] = m.parent[b] as number;
+      }
+    }
+    this.listBuf = new Int32Array(n);
+    this.boxSt = new Int32Array(n);
+    const maxE = Math.max(1, m.edges.length);
+    this.sweepTurnMark = new Int32Array(maxE);
+    this.flowBuf = new Int32Array(maxE);
+    this.stillBuf = new Int32Array(maxE);
+    this.rxX = new Float64Array(nv);
+    this.rxMark = new Int32Array(nv);
+    this.rxSt = new Int32Array(nv);
+    this.rxInSt = new Int32Array(nv);
+    this.rxExtraHead = new Int32Array(nv);
+    this.rxExtraMark = new Int32Array(nv);
+    this.rxExtraTo = new Int32Array(maxE);
+    this.rxExtraNext = new Int32Array(maxE);
+    this.nodesBuf = new Int32Array(n);
+    this.byYId = new Int32Array(n);
+    this.byYTop = new Float64Array(n);
+    this.byYLeft = new Float64Array(n);
+    this.byXId = new Int32Array(n);
+    this.byXLeft = new Float64Array(n);
+    this.byXTop = new Float64Array(n);
+    this.nodeYLo = new Int32Array(n);
+    this.nodeYHi = new Int32Array(n);
+    this.nodeXLo = new Int32Array(n);
+    this.nodeXHi = new Int32Array(n);
+    this.touchedBuf = new Int32Array(n);
+    this.segAy = new Float64Array(maxE);
+    this.segBy = new Float64Array(maxE);
+    this.segMaxX = new Float64Array(maxE);
+    this.pMinX = new Float64Array(maxE);
+    this.pMaxX = new Float64Array(maxE);
+    this.pMinY = new Float64Array(maxE);
+    this.pMaxY = new Float64Array(maxE);
+    this.pAy = new Float64Array(maxE);
+    this.pBy = new Float64Array(maxE);
+    this.pDx = new Float64Array(maxE);
+    this.pDy = new Float64Array(maxE);
+    this.pC = new Float64Array(maxE);
+    this.lastHit = new Int32Array(maxE);
     // Top-level parts joined by lines form one piece; each piece is laid out on its own.
     this.rootIso = new Uint8Array(n);
     this.piece = new Int32Array(n).fill(-1);
@@ -1326,8 +1578,479 @@ export class Engine {
       });
       this.usePiece(0);
     }
-    this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
-    this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
+  }
+
+  private dirtyYGroup(g: number): void {
+    const parent = this.m.parent;
+    const yd = this.yDirty;
+    const xd = this.xDirty;
+    for (let x = g; x >= 0 && (!yd[x] || !xd[x]); x = parent[x] as number) {
+      yd[x] = 1;
+      xd[x] = 1;
+    }
+  }
+
+  private ensureXCap(g: number, need: number): void {
+    const cur = this.xEdgeH[g];
+    if (cur && cur.length >= need) return;
+    let cap = cur ? cur.length * 2 : 16;
+    while (cap < need) cap *= 2;
+    this.xEdgeH[g] = new Int32Array(cap);
+    this.xEdgeL[g] = new Float64Array(cap);
+  }
+
+  /**
+   * Computes relative child lefts, total width, and Hasse-reduced intra-group X constraints for group g,
+   * stored directly in per-vertex contiguous slices (vStart[v]..vEnd[v] into xEdgeH[g]/xEdgeL[g]).
+   */
+  private updateX(g: number): void {
+    const m = this.m;
+    const kids = m.kids[g] as number[];
+    const active = this.active;
+    const isGroup = m.isGroup;
+    const dirty = this.xDirty;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i] as number;
+      if (active[k] && isGroup[k] && dirty[k]) this.updateX(k);
+    }
+    const ord = this.yOrdBuf;
+    const pp = this.pp;
+    let nk = 0;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const k = kids[i] as number;
+      if (!active[k]) continue;
+      const pk = pp[k] as number;
+      let j = nk - 1;
+      while (j >= 0 && (pp[ord[j] as number] as number) > pk) {
+        ord[j + 1] = ord[j] as number;
+        j--;
+      }
+      ord[j + 1] = k;
+      nk++;
+    }
+    const pad = g === 0 ? 0 : PAD;
+    const xW = this.xW;
+    const vStart = this.vStart;
+    const vEnd = this.vEnd;
+    const g2 = 2 * g;
+    const g2r = g2 + 1;
+    if (nk === 0) {
+      const w = g === 0 ? 0 : EMPTY_GROUP_CONTENT.width + 2 * PAD;
+      xW[g] = w;
+      vStart[g2] = 0;
+      if (w > 0) {
+        this.ensureXCap(g, 1);
+        (this.xEdgeH[g] as Int32Array)[0] = g2r;
+        (this.xEdgeL[g] as Float64Array)[0] = w;
+        vEnd[g2] = 1;
+      } else {
+        vEnd[g2] = 0;
+      }
+      dirty[g] = 0;
+      return;
+    }
+    this.ensureXCap(g, ((nk * (nk - 1)) >> 1) + 2 * nk);
+    const eh = this.xEdgeH[g] as Int32Array;
+    const el = this.xEdgeL[g] as Float64Array;
+    let ec = 0;
+    const rx = this.xRel;
+    const hasIn = this.xHasIn;
+    for (let i = 0; i < nk; i++) {
+      rx[ord[i] as number] = pad;
+      hasIn[i] = 0;
+    }
+    const pm = this.pm;
+    const nodeGap = this.layered[g] && this.orient[g] === 1 ? this.prm.gapPeerX : this.prm.gapFlowX;
+    const gapBox = this.prm.gapBox;
+    const gapLinked = this.prm.gapLinked;
+    const boxLinked = m.boxLinked;
+    const mn = m.n;
+    let maxRight = 0;
+    for (let i = 0; i < nk; i++) {
+      const a = ord[i] as number;
+      const aGrp = isGroup[a] !== 0;
+      const aRight = (rx[a] as number) + (aGrp ? (xW[a] as number) : NW);
+      const rightPad = aRight + pad;
+      if (rightPad > maxRight) maxRight = rightPad;
+      const srcA = aGrp ? 2 * a + 1 : 2 * a;
+      const sPos = ec;
+      vStart[srcA] = sPos;
+      const pmA = pm[a] as number;
+      let minPm = 0x7fffffff;
+      for (let j = i + 1; j < nk; j++) {
+        const b = ord[j] as number;
+        const pmB = pm[b] as number;
+        if (pmA >= pmB) continue;
+        if (pmB > minPm) continue;
+        minPm = pmB;
+        hasIn[j] = 1;
+        const gap =
+          aGrp || isGroup[b]
+            ? boxLinked.has(a < b ? a * mn + b : b * mn + a)
+              ? gapLinked
+              : gapBox
+            : nodeGap;
+        eh[ec] = 2 * b;
+        el[ec] = aGrp ? gap : NW + gap;
+        ec++;
+        const cand = aRight + gap;
+        if (cand > (rx[b] as number)) rx[b] = cand;
+      }
+      if (ec === sPos) {
+        eh[ec] = g2r;
+        el[ec] = aGrp ? pad : NW + pad;
+        ec++;
+      }
+      vEnd[srcA] = ec;
+    }
+    vStart[g2] = ec;
+    for (let i = 0; i < nk; i++) {
+      if (!hasIn[i]) {
+        eh[ec] = 2 * (ord[i] as number);
+        el[ec] = pad;
+        ec++;
+      }
+    }
+    vEnd[g2] = ec;
+    xW[g] = maxRight;
+    dirty[g] = 0;
+  }
+
+  /** Writes active boxes of subtree s into listBuf (preorder) and marks memb[]; returns true iff identical to last fast solve. */
+  private fillBoxes(s: number): boolean {
+    const m = this.m;
+    const isGroup = m.isGroup;
+    const kids = m.kids;
+    const active = this.active;
+    const list = this.listBuf;
+    const st = this.boxSt;
+    const memb = this.memb;
+    const id = ++this.membId;
+    let sameList = this.lastSolveFast && s === this.lastSolveS;
+    const prevLen = this.lastSolveLen;
+    let top = 0;
+    let len = 0;
+    st[top++] = s;
+    while (top > 0) {
+      const g = st[--top] as number;
+      if (sameList && (len >= prevLen || list[len] !== g)) sameList = false;
+      list[len++] = g;
+      memb[g] = id;
+      if (isGroup[g]) {
+        const kg = kids[g] as number[];
+        for (let i = 0; i < kg.length; i++) {
+          const c = kg[i] as number;
+          if (active[c]) st[top++] = c;
+        }
+      }
+    }
+    if (len !== prevLen) sameList = false;
+    this.listLen = len;
+    return sameList;
+  }
+
+  /**
+   * Zero-allocation fast path for rulesX during search (lean=true, withLabels=false, surround=false).
+   * Uses hierarchical cached Hasse-reduced X-constraints and skips CSR/reach/raise whenever all
+   * vertical flow/static edges already satisfy x[2*v] >= x[2*u].
+   */
+  private rulesXFast(s: number, listLen: number): Float64Array {
+    const m = this.m;
+    const isGroup = m.isGroup;
+    const parent = m.parent;
+    const list = this.listBuf;
+    const x = this.rxX;
+    if (isGroup[s]) {
+      if (this.xDirty[s]) this.updateX(s);
+      const xW = this.xW;
+      const xRel = this.xRel;
+      x[2 * s] = 0;
+      x[2 * s + 1] = xW[s] as number;
+      for (let idx = 1; idx < listLen; idx++) {
+        const b = list[idx] as number;
+        const xb = (x[2 * (parent[b] as number)] as number) + (xRel[b] as number);
+        x[2 * b] = xb;
+        if (isGroup[b]) x[2 * b + 1] = xb + (xW[b] as number);
+      }
+    } else {
+      x[2 * s] = 0;
+      this.sweepStamp++;
+      this.curHasSweepTurn = false;
+      return x;
+    }
+
+    const swStamp = ++this.sweepStamp;
+    let hasTurn = false;
+    const sweepTurnMark = this.sweepTurnMark;
+    const rules = m.rulesEdges[s] as Int32Array;
+    const eU = m.eU;
+    const eV = m.eV;
+    const eCu = m.eCu;
+    const eCv = m.eCv;
+    const eLca = m.eLca;
+    const eKind = m.eKind;
+    const memb = this.memb;
+    const mId = this.membId;
+    const pp = this.pp;
+    const pm = this.pm;
+    const layered = this.layered;
+    const orient = this.orient;
+    const bandOf = this.bandOf;
+    const rowTail = this.rowTail;
+    const rowHead = this.rowHead;
+    const useShared = this.prm.useShared;
+    const sharedLine = this.sharedLine;
+    const staticRule = this.prm.staticRule;
+    const flowBuf = this.flowBuf;
+    const stillBuf = this.stillBuf;
+    let nFlow = 0;
+    let nStill = 0;
+    let needRaise = false;
+    for (let ri = 0; ri < rules.length; ri++) {
+      const ei = rules[ri] as number;
+      const u = eU[ei] as number;
+      const v = eV[ei] as number;
+      if (memb[u] !== mId || memb[v] !== mId) continue;
+      const cu = eCu[ei] as number;
+      const cv = eCv[ei] as number;
+      if (
+        (pp[cu] as number) < (pp[cv] as number)
+          ? (pm[cu] as number) < (pm[cv] as number)
+          : (pm[cv] as number) < (pm[cu] as number)
+      )
+        continue;
+      const box = eLca[ei] as number;
+      if (
+        layered[box] &&
+        (orient[box] as number) >= 2 &&
+        (bandOf[cv] as number) > (bandOf[cu] as number)
+      ) {
+        if (bandOf[cv] === (bandOf[cu] as number) + 1 && rowTail[cu] === 1 && rowHead[cv] === 1) {
+          sweepTurnMark[ei] = swStamp;
+          hasTurn = true;
+        }
+      } else if (useShared > 0 && sharedLine[ei] === useShared) {
+      } else {
+        const kind = eKind[ei] as number;
+        if (kind === 0) {
+          flowBuf[nFlow++] = ei;
+          if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
+        } else if (kind === 2 && staticRule > 0) {
+          stillBuf[nStill++] = ei;
+          if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
+        }
+      }
+    }
+    this.curHasSweepTurn = hasTurn;
+    if (!needRaise) return x;
+    for (let i = 0; i < nStill; i++) flowBuf[nFlow++] = stillBuf[i] as number;
+
+    // Traverse cached per-vertex contiguous adjacency directly (no CSR build).
+    const xEdgeH = this.xEdgeH;
+    const xEdgeL = this.xEdgeL;
+    const vOwner = this.vOwner;
+    const vStart = this.vStart;
+    const vEnd = this.vEnd;
+    const stopV = 2 * s + 1;
+    const mark = this.rxMark;
+    const st = this.rxSt;
+    const inSt = this.rxInSt;
+    const extraHead = this.rxExtraHead;
+    const extraMark = this.rxExtraMark;
+    const extraTo = this.rxExtraTo;
+    const extraNext = this.rxExtraNext;
+    const exStamp = ++this.rxExtraStamp;
+    let exLen = 0;
+    let rStamp = this.rxReachStamp;
+    let qStamp = this.rxRaiseStamp;
+
+    for (let fi = 0; fi < nFlow; fi++) {
+      const ei = flowBuf[fi] as number;
+      const a = 2 * (eU[ei] as number);
+      const b = 2 * (eV[ei] as number);
+      const xa = x[a] as number;
+      const xb = x[b] as number;
+      if (xb <= xa) {
+        // Inline reach(b, a): check if a is reachable from b without exceeding x[a].
+        rStamp++;
+        let top = 0;
+        st[top++] = b;
+        mark[b] = rStamp;
+        let found = false;
+        while (top > 0) {
+          const v = st[--top] as number;
+          if (v !== stopV) {
+            const kStart = vStart[v] as number;
+            const kEnd = vEnd[v] as number;
+            if (kStart < kEnd) {
+              const eh = xEdgeH[vOwner[v] as number] as Int32Array;
+              for (let k = kStart; k < kEnd; k++) {
+                const h = eh[k] as number;
+                if (h === a) {
+                  found = true;
+                  break;
+                }
+                if (mark[h] !== rStamp) {
+                  mark[h] = rStamp;
+                  if ((x[h] as number) <= xa) st[top++] = h;
+                }
+              }
+              if (found) break;
+            }
+          }
+          if (extraMark[v] === exStamp) {
+            for (let idx = extraHead[v] as number; idx !== -1; idx = extraNext[idx] as number) {
+              const h = extraTo[idx] as number;
+              if (h === a) {
+                found = true;
+                break;
+              }
+              if (mark[h] !== rStamp) {
+                mark[h] = rStamp;
+                if ((x[h] as number) <= xa) st[top++] = h;
+              }
+            }
+            if (found) break;
+          }
+        }
+        if (found) continue;
+      }
+      const idx = exLen++;
+      extraTo[idx] = b;
+      extraNext[idx] = extraMark[a] === exStamp ? (extraHead[a] as number) : -1;
+      extraMark[a] = exStamp;
+      extraHead[a] = idx;
+      if (xb < xa) {
+        x[b] = xa;
+        // Inline raise(b) with inSt dedup (guarantees top <= nv and avoids duplicate propagation).
+        qStamp++;
+        let top = 0;
+        st[top++] = b;
+        inSt[b] = qStamp;
+        while (top > 0) {
+          const v = st[--top] as number;
+          inSt[v] = 0;
+          const xv = x[v] as number;
+          if (v !== stopV) {
+            const kStart = vStart[v] as number;
+            const kEnd = vEnd[v] as number;
+            if (kStart < kEnd) {
+              const own = vOwner[v] as number;
+              const eh = xEdgeH[own] as Int32Array;
+              const el = xEdgeL[own] as Float64Array;
+              for (let k = kStart; k < kEnd; k++) {
+                const h = eh[k] as number;
+                const cand = xv + (el[k] as number);
+                if ((x[h] as number) < cand) {
+                  x[h] = cand;
+                  if (inSt[h] !== qStamp) {
+                    inSt[h] = qStamp;
+                    st[top++] = h;
+                  }
+                }
+              }
+            }
+          }
+          if (extraMark[v] === exStamp) {
+            for (let ei2 = extraHead[v] as number; ei2 !== -1; ei2 = extraNext[ei2] as number) {
+              const h = extraTo[ei2] as number;
+              if ((x[h] as number) < xv) {
+                x[h] = xv;
+                if (inSt[h] !== qStamp) {
+                  inSt[h] = qStamp;
+                  st[top++] = h;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    this.rxReachStamp = rStamp;
+    this.rxRaiseStamp = qStamp;
+    return x;
+  }
+
+  /** Computes relative child tops and total height of group g and any dirty active descendant groups. */
+  private updateY(g: number): void {
+    const m = this.m;
+    const kids = m.kids[g] as number[];
+    const active = this.active;
+    const isGroup = m.isGroup;
+    const dirty = this.yDirty;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i] as number;
+      if (active[k] && isGroup[k] && dirty[k]) this.updateY(k);
+    }
+    // Topological order u ≺ v for ABOVE/BELOW: pp[u] < pp[v], breaking ties by higher kids index.
+    const ord = this.yOrdBuf;
+    const pp = this.pp;
+    let nk = 0;
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const k = kids[i] as number;
+      if (!active[k]) continue;
+      const pk = pp[k] as number;
+      let j = nk - 1;
+      while (j >= 0 && (pp[ord[j] as number] as number) > pk) {
+        ord[j + 1] = ord[j] as number;
+        j--;
+      }
+      ord[j + 1] = k;
+      nk++;
+    }
+    const pad = g === 0 ? 0 : PAD;
+    const header = g === 0 ? 0 : GROUP_HEADER;
+    const yH = this.yH;
+    if (nk === 0) {
+      yH[g] = g === 0 ? 0 : header + 2 * PAD + EMPTY_GROUP_CONTENT.height;
+      dirty[g] = 0;
+      return;
+    }
+    const ry = this.yRel;
+    const loop = m.loop;
+    const baseTop = pad + header;
+    for (let i = 0; i < nk; i++) {
+      const k = ord[i] as number;
+      ry[k] = baseTop + (loop[k] as number);
+    }
+    const isLay = this.layered[g] !== 0;
+    const orientG = this.orient[g] as number;
+    const tightRows = this.prm.tightRows;
+    const gapFlowY = this.prm.gapFlowY;
+    const gapPeerY = this.prm.gapPeerY;
+    const gapBox = this.prm.gapBox;
+    const gapLinked = this.prm.gapLinked;
+    const bandOf = this.bandOf;
+    const pm = this.pm;
+    const mn = m.n;
+    const boxLinked = m.boxLinked;
+    const linked = m.linked;
+    let maxBot = 0;
+    for (let i = 0; i < nk; i++) {
+      const a = ord[i] as number;
+      const aGrp = isGroup[a] !== 0;
+      const aBot = (ry[a] as number) + (aGrp ? (yH[a] as number) : NH);
+      const botPad = aBot + pad;
+      if (botPad > maxBot) maxBot = botPad;
+      const pmA = pm[a] as number;
+      for (let j = i + 1; j < nk; j++) {
+        const b = ord[j] as number;
+        if (pmA < (pm[b] as number)) continue;
+        let gap: number;
+        if (aGrp || isGroup[b]) {
+          gap = boxLinked.has(a < b ? a * mn + b : b * mn + a) ? gapLinked : gapBox;
+        } else if (isLay) {
+          gap = orientG === 1 || bandOf[a] !== bandOf[b] ? gapFlowY : gapPeerY;
+        } else {
+          gap =
+            tightRows === 0 || linked.has(a < b ? a * mn + b : b * mn + a) ? gapFlowY : gapPeerY;
+        }
+        const cand = aBot + gap + (loop[b] as number);
+        if (cand > (ry[b] as number)) ry[b] = cand;
+      }
+    }
+    yH[g] = maxBot;
+    dirty[g] = 0;
   }
 
   inside(b: number, s: number): boolean {
@@ -1408,6 +2131,7 @@ export class Engine {
       for (let i = 0; i < P.length; i++) this.pp[P[i] as number] = i;
       for (let i = 0; i < M.length; i++) this.pm[M[i] as number] = i;
     }
+    this.dirtyYGroup(g);
     const fl = this.m.followers.get(g);
     if (!fl) return;
     for (const f of fl) {
@@ -1478,6 +2202,8 @@ export class Engine {
       arrays.forEach((a, i) => {
         a.set(kept[i] as typeof a);
       });
+      this.yDirty.fill(1);
+      this.xDirty.fill(1);
     };
   }
 
@@ -1549,6 +2275,7 @@ export class Engine {
       this.rootIso[c] = on ? 0 : 1;
       this.active[c] = on ? 1 : 0;
     }
+    this.dirtyYGroup(0);
   }
 
   /** Arranges the top-level parts of the piece in use. */
@@ -1785,31 +2512,34 @@ export class Engine {
     /** Static lines between two boxes standing one above the other: asked after the lines of the flow. */
     const still: number[] = [];
     this.sweep.fill(0);
+    const swStamp = ++this.sweepStamp;
+    let hasTurn = false;
+    this.lastSolveFast = false;
+    this.lastCostValid = false;
     this.setMembers(list);
-    for (let ei = 0; ei < m.edges.length; ei++) {
+    const rules = m.rulesEdges[s] as Int32Array;
+    for (let ri = 0; ri < rules.length; ri++) {
+      const ei = rules[ri] as number;
       const e = m.edges[ei] as Edge;
-      if (m.isGroup[e.u] || m.isGroup[e.v]) continue;
       if (!this.has(e.u) || !this.has(e.v)) continue;
-      if (!this.inside(e.lca, s)) continue;
-      if (e.cu === e.lca || e.cv === e.lca) continue;
-      if (!this.active[e.cu] || !this.active[e.cv]) continue;
       const r = this.rel(e.cu, e.cv);
       if (r !== ABOVE && r !== BELOW) continue;
-      const lower = r === ABOVE ? e.v : e.u;
-      const stop = r === ABOVE ? e.cv : e.cu;
-      for (
-        let g = stop === lower ? 0 : (m.parent[lower] as number);
-        g > 0;
-        g = m.parent[g] as number
-      ) {
-        const need = this.withLabels
-          ? (m.titleEnd[g] as number) + 10 - NW / 2 + (this.hasPin(g, 0) ? PIN_INSET : 0)
-          : 0;
-        if (need > PAD) {
-          push(2 * g, 2 * lower, need);
-          for (const [g2, k2] of this.alikePairs(g, lower)) push(2 * g2, 2 * k2, need);
+      if (this.withLabels) {
+        const lower = r === ABOVE ? e.v : e.u;
+        const stop = r === ABOVE ? e.cv : e.cu;
+        for (
+          let g = stop === lower ? 0 : (m.parent[lower] as number);
+          g > 0;
+          g = m.parent[g] as number
+        ) {
+          const need =
+            (m.titleEnd[g] as number) + 10 - NW / 2 + (this.hasPin(g, 0) ? PIN_INSET : 0);
+          if (need > PAD) {
+            push(2 * g, 2 * lower, need);
+            for (const [g2, k2] of this.alikePairs(g, lower)) push(2 * g2, 2 * k2, need);
+          }
+          if (g === stop) break;
         }
-        if (g === stop) break;
       }
       const box = e.lca;
       if (
@@ -1820,16 +2550,20 @@ export class Engine {
         // A folded box is read like a text: a line to a lower row runs with the reading, and its
         // end need not stand under its start. From the end of a row to the start of the next, it
         // is the turn of the line.
-        this.sweep[ei] =
+        const isTurn =
           this.bandOf[e.cv] === (this.bandOf[e.cu] as number) + 1 &&
           this.rowTail[e.cu] === 1 &&
-          this.rowHead[e.cv] === 1
-            ? 2
-            : 1;
+          this.rowHead[e.cv] === 1;
+        this.sweep[ei] = isTurn ? 2 : 1;
+        if (isTurn) {
+          this.sweepTurnMark[ei] = swStamp;
+          hasTurn = true;
+        }
       } else if (this.prm.useShared > 0 && this.sharedLine[ei] === this.prm.useShared) {
       } else if (e.kind === 0) flow.push(ei);
       else if (e.kind === 2 && this.prm.staticRule > 0) still.push(ei);
     }
+    this.curHasSweepTurn = hasTurn;
     for (const ei of still) flow.push(ei);
     if (surround && s !== 0) {
       // A line that comes down (or up) into the box from outside: its end is not left of its start.
@@ -2005,43 +2739,310 @@ export class Engine {
   /** Packs the subtree of s to the top left; the result is in gx, gr, gy, gb, with s at 0, 0. */
   solve(s: number, surround = false): void {
     const m = this.m;
+    const isGroup = m.isGroup;
+    const phantom = m.phantom;
+    const gx = this.gx;
+    const gr = this.gr;
+    const gy = this.gy;
+    const gb = this.gb;
+    if (!this.withLabels && !surround && this.fastX && this.intGapY) {
+      const sameList = this.fillBoxes(s);
+      const listLen = this.listLen;
+      const list = this.listBuf;
+      const x = this.rulesXFast(s, listLen);
+      let nodeXChanged = !sameList;
+      for (let idx = 0; idx < listLen; idx++) {
+        const b = list[idx] as number;
+        const xb = x[2 * b] as number;
+        if (isGroup[b]) {
+          gx[b] = xb;
+          gr[b] = x[2 * b + 1] as number;
+        } else {
+          if (!nodeXChanged && (gx[b] as number) !== xb) nodeXChanged = true;
+          gx[b] = xb;
+          gr[b] = xb + NW;
+        }
+      }
+      let nodeYChanged = !sameList;
+      if (sameList) {
+        if (isGroup[s]) {
+          if (this.yDirty[s]) this.updateY(s);
+          const yH = this.yH;
+          const yRel = this.yRel;
+          const parent = m.parent;
+          gy[s] = 0;
+          gb[s] = yH[s] as number;
+          for (let idx = 1; idx < listLen; idx++) {
+            const b = list[idx] as number;
+            const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+            if (isGroup[b]) {
+              gy[b] = y;
+              gb[b] = y + (yH[b] as number);
+            } else {
+              if (!nodeYChanged && (gy[b] as number) !== y) nodeYChanged = true;
+              gy[b] = y;
+              gb[b] = y + NH;
+            }
+          }
+        } else {
+          gy[s] = 0;
+          gb[s] = NH;
+        }
+        const nn = this.nNodes;
+        if (!nodeXChanged && !nodeYChanged) {
+          if (this.curHasSweepTurn) this.lastCostValid = false;
+          this.evals++;
+          return;
+        }
+        this.lastCostValid = false;
+        const byYId = this.byYId;
+        const byYTop = this.byYTop;
+        const byYLeft = this.byYLeft;
+        const byXId = this.byXId;
+        const byXLeft = this.byXLeft;
+        const byXTop = this.byXTop;
+        if (nodeYChanged) {
+          insertionSortIdx(byYId, nn, gy);
+          const nodeYLo = this.nodeYLo;
+          const nodeYHi = this.nodeYHi;
+          for (let i = 0; i < nn; i++) {
+            const idY = byYId[i] as number;
+            byYTop[i] = gy[idY] as number;
+            byYLeft[i] = gx[idY] as number;
+          }
+          let loY = 0;
+          let hiY = 0;
+          let prevTop = Number.NaN;
+          for (let i = 0; i < nn; i++) {
+            const idY = byYId[i] as number;
+            const top = byYTop[i] as number;
+            if (top !== prevTop) {
+              prevTop = top;
+              const yCenter = top + CY;
+              const yFrom = yCenter - NH + 8;
+              const yTo = yCenter - 8;
+              while (loY < nn && (byYTop[loY] as number) <= yFrom) loY++;
+              while (hiY < nn && (byYTop[hiY] as number) < yTo) hiY++;
+            }
+            nodeYLo[idY] = loY;
+            nodeYHi[idY] = hiY;
+          }
+        } else {
+          for (let i = 0; i < nn; i++) byYLeft[i] = gx[byYId[i] as number] as number;
+        }
+        if (nodeXChanged) {
+          insertionSortIdx(byXId, nn, gx);
+          const nodeXLo = this.nodeXLo;
+          const nodeXHi = this.nodeXHi;
+          for (let i = 0; i < nn; i++) {
+            const idX = byXId[i] as number;
+            byXLeft[i] = gx[idX] as number;
+            byXTop[i] = gy[idX] as number;
+          }
+          let loX = 0;
+          let hiX = 0;
+          let prevLeft = Number.NaN;
+          for (let i = 0; i < nn; i++) {
+            const idX = byXId[i] as number;
+            const left = byXLeft[i] as number;
+            if (left !== prevLeft) {
+              prevLeft = left;
+              const xCenter = left + NW / 2;
+              const xFrom = xCenter - NW + 40;
+              const xTo = xCenter - 40;
+              while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
+              while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
+            }
+            nodeXLo[idX] = loX;
+            nodeXHi[idX] = hiX;
+          }
+        } else {
+          for (let i = 0; i < nn; i++) byXTop[i] = gy[byXId[i] as number] as number;
+        }
+        this.evals++;
+        return;
+      }
+      this.lastCostValid = false;
+      this.lastSolveS = s;
+      this.lastSolveLen = listLen;
+      this.lastSolveFast = true;
+      const nodes = this.nodesBuf;
+      let nn = 0;
+      this.nodeStamp++;
+      const stamp = this.nodeStamp;
+      const nodeMark = this.nodeMark;
+      if (isGroup[s]) {
+        if (this.yDirty[s]) this.updateY(s);
+        const yH = this.yH;
+        const yRel = this.yRel;
+        const parent = m.parent;
+        gy[s] = 0;
+        gb[s] = yH[s] as number;
+        for (let idx = 1; idx < listLen; idx++) {
+          const b = list[idx] as number;
+          const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+          gy[b] = y;
+          if (isGroup[b]) {
+            gb[b] = y + (yH[b] as number);
+          } else {
+            gb[b] = y + NH;
+            if (!phantom[b]) {
+              nodes[nn++] = b;
+              nodeMark[b] = stamp;
+            }
+          }
+        }
+      } else {
+        gy[s] = 0;
+        gb[s] = NH;
+        if (!phantom[s]) {
+          nodes[nn++] = s;
+          nodeMark[s] = stamp;
+        }
+      }
+      this.rebuildNodeIndex(nn, stamp);
+      this.evals++;
+      return;
+    }
+    this.lastCostValid = false;
+    this.lastSolveFast = false;
+    const nodes = this.nodesBuf;
+    let nn = 0;
+    this.nodeStamp++;
+    const stamp = this.nodeStamp;
+    const nodeMark = this.nodeMark;
     const list = this.boxesOf(s);
     this.lastList = list;
+    this.listLen = list.length;
+    for (let i = 0; i < list.length; i++) this.listBuf[i] = list[i] as number;
     // Only the places are wanted here: what the final coordinates read of a rule is left out.
     this.lean = true;
     const x = this.rulesX(s, list, surround).x;
     const x0 = x[2 * s] as number;
     for (const b of list) {
-      this.gx[b] = (x[2 * b] as number) - x0;
-      this.gr[b] = m.isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
+      gx[b] = (x[2 * b] as number) - x0;
+      gr[b] = isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
     }
-    const cy = this.consY(list, this.gx, this.gr);
-    this.lean = false;
-    const y = this.longest(cy);
-    const y0 = y[2 * s] as number;
-    const nodes: number[] = [];
-    this.nodeStamp++;
-    for (const b of list) {
-      this.gy[b] = (y[2 * b] as number) - y0;
-      this.gb[b] = m.isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
-      if (!m.isGroup[b] && !m.phantom[b]) {
-        nodes.push(b);
-        this.nodeMark[b] = this.nodeStamp;
+    if (!this.withLabels && this.intGapY) {
+      this.lean = false;
+      if (isGroup[s]) {
+        if (this.yDirty[s]) this.updateY(s);
+        const yH = this.yH;
+        const yRel = this.yRel;
+        const parent = m.parent;
+        gy[s] = 0;
+        gb[s] = yH[s] as number;
+        for (let idx = 1; idx < list.length; idx++) {
+          const b = list[idx] as number;
+          const y = (gy[parent[b] as number] as number) + (yRel[b] as number);
+          gy[b] = y;
+          if (isGroup[b]) {
+            gb[b] = y + (yH[b] as number);
+          } else {
+            gb[b] = y + NH;
+            if (!phantom[b]) {
+              nodes[nn++] = b;
+              nodeMark[b] = stamp;
+            }
+          }
+        }
+      } else {
+        gy[s] = 0;
+        gb[s] = NH;
+        if (!phantom[s]) {
+          nodes[nn++] = s;
+          nodeMark[s] = stamp;
+        }
+      }
+    } else {
+      const cy = this.consY(list, gx, gr);
+      this.lean = false;
+      const y = this.longest(cy);
+      const y0 = y[2 * s] as number;
+      for (const b of list) {
+        gy[b] = (y[2 * b] as number) - y0;
+        gb[b] = isGroup[b] ? (y[2 * b + 1] as number) - y0 : (y[2 * b] as number) - y0 + NH;
+        if (!isGroup[b] && !phantom[b]) {
+          nodes[nn++] = b;
+          nodeMark[b] = stamp;
+        }
       }
     }
-    // The nodes by their tops and by their left edges, for `blocked`. Where they are the nodes of
-    // the last solution, that order is nearly right, and is put right by insertion.
-    let same = nodes.length === this.byY.length;
-    for (let i = 0; same && i < this.byY.length; i++)
-      same = this.nodeMark[this.byY[i] as number] === this.nodeStamp;
-    if (same) {
-      insertionSort(this.byY, this.gy);
-      insertionSort(this.byX, this.gx);
-    } else {
-      this.byY = nodes.slice().sort((a, b) => (this.gy[a] as number) - (this.gy[b] as number));
-      this.byX = nodes.sort((a, b) => (this.gx[a] as number) - (this.gx[b] as number));
-    }
+    this.rebuildNodeIndex(nn, stamp);
     this.evals++;
+  }
+
+  private rebuildNodeIndex(nn: number, stamp: number): void {
+    const gx = this.gx;
+    const gy = this.gy;
+    const nodes = this.nodesBuf;
+    const nodeMark = this.nodeMark;
+    const byYId = this.byYId;
+    const byXId = this.byXId;
+    let same = nn === this.nNodes;
+    for (let i = 0; same && i < nn; i++) same = nodeMark[byYId[i] as number] === stamp;
+    if (same) {
+      insertionSortIdx(byYId, nn, gy);
+      insertionSortIdx(byXId, nn, gx);
+    } else {
+      for (let i = 0; i < nn; i++) {
+        const b = nodes[i] as number;
+        byYId[i] = b;
+        byXId[i] = b;
+      }
+      this.nNodes = nn;
+      sortIdxByKey(byYId, nn, gy);
+      sortIdxByKey(byXId, nn, gx);
+    }
+    const byYTop = this.byYTop;
+    const byYLeft = this.byYLeft;
+    const byXLeft = this.byXLeft;
+    const byXTop = this.byXTop;
+    for (let i = 0; i < nn; i++) {
+      const idY = byYId[i] as number;
+      byYTop[i] = gy[idY] as number;
+      byYLeft[i] = gx[idY] as number;
+      const idX = byXId[i] as number;
+      byXLeft[i] = gx[idX] as number;
+      byXTop[i] = gy[idX] as number;
+    }
+    const nodeYLo = this.nodeYLo;
+    const nodeYHi = this.nodeYHi;
+    const nodeXLo = this.nodeXLo;
+    const nodeXHi = this.nodeXHi;
+    let loY = 0;
+    let hiY = 0;
+    let loX = 0;
+    let hiX = 0;
+    let prevTop = Number.NaN;
+    let prevLeft = Number.NaN;
+    for (let i = 0; i < nn; i++) {
+      const idY = byYId[i] as number;
+      const top = byYTop[i] as number;
+      if (top !== prevTop) {
+        prevTop = top;
+        const yCenter = top + CY;
+        const yFrom = yCenter - NH + 8;
+        const yTo = yCenter - 8;
+        while (loY < nn && (byYTop[loY] as number) <= yFrom) loY++;
+        while (hiY < nn && (byYTop[hiY] as number) < yTo) hiY++;
+      }
+      nodeYLo[idY] = loY;
+      nodeYHi[idY] = hiY;
+
+      const idX = byXId[i] as number;
+      const left = byXLeft[i] as number;
+      if (left !== prevLeft) {
+        prevLeft = left;
+        const xCenter = left + NW / 2;
+        const xFrom = xCenter - NW + 40;
+        const xTo = xCenter - 40;
+        while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
+        while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
+      }
+      nodeXLo[idX] = loX;
+      nodeXHi[idX] = hiX;
+    }
   }
 
   /**
@@ -2057,141 +3058,291 @@ export class Engine {
     const ox = surround ? (this.Gx[s] as number) : 0;
     const oy = surround ? (this.Gy[s] as number) : 0;
     let total = 0;
-    const seg = this.segBuf;
+    const segAy = this.segAy;
+    const segBy = this.segBy;
+    const segMinX = this.minxBuf;
+    const segMaxX = this.segMaxX;
+    const maxSeg = segAy.length;
     let ns = 0;
-    const touched: number[] = [];
+    const touched = this.touchedBuf;
+    let nTouched = 0;
     const axis = this.axisBuf;
-    const note = (b: number, slot: number): void => {
-      const k = 4 * b;
-      if (axis[k] === 0 && axis[k + 1] === 0 && axis[k + 2] === 0 && axis[k + 3] === 0)
-        touched.push(b);
-      axis[k + slot] = 1;
-    };
-    const topKidActive = (b: number): boolean => {
-      // b is inside s: every ancestor below s must be placed
-      for (let x = b; x !== s; x = m.parent[x] as number) if (!this.active[x]) return false;
-      return true;
-    };
-    for (let ei = 0; ei < m.edges.length; ei++) {
-      const e = m.edges[ei] as Edge;
-      const inU = this.inside(e.u, s) && e.u !== s;
-      const inV = this.inside(e.v, s) && e.v !== s;
-      if (!inU && !inV) continue;
-      const okU = inU && topKidActive(e.u);
-      const okV = inV && topKidActive(e.v);
-      if ((inU && !okU) || (inV && !okV)) continue;
+    const eU = m.eU;
+    const eV = m.eV;
+    const eCu = m.eCu;
+    const eCv = m.eCv;
+    const eKind = m.eKind;
+    const eMain = m.eMain;
+    const eW = m.eW;
+    const subEdges = m.subtreeEdges[s] as Int32Array;
+    const subMask = m.subtreeEdgeMask[s] as Uint8Array;
+    const isGroup = m.isGroup;
+    const gx = this.gx;
+    const gr = this.gr;
+    const gy = this.gy;
+    const gb = this.gb;
+    const memb = this.memb;
+    const mId = this.membId;
+    const pp = this.pp;
+    const pm = this.pm;
+    const pinSide = this.pinSide;
+    const mountTurn = prm.mountTurn;
+    const checkMount = mountTurn > 0 && this.hasAnyPin;
+    const sweepTurnMark = this.sweepTurnMark;
+    const swStamp = this.sweepStamp;
+    const hasTurn = this.curHasSweepTurn;
+    const reuseGeom = !surround && this.lastCostValid && this.lastCostS === s && !hasTurn;
+    const useBlockedFast = !surround && this.fastX && this.intGapY && this.noPhantomEdges;
+    const lastHit = this.lastHit;
+    const useShared = prm.useShared;
+    const sharedLine = this.sharedLine;
+    const prmMu = prm.mu;
+    const prmBlock = prm.block;
+    const prmMain = prm.main;
+    const prmSweepLen = prm.sweepLen;
+    const prmStaticDir = prm.staticDir;
+    const prmLeftFix = prm.leftFix;
+    const prmLeftPer = prm.leftPer;
+    const prmUpFix = prm.upFix;
+    const prmUpPer = prm.upPer;
+    for (let si = 0; si < subEdges.length; si++) {
+      const ei = subEdges[si] as number;
+      const mask = subMask[si] as number;
+      const u = eU[ei] as number;
+      const v = eV[ei] as number;
+      if (mask === 19) {
+        // Common fast path: both endpoints active nodes strictly inside s (inU && inV && !uGrp && !vGrp && cu!=lca && cv!=lca).
+        if (memb[u] !== mId || memb[v] !== mId) continue;
+        const kind = eKind[ei] as number;
+        const cu = eCu[ei] as number;
+        const cv = eCv[ei] as number;
+        let r = -1;
+        let goesUp = false;
+        if (checkMount) {
+          const su = pinSide[u] as number;
+          const sv = pinSide[v] as number;
+          if (su >= 0 || sv >= 0) {
+            r =
+              (pp[cu] as number) < (pp[cv] as number)
+                ? (pm[cu] as number) < (pm[cv] as number)
+                  ? LEFT
+                  : ABOVE
+                : (pm[cv] as number) < (pm[cu] as number)
+                  ? RIGHT
+                  : BELOW;
+            const fromV = r === LEFT ? 0 : r === RIGHT ? 1 : r === ABOVE ? 2 : 3;
+            if (su >= 0 && cu !== u) {
+              const seen = fromV ^ 1;
+              total += su === seen ? 0 : (su ^ 1) === seen ? 4 * mountTurn : mountTurn;
+            }
+            if (sv >= 0 && cv !== v) {
+              total += sv === fromV ? 0 : (sv ^ 1) === fromV ? 4 * mountTurn : mountTurn;
+            }
+          }
+        }
+        if (kind !== 1) {
+          if (r < 0) {
+            r =
+              (pp[cu] as number) < (pp[cv] as number)
+                ? (pm[cu] as number) < (pm[cv] as number)
+                  ? LEFT
+                  : ABOVE
+                : (pm[cv] as number) < (pm[cu] as number)
+                  ? RIGHT
+                  : BELOW;
+          }
+          goesUp = r === BELOW;
+          if (kind === 0) {
+            const vertical = r === ABOVE || r === BELOW ? 1 : 0;
+            const ku = 4 * cu;
+            if (axis[ku] === 0 && axis[ku + 1] === 0 && axis[ku + 2] === 0 && axis[ku + 3] === 0)
+              touched[nTouched++] = cu;
+            axis[ku + 2 + vertical] = 1;
+            const kv = 4 * cv;
+            if (axis[kv] === 0 && axis[kv + 1] === 0 && axis[kv + 2] === 0 && axis[kv + 3] === 0)
+              touched[nTouched++] = cv;
+            axis[kv + vertical] = 1;
+            if (eMain[ei] && r === ABOVE) total += prmMain;
+          }
+        }
+        const ux = ox + (gx[u] as number) + NW / 2;
+        const uy = oy + (gy[u] as number) + CY;
+        const vx = ox + (gx[v] as number) + NW / 2;
+        const vy = oy + (gy[v] as number) + CY;
+        const dx = vx - ux;
+        const dy = vy - uy;
+        const turn = hasTurn && sweepTurnMark[ei] === swStamp;
+        total +=
+          (eW[ei] as number) *
+          (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
+        if (!turn) {
+          let hit: number;
+          if (reuseGeom) {
+            hit = lastHit[si] as number;
+          } else {
+            hit = useBlockedFast
+              ? this.blockedFast(u, v, ux, uy, vx, vy)
+              : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
+            lastHit[si] = hit;
+          }
+          if (hit > 0) total += prmBlock * (1 + 0.25 * (hit - 1));
+          if (!reuseGeom && ns < maxSeg) {
+            if (ux <= vx) {
+              segMinX[ns] = ux;
+              segAy[ns] = uy;
+              segMaxX[ns] = vx;
+              segBy[ns] = vy;
+            } else {
+              segMinX[ns] = vx;
+              segAy[ns] = vy;
+              segMaxX[ns] = ux;
+              segBy[ns] = uy;
+            }
+            ns++;
+          }
+        }
+        if (kind !== 1 && !(useShared > 0 && sharedLine[ei] === useShared)) {
+          const share = kind === 0 ? 1 : prmStaticDir;
+          if (dx < -8 && !turn) total += share * (prmLeftFix + (prmLeftPer * -dx) / px);
+          if (goesUp) total += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
+        }
+        continue;
+      }
+      const inU = (mask & 1) !== 0;
+      const inV = (mask & 2) !== 0;
+      if ((inU && memb[u] !== mId) || (inV && memb[v] !== mId)) continue;
+      const kind = eKind[ei] as number;
       let ux: number;
       let uy: number;
       let vx: number;
       let vy: number;
       let goesUp = false;
-      if (inU && inV && e.cu !== e.lca && e.cv !== e.lca && prm.mountTurn > 0) {
-        // A node on a border sends its lines straight out. One that must run along the border
-        // costs, and one that must go round the group to the far side costs four times that.
-        const su = this.pinSide[e.u] as number;
-        const sv = this.pinSide[e.v] as number;
-        if (su >= 0 || sv >= 0) {
-          const r = this.rel(e.cu, e.cv);
-          // where the other end stands, seen from v: 0 left, 1 right, 2 above, 3 below
-          const fromV = r === LEFT ? 0 : r === RIGHT ? 1 : r === ABOVE ? 2 : 3;
-          const turn = (side: number, seen: number): number =>
-            side === seen ? 0 : (side ^ 1) === seen ? 4 * prm.mountTurn : prm.mountTurn;
-          if (su >= 0 && e.cu !== e.u) total += turn(su, fromV ^ 1);
-          if (sv >= 0 && e.cv !== e.v) total += turn(sv, fromV);
+      if ((mask & 19) === 19) {
+        const cu = eCu[ei] as number;
+        const cv = eCv[ei] as number;
+        let r = -1;
+        if (checkMount) {
+          const su = pinSide[u] as number;
+          const sv = pinSide[v] as number;
+          if (su >= 0 || sv >= 0) {
+            r =
+              (pp[cu] as number) < (pp[cv] as number)
+                ? (pm[cu] as number) < (pm[cv] as number)
+                  ? LEFT
+                  : ABOVE
+                : (pm[cv] as number) < (pm[cu] as number)
+                  ? RIGHT
+                  : BELOW;
+            const fromV = r === LEFT ? 0 : r === RIGHT ? 1 : r === ABOVE ? 2 : 3;
+            if (su >= 0 && cu !== u) {
+              const seen = fromV ^ 1;
+              total += su === seen ? 0 : (su ^ 1) === seen ? 4 * mountTurn : mountTurn;
+            }
+            if (sv >= 0 && cv !== v) {
+              total += sv === fromV ? 0 : (sv ^ 1) === fromV ? 4 * mountTurn : mountTurn;
+            }
+          }
+        }
+        if (kind !== 1) {
+          if (r < 0) {
+            r =
+              (pp[cu] as number) < (pp[cv] as number)
+                ? (pm[cu] as number) < (pm[cv] as number)
+                  ? LEFT
+                  : ABOVE
+                : (pm[cv] as number) < (pm[cu] as number)
+                  ? RIGHT
+                  : BELOW;
+          }
+          goesUp = r === BELOW;
+          if (kind === 0) {
+            const vertical = r === ABOVE || r === BELOW ? 1 : 0;
+            const ku = 4 * cu;
+            if (axis[ku] === 0 && axis[ku + 1] === 0 && axis[ku + 2] === 0 && axis[ku + 3] === 0)
+              touched[nTouched++] = cu;
+            axis[ku + 2 + vertical] = 1;
+            const kv = 4 * cv;
+            if (axis[kv] === 0 && axis[kv + 1] === 0 && axis[kv + 2] === 0 && axis[kv + 3] === 0)
+              touched[nTouched++] = cv;
+            axis[kv + vertical] = 1;
+            if (eMain[ei] && r === ABOVE) total += prmMain;
+          }
         }
       }
-      if (e.kind !== 1 && inU && inV && e.cu !== e.lca && e.cv !== e.lca) {
-        // across (0) or down (1): how the two children that hold the ends stand to each other
-        const r = this.rel(e.cu, e.cv);
-        goesUp = r === BELOW;
-        if (e.kind === 0) {
-          const vertical = r === ABOVE || r === BELOW ? 1 : 0;
-          note(e.cu, 2 + vertical);
-          note(e.cv, vertical);
-          // The line a reader follows first runs to the right.
-          if (e.main && r === ABOVE) total += prm.main;
-        }
-      }
+      const uGrp = (mask & 4) !== 0;
+      const vGrp = (mask & 8) !== 0;
       if (inU) {
-        ux =
-          ox +
-          (m.isGroup[e.u]
-            ? ((this.gx[e.u] as number) + (this.gr[e.u] as number)) / 2
-            : (this.gx[e.u] as number) + NW / 2);
-        uy =
-          oy +
-          (m.isGroup[e.u]
-            ? ((this.gy[e.u] as number) + (this.gb[e.u] as number)) / 2
-            : (this.gy[e.u] as number) + CY);
+        ux = ox + (uGrp ? ((gx[u] as number) + (gr[u] as number)) / 2 : (gx[u] as number) + NW / 2);
+        uy = oy + (uGrp ? ((gy[u] as number) + (gb[u] as number)) / 2 : (gy[u] as number) + CY);
       } else if (surround) {
-        ux = m.isGroup[e.u]
-          ? ((this.Gx[e.u] as number) + (this.Gr[e.u] as number)) / 2
-          : (this.Gx[e.u] as number) + NW / 2;
-        uy = m.isGroup[e.u]
-          ? ((this.Gy[e.u] as number) + (this.Gb[e.u] as number)) / 2
-          : (this.Gy[e.u] as number) + CY;
+        ux = uGrp
+          ? ((this.Gx[u] as number) + (this.Gr[u] as number)) / 2
+          : (this.Gx[u] as number) + NW / 2;
+        uy = uGrp
+          ? ((this.Gy[u] as number) + (this.Gb[u] as number)) / 2
+          : (this.Gy[u] as number) + CY;
       } else {
-        // hint: what comes in comes from the left
-        if (e.kind === 0 && !m.isGroup[e.v])
-          total += prm.hint * e.w * ((this.gx[e.v] as number) / px);
+        if (kind === 0 && !vGrp) total += prm.hint * (eW[ei] as number) * ((gx[v] as number) / px);
         continue;
       }
       if (inV) {
-        vx =
-          ox +
-          (m.isGroup[e.v]
-            ? ((this.gx[e.v] as number) + (this.gr[e.v] as number)) / 2
-            : (this.gx[e.v] as number) + NW / 2);
-        vy =
-          oy +
-          (m.isGroup[e.v]
-            ? ((this.gy[e.v] as number) + (this.gb[e.v] as number)) / 2
-            : (this.gy[e.v] as number) + CY);
+        vx = ox + (vGrp ? ((gx[v] as number) + (gr[v] as number)) / 2 : (gx[v] as number) + NW / 2);
+        vy = oy + (vGrp ? ((gy[v] as number) + (gb[v] as number)) / 2 : (gy[v] as number) + CY);
       } else if (surround) {
-        vx = m.isGroup[e.v]
-          ? ((this.Gx[e.v] as number) + (this.Gr[e.v] as number)) / 2
-          : (this.Gx[e.v] as number) + NW / 2;
-        vy = m.isGroup[e.v]
-          ? ((this.Gy[e.v] as number) + (this.Gb[e.v] as number)) / 2
-          : (this.Gy[e.v] as number) + CY;
+        vx = vGrp
+          ? ((this.Gx[v] as number) + (this.Gr[v] as number)) / 2
+          : (this.Gx[v] as number) + NW / 2;
+        vy = vGrp
+          ? ((this.Gy[v] as number) + (this.Gb[v] as number)) / 2
+          : (this.Gy[v] as number) + CY;
       } else {
-        // hint: what goes out goes out to the right
-        if (e.kind === 0 && !m.isGroup[e.u]) {
-          total += prm.hint * e.w * (((this.gr[s] as number) - (this.gx[e.u] as number) - NW) / px);
+        if (kind === 0 && !uGrp) {
+          total +=
+            prm.hint * (eW[ei] as number) * (((gr[s] as number) - (gx[u] as number) - NW) / px);
         }
         continue;
       }
       const dx = vx - ux;
       const dy = vy - uy;
-      // The turn from the end of a row to the start of the next is drawn between the rows and
-      // read as a jump: it costs as a change of direction and as a step down, a part of the way
-      // back across counts, and nothing stands in its way.
-      const turn = this.sweep[ei] === 2;
+      const turn = hasTurn && sweepTurnMark[ei] === swStamp;
       total +=
-        e.w * (((turn ? prm.sweepLen : 1) * Math.abs(dx)) / px + (prm.mu * Math.abs(dy)) / py);
-      if (inU && inV && !turn && !m.isGroup[e.u] && !m.isGroup[e.v]) {
-        const hit = this.blocked(e.u, e.v, ux - ox, uy - oy, vx - ox, vy - oy);
-        if (hit > 0) total += prm.block * (1 + 0.25 * (hit - 1));
-        if (6 * ns + 6 <= seg.length) {
-          seg[6 * ns] = ux;
-          seg[6 * ns + 1] = uy;
-          seg[6 * ns + 2] = vx;
-          seg[6 * ns + 3] = vy;
-          seg[6 * ns + 4] = e.u;
-          seg[6 * ns + 5] = e.v;
+        (eW[ei] as number) *
+        (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
+      if (inU && inV && !turn && !uGrp && !vGrp) {
+        let hit: number;
+        if (reuseGeom) {
+          hit = lastHit[si] as number;
+        } else {
+          hit = useBlockedFast
+            ? this.blockedFast(u, v, ux, uy, vx, vy)
+            : this.blocked(u, v, ux - ox, uy - oy, vx - ox, vy - oy);
+          lastHit[si] = hit;
+        }
+        if (hit > 0) total += prmBlock * (1 + 0.25 * (hit - 1));
+        if (!reuseGeom && ns < maxSeg) {
+          if (ux <= vx) {
+            segMinX[ns] = ux;
+            segAy[ns] = uy;
+            segMaxX[ns] = vx;
+            segBy[ns] = vy;
+          } else {
+            segMinX[ns] = vx;
+            segAy[ns] = vy;
+            segMaxX[ns] = ux;
+            segBy[ns] = uy;
+          }
           ns++;
         }
       }
-      const free = prm.useShared > 0 && this.sharedLine[ei] === prm.useShared;
-      if (e.kind !== 1 && !free && !m.isGroup[e.u] && !m.isGroup[e.v]) {
-        const share = e.kind === 0 ? 1 : prm.staticDir;
-        // The turn of a folded box runs with the reading, like the next line of a text.
-        if (dx < -8 && !turn) total += share * (prm.leftFix + (prm.leftPer * -dx) / px);
-        if (goesUp) total += share * (prm.upFix + (prm.upPer * Math.abs(dy)) / py);
+      const free = useShared > 0 && sharedLine[ei] === useShared;
+      if (kind !== 1 && !free && !uGrp && !vGrp) {
+        const share = kind === 0 ? 1 : prmStaticDir;
+        if (dx < -8 && !turn) total += share * (prmLeftFix + (prmLeftPer * -dx) / px);
+        if (goesUp) total += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
       }
     }
-    for (const b of touched) {
-      const k = 4 * b;
+    for (let ti = 0; ti < nTouched; ti++) {
+      const k = 4 * (touched[ti] as number);
       const hin = axis[k] as number;
       const vin = axis[k + 1] as number;
       const hout = axis[k + 2] as number;
@@ -2203,47 +3354,113 @@ export class Engine {
       axis[k + 3] = 0;
     }
     // Lines that cross: only pairs whose spans across overlap are looked at.
-    if (prm.cross > 0 && ns > 1) {
+    if (reuseGeom) {
+      if (prm.cross > 0 && this.lastCrossings > 0) total += prm.cross * this.lastCrossings;
+    } else if (prm.cross > 0 && ns > 1) {
       const ord = this.ordBuf;
-      const minx = this.minxBuf;
-      for (let i = 0; i < ns; i++) {
-        ord[i] = i;
-        minx[i] = Math.min(seg[6 * i] as number, seg[6 * i + 2] as number);
+      if (ns === this.lastSegN && s === this.lastSegS) {
+        if (!insertionSortIdxBounded(ord, ns, segMinX, 4 * ns)) {
+          quicksortIdx(ord, 0, ns - 1, segMinX);
+        }
+      } else {
+        for (let i = 0; i < ns; i++) ord[i] = i;
+        sortIdxByKey(ord, ns, segMinX);
+        this.lastSegS = s;
+        this.lastSegN = ns;
       }
-      const order = ord.subarray(0, ns).sort((a, b) => (minx[a] as number) - (minx[b] as number));
-      let crossings = 0;
+      const pMinX = this.pMinX;
+      const pMaxX = this.pMaxX;
+      const pMinY = this.pMinY;
+      const pMaxY = this.pMaxY;
+      const pAy = this.pAy;
+      const pBy = this.pBy;
+      const pDx = this.pDx;
+      const pDy = this.pDy;
+      const pC = this.pC;
       for (let oi = 0; oi < ns; oi++) {
-        const i = order[oi] as number;
-        const ax = seg[6 * i] as number;
-        const ay = seg[6 * i + 1] as number;
-        const bx = seg[6 * i + 2] as number;
-        const by = seg[6 * i + 3] as number;
-        const au = seg[6 * i + 4] as number;
-        const av = seg[6 * i + 5] as number;
-        const amaxx = Math.max(ax, bx);
-        const aminy = Math.min(ay, by);
-        const amaxy = Math.max(ay, by);
-        for (let oj = oi + 1; oj < ns; oj++) {
-          const j = order[oj] as number;
-          if ((minx[j] as number) >= amaxx) break;
-          const cx = seg[6 * j] as number;
-          const cy = seg[6 * j + 1] as number;
-          const dx = seg[6 * j + 2] as number;
-          const dy = seg[6 * j + 3] as number;
-          if (Math.max(cy, dy) <= aminy || Math.min(cy, dy) >= amaxy) continue;
-          const cu = seg[6 * j + 4] as number;
-          const cv = seg[6 * j + 5] as number;
-          if (cu === au || cu === av || cv === au || cv === av) continue;
-          const d1 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-          const d2 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
-          if ((d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0) || d1 === 0 || d2 === 0) continue;
-          const d3 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
-          const d4 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
-          if ((d3 > 0 && d4 > 0) || (d3 < 0 && d4 < 0) || d3 === 0 || d4 === 0) continue;
-          crossings++;
+        const i = ord[oi] as number;
+        const ax = segMinX[i] as number;
+        const bx = segMaxX[i] as number;
+        const ay = segAy[i] as number;
+        const by = segBy[i] as number;
+        const dx = bx - ax;
+        const dy = by - ay;
+        pMinX[oi] = ax;
+        pMaxX[oi] = bx;
+        pMinY[oi] = Math.min(ay, by);
+        pMaxY[oi] = Math.max(ay, by);
+        pAy[oi] = ay;
+        pBy[oi] = by;
+        pDx[oi] = dx;
+        pDy[oi] = dy;
+        pC[oi] = dy * ax - dx * ay;
+      }
+      let crossings = 0;
+      const exactInt =
+        this.fastX && this.intGapY && (gr[s] as number) < 1e7 && (gb[s] as number) < 1e7;
+      for (let oi = 0; oi < ns - 1; oi++) {
+        const amaxx = pMaxX[oi] as number;
+        if ((pMinX[oi + 1] as number) >= amaxx) continue;
+        const aminy = pMinY[oi] as number;
+        const amaxy = pMaxY[oi] as number;
+        const ax = pMinX[oi] as number;
+        const ay = pAy[oi] as number;
+        const by = pBy[oi] as number;
+        const abx = pDx[oi] as number;
+        const aby = pDy[oi] as number;
+        if (exactInt) {
+          if (aby === 0) {
+            // Horizontal segment (abx > 0 since pMinX[oi+1] < amaxx): strict Y straddle excludes shared endpoints and guarantees d1*d2 < 0.
+            for (let oj = oi + 1; oj < ns; oj++) {
+              if ((pMinX[oj] as number) >= amaxx) break;
+              if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
+              const cdy = pDy[oj] as number;
+              const d3 = (pDx[oj] as number) * ay - cdy * ax + (pC[oj] as number);
+              const d4 = d3 - cdy * abx;
+              if (d3 * d4 >= 0) continue;
+              crossings++;
+            }
+          } else {
+            // Shared endpoints automatically satisfy d1 === 0 or d2 === 0 -> d1 * d2 === 0 >= 0.
+            const cA = pC[oi] as number;
+            for (let oj = oi + 1; oj < ns; oj++) {
+              const cx = pMinX[oj] as number;
+              if (cx >= amaxx) break;
+              if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
+              const d1 = abx * (pAy[oj] as number) - aby * cx + cA;
+              const d2 = abx * (pBy[oj] as number) - aby * (pMaxX[oj] as number) + cA;
+              if (d1 * d2 >= 0) continue;
+              const cdx = pDx[oj] as number;
+              const cdy = pDy[oj] as number;
+              const cC = pC[oj] as number;
+              const d3 = cdx * ay - cdy * ax + cC;
+              const d4 = cdx * by - cdy * amaxx + cC;
+              if (d3 * d4 >= 0) continue;
+              crossings++;
+            }
+          }
+        } else {
+          for (let oj = oi + 1; oj < ns; oj++) {
+            const cx = pMinX[oj] as number;
+            if (cx >= amaxx) break;
+            if ((pMaxY[oj] as number) <= aminy || (pMinY[oj] as number) >= amaxy) continue;
+            const cy = pAy[oj] as number;
+            const d1 = abx * (cy - ay) - aby * (cx - ax);
+            const d2 = abx * ((pBy[oj] as number) - ay) - aby * ((pMaxX[oj] as number) - ax);
+            if ((d1 <= 0 && d2 <= 0) || (d1 >= 0 && d2 >= 0)) continue;
+            const cdx = pDx[oj] as number;
+            const cdy = pDy[oj] as number;
+            const d3 = cdx * (ay - cy) - cdy * (ax - cx);
+            const d4 = cdx * (by - cy) - cdy * (amaxx - cx);
+            if ((d3 <= 0 && d4 <= 0) || (d3 >= 0 && d4 >= 0)) continue;
+            crossings++;
+          }
         }
       }
+      this.lastCrossings = crossings;
       total += prm.cross * crossings;
+    } else {
+      this.lastCrossings = 0;
     }
     // Groups written `like` one another stand one above the other, the first on top.
     for (const [a, b] of this.alike) {
@@ -2277,63 +3494,173 @@ export class Engine {
     // Unused room inside the boxes.
     {
       const area = this.areaBuf;
-      const list = this.lastList;
-      for (const b of list) area[b] = 0;
-      for (const b of list) {
+      const list = this.listBuf;
+      const listLen = this.listLen;
+      for (let i = 0; i < listLen; i++) area[list[i] as number] = 0;
+      for (let i = 0; i < listLen; i++) {
+        const b = list[i] as number;
         if (b === s) continue;
         const p = m.parent[b] as number;
         area[p] =
           (area[p] as number) +
-          ((this.gr[b] as number) - (this.gx[b] as number)) *
-            ((this.gb[b] as number) - (this.gy[b] as number));
+          ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
       }
       let dead = 0;
-      for (const b of list) {
-        if (!m.isGroup[b] || (area[b] as number) === 0) continue;
+      for (let i = 0; i < listLen; i++) {
+        const b = list[i] as number;
+        if (!isGroup[b] || (area[b] as number) === 0) continue;
         dead +=
-          ((this.gr[b] as number) - (this.gx[b] as number)) *
-            ((this.gb[b] as number) - (this.gy[b] as number)) -
+          ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number)) -
           (area[b] as number);
       }
       total += (prm.dead * dead) / (px * py);
     }
     total +=
       prm.area *
-      (((this.gr[s] as number) - (this.gx[s] as number)) / px +
-        (prm.mu * ((this.gb[s] as number) - (this.gy[s] as number))) / py);
+      (((gr[s] as number) - (gx[s] as number)) / px +
+        (prm.mu * ((gb[s] as number) - (gy[s] as number))) / py);
     if (s === 0) {
-      const w = (this.gr[0] as number) - (this.gx[0] as number);
-      const h = (this.gb[0] as number) - (this.gy[0] as number);
+      const w = (gr[0] as number) - (gx[0] as number);
+      const h = (gb[0] as number) - (gy[0] as number);
       if (h > 0 && w > 2400 && w / h > prm.wide) total += prm.strip * (w / h - prm.wide);
       if (w > 0 && h > 1800 && h / w > prm.tall) total += prm.strip * 3 * (h / w - prm.tall);
     }
+    if (!surround && this.lastSolveFast && !hasTurn) {
+      this.lastCostValid = true;
+      this.lastCostS = s;
+    } else {
+      this.lastCostValid = false;
+    }
     return total;
+  }
+
+  /**
+   * Fast exact obstacle count for non-phantom active node pair (u, v) using precomputed O(1) band ranges.
+   * Avoids reading node IDs by subtracting the exact count (1 or 2) of endpoints inside each band,
+   * and aborts the second L-path as soon as its count reaches the first path's count `a`.
+   */
+  private blockedFast(
+    u: number,
+    v: number,
+    ux: number,
+    uy: number,
+    vx: number,
+    vy: number,
+  ): number {
+    const dy = vy - uy;
+    const dyAbs = Math.abs(dy);
+    if (dyAbs <= 8) {
+      const s = this.nodeYLo[u] as number;
+      const e = this.nodeYHi[u] as number;
+      if (e - s <= 2) return 0;
+      const bxLo = Math.min(ux, vx) - (NW - 40);
+      const bxHi = Math.max(ux, vx) - 40;
+      const byYLeft = this.byYLeft;
+      let c = -2;
+      for (let i = s; i < e; i++) {
+        const bx = byYLeft[i] as number;
+        if ((bx - bxLo) * (bxHi - bx) > 0) c++;
+      }
+      return c;
+    }
+    const dxAbs = Math.abs(ux - vx);
+    if (dxAbs <= 8) {
+      const s = this.nodeXLo[u] as number;
+      const e = this.nodeXHi[u] as number;
+      if (e - s <= 2) return 0;
+      const byLo = Math.min(uy, vy) - (NH - 8);
+      const byHi = Math.max(uy, vy) - 8;
+      const byXTop = this.byXTop;
+      let c = -2;
+      for (let i = s; i < e; i++) {
+        const by = byXTop[i] as number;
+        if ((by - byLo) * (byHi - by) > 0) c++;
+      }
+      return c;
+    }
+    const yBandLo = CY - NH + 8;
+    const yBandHi = CY - 8;
+    const subHu = dy > yBandLo && dy < yBandHi ? 2 : 1;
+    const subHv = -dy > yBandLo && -dy < yBandHi ? 2 : 1;
+    const subV = dxAbs < NW / 2 - 40 ? 2 : 1;
+    const bxLo = Math.min(ux, vx) - (NW - 40);
+    const bxHi = Math.max(ux, vx) - 40;
+    const byLo = Math.min(uy, vy) - (NH - 8);
+    const byHi = Math.max(uy, vy) - 8;
+    const byYLeft = this.byYLeft;
+    const byXTop = this.byXTop;
+    const nodeYLo = this.nodeYLo;
+    const nodeYHi = this.nodeYHi;
+    const nodeXLo = this.nodeXLo;
+    const nodeXHi = this.nodeXHi;
+    let a = 0;
+    const hs1 = nodeYLo[u] as number;
+    const he1 = nodeYHi[u] as number;
+    if (he1 - hs1 > subHu) {
+      a = -subHu;
+      for (let i = hs1; i < he1; i++) {
+        const bx = byYLeft[i] as number;
+        if ((bx - bxLo) * (bxHi - bx) > 0) a++;
+      }
+    }
+    const vs1 = nodeXLo[v] as number;
+    const ve1 = nodeXHi[v] as number;
+    if (ve1 - vs1 > subV) {
+      a -= subV;
+      for (let i = vs1; i < ve1; i++) {
+        const by = byXTop[i] as number;
+        if ((by - byLo) * (byHi - by) > 0) a++;
+      }
+    }
+    if (a === 0) return 0;
+    let b = 0;
+    const vs2 = nodeXLo[u] as number;
+    const ve2 = nodeXHi[u] as number;
+    if (ve2 - vs2 > subV) {
+      b = -subV;
+      for (let i = vs2; i < ve2; i++) {
+        const by = byXTop[i] as number;
+        if ((by - byLo) * (byHi - by) > 0 && ++b >= a) return a;
+      }
+    }
+    const hs2 = nodeYLo[v] as number;
+    const he2 = nodeYHi[v] as number;
+    if (he2 - hs2 > subHv) {
+      b -= subHv;
+      for (let i = hs2; i < he2; i++) {
+        const bx = byYLeft[i] as number;
+        if ((bx - bxLo) * (bxHi - bx) > 0 && ++b >= a) return a;
+      }
+    }
+    return b;
   }
 
   /** How many nodes stand in the way of the straight (or once-bent) line from u to v. */
   /** How many nodes a line across at height y, from x1 to x2, runs through; u and v are its ends. */
   hitH(u: number, v: number, y: number, x1: number, x2: number): number {
-    const byY = this.byY;
-    const gx = this.gx;
-    const gy = this.gy;
+    const byYTop = this.byYTop;
+    const byYLeft = this.byYLeft;
+    const byYId = this.byYId;
+    const nn = this.nNodes;
     const lo = Math.min(x1, x2);
     const hi = Math.max(x1, x2);
     // nodes whose top is in (y - NH + 8, y - 8)
     const from = y - NH + 8;
+    const to = y - 8;
     let a = 0;
-    let b = byY.length;
+    let b = nn;
     while (a < b) {
       const mid = (a + b) >> 1;
-      if ((gy[byY[mid] as number] as number) <= from) a = mid + 1;
+      if ((byYTop[mid] as number) <= from) a = mid + 1;
       else b = mid;
     }
     let c = 0;
-    for (let i = a; i < byY.length; i++) {
-      const nd = byY[i] as number;
-      if ((gy[nd] as number) >= y - 8) break;
+    for (let i = a; i < nn; i++) {
+      if ((byYTop[i] as number) >= to) break;
+      const bx = byYLeft[i] as number;
+      if (hi <= bx + 40 || lo >= bx + (NW - 40)) continue;
+      const nd = byYId[i] as number;
       if (nd === u || nd === v) continue;
-      const bx = gx[nd] as number;
-      if (hi <= bx + 40 || lo >= bx + NW - 40) continue;
       c++;
     }
     return c;
@@ -2341,26 +3668,28 @@ export class Engine {
 
   /** How many nodes a line down at x, from y1 to y2, runs through; u and v are its ends. */
   hitV(u: number, v: number, x: number, y1: number, y2: number): number {
-    const byX = this.byX;
-    const gx = this.gx;
-    const gy = this.gy;
+    const byXLeft = this.byXLeft;
+    const byXTop = this.byXTop;
+    const byXId = this.byXId;
+    const nn = this.nNodes;
     const lo = Math.min(y1, y2);
     const hi = Math.max(y1, y2);
     const from = x - NW + 40;
+    const to = x - 40;
     let a = 0;
-    let b = byX.length;
+    let b = nn;
     while (a < b) {
       const mid = (a + b) >> 1;
-      if ((gx[byX[mid] as number] as number) <= from) a = mid + 1;
+      if ((byXLeft[mid] as number) <= from) a = mid + 1;
       else b = mid;
     }
     let c = 0;
-    for (let i = a; i < byX.length; i++) {
-      const nd = byX[i] as number;
-      if ((gx[nd] as number) >= x - 40) break;
+    for (let i = a; i < nn; i++) {
+      if ((byXLeft[i] as number) >= to) break;
+      const by = byXTop[i] as number;
+      if (hi <= by + 8 || lo >= by + (NH - 8)) continue;
+      const nd = byXId[i] as number;
       if (nd === u || nd === v) continue;
-      const by = gy[nd] as number;
-      if (hi <= by + 8 || lo >= by + NH - 8) continue;
       c++;
     }
     return c;
@@ -2371,7 +3700,9 @@ export class Engine {
     if (Math.abs(ux - vx) <= 8) return this.hitV(u, v, ux, uy, vy);
     const a = this.hitH(u, v, uy, ux, vx) + this.hitV(u, v, vx, uy, vy);
     if (a === 0) return 0;
-    const b = this.hitV(u, v, ux, uy, vy) + this.hitH(u, v, vy, ux, vx);
+    const b1 = this.hitV(u, v, ux, uy, vy);
+    if (b1 >= a) return a;
+    const b = b1 + this.hitH(u, v, vy, ux, vx);
     return Math.min(a, b);
   }
 
@@ -2511,6 +3842,9 @@ export class Engine {
     scope: number,
     cb: (cost: number, i: number, j: number, v: number, ranks?: number[][]) => void,
     refit = false,
+    skipI = -1,
+    skipJ = -1,
+    skipV = -2,
   ): void {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
@@ -2520,9 +3854,12 @@ export class Engine {
     this.active[c] = 1;
     for (const v of this.variants(c)) {
       this.setVariant(c, v);
+      const sameV = skipI >= 0 && (v < 0 || v === skipV);
       for (const i of ci) {
         P.splice(i, 0, c);
+        const sameVI = sameV && i === skipI;
         for (const j of cj) {
+          if (sameVI && j === skipJ) continue;
           M.splice(j, 0, c);
           this.reindex(g);
           let cost = this.evaluate(scope, false);
@@ -2641,6 +3978,7 @@ export class Engine {
     );
     const iso = all.filter((c) => !m.connected[c]);
     for (const c of all) this.active[c] = 0;
+    this.dirtyYGroup(g);
     interface State {
       P: number[];
       M: number[];
@@ -2883,6 +4221,7 @@ export class Engine {
       let bestCost = base - 1e-6;
       let found = false;
       let order: number[][] | undefined;
+      const refit = this.prm.useShared > 0 && this.isShared[c] === this.prm.useShared;
       this.tryPlaces(
         g,
         c,
@@ -2897,7 +4236,10 @@ export class Engine {
             found = true;
           }
         },
-        this.prm.useShared > 0 && this.isShared[c] === this.prm.useShared,
+        refit,
+        refit ? -1 : oi,
+        refit ? -1 : oj,
+        refit ? -2 : ov,
       );
       this.setVariant(c, bv);
       if (order) {
@@ -2922,10 +4264,8 @@ export class Engine {
   foldIfTooLarge(g: number): boolean {
     if (this.prm.fold <= 0 || this.layered[g]) return false;
     const m = this.m;
-    const plain = this.evaluate(0, false);
-    const over = this.over(0);
-    if (over <= 1 + 1e-6) return false;
     const all = this.coreKids(g);
+    if (all.length <= 2) return false;
     const conn = this.flowOrder(
       g,
       all.filter((c) => m.connected[c]),
@@ -2933,6 +4273,9 @@ export class Engine {
     if (conn.length <= 2) return false;
     const stages = this.stagesOf(g, conn);
     if (stages.length < 2 || stages.length !== conn.length) return false;
+    const plain = this.evaluate(0, false);
+    const over = this.over(0);
+    if (over <= 1 + 1e-6) return false;
     const P0 = this.P[g] as number[];
     const M0 = this.M[g] as number[];
     const was: Array<[number, number]> = [];
@@ -2959,13 +4302,30 @@ export class Engine {
   }
 
   improveLayered(g: number): boolean {
+    const ranks = this.ranks[g] as number[][];
+    const o = this.orient[g] as number;
+    const vars = this.variants(g);
+    let hasOtherVar = false;
+    for (let i = 0; i < vars.length; i++) {
+      const v = vars[i] as number;
+      if (v >= 0 && v !== o) {
+        hasOtherVar = true;
+        break;
+      }
+    }
+    let hasMultiRank = false;
+    for (let i = 0; i < ranks.length; i++) {
+      if ((ranks[i] as number[]).length >= 2) {
+        hasMultiRank = true;
+        break;
+      }
+    }
+    if (!hasOtherVar && !hasMultiRank) return false;
     let changed = false;
     let base = this.evaluate(0, false);
-    const ranks = this.ranks[g] as number[][];
-    {
-      const o = this.orient[g] as number;
+    if (hasOtherVar) {
       let best = o;
-      for (const v of this.variants(g)) {
+      for (const v of vars) {
         if (v < 0 || v === o) continue;
         this.orient[g] = v;
         this.setLayered(g);
@@ -2979,27 +4339,29 @@ export class Engine {
       this.setLayered(g);
       if (best !== o) changed = true;
     }
-    for (let pass = 0; pass < 2; pass++) {
-      let moved = false;
-      for (const rank of ranks) {
-        for (let i = 0; i + 1 < rank.length; i++) {
-          const a = rank[i] as number;
-          rank[i] = rank[i + 1] as number;
-          rank[i + 1] = a;
-          this.setLayered(g);
-          const cost = this.evaluate(0, false);
-          if (cost < base - 1e-6) {
-            base = cost;
-            moved = true;
-            changed = true;
-          } else {
-            rank[i + 1] = rank[i] as number;
-            rank[i] = a;
+    if (hasMultiRank) {
+      for (let pass = 0; pass < 2; pass++) {
+        let moved = false;
+        for (const rank of ranks) {
+          for (let i = 0; i + 1 < rank.length; i++) {
+            const a = rank[i] as number;
+            rank[i] = rank[i + 1] as number;
+            rank[i + 1] = a;
             this.setLayered(g);
+            const cost = this.evaluate(0, false);
+            if (cost < base - 1e-6) {
+              base = cost;
+              moved = true;
+              changed = true;
+            } else {
+              rank[i + 1] = rank[i] as number;
+              rank[i] = a;
+              this.setLayered(g);
+            }
           }
         }
+        if (!moved) break;
       }
-      if (!moved) break;
     }
     return changed;
   }
@@ -3328,18 +4690,101 @@ export class Engine {
 }
 
 /** Cuts stages that run from left to right into rows of nearly the same number of stages. */
-/** Sorts a list of boxes by a key in place; fast where the list is nearly in order. */
-function insertionSort(list: number[], key: Float64Array): void {
-  for (let i = 1; i < list.length; i++) {
-    const b = list[i] as number;
+/** Sorts index slice arr[0..len-1] by key[arr[i]] ascending in place; fast when nearly sorted. */
+function insertionSortIdx(arr: Int32Array, len: number, key: Float64Array): void {
+  for (let i = 1; i < len; i++) {
+    const b = arr[i] as number;
     const k = key[b] as number;
     let j = i - 1;
-    while (j >= 0 && (key[list[j] as number] as number) > k) {
-      list[j + 1] = list[j] as number;
+    while (j >= 0 && (key[arr[j] as number] as number) > k) {
+      arr[j + 1] = arr[j] as number;
       j--;
     }
-    list[j + 1] = b;
+    arr[j + 1] = b;
   }
+}
+
+/** Insertion sort that bails out and returns false if shifts exceed `budget` (falls back to quicksort). */
+function insertionSortIdxBounded(
+  arr: Int32Array,
+  len: number,
+  key: Float64Array,
+  budget: number,
+): boolean {
+  let shifts = 0;
+  for (let i = 1; i < len; i++) {
+    const b = arr[i] as number;
+    const k = key[b] as number;
+    let j = i - 1;
+    while (j >= 0 && (key[arr[j] as number] as number) > k) {
+      arr[j + 1] = arr[j] as number;
+      j--;
+      if (++shifts > budget) {
+        arr[j + 1] = b;
+        return false;
+      }
+    }
+    arr[j + 1] = b;
+  }
+  return true;
+}
+
+/** In-place Sedgewick median-of-3 quicksort with insertion cutoff for Int32Array indices keyed by Float64Array. */
+function quicksortIdx(arr: Int32Array, lo: number, hi: number, key: Float64Array): void {
+  while (hi - lo > 16) {
+    const mid = (lo + hi) >> 1;
+    // Sort lo, mid, hi sentinels so key[arr[lo]] <= key[arr[mid]] <= key[arr[hi]].
+    if ((key[arr[mid] as number] as number) < (key[arr[lo] as number] as number)) {
+      const t = arr[lo] as number;
+      arr[lo] = arr[mid] as number;
+      arr[mid] = t;
+    }
+    if ((key[arr[hi] as number] as number) < (key[arr[lo] as number] as number)) {
+      const t = arr[lo] as number;
+      arr[lo] = arr[hi] as number;
+      arr[hi] = t;
+    }
+    if ((key[arr[hi] as number] as number) < (key[arr[mid] as number] as number)) {
+      const t = arr[mid] as number;
+      arr[mid] = arr[hi] as number;
+      arr[hi] = t;
+    }
+    const pivot = key[arr[mid] as number] as number;
+    let i = lo;
+    let j = hi;
+    for (;;) {
+      do i++;
+      while ((key[arr[i] as number] as number) < pivot);
+      do j--;
+      while ((key[arr[j] as number] as number) > pivot);
+      if (i >= j) break;
+      const tmp = arr[i] as number;
+      arr[i] = arr[j] as number;
+      arr[j] = tmp;
+    }
+    if (j - lo < hi - j) {
+      quicksortIdx(arr, lo, j, key);
+      lo = j + 1;
+    } else {
+      quicksortIdx(arr, j + 1, hi, key);
+      hi = j;
+    }
+  }
+  for (let i = lo + 1; i <= hi; i++) {
+    const b = arr[i] as number;
+    const k = key[b] as number;
+    let j = i - 1;
+    while (j >= lo && (key[arr[j] as number] as number) > k) {
+      arr[j + 1] = arr[j] as number;
+      j--;
+    }
+    arr[j + 1] = b;
+  }
+}
+
+function sortIdxByKey(arr: Int32Array, len: number, key: Float64Array): void {
+  if (len <= 24) insertionSortIdx(arr, len, key);
+  else quicksortIdx(arr, 0, len - 1, key);
 }
 
 function foldRows(stages: number[][], rows: number): number[][][] {
@@ -3489,10 +4934,11 @@ function polishOrder(
   layout: Layout,
   drawn: (layout: Layout) => Drawn,
   glance?: (layout: Layout, moved: readonly string[]) => Drawn,
+  sharedModel?: Model,
 ): { layout: Layout; drawn: Drawn; tried: number; looked: number; taken: number; swaps: string[] } {
   const swaps: string[] = [];
   const start = drawn(layout);
-  const model = buildModel(doc, prm);
+  const model = sharedModel ?? buildModel(doc, prm);
   const twinsOf = new Map<string, string[]>();
   const following = new Set<string>();
   for (const pair of model.twinPairs) {
@@ -3609,9 +5055,23 @@ function polishOrder(
   // Nor does a swap put the end of a line of the flow, or of a static line, in a column to the left
   // of its start: that line would point back against the flow. An end above its start may still
   // follow the flow, up and then on to the right.
-  const lines = model.edges
-    .filter((e) => e.kind !== 1)
-    .map((e) => [model.ids[e.u] as string, model.ids[e.v] as string] as const);
+  const linesByNode = new Map<string, Array<readonly [string, string]>>();
+  for (const e of model.edges) {
+    if (e.kind === 1) continue;
+    const pair = [model.ids[e.u] as string, model.ids[e.v] as string] as const;
+    let lu = linesByNode.get(pair[0]);
+    if (!lu) {
+      lu = [];
+      linesByNode.set(pair[0], lu);
+    }
+    lu.push(pair);
+    let lv = linesByNode.get(pair[1]);
+    if (!lv) {
+      lv = [];
+      linesByNode.set(pair[1], lv);
+    }
+    lv.push(pair);
+  }
   const ahead = (l: Layout, from: string, to: string): boolean => {
     const a = l.nodes[from] ?? l.groups[from];
     const b = l.nodes[to] ?? l.groups[to];
@@ -3619,11 +5079,17 @@ function polishOrder(
     const dx = b.x + b.width / 2 - (a.x + a.width / 2);
     return dx * 2 > -Math.min(a.width, b.width);
   };
-  const inOrder = (was: Layout, now: Layout, moved: readonly string[]): boolean =>
-    lines.every(
-      ([u, v]) =>
-        !(moved.includes(u) || moved.includes(v)) || !ahead(was, u, v) || ahead(now, u, v),
-    );
+  const inOrder = (was: Layout, now: Layout, moved: readonly string[]): boolean => {
+    for (let i = 0; i < moved.length; i++) {
+      const inc = linesByNode.get(moved[i] as string);
+      if (!inc) continue;
+      for (let j = 0; j < inc.length; j++) {
+        const [u, v] = inc[j] as readonly [string, string];
+        if (ahead(was, u, v) && !ahead(now, u, v)) return false;
+      }
+    }
+    return true;
+  };
   // What a glance at a swap promises against the picture drawn in full: crossings first, those
   // of rails that share a station next, then bends, then length. A glance that shows no more
   // crossings and no more bends than that picture is drawn in full first.
@@ -3731,6 +5197,7 @@ export function computeFlowLayout(
   stats?: FlowLayoutStats,
 ): Layout {
   const prm = { ...DEFAULT_FLOW_PARAMS, ...params };
+  const model = buildModel(doc, prm);
   const over = (layout: Layout): number => {
     let x0 = Number.POSITIVE_INFINITY;
     let y0 = Number.POSITIVE_INFINITY;
@@ -3746,7 +5213,7 @@ export function computeFlowLayout(
   };
   const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Layout => {
     const plainOthers: Tried[] = [];
-    const plain = layoutOnce(doc, { ...p, fold: 0 }, into, others ? plainOthers : undefined);
+    const plain = layoutOnce(doc, { ...p, fold: 0 }, into, others ? plainOthers : undefined, model);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
       others?.push(...plainOthers);
@@ -3754,7 +5221,7 @@ export function computeFlowLayout(
     }
     const folded: FlowLayoutStats = {};
     const foldedOthers: Tried[] = [];
-    const fitted = layoutOnce(doc, p, folded, others ? foldedOthers : undefined);
+    const fitted = layoutOnce(doc, p, folded, others ? foldedOthers : undefined, model);
     if (over(fitted) >= over(plain) - 1e-6) {
       others?.push(...plainOthers);
       return plain;
@@ -3783,9 +5250,6 @@ export function computeFlowLayout(
     return true;
   });
   if (!draw || (others.length === 0 && prm.polish <= 0)) return give(first, firstStats);
-  const flow = flowLines(doc)
-    .filter((line) => line.kind === 'flow')
-    .map((line) => [line.from, line.to] as const);
   const count = (d: Drawn): Counted => ({
     crossings: d.lines.crossings,
     sharedCrossings: d.lines.sharedCrossings,
@@ -3794,24 +5258,40 @@ export function computeFlowLayout(
     against: d.lines.flowAgainst ?? 0,
     over: d.over,
   });
-  const drawn = (layout: Layout): Drawn => ({ lines: draw(doc, layout, flow), over: over(layout) });
-  let best = { layout: first, stats: firstStats, drawn: drawn(first) };
-  const judged: NonNullable<FlowLayoutStats['judged']> = { first: count(best.drawn), tried: [] };
-  for (const t of others) {
-    const d = drawn(t.layout);
-    const taken = drawnBetter(d, best.drawn, prm.bendFor, prm.unseen);
-    judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
-    if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
+  let best: { layout: Layout; stats: FlowLayoutStats; drawn?: Drawn } = {
+    layout: first,
+    stats: firstStats,
+  };
+  let judged: NonNullable<FlowLayoutStats['judged']> | undefined;
+  if (others.length > 0) {
+    const flow: Array<readonly [string, string]> = [];
+    for (const e of model.edges) {
+      if (e.kind === 0) flow.push([model.ids[e.u] as string, model.ids[e.v] as string]);
+    }
+    const drawn = (layout: Layout): Drawn => ({
+      lines: draw(doc, layout, flow),
+      over: over(layout),
+    });
+    const firstDrawn = drawn(first);
+    best = { layout: first, stats: firstStats, drawn: firstDrawn };
+    judged = { first: count(firstDrawn), tried: [] };
+    for (const t of others) {
+      const d = drawn(t.layout);
+      const taken = drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen);
+      judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
+      if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
+    }
   }
   let polished: FlowLayoutStats['polished'];
   if (prm.polish > 0) {
     // the static lines are held to their way as well; a way back may run back
-    const kept = flowLines(doc)
-      .filter((line) => line.kind !== 'return')
-      .map((line) => [line.from, line.to] as const);
+    const kept: Array<readonly [string, string]> = [];
+    for (const e of model.edges) {
+      if (e.kind !== 1) kept.push([model.ids[e.u] as string, model.ids[e.v] as string]);
+    }
     const quick = getQuickRailEvaluator();
     // the picture taken was drawn before the others: it is not drawn again
-    best.drawn.lines.pin?.();
+    best.drawn?.lines.pin?.();
     const p = polishOrder(
       doc,
       prm,
@@ -3826,14 +5306,15 @@ export function computeFlowLayout(
             over: over(layout),
           })
         : undefined,
+      model,
     );
     best = { ...best, layout: p.layout, drawn: p.drawn };
     polished = { tried: p.tried, looked: p.looked, taken: p.taken, swaps: p.swaps };
   }
-  best.drawn.lines.pin?.();
+  best.drawn?.lines.pin?.();
   return give(best.layout, {
     ...best.stats,
-    ...(others.length > 0 ? { judged } : {}),
+    ...(judged ? { judged } : {}),
     ...(polished ? { polished } : {}),
   });
 }
@@ -3852,15 +5333,17 @@ function layoutOnce(
   prm: FlowParams,
   stats?: FlowLayoutStats,
   others?: Tried[],
+  sharedModel?: Model,
 ): Layout {
+  const model = sharedModel ?? buildModel(doc, prm);
   const own: FlowLayoutStats = {};
-  const layout = layoutWith(doc, prm, false, own, others);
+  const layout = layoutWith(doc, prm, false, own, others, model);
   if (stats) Object.assign(stats, own);
   if (others && prm.likeLate > 0 && (own.alike ?? 0) > 0) {
     // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
     const lateStats: FlowLayoutStats = {};
     const more: Tried[] = [];
-    const late = layoutWith(doc, prm, true, lateStats, more);
+    const late = layoutWith(doc, prm, true, lateStats, more, model);
     const sides = lateStats.mountSides;
     others.unshift({
       what: 'late',
@@ -3883,8 +5366,9 @@ function layoutWith(
   lineFirst: boolean,
   stats?: FlowLayoutStats,
   others?: Tried[],
+  sharedModel?: Model,
 ): Layout {
-  const model = buildModel(doc, prm);
+  const model = sharedModel ?? buildModel(doc, prm);
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm });
   const names = ['left', 'right', 'top', 'bottom'] as const;
