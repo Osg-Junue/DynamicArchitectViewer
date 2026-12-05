@@ -173,6 +173,14 @@ test.describe('the playground', () => {
           ]),
         ),
       );
+    // The colors come from a tokenizer that runs after the text is shown, line by line from the
+    // top; wait until the last of these lines has them.
+    await expect
+      .poll(async () => {
+        const last = await classes(/animate\sbeta/);
+        return last.animate !== undefined && last.animate !== last.beta;
+      })
+      .toBe(true);
     const first = await classes(/^node\scode/);
     const second = await classes(/^node\sbeta/);
     const animate = await classes(/animate\sbeta/);
