@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { parse } from '../../dsl';
+import { ATTRIBUTE_SCHEMA, parse } from '../../dsl';
 import { computeLayout, planLayout } from '../../layout';
 import { resolveView } from '../../scene';
 import { snapshotRouteCaches } from '../../scene/rails';
 import { mapStepLines } from '../docs/code';
+import { attributeTypeLabels } from '../docs/elements';
 import { apartFromEditing } from '../docs/figures';
-import { ALL_EXAMPLE_DOCUMENTS, DIAGNOSTIC_EXAMPLES } from '../docs/snippets';
+import { ALL_EXAMPLE_DOCUMENTS, DIAGNOSTIC_EXAMPLES, GRAMMAR_EBNF } from '../docs/snippets';
 
 describe('documentation examples', () => {
   it.each(ALL_EXAMPLE_DOCUMENTS)('compile cleanly: %s', (dsl) => {
@@ -68,5 +69,24 @@ describe('figures of the documentation', () => {
     // Outside, the figure would take the place of the diagram being edited.
     resolveView(figure, planLayout(figure), null);
     expect(snapshotRouteCaches().found).not.toBe(routing);
+  });
+});
+
+describe('reference documentation', () => {
+  it('matches dav.grammar for StepDecl and Attr in the EBNF reference', () => {
+    expect(GRAMMAR_EBNF).toContain('StepDecl      ::= "step" String "{" StepStmt* "}"');
+    expect(GRAMMAR_EBNF).toContain('Attr          ::= (Identifier | "desc") ":" Value');
+  });
+
+  it('describes every attribute schema value type in JA and EN, including border and mount', () => {
+    const schemaTypes = new Set(
+      Object.values(ATTRIBUTE_SCHEMA).flatMap((schema) => Object.values(schema)),
+    );
+    for (const locale of ['ja', 'en'] as const) {
+      const labels = attributeTypeLabels((ja, en) => (locale === 'ja' ? ja : en));
+      expect(Object.keys(labels).sort()).toEqual([...schemaTypes].sort());
+      expect(labels.border).toBe('solid | dashed');
+      expect(labels.mount).toBe('border');
+    }
   });
 });

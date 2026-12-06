@@ -334,8 +334,8 @@ function drawLiveFigure(
   const hint =
     document.steps.length > 1
       ? t(
-          'ステップは目盛りの番号をクリックして切り替えます。',
-          'Click a number on the ruler to change steps.',
+          'ステップは目盛りの区間、‹ › ボタン、またはタイトルのメニューで切り替えます。',
+          'Switch steps using the ruler segments, the ‹ › buttons, or the title menu.',
         )
       : '';
   const caption = [options.caption, hint].filter(Boolean).join(' ');

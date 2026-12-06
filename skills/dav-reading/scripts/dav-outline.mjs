@@ -2581,7 +2581,7 @@ function ht(e) {
 	})), a = t.filter((e) => e.from !== e.to), o = (e) => a.some((t) => t.to === e), s = (e) => a.some((t) => t.from === e), c = e.steps.map((e) => {
 		let t = e.index + 1, n = e.states.map((e) => {
 			let t = [];
-			return e.visible !== void 0 && t.push(e.visible ? "shown" : "hidden"), e.badge !== void 0 && t.push(e.badge ? `badge "${e.badge}"` : "badge removed"), e.color !== void 0 && t.push(e.color === "none" ? "color back to its own" : `color ${e.color}`), `${e.target}: ${t.join(", ")}`;
+			return e.visible !== void 0 && t.push(e.visible ? "shown" : "hidden"), e.badge !== void 0 && t.push(e.badge ? `badge "${e.badge}"` : "badge removed"), e.color !== void 0 && t.push(e.color === "none" ? "color cleared" : `color ${e.color}`), `${e.target}: ${t.join(", ")}`;
 		}), r = e.statics.map((e) => {
 			let t = {
 				from: e.from,

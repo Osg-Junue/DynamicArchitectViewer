@@ -64,7 +64,7 @@ The Export menu in the preview toolbar saves the whole diagram as a standalone H
 | Export SVG Image... | |
 | Extract DSL from Standalone HTML... | |
 | New Diagram from Sample Template... | |
-| Copy AI Prompt Template (DSL v1 Spec) | |
+| Copy AI Prompt Template (.dav v2 Spec) | |
 | Install AI Agent Skill... | |
 
 ## Learn more

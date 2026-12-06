@@ -103,8 +103,8 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.env.clipboard.writeText(prompt);
       void vscode.window.showInformationMessage(
         t(
-          'DSL v1 の AI プロンプトをクリップボードにコピーしました。',
-          'Copied DSL v1 AI prompt template to clipboard.',
+          '.dav v2 の AI プロンプトをクリップボードにコピーしました。',
+          'Copied .dav v2 AI prompt template to clipboard.',
         ),
       );
     }),

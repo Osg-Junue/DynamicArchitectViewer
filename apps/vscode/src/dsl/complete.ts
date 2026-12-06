@@ -152,7 +152,10 @@ const ATTRIBUTE_KEYS: readonly LocalizedItem[] = [
 ];
 
 const COLOR_DETAIL = ['テーマに合わせて変わる色', 'Color (adapts to the theme)'] as const;
-const COLOR_RESET_DETAIL = ['宣言時の色に戻す', 'Back to the declared color'] as const;
+const COLOR_RESET_DETAIL = [
+  '宣言した色をこのステップだけ消す（既定の色）',
+  'Clear declared color for this step (default)',
+] as const;
 
 const pick = (text: readonly [ja: string, en: string], locale: Locale): string =>
   text[locale === 'ja' ? 0 : 1];

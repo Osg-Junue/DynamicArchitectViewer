@@ -1,5 +1,6 @@
 import { ATTRIBUTE_SCHEMA, formatDiagnostic, parse } from '../../dsl';
-import { COLOR_RESET } from '../../model/types';
+import type { AttrType } from '../../dsl/schema';
+import { BORDER_STYLES, COLOR_RESET, MOUNT_MODES } from '../../model/types';
 import { html } from '../../runtime/dom';
 import type { ViewerLocale } from '../../runtime/i18n';
 import { HOLD_MS } from '../../runtime/player';
@@ -199,18 +200,23 @@ export function diagnosticsTable(ctx: DocContext): HTMLElement {
   );
 }
 
+export function attributeTypeLabels(t: Translate): Record<AttrType, string> {
+  return {
+    string: '"…"',
+    bool: 'true | false',
+    color: t('色名', 'color'),
+    stateColor: `${t('色名', 'color')} | ${COLOR_RESET}`,
+    icon: t('アイコン名', 'icon'),
+    border: BORDER_STYLES.join(' | '),
+    mount: MOUNT_MODES.join(' | '),
+    group: t('グループID', 'group'),
+  };
+}
+
 export function attributeMatrix(ctx: DocContext): HTMLElement {
   const entries = Object.entries(ATTRIBUTE_SCHEMA);
   const names = [...new Set(entries.flatMap(([, schema]) => Object.keys(schema)))];
-  const typeLabel: Record<string, string> = {
-    string: '"…"',
-    bool: 'true | false',
-    color: ctx.t('色名', 'color'),
-    stateColor: `${ctx.t('色名', 'color')} | ${COLOR_RESET}`,
-    icon: ctx.t('アイコン名', 'icon'),
-    group: ctx.t('グループID', 'group'),
-    ident: 'id',
-  };
+  const typeLabel = attributeTypeLabels(ctx.t);
   return table(
     ['', ...entries.map(([owner]) => owner)],
     names.map((name) => [
@@ -218,7 +224,7 @@ export function attributeMatrix(ctx: DocContext): HTMLElement {
       ...entries.map(([, schema]) => {
         const type = schema[name];
         return type
-          ? html('span', { class: 'doc-type' }, typeLabel[type] ?? type)
+          ? html('span', { class: 'doc-type' }, typeLabel[type])
           : html('span', { class: 'doc-absent' }, '—');
       }),
     ]),

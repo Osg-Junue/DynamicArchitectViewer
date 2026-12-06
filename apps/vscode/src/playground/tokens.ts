@@ -1,6 +1,6 @@
 import type { editor, languages } from 'monaco-editor/editor';
 import { ATTRIBUTE_SCHEMA, KEYWORDS } from '../dsl';
-import { ARROW_TOKENS } from '../dsl/schema';
+import { ARROW_TOKENS, type AttrType } from '../dsl/schema';
 
 const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
 /** The arrows of the language, as the alternatives of a regular expression. */
@@ -8,11 +8,23 @@ const ARROWS = ARROW_TOKENS.map((arrow) => arrow.replace(/[.*+?^${}()|[\]\\]/g, 
 /** What may follow `code`: a language or nothing, then the text. */
 const CODE_TEXT = '(?=\\s*(?:"|```))';
 
+/** Attribute value types whose values are named constants of the language. */
+const NAMED_VALUE_TYPE: Record<AttrType, boolean> = {
+  string: false,
+  bool: false,
+  color: true,
+  stateColor: true,
+  icon: true,
+  border: true,
+  mount: true,
+  group: false,
+};
+
 /** The attributes of every statement; `named` keeps those whose value is a name of the language. */
 function attributes(named: boolean): string {
   const names = Object.values(ATTRIBUTE_SCHEMA).flatMap((attrs) =>
     Object.entries(attrs)
-      .filter(([, type]) => !named || type === 'color' || type === 'stateColor' || type === 'icon')
+      .filter(([, type]) => !named || NAMED_VALUE_TYPE[type])
       .map(([name]) => name),
   );
   return [...new Set(names)].join('|');
@@ -21,8 +33,8 @@ function attributes(named: boolean): string {
 /**
  * Colors the text in Monaco, which reads no TextMate grammar: the rules of
  * `syntaxes/dav.tmLanguage.json` as a Monarch tokenizer, with the words taken from the schema of
- * the language. A value after `color:` or `icon:` is colored whatever it is; a wrong one is
- * underlined by its diagnostic.
+ * the language. A value after `color:`, `icon:`, `border:` or `mount:` is colored whatever it is;
+ * a wrong one is underlined by its diagnostic.
  */
 export const DAV_TOKENS: languages.IMonarchLanguage = {
   defaultToken: '',

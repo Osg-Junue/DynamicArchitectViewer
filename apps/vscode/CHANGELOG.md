@@ -59,10 +59,15 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Groups linked with `like` now stay aligned when a follower needs extra space for a self-loop, a longer `static` label, or a two-line group header.
 - Highlighting an active zone in the preview, exported HTML, and exported animated SVG now preserves the border gap around `mount: border` node labels and keeps `border: dashed` zones dashed while active.
 - The zone progress bar in the top HUD now restarts cleanly on every repeat in default single-phase loop mode instead of staying frozen at 100% from the second loop onward.
+- Descriptions of `color: none` in completion details, `dav outline`, and the in-app `state` example now match the specification and renderer: `color: none` clears any declared color to the default for that step only, instead of claiming to restore the declared color.
+- The VS Code command to copy the AI prompt template now says `.dav v2` instead of `DSL v1` in its command title and clipboard notification.
+- The web playground syntax highlighter now colors `border` (`solid`, `dashed`) and `mount` (`border`) attribute values as named constants, matching the VS Code TextMate grammar.
+- `dav export --labels` on an animated SVG (without `--still`) now fails with usage exit code `2` and writes nothing instead of silently ignoring `--labels`; `--labels` remains supported for `--still` SVG and HTML exports.
 
 **Documentation**
 
 - The guide in the extension, the agent skills, the specification and the guides describe `.dav` v2. The specification states every rule of the language, and tests hold it to the implementation and the writing skill to the specification, which its SKILL.md carries. The `dav-diagrams` skill carries two more references, [Writing a large diagram](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/large-diagrams.md) and [What the checker prints](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/checker.md).
+- The in-app help now matches the current player and grammar: the Controls table describes the Play button's arrow menu (`Play this step` / `Play all steps`) and lists zoom in/out, playback speed, minimap and edge-labels controls; figure hints describe switching steps via ruler segments, `‹ ›` buttons or the title menu; the EBNF removes the non-existent `AttrBlock?` on `StepDecl` and marks `Attr` values required; and the attribute matrix shows `solid | dashed` for `border` and `border` for `mount`.
 
 ## 1.5.4 (2026-11-17)
 
