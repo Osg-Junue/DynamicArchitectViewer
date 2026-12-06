@@ -200,20 +200,20 @@ function layoutOnce(
   model: Model,
 ): { layout: Layout; collectOthers: (into: Tried[]) => void } {
   const own: FlowLayoutStats = {};
-  const { layout, collect } = layoutWith(prm, false, own, wantOthers, model);
+  const base = layoutWith(prm, false, own, wantOthers, model);
   Object.assign(stats, own);
   return {
-    layout,
+    layout: base.layout,
     collectOthers(into: Tried[]): void {
       if (!wantOthers) return;
-      collect(into);
+      base.collectOthers(into);
       if (own.evals !== undefined) stats.evals = own.evals;
       if (prm.likeLate > 0 && (own.alike ?? 0) > 0) {
         // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
         const lateStats: FlowLayoutStats = {};
         const more: Tried[] = [];
         const late = layoutWith(prm, true, lateStats, true, model);
-        late.collect(more);
+        late.collectOthers(more);
         const sides = lateStats.mountSides;
         into.unshift({
           what: 'late',
@@ -237,7 +237,7 @@ function layoutWith(
   stats: FlowLayoutStats,
   wantOthers: boolean,
   model: Model,
-): { layout: Layout; collect: (into: Tried[]) => void } {
+): { layout: Layout; collectOthers: (into: Tried[]) => void } {
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm });
   const names = ['left', 'right', 'top', 'bottom'] as const;
@@ -343,9 +343,12 @@ function layoutWith(
   stats.alike = eng.alike.length;
   stats.mountSides = sides(mainSides);
 
-  const collect = (into: Tried[]): void => {
+  const collectOthers = (into: Tried[]): void => {
     if (!back) return;
     if (parts.length > 0) {
+      // Laying out secondary pieces called `usePiece(i)` and `arrangeRoot()` / `improveAll()`,
+      // mutating `active` / `rootIso` (which `keep()` does not snapshot) and the engine's orders;
+      // switch back to piece 0 and restore its saved arrangement before trying alternatives.
       eng.usePiece(0);
       back();
     }
@@ -383,5 +386,5 @@ function layoutWith(
     }
     stats.evals = eng.evals;
   };
-  return { layout, collect };
+  return { layout, collectOthers };
 }

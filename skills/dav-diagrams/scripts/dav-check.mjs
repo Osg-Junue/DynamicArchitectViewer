@@ -6232,20 +6232,20 @@ function Jn(e, t = {}, n) {
 	});
 }
 function Yn(e, t, n, r) {
-	let i = {}, { layout: a, collect: o } = Xn(e, !1, i, n, r);
+	let i = {}, a = Xn(e, !1, i, n, r);
 	return Object.assign(t, i), {
-		layout: a,
-		collectOthers(a) {
-			if (n && (o(a), i.evals !== void 0 && (t.evals = i.evals), e.likeLate > 0 && (i.alike ?? 0) > 0)) {
+		layout: a.layout,
+		collectOthers(o) {
+			if (n && (a.collectOthers(o), i.evals !== void 0 && (t.evals = i.evals), e.likeLate > 0 && (i.alike ?? 0) > 0)) {
 				let t = {}, n = [], i = Xn(e, !0, t, !0, r);
-				i.collect(n);
-				let o = t.mountSides;
-				a.unshift({
+				i.collectOthers(n);
+				let a = t.mountSides;
+				o.unshift({
 					what: "late",
 					box: "",
 					layout: i.layout,
-					stats: o ? { mountSides: o } : {}
-				}), a.push(...n);
+					stats: a ? { mountSides: a } : {}
+				}), o.push(...n);
 			}
 		}
 	};
@@ -6303,7 +6303,7 @@ function Xn(e, t, n, r, i) {
 	}, b = y(u);
 	return n.evals = a.evals, n.lines = a.lines, n.copies = a.copies.length, n.shared = a.sharedBoxes.length, n.alike = a.alike.length, n.mountSides = v(d), {
 		layout: b,
-		collect: (t) => {
+		collectOthers: (t) => {
 			if (!f) return;
 			g.length > 0 && (a.usePiece(0), f());
 			let r = (e, n, r) => {
