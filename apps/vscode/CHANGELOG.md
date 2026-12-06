@@ -73,6 +73,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Dashed animated arrows (`..>`, `<.>`) now stay dashed when lit in the preview, exported HTML, and exported SVGs instead of turning solid, including where a dashed line crosses another line or shares a trunk with other dashed lines.
 - Edge labels now avoid visible node badges, including badges set or changed by a step's `state`, so badges no longer cover label text.
 - Single-step still SVGs (`dav export --still --step`) are now framed tightly on what they draw—nodes, zones, badges, lines, and edge labels—removing empty top space reserved for undrawn callouts and keeping outer edge labels inside the image.
+- Opening a step for the first time and editing a diagram while viewing a step are faster on dense diagrams because blocked callout positions are skipped upfront, with every callout staying in the exact same place.
 
 **Documentation**
 
