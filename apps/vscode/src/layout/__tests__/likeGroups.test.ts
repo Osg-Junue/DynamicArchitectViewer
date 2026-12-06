@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
+import { buildModel } from '../flow/model';
+import { DEFAULT_FLOW_PARAMS } from '../flow/params';
 import { computeLayout, type Layout, type Rect, rectContains } from '../index';
 import { resolveLikeClasses } from '../likeGroups';
 import { STATION_CENTER } from '../metrics';
@@ -849,5 +851,189 @@ step "Requests" {
       expectSameRelPos(layout, 'a', 'a_app', 'b', 'b_app');
       expectSameRelPos(layout, 'a', 'a_db', 'b', 'b_db');
     }
+  });
+
+  it('does not equalize nested found-twin chains to a fixpoint (h4-found-chain-lb)', () => {
+    const dsl = `
+node user "User" [icon: users]
+node lb "LB" [icon: lb]
+group az1 "AZ 1" {
+  group s1a "Subnet 1a" {
+    node a1 "App" [icon: server]
+    node b1 "Worker" [icon: server]
+  }
+  group s1b "Subnet 1b" {
+    node a2 "App" [icon: server]
+    node b2 "Worker" [icon: server]
+  }
+}
+group az2 "AZ 2" {
+  group s2a "Subnet 2a" {
+    node a3 "App" [icon: server]
+    node b3 "Worker" [icon: server]
+  }
+  group s2b "Subnet 2b, the private subnet of the batch workers" {
+    node a4 "App" [icon: server]
+    node b4 "Worker" [icon: server]
+  }
+}
+step "Requests" {
+  animate user --> lb
+  animate lb --> a1
+  animate lb --> b1
+  animate lb --> a2
+  animate lb --> b2
+  animate lb --> a3
+  animate lb --> b3
+  animate lb --> a4
+  animate lb --> b4
+}
+`;
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const i1a = model.ids.indexOf('s1a');
+    const i2b = model.ids.indexOf('s2b');
+    expect(model.minW[i1a]).toBeLessThan(model.minW[i2b] as number);
+    expect(model.titleEnd[i1a]).toBeLessThan(model.titleEnd[i2b] as number);
+
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    const az1 = layout.groups.az1;
+    const az2 = layout.groups.az2;
+    expect(az1 && az2).toBeTruthy();
+    if (!az1 || !az2) return;
+    // az1 and az2 stay stacked vertically, not pushed side-by-side by fixpoint title inflation.
+    expect(az1.x).toBe(az2.x);
+    expect(az2.y).toBeGreaterThan(az1.y + az1.height);
+    expect(layout.groups.s1a?.width).toBeLessThan(layout.groups.s2b?.width ?? 0);
+  });
+
+  it('does not push leader self-loop or static-label room down to written like followers', () => {
+    const loopDsl = `
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B" [like: a] {
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_app
+  animate a_app --> a_db
+  animate a_app --> a_app : "retry"
+  animate user --> b_app
+  animate b_app --> b_db
+}
+`;
+    const loopDoc = parse(loopDsl).document;
+    const loopModel = buildModel(loopDoc, DEFAULT_FLOW_PARAMS);
+    expect(loopModel.loop[loopModel.ids.indexOf('a_app')]).toBe(30);
+    expect(loopModel.loop[loopModel.ids.indexOf('b_app')]).toBe(0);
+
+    const loopLayout = computeLayout(loopDoc);
+    expect(checkStructure(loopDoc, loopLayout)).toEqual([]);
+    expectSameFrameSize(loopLayout, 'a', 'b');
+    expect(isTwinAligned(loopLayout, 'a', 'b')).toBe(true);
+    expectSameRelPos(loopLayout, 'a', 'a_app', 'b', 'b_app');
+    expectSameRelPos(loopLayout, 'a', 'a_db', 'b', 'b_db');
+
+    const labelDsl = `
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B" [like: a] {
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_app
+  static a_app --> a_db : "Nightly batch export of every order"
+  animate user --> b_app
+  animate b_app --> b_db
+}
+`;
+    const labelDoc = parse(labelDsl).document;
+    const labelModel = buildModel(labelDoc, DEFAULT_FLOW_PARAMS);
+    const pairKey = (u: number, v: number): number =>
+      u < v ? u * labelModel.n + v : v * labelModel.n + u;
+    const aKey = pairKey(labelModel.ids.indexOf('a_app'), labelModel.ids.indexOf('a_db'));
+    const bKey = pairKey(labelModel.ids.indexOf('b_app'), labelModel.ids.indexOf('b_db'));
+    expect(labelModel.labelNeed.get(aKey)).toBeGreaterThan(0);
+    expect(labelModel.labelNeed.get(bKey)).toBeUndefined();
+
+    const labelLayout = computeLayout(labelDoc);
+    expect(checkStructure(labelDoc, labelLayout)).toEqual([]);
+    expectSameFrameSize(labelLayout, 'a', 'b');
+    expect(isTwinAligned(labelLayout, 'a', 'b')).toBe(true);
+    expectSameRelPos(labelLayout, 'a', 'a_app', 'b', 'b_app');
+    expectSameRelPos(labelLayout, 'a', 'a_db', 'b', 'b_db');
+  });
+
+  it('keeps written like room propagation isolated from found twins in outer groups', () => {
+    // outer1 and outer2 are auto-detected found twins (no `like` between them), each containing
+    // its own written `like` pair. Only outer2's written pair has a self-loop and a two-line
+    // header; outer1's written pair must not pull loop or header room across the found-twin link.
+    const dsl = `
+node user "User" [icon: users]
+group outer1 "Region 1" {
+  group s1a "Zone 1A" {
+    node a1 "App" [icon: server]
+    node d1 "DB" [icon: database]
+  }
+  group s1b "Zone 1B" [like: s1a] {
+    node a2 "App" [icon: server]
+    node d2 "DB" [icon: database]
+  }
+}
+group outer2 "Region 2" {
+  group s2a "Zone 2A" {
+    node a3 "App" [icon: server]
+    node d3 "DB" [icon: database]
+  }
+  group s2b "Zone 2B: the disaster recovery standby zone in the second region, kept warm" [like: s2a] {
+    node a4 "App" [icon: server]
+    node d4 "DB" [icon: database]
+  }
+}
+step "Requests" {
+  animate user --> a1
+  animate a1 --> d1
+  animate user --> a2
+  animate a2 --> d2
+  animate user --> a3
+  animate a3 --> d3
+  animate user --> a4
+  animate a4 --> d4
+  animate a4 --> a4 : "retry"
+}
+`;
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    // Confirm outer1 -> outer2 was auto-detected as a found twin and linked s1a -> s2a as written:false.
+    expect(model.twinPairs.some((tp) => !tp.written)).toBe(true);
+    const s1aIdx = model.ids.indexOf('s1a');
+    const s2aIdx = model.ids.indexOf('s2a');
+    expect(model.followers.get(s1aIdx)?.some((f) => f.target === s2aIdx && !f.written)).toBe(true);
+
+    // Loop room propagates from s2b (a4) -> s2a (a3), but NEVER across the found link to s1a (a1).
+    expect(model.loop[model.ids.indexOf('a4')]).toBe(30);
+    expect(model.loop[model.ids.indexOf('a3')]).toBe(30);
+    expect(model.loop[model.ids.indexOf('a1')]).toBe(0);
+    expect(model.loop[model.ids.indexOf('a2')]).toBe(0);
+
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    // Each written `like` pair aligns internally, while s1a stays shorter than s2a (no loop/2-line header leak).
+    expectSameFrameSize(layout, 's1a', 's1b');
+    expectSameFrameSize(layout, 's2a', 's2b');
+    expect(layout.groups.s1a?.height).toBeLessThan(layout.groups.s2a?.height ?? 0);
   });
 });

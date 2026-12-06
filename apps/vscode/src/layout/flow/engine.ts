@@ -155,7 +155,10 @@ export class Engine {
   readonly isShared: Int32Array;
   readonly sharedLine: Int32Array;
   /** For a group drawn alike with others: each of the others, and which child stands for which. */
-  readonly peers = new Map<number, Array<{ box: number; to: Map<number, number> }>>();
+  readonly peers = new Map<
+    number,
+    Array<{ box: number; to: Map<number, number>; written: boolean }>
+  >();
   readonly ordBuf: Int32Array;
   readonly minxBuf: Float64Array;
   /**
@@ -275,8 +278,8 @@ export class Engine {
     }
     for (const [a, list] of m.followers) {
       const members = [
-        { box: a, fromLead: new Map((m.kids[a] as number[]).map((k) => [k, k])) },
-        ...list.map((f) => ({ box: f.target, fromLead: f.map })),
+        { box: a, fromLead: new Map((m.kids[a] as number[]).map((k) => [k, k])), written: true },
+        ...list.map((f) => ({ box: f.target, fromLead: f.map, written: f.written })),
       ];
       for (const x of members) {
         const toLead = new Map<number, number>();
@@ -289,7 +292,7 @@ export class Engine {
             const ky = y.fromLead.get(ka);
             if (ky !== undefined) to.set(kx, ky);
           }
-          others.push({ box: y.box, to });
+          others.push({ box: y.box, to, written: x.written && y.written });
         }
         this.peers.set(x.box, others);
       }
@@ -1457,7 +1460,7 @@ export class Engine {
           const q = [g];
           for (let qi = 0; qi < q.length; qi++) {
             for (const p of this.peers.get(q[qi] as number) ?? []) {
-              if (seen.has(p.box) || !this.has(p.box)) continue;
+              if (!p.written || seen.has(p.box) || !this.has(p.box)) continue;
               seen.add(p.box);
               q.push(p.box);
               const ph = groupHeaderHeight(m.labels[p.box] as string, w, m.hasIcon[p.box] === 1);

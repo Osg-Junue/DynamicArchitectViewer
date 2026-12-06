@@ -39,7 +39,7 @@ export interface Model {
   /** How far the name of a group reaches from its left border. */
   titleEnd: Float64Array;
   /** For a box that leads others built the same way: each follower and which child goes where. */
-  followers: Map<number, Array<{ target: number; map: Map<number, number> }>>;
+  followers: Map<number, Array<{ target: number; map: Map<number, number>; written: boolean }>>;
   isFollower: Uint8Array;
   /** 1 for a group that participates in an explicit `like` relationship. */
   inLike: Uint8Array;
@@ -441,7 +441,10 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     };
     up(0);
   }
-  const followers = new Map<number, Array<{ target: number; map: Map<number, number> }>>();
+  const followers = new Map<
+    number,
+    Array<{ target: number; map: Map<number, number>; written: boolean }>
+  >();
   const isFollower = new Uint8Array(n);
   const twinPairs: Array<{
     a: number;
@@ -464,7 +467,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       const map = new Map<number, number>();
       for (const [ka, kb] of bx.kids) map.set(index.get(ka) as number, index.get(kb) as number);
       const list = followers.get(a) ?? [];
-      list.push({ target: b, map });
+      list.push({ target: b, map, written: true });
       followers.set(a, list);
       isFollower[b] = 1;
       inLike[a] = 1;
@@ -497,7 +500,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       const map = new Map<number, number>();
       for (let i = 0; i < ka.length; i++) map.set(ka[i] as number, kb[i] as number);
       const list = followers.get(a) ?? [];
-      list.push({ target: b, map });
+      list.push({ target: b, map, written: false });
       followers.set(a, list);
       isFollower[b] = 1;
       for (let i = 0; i < ka.length; i++) pair(ka[i] as number, kb[i] as number, nodes);
@@ -537,86 +540,54 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     };
     walk(0);
   }
-  // Groups drawn alike share the room their names, self-loops, and static labels ask for,
-  // so that their frames and internal spacing can stay identical.
+  // Groups drawn alike share the room their names ask for, so that their frames can be the same.
+  for (const [a, list] of followers) {
+    let end = titleEnd[a] as number;
+    let wide = minW[a] as number;
+    for (const f of list) {
+      end = Math.max(end, titleEnd[f.target] as number);
+      wide = Math.max(wide, minW[f.target] as number);
+    }
+    titleEnd[a] = end;
+    minW[a] = wide;
+    for (const f of list) {
+      titleEnd[f.target] = end;
+      minW[f.target] = wide;
+    }
+  }
+  // A leader written `like` takes the loop and static-label room of its written followers;
+  // the followers take the leader's places in `finish` and need nothing more.
   const pairKey = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
-  let synced = true;
-  while (synced) {
-    synced = false;
-    for (const [a, list] of followers) {
-      let end = titleEnd[a] as number;
-      let wide = minW[a] as number;
-      for (const f of list) {
-        end = Math.max(end, titleEnd[f.target] as number);
-        wide = Math.max(wide, minW[f.target] as number);
-      }
-      if (end > (titleEnd[a] as number)) {
-        titleEnd[a] = end;
-        synced = true;
-      }
-      if (wide > (minW[a] as number)) {
-        minW[a] = wide;
-        synced = true;
-      }
-      for (const f of list) {
-        if (end > (titleEnd[f.target] as number)) {
-          titleEnd[f.target] = end;
-          synced = true;
-        }
-        if (wide > (minW[f.target] as number)) {
-          minW[f.target] = wide;
-          synced = true;
-        }
-      }
+  let grown = true;
+  while (grown) {
+    grown = false;
+    for (const [a, all] of followers) {
       if (!inLike[a]) continue;
+      const list = all.filter((f) => f.written);
+      if (list.length === 0) continue;
       for (const ka of kids[a] as number[]) {
-        let lp = loop[ka] as number;
         for (const f of list) {
           const kb = f.map.get(ka);
-          if (kb !== undefined) lp = Math.max(lp, loop[kb] as number);
-        }
-        if (lp > (loop[ka] as number)) {
-          loop[ka] = lp;
-          synced = true;
-        }
-        for (const f of list) {
-          const kb = f.map.get(ka);
-          if (kb !== undefined && lp > (loop[kb] as number)) {
-            loop[kb] = lp;
-            synced = true;
+          if (kb !== undefined && (loop[kb] as number) > (loop[ka] as number)) {
+            loop[ka] = loop[kb] as number;
+            grown = true;
           }
         }
       }
-      if (labelNeed.size > 0) {
-        const nodeKids = (kids[a] as number[]).filter((k) => !isGroup[k]);
-        for (let i = 0; i < nodeKids.length; i++) {
-          const u = nodeKids[i] as number;
-          for (let j = i + 1; j < nodeKids.length; j++) {
-            const v = nodeKids[j] as number;
-            let need = labelNeed.get(pairKey(u, v)) ?? 0;
-            for (const f of list) {
-              const fu = f.map.get(u);
-              const fv = f.map.get(v);
-              if (fu !== undefined && fv !== undefined) {
-                need = Math.max(need, labelNeed.get(pairKey(fu, fv)) ?? 0);
-              }
-            }
-            if (need <= 0) continue;
-            const k0 = pairKey(u, v);
-            if (need > (labelNeed.get(k0) ?? 0)) {
-              labelNeed.set(k0, need);
-              synced = true;
-            }
-            for (const f of list) {
-              const fu = f.map.get(u);
-              const fv = f.map.get(v);
-              if (fu !== undefined && fv !== undefined) {
-                const kf = pairKey(fu, fv);
-                if (need > (labelNeed.get(kf) ?? 0)) {
-                  labelNeed.set(kf, need);
-                  synced = true;
-                }
-              }
+      if (labelNeed.size === 0) continue;
+      const nodeKids = (kids[a] as number[]).filter((k) => !isGroup[k]);
+      for (let i = 0; i < nodeKids.length; i++) {
+        const u = nodeKids[i] as number;
+        for (let j = i + 1; j < nodeKids.length; j++) {
+          const v = nodeKids[j] as number;
+          for (const f of list) {
+            const fu = f.map.get(u);
+            const fv = f.map.get(v);
+            if (fu === undefined || fv === undefined) continue;
+            const need = labelNeed.get(pairKey(fu, fv)) ?? 0;
+            if (need > (labelNeed.get(pairKey(u, v)) ?? 0)) {
+              labelNeed.set(pairKey(u, v), need);
+              grown = true;
             }
           }
         }
