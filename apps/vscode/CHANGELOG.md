@@ -68,6 +68,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - `dav export --labels` on an animated SVG (without `--still`) now fails with usage exit code `2` and writes nothing instead of silently ignoring `--labels`; `--labels` remains supported for `--still` SVG and HTML exports.
 - Parallel packets whose rails fan out tightly no longer leave a callout unplaced on top of its rail's midpoint, where it could cover another callout or a node's label. When no place within reach stays further from every rival packet's rail than its own, the callout now takes the nearest free place clear of nodes, zone names, rails, and other callouts. Phases that already placed every callout stay unchanged.
 - Dashed animated arrows (`..>`, `<.>`) now stay dashed when lit in the preview, exported HTML, and exported SVGs instead of turning solid, including where a dashed line crosses another line or shares a trunk with other dashed lines.
+- Edge labels now avoid visible node badges, including badges set or changed by a step's `state`, so badges no longer cover label text.
 
 **Documentation**
 

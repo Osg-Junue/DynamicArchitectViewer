@@ -18,7 +18,7 @@ import {
   svgPath,
 } from '../geometry';
 import { fitText, type ResolvedView, resolveView, textWidth } from '../index';
-import { edgeLabelArea, nodeBody, stationArea } from '../rails';
+import { badgeArea, edgeLabelArea, nodeBody, stationArea } from '../rails';
 import { type RouteEdge, type RouteNode, routeEdges } from '../route';
 import { buildGrid, cornersClash, crossesAt, occupy, passage, RAIL_WIDTH } from '../routeGrid';
 import { RouteSearch } from '../routeSearch';
@@ -873,4 +873,81 @@ step "Sync" {
       }
     },
   );
+
+  it('keeps edge labels clear of visible node badges without leaking step badges across steps', () => {
+    // Regression: examples/04 step 2 (--labels) previously hid "REJECTED" behind Aurora's "ABORTED" badge.
+    const ex04 = readFileSync(
+      resolve(__dirname, '../../../../../examples/04-enterprise-zero-trust-payment.dav'),
+      'utf8',
+    );
+    const ex04Doc = parse(ex04).document;
+    const ex04Layout = computeLayout(ex04Doc);
+    const ex04Step2 = resolveView(ex04Doc, ex04Layout, 1, { showLabels: true });
+    const ex04Badges = ex04Step2.nodes.flatMap(badgeArea);
+    expect(ex04Badges.length).toBeGreaterThan(0);
+    for (const e of ex04Step2.edges) {
+      if (!e.label || !e.labelAt) continue;
+      const box = edgeLabelArea(e.label, e.labelAt);
+      for (const badge of ex04Badges) {
+        expect(rectOverlaps(box, badge), `${e.id} "${e.label}" overlaps badge`).toBe(false);
+      }
+    }
+
+    // Step-local badges apply only to their own view (never baked into the shared RailRouter) and
+    // hidden nodes' badges never displace labels; views without badges keep identical label spots.
+    const baseDsl = [
+      'node a "Service A"',
+      'node b "Service B"',
+      'step "With badge" {',
+      '  state b [badge: "ABORTED LONG BADGE"]',
+      '  animate a --> b : "UPDATE REJECTED STATUS"',
+      '}',
+      'step "Without badge" {',
+      '  animate a --> b : "UPDATE REJECTED STATUS"',
+      '}',
+    ].join('\n');
+    const hiddenBadgeDsl = [
+      'node a "Service A"',
+      'node b "Service B"',
+      'node h "Hidden" [visible: false, badge: "HIDDEN BADGE"]',
+      'step "With badge" {',
+      '  state b [badge: "ABORTED LONG BADGE"]',
+      '  animate a --> b : "UPDATE REJECTED STATUS"',
+      '}',
+      'step "Without badge" {',
+      '  animate a --> b : "UPDATE REJECTED STATUS"',
+      '}',
+    ].join('\n');
+    const doc = parse(baseDsl).document;
+    const layout = computeLayout(doc);
+    // Resolve step 0 first (with badge), then step 1 (without badge) on the same shared layout.
+    const withBadge = resolveView(doc, layout, 0, { showLabels: true });
+    const withoutBadge = resolveView(doc, layout, 1, { showLabels: true });
+    const freshWithout = resolveView(doc, computeLayout(doc), 1, { showLabels: true });
+
+    const edgeWith = withBadge.edges.find((e) => e.id === 'a->b');
+    const bBadges = withBadge.nodes.flatMap(badgeArea);
+    expect(edgeWith?.labelAt).toBeDefined();
+    expect(bBadges).toHaveLength(1);
+    if (edgeWith?.label && edgeWith.labelAt && bBadges[0]) {
+      expect(rectOverlaps(edgeLabelArea(edgeWith.label, edgeWith.labelAt), bBadges[0])).toBe(false);
+    }
+    // Step 1 on the shared router matches a fresh layout with no badge history.
+    expect(withoutBadge.edges.find((e) => e.id === 'a->b')?.labelAt).toEqual(
+      freshWithout.edges.find((e) => e.id === 'a->b')?.labelAt,
+    );
+
+    // Hidden node with a badge placed right over the label area has no effect when not visible.
+    const hiddenDoc = parse(hiddenBadgeDsl).document;
+    const bRect = layout.nodes.b;
+    if (!bRect) throw new Error('missing node b rect');
+    const hiddenLayout = {
+      nodes: { ...layout.nodes, h: bRect },
+      groups: layout.groups,
+    };
+    const hiddenView = resolveView(hiddenDoc, hiddenLayout, 1, { showLabels: true });
+    expect(hiddenView.edges.find((e) => e.id === 'a->b')?.labelAt).toEqual(
+      withoutBadge.edges.find((e) => e.id === 'a->b')?.labelAt,
+    );
+  });
 });
