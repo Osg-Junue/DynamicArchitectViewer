@@ -53,6 +53,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - `dav format` reports a file with a string that runs over a line break, and exits with `1`, as it does for a syntax error. The formatter leaves such a file as it is, and `dav format` said it was unchanged, so `--check` passed it.
 - `dav outline`, which the reading skill runs, counts the nodes in a group that a step names, in `focus`, in `state` or at an end of a connection, as nodes the step touches, as the viewer shows them. It listed them under "Nodes no step touches", which a review of the diagram then took for nodes the steps leave out. It also prints the code of a packet as the viewer draws it: a code whose first line was indented deeper than the others kept that indentation.
 - Exporting an animated SVG for a diagram with a group named after a JavaScript `Object.prototype` property (such as `toString`) no longer writes `NaN` into the camera animation after `polishOrder` swaps nodes.
+- Changing a group's `color` or `border` in the editor no longer invalidates the layout cache and triggers a full re-layout.
 
 **Documentation**
 

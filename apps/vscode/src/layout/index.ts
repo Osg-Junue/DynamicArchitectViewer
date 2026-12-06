@@ -37,7 +37,7 @@ function trialParams(): Partial<FlowParams> {
  */
 function shapeKey(doc: DavDocument): string {
   return JSON.stringify([
-    doc.groups,
+    doc.groups.map((g) => [g.id, g.parentId, g.label, g.icon, g.like]),
     doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, n.visible]),
     doc.steps.map((step) => [
       step.animations.map((a) => [a.from, a.to, a.direction]),

@@ -6366,7 +6366,13 @@ function rr() {
 }
 function ir(e) {
 	return JSON.stringify([
-		e.groups,
+		e.groups.map((e) => [
+			e.id,
+			e.parentId,
+			e.label,
+			e.icon,
+			e.like
+		]),
 		e.nodes.map((e) => [
 			e.id,
 			e.parentId,
