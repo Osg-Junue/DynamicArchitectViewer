@@ -1,10 +1,10 @@
 /** The last step of a layout: two nodes of one group trade places where the lines are better. */
 import { synthesizedConnections } from '../../model/connections';
 import type { DavDocument } from '../../model/types';
-import { type Layout, rectRecord } from '../metrics';
+import { groupHeaderHeight, type Layout, ORIGIN, rectRecord } from '../metrics';
 import { type Drawn, drawnBetter } from './judge';
 import type { Model } from './model';
-import type { FlowParams } from './params';
+import { type FlowParams, PAD } from './params';
 
 type Place = Layout['nodes'][string];
 
@@ -28,10 +28,52 @@ export function polishOrder(
   const start = drawn(layout);
   const twinsOf = new Map<string, string[]>();
   const following = new Set<string>();
+  const indexById = new Map<string, number>();
   const loopRoom = new Map<string, number>();
   for (let i = 0; i < model.n; i++) {
-    if (model.loop[i]) loopRoom.set(model.ids[i] as string, model.loop[i] as number);
+    const id = model.ids[i] as string;
+    if (id !== '') indexById.set(id, i);
+    if (model.loop[i]) loopRoom.set(id, model.loop[i] as number);
   }
+  // A node with a self-loop needs room above its top edge for the loop and its label:
+  // PAD + header + loop below its parent group's top (or ORIGIN.y + loop at root) and
+  // gap + loop below any sibling box directly above it.
+  const hasLoopRoom = (
+    id: string,
+    dest: Place,
+    nodes: Record<string, Place>,
+    groups: Record<string, Place>,
+  ): boolean => {
+    const room = loopRoom.get(id) ?? 0;
+    if (room <= 0) return true;
+    const idx = indexById.get(id);
+    if (idx === undefined) return true;
+    const g = model.parent[idx] as number;
+    if (g > 0) {
+      const gRect = groups[model.ids[g] as string];
+      if (gRect) {
+        const header = groupHeaderHeight(
+          model.labels[g] as string,
+          gRect.width,
+          model.hasIcon[g] === 1,
+        );
+        if (dest.y - gRect.y < PAD + header + room - 0.5) return false;
+      }
+    } else if (dest.y < ORIGIN.y + room - 0.5) {
+      return false;
+    }
+    for (const k of model.kids[g] as number[]) {
+      if (k === idx || model.phantom[k]) continue;
+      const kid = model.ids[k] as string;
+      const kr = model.isGroup[k] ? groups[kid] : nodes[kid];
+      if (!kr) continue;
+      if (kr.x >= dest.x + dest.width - 0.5 || dest.x >= kr.x + kr.width - 0.5) continue;
+      if (kr.y + kr.height > dest.y + 0.5) continue;
+      const gap = (model.isGroup[k] ? prm.gapBox : prm.gapPeerY) + room;
+      if (dest.y - (kr.y + kr.height) < gap - 0.5) return false;
+    }
+    return true;
+  };
   for (const pair of model.twinPairs) {
     for (const [a, b] of pair.nodes) {
       const ia = model.ids[a] as string;
@@ -130,13 +172,11 @@ export function polishOrder(
       const rx = nodes[x];
       const ry = nodes[y];
       if (!rx || !ry || rx.width !== ry.width || rx.height !== ry.height) return false;
-      // A node with a self-loop has 30 px of headroom reserved above its row; do not trade it across rows with one without.
-      if ((loopRoom.get(x) ?? 0) !== (loopRoom.get(y) ?? 0) && Math.abs(rx.y - ry.y) >= 0.5) {
-        return false;
-      }
       nodes[x] = { ...ry };
       nodes[y] = { ...rx };
-      return true;
+      return (
+        hasLoopRoom(x, nodes[x], nodes, from.groups) && hasLoopRoom(y, nodes[y], nodes, from.groups)
+      );
     };
     if (!swap(a, b) || !ta.every((x, k) => swap(x, tb[k] as string))) return undefined;
     return { nodes, groups: from.groups };
