@@ -871,6 +871,10 @@ export class RouteSearch {
         nextTurns = Math.min(3, turns + 1);
         const x = xs[ix] as number;
         const y = ys[iy] as number;
+        // Deliberate difference from A*: #evalPathPrepared applies SHORT_END on any turn near an
+        // endpoint, whereas A* leaves `endBox` empty for group borders (skipping `#endTurnExtra`).
+        // Left unaligned on purpose: aligning moved rails on 5 of 745 test diagrams with no gain
+        // and one slight regression (shared crossings 0 -> 1).
         if (this.#turnsAtEnd(edge.to, x, y, nd)) step += SHORT_END;
         if (this.#turnsAtEnd(edge.from, x, y, (d + 2) & 3)) step += SHORT_END;
       }
