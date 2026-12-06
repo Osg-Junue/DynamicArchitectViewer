@@ -709,6 +709,8 @@ export type RoutedAhead = Record<string, Record<string, [number[], string]>>;
 
 /** Read instead of routing, while set: see `useRoutedAhead`. */
 let ahead: RoutedAhead | undefined;
+/** Read once on a matching lookup, then discarded: see `seedRoutedAhead`. */
+let seeded: RoutedAhead | undefined;
 /** Every routing is written here too, while set: see `routeAhead`. */
 let recording: RoutedAhead | undefined;
 
@@ -730,7 +732,17 @@ export function routeAhead(run: () => void): RoutedAhead {
 /** Has routing read the rails an exported diagram carries (`routeAhead`), or route again (`undefined`). */
 export function useRoutedAhead(routed: RoutedAhead | undefined): void {
   ahead = routed;
+  seeded = undefined;
   lastFound = undefined;
+}
+
+/**
+ * Offers rails routed elsewhere (such as in a layout worker) for the next routing lookup.
+ * Consumed on first lookup so unrelated edits and help figures are never affected; falls back to
+ * normal routing if the lookup key is not in `routed`.
+ */
+export function seedRoutedAhead(routed: RoutedAhead | undefined): void {
+  seeded = routed;
 }
 
 /** A short name for everything a routing is given: two 32-bit hashes of its key. */
@@ -839,9 +851,11 @@ function buildRoutesKey(
 
 function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRail> {
   const key = buildRoutesKey(...args);
-  const name = ahead || recording ? keyHash(key) : '';
+  const next = ahead ? undefined : seeded;
+  if (next) seeded = undefined;
+  const name = ahead || next || recording ? keyHash(key) : '';
   if (lastFound?.key !== key) {
-    const routed = ahead?.[name];
+    const routed = ahead?.[name] ?? next?.[name];
     lastFound = {
       key,
       found: routed
@@ -1084,16 +1098,18 @@ export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
 /** The route cache as it stands, so that a chosen layout can have its routes put back. */
 export interface RouteCacheSnapshot {
   found: { key: string; found: Map<string, RoutedRail> } | undefined;
+  seeded?: RoutedAhead | undefined;
 }
 
 /** Captures the route cache. */
 export function snapshotRouteCaches(): RouteCacheSnapshot {
-  return { found: lastFound };
+  return { found: lastFound, seeded };
 }
 
 /** Puts back a route cache captured before. */
 export function restoreRouteCaches(snapshot: RouteCacheSnapshot): void {
   lastFound = snapshot.found;
+  seeded = snapshot.seeded;
 }
 
 /**

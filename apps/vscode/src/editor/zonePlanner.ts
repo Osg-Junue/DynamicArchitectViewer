@@ -1,5 +1,6 @@
 import { adoptLayout, type LayoutJob, pendingLayout, planLayout } from '../layout';
 import type { DavDocument } from '../model/types';
+import { seedRoutedAhead } from '../scene/rails';
 import type { ZoneSearchRequest, ZoneSearchResult } from './zoneSearch.worker';
 
 /** The part of a `Worker` the planner uses, so that a test can stand in for it. */
@@ -154,6 +155,7 @@ export class ZonePlanner {
     // The layout remembers one plan: one that nobody waits for would push out the one in use.
     if (!job?.ready || job.search.key !== result.key) return;
     adoptLayout(result.key, result.layout);
+    seedRoutedAhead(result.rails);
     job.ready();
   }
 
@@ -169,6 +171,7 @@ export class ZonePlanner {
 
   #searchHere(job: Job): void {
     adoptLayout(job.search.key, planLayout(job.search.doc));
+    seedRoutedAhead(undefined);
     job.ready?.();
   }
 }

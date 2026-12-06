@@ -1,4 +1,6 @@
 import { planLayout } from '../../layout';
+import { routeAhead } from '../../scene/rails';
+import { resolveView } from '../../scene/resolve';
 import type { SearchWorker } from '../zonePlanner';
 import type { ZoneSearchRequest } from '../zoneSearch.worker';
 
@@ -32,9 +34,13 @@ export class FakeWorker implements SearchWorker {
     if (!request) throw new Error('nothing was posted');
     this.answered = this.posted.length;
     const { key, doc } = request;
-    this.onmessage?.({
-      data: { key, layout: this.#searches ? planLayout(doc) : undefined },
-    });
+    if (!this.#searches) {
+      this.onmessage?.({ data: { key, layout: undefined } });
+      return;
+    }
+    const layout = planLayout(doc);
+    const rails = routeAhead(() => resolveView(doc, structuredClone(layout), null));
+    this.onmessage?.({ data: { key, layout, rails } });
   }
 
   terminate(): void {
