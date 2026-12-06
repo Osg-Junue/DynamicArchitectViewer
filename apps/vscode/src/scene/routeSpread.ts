@@ -99,7 +99,7 @@ function sharedRunLeft(
   return { lo, hi, left };
 }
 
-/** The piece of a route between two of its corners (compact private fields for bundle size). */
+/** The piece of a route between two of its corners (short internal fields; not bundled into `player.js`). */
 interface Stretch {
   r: number;
   e: RouteEdge | undefined;
