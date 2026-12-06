@@ -1,10 +1,10 @@
 /** The last step of a layout: two nodes of one group trade places where the lines are better. */
 import { synthesizedConnections } from '../../model/connections';
 import type { DavDocument } from '../../model/types';
-import type { Layout } from '../metrics';
+import { groupHeaderHeight, type Layout, ORIGIN, rectRecord } from '../metrics';
 import { type Drawn, drawnBetter } from './judge';
 import type { Model } from './model';
-import type { FlowParams } from './params';
+import { type FlowParams, PAD } from './params';
 
 type Place = Layout['nodes'][string];
 
@@ -28,6 +28,52 @@ export function polishOrder(
   const start = drawn(layout);
   const twinsOf = new Map<string, string[]>();
   const following = new Set<string>();
+  const indexById = new Map<string, number>();
+  const loopRoom = new Map<string, number>();
+  for (let i = 0; i < model.n; i++) {
+    const id = model.ids[i] as string;
+    if (id !== '') indexById.set(id, i);
+    if (model.loop[i]) loopRoom.set(id, model.loop[i] as number);
+  }
+  // A node with a self-loop needs room above its top edge for the loop and its label:
+  // PAD + header + loop below its parent group's top (or ORIGIN.y + loop at root) and
+  // gap + loop below any sibling box directly above it.
+  const hasLoopRoom = (
+    id: string,
+    dest: Place,
+    nodes: Record<string, Place>,
+    groups: Record<string, Place>,
+  ): boolean => {
+    const room = loopRoom.get(id) ?? 0;
+    if (room <= 0) return true;
+    const idx = indexById.get(id);
+    if (idx === undefined) return true;
+    const g = model.parent[idx] as number;
+    if (g > 0) {
+      const gRect = groups[model.ids[g] as string];
+      if (gRect) {
+        const header = groupHeaderHeight(
+          model.labels[g] as string,
+          gRect.width,
+          model.hasIcon[g] === 1,
+        );
+        if (dest.y - gRect.y < PAD + header + room - 0.5) return false;
+      }
+    } else if (dest.y < ORIGIN.y + room - 0.5) {
+      return false;
+    }
+    for (const k of model.kids[g] as number[]) {
+      if (k === idx || model.phantom[k]) continue;
+      const kid = model.ids[k] as string;
+      const kr = model.isGroup[k] ? groups[kid] : nodes[kid];
+      if (!kr) continue;
+      if (kr.x >= dest.x + dest.width - 0.5 || dest.x >= kr.x + kr.width - 0.5) continue;
+      if (kr.y + kr.height > dest.y + 0.5) continue;
+      const gap = (model.isGroup[k] ? prm.gapBox : prm.gapPeerY) + room;
+      if (dest.y - (kr.y + kr.height) < gap - 0.5) return false;
+    }
+    return true;
+  };
   for (const pair of model.twinPairs) {
     for (const [a, b] of pair.nodes) {
       const ia = model.ids[a] as string;
@@ -121,7 +167,7 @@ export function polishOrder(
     const ta = twinsOf.get(a) ?? [];
     const tb = twinsOf.get(b) ?? [];
     if (ta.length !== tb.length) return undefined;
-    const nodes = { ...from.nodes };
+    const nodes = Object.assign(rectRecord(), from.nodes);
     const swap = (x: string, y: string): boolean => {
       const rx = nodes[x];
       const ry = nodes[y];
@@ -133,6 +179,12 @@ export function polishOrder(
     if (!swap(a, b) || !ta.every((x, k) => swap(x, tb[k] as string))) return undefined;
     return { nodes, groups: from.groups };
   };
+  /** Whether every moved node with a self-loop still has the room its loop needs. */
+  const roomy = (l: Layout, moved: readonly string[]): boolean =>
+    moved.every((id) => {
+      const place = l.nodes[id];
+      return !place || hasLoopRoom(id, place, l.nodes, l.groups);
+    });
   // A swap is kept where its lines are better, the flow and the static lines lead no further
   // against their way, and no face of a node gets its rails closer together.
   const better = (d: Drawn, cur: Drawn): boolean =>
@@ -255,6 +307,9 @@ export function polishOrder(
       tried++;
       const d = drawn(next);
       if (!better(d, cur.drawn)) continue;
+      // Refused only here, where it would be kept: refused earlier, it would leave the work it
+      // takes to the other swaps, and pictures that never kept it would change.
+      if (!roomy(next, s.moved)) continue;
       cur = { layout: next, drawn: d };
       holder[s.p.a] = s.b;
       holder[s.p.b] = s.a;

@@ -200,7 +200,7 @@ function outlineOf(doc: DavDocument): Outline {
       if (st.visible !== undefined) parts.push(st.visible ? 'shown' : 'hidden');
       if (st.badge !== undefined) parts.push(st.badge ? `badge "${st.badge}"` : 'badge removed');
       if (st.color !== undefined) {
-        parts.push(st.color === 'none' ? 'color back to its own' : `color ${st.color}`);
+        parts.push(st.color === 'none' ? 'color cleared' : `color ${st.color}`);
       }
       return `${st.target}: ${parts.join(', ')}`;
     });

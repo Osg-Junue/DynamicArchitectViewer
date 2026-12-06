@@ -11,7 +11,7 @@ import {
 interface GroupTarget {
   id: string;
   el: SVGElement;
-  rect: SVGRectElement | null;
+  border: SVGElement | null;
 }
 
 interface EdgeTarget {
@@ -43,7 +43,9 @@ export function collectSceneTargets(sceneLayer: SVGGElement): SceneTargets {
       (el) => ({
         id: el.getAttribute('data-id') ?? '',
         el,
-        rect: el.querySelector<SVGRectElement>('rect'),
+        border:
+          el.querySelector<SVGElement>('path.dav-group-border') ??
+          el.querySelector<SVGElement>('rect'),
       }),
     ),
     flows: Array.from(sceneLayer.querySelectorAll<SVGElement>('.dav-flow'), (el) => ({
@@ -112,17 +114,17 @@ export function syncPhaseHighlights(
 
 /** Outlines the zones the current phase moves between, clearing any earlier outlines. */
 export function outlineZones(targets: SceneTargets, moves: readonly ZoneMove[]): void {
-  for (const { el, rect } of targets.groups) {
+  for (const { el, border } of targets.groups) {
     if (!el.classList.contains('is-zone-active')) continue;
     el.classList.remove('is-zone-active');
-    rect?.style.removeProperty('stroke');
+    border?.style.removeProperty('stroke');
   }
   if (moves.length === 0) return;
   const active = new Map(moves.flat().map((place) => [place.id, place]));
-  for (const { id, el, rect } of targets.groups) {
+  for (const { id, el, border } of targets.groups) {
     const zone = active.get(id);
-    if (!zone || !rect) continue;
+    if (!zone || !border) continue;
     el.classList.add('is-zone-active');
-    rect.style.setProperty('stroke', zoneColor(zone.color));
+    border.style.setProperty('stroke', zoneColor(zone.color));
   }
 }

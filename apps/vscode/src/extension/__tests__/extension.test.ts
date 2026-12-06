@@ -19,6 +19,7 @@ const { freshHostState, host, makePanel } = vi.hoisted(() => {
     pickIndex: 0 as number | null,
     existing: new Set<string>(),
     copied: [] as Array<{ from: string; to: string }>,
+    infos: [] as string[],
     warnings: [] as string[],
     errors: [] as string[],
     warningAnswer: undefined as string | undefined,
@@ -181,7 +182,10 @@ vi.mock('vscode', () => {
       },
       onDidChangeTextEditorSelection: event,
       onDidChangeActiveTextEditor: event,
-      showInformationMessage: async () => undefined,
+      showInformationMessage: async (msg: string) => {
+        host.infos.push(msg);
+        return undefined;
+      },
       showErrorMessage: async (msg: string) => {
         host.errors.push(msg);
         return undefined;
@@ -672,19 +676,23 @@ describe('extension commands', () => {
   });
 
   it.each([
-    ['ja', 'ja', '仕様プロンプト'],
-    ['zh-cn', 'en', 'Specification'],
-  ])('follows the VS Code language %s when exporting', async (language, lang, promptText) => {
-    host.language = language;
-    host.activeTextEditor = { document: docA };
+    ['ja', 'ja', '仕様プロンプト', '.dav v2 の AI プロンプトをクリップボードにコピーしました。'],
+    ['zh-cn', 'en', 'Specification', 'Copied .dav v2 AI prompt template to clipboard.'],
+  ])(
+    'follows the VS Code language %s when exporting',
+    async (language, lang, promptText, copiedNotice) => {
+      host.language = language;
+      host.activeTextEditor = { document: docA };
 
-    await run('dav.exportHtml');
-    await run('dav.copyAiPrompt');
+      await run('dav.exportHtml');
+      await run('dav.copyAiPrompt');
 
-    expect(host.written[0]).toContain(`<html lang="${lang}">`);
-    expect(host.written[0]).toContain(`"locale":"${lang}"`);
-    expect(host.clipboard[0]).toContain(promptText);
-  });
+      expect(host.written[0]).toContain(`<html lang="${lang}">`);
+      expect(host.written[0]).toContain(`"locale":"${lang}"`);
+      expect(host.clipboard[0]).toContain(promptText);
+      expect(host.infos).toContain(copiedNotice);
+    },
+  );
 
   it('offers a Quick Fix for a misspelled icon', async () => {
     const text = 'dav 1\nnode a [icon: servr]';

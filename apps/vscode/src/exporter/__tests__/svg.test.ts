@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout } from '../../layout';
+import { computeFlowLayout } from '../../layout/flow2d';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import {
   calloutRect,
@@ -795,6 +796,85 @@ describe('planCamera', () => {
     for (const flow of flows) {
       expect(flow.d?.match(/\bM /g)?.length ?? 0).toBe(1);
     }
+  });
+
+  it('keeps layout.nodes prototype-less after polish swaps so a group named toString exports without NaN', () => {
+    const base = readFileSync(
+      join(__dirname, '../../scene/__tests__/fixtures/04-event-bus.dav'),
+      'utf8',
+    );
+    const dsl = base
+      .replace('group ops "運用"', 'group toString "運用"')
+      .replace(
+        '  animate replay --> broker : "再投入"\n}',
+        '  animate replay --> broker : "再投入"\n  animate p_order --> toString : "報告"\n}',
+      );
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+
+    const unpolished = computeFlowLayout(document, { polish: 0 });
+    const layout = computeLayout(document);
+    // Confirm polish actually performed at least one node swap in this diagram.
+    expect(layout).not.toEqual(unpolished);
+    expect(Object.getPrototypeOf(layout.nodes)).toBeNull();
+    expect(Object.getPrototypeOf(layout.groups)).toBeNull();
+
+    const animated = exportSvg(dsl);
+    expect(animated).not.toContain('NaN');
+  });
+
+  it('preserves gapped mount: border paths and dashed borders on active zones in animated SVG', () => {
+    const dsl = [
+      'title "Mounted and dashed active zones"',
+      'node user "User" [icon: user]',
+      'group vpc "VPC" [color: blue] {',
+      '  node igw "Internet Gateway" [icon: gateway, mount: border]',
+      '  node api "Order API" [icon: api]',
+      '}',
+      'group az "Availability Zone" [border: dashed, color: green] {',
+      '  node nat "NAT Gateway" [icon: nat, mount: border]',
+      '  node db "Orders DB" [icon: database]',
+      '}',
+      'group plain_dash "Dashed Zone" [border: dashed, color: purple] {',
+      '  node cache "Cache" [icon: cache]',
+      '}',
+      'step "Cross zones" {',
+      '  animate user --> igw : "HTTPS"',
+      '  animate igw --> api : "forward"',
+      '  animate api --> nat : "egress"',
+      '  animate nat --> db : "INSERT"',
+      '  animate db --> cache : "warm"',
+      '}',
+    ].join('\n');
+    const animated = exportSvg(dsl);
+
+    // Resting gapped paths for vpc and az (both have mount: border nodes).
+    const restingBorders = attrs(animated, 'path').filter((a) => a.class === 'dav-group-border');
+    expect(restingBorders).toHaveLength(2);
+    const vpcBorder = restingBorders[0];
+    const azBorder = restingBorders[1];
+    expect(vpcBorder?.d?.match(/\bM /g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(azBorder?.d?.match(/\bM /g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(azBorder?.['stroke-dasharray']).toBe('7 5');
+
+    // Active overlays for vpc and az must be gapped <path> elements preserving d (and dash for az).
+    const activePaths = attrs(animated, 'path').filter(
+      (a) => a.fill === 'none' && a['stroke-width'] === '1.25' && a.class === undefined,
+    );
+    expect(
+      activePaths.some((p) => p.d === vpcBorder?.d && p['stroke-dasharray'] === undefined),
+    ).toBe(true);
+    expect(activePaths.some((p) => p.d === azBorder?.d && p['stroke-dasharray'] === '7 5')).toBe(
+      true,
+    );
+
+    // Active overlay for plain_dash must keep stroke-dasharray="7 5", and no ungapped active <rect>
+    // should be emitted for the mounted zones vpc or az.
+    const activeRects = attrs(animated, 'rect').filter(
+      (a) => a.fill === 'none' && a['stroke-width'] === '1.25' && a.rx === '14',
+    );
+    expect(activeRects).toHaveLength(1);
+    expect(activeRects[0]?.['stroke-dasharray']).toBe('7 5');
   });
 });
 

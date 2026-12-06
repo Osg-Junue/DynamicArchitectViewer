@@ -112,6 +112,8 @@ describe('dav', () => {
     ['export', '--step', 'two', 'a.dav'],
     ['export', '--locale', 'fr', 'a.dav'],
     ['export', '--format', 'html', '--still', 'a.dav'],
+    ['export', '--labels', 'a.dav'],
+    ['export', '--labels', '--step', '1', 'a.dav'],
     ['export', '--out', 'a.html', '--step', '1', 'a.dav'],
     ['export', '--out', 'a.svg', '--out-dir', 'out', 'a.dav'],
     ['export', '--out', 'a.svg', 'a.dav', 'b.dav'],
@@ -288,6 +290,32 @@ describe('dav export', () => {
     );
     expect(status).toBe(0);
     expect(read('labeled.html')).toContain('"showLabels":true');
+  });
+
+  it('rejects --labels on animated SVG with exit code 2 and writes no file', async () => {
+    const file = fileWith(DIAGRAM);
+    const animated = await dav('export', '--labels', file);
+    expect(animated.status).toBe(2);
+    expect(animated.stderr).toContain('--labels applies to a still SVG (--still) or to HTML');
+    expect(existsSync(join(dir, 'checkout.svg'))).toBe(false);
+
+    const stepAnimated = await dav('export', '--labels', '--step', '1', file);
+    expect(stepAnimated.status).toBe(2);
+    expect(stepAnimated.stderr).toContain('--labels applies to a still SVG (--still) or to HTML');
+    expect(existsSync(join(dir, 'checkout-step1.svg'))).toBe(false);
+  });
+
+  it('draws edge labels on a still SVG with --still --labels', async () => {
+    const file = fileWith(DIAGRAM);
+    const overview = await dav('export', '--still', '--labels', '-o', join(dir, 'still.svg'), file);
+    expect(overview.status).toBe(0);
+    expect(read('still.svg')).not.toContain('<animate');
+    expect(read('still.svg')).toContain('POST /orders');
+
+    const step = await dav('export', '--still', '--step', '2', '--labels', file);
+    expect(step.status).toBe(0);
+    expect(read('checkout-step2.svg')).not.toContain('<animate');
+    expect(read('checkout-step2.svg')).toContain('Insert');
   });
 
   it('exports nothing from a diagram with an error, and says where the error is', async () => {

@@ -129,11 +129,13 @@ findAtOffset(sourceMap, offset): { elementId: string | null; stepIndex: number |
 | Field of `dav-data` | Purpose |
 | :--- | :--- |
 | `format`, `version` | Identify the payload when importing |
-| `locale` | Language of the player UI, set from VS Code at export time |
+| `locale` | Language of the player UI, set from VS Code or `dav export --locale` at export time |
 | `dsl` | The original text, for extracting it back |
 | `document` | The parsed model, so that the file needs no parser |
 | `layout` | The computed layout, so that the arrangement never changes |
 | `icons` | Artwork of the icons this diagram uses; the player bundles none |
+| `rails` | Routed rails for the overview and every step, so that the player needs no router |
+| `showLabels` | Optional boolean (`true` when exported with `--labels`); starts the player with representative edge labels shown |
 
 **Security.** Everything user-written is stored as JSON, with `<`, `>`, `&`, U+2028 and U+2029 escaped so it cannot end the script element. The Content Security Policy allows only the hashes of the inline script and style, with no `'unsafe-inline'`.
 

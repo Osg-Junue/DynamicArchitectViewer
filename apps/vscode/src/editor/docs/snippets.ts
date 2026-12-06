@@ -141,7 +141,7 @@ step "Primary fails" {
 }
 
 step "Clear declared badge" {
-  desc "color: none restores the declared color. An empty badge removes it for this step."
+  desc "color: none clears any declared color to the default. An empty badge removes it."
   state db [badge: "", color: none]
 }`;
 
@@ -298,7 +298,7 @@ GroupChild    ::= GroupDecl | NodeDecl
 
 NodeDecl      ::= "node" Identifier String? AttrBlock?
 
-StepDecl      ::= "step" String AttrBlock? "{" StepStmt* "}"
+StepDecl      ::= "step" String "{" StepStmt* "}"
 StepStmt      ::= DescStmt | FocusStmt | StateStmt | AnimateStmt | StaticStmt
 DescStmt      ::= "desc" String
 FocusStmt     ::= "focus" Identifier ("," Identifier)*
@@ -312,7 +312,7 @@ CodeStmt      ::= "code" CodeLang? (String CodeFence | CodeFence | String)
 CodeLang      ::= Identifier
 
 AttrBlock     ::= "[" (Attr ("," Attr)* ","?)? "]"
-Attr          ::= (Identifier | "desc") (":" Value)?
+Attr          ::= (Identifier | "desc") ":" Value
 Value         ::= String | Number | Color | Identifier | Boolean`;
 
 /** A minimal document that triggers each diagnostic; the message shown is the real one. */

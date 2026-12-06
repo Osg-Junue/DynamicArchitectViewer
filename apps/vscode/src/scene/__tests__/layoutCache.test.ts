@@ -21,6 +21,7 @@ const edited = (doc: DavDocument, edit: (copy: DavDocument) => void): DavDocumen
   edit(copy);
   return copy;
 };
+const firstGroup = (doc: DavDocument) => doc.groups[0] as DavDocument['groups'][number];
 const firstNode = (doc: DavDocument) => doc.nodes[0] as DavDocument['nodes'][number];
 const firstAnimation = (doc: DavDocument) => {
   const found = doc.steps.flatMap((s) => s.animations)[0];
@@ -77,6 +78,12 @@ describe('what a layout is remembered by', () => {
     const edits: Record<string, DavDocument> = {
       'a color': edited(doc, (d) => {
         firstNode(d).color = 'red';
+      }),
+      'a group color': edited(doc, (d) => {
+        firstGroup(d).color = 'red';
+      }),
+      'a group border': edited(doc, (d) => {
+        firstGroup(d).border = 'dashed';
       }),
       'a badge': edited(doc, (d) => {
         firstNode(d).badge = 'NEW';

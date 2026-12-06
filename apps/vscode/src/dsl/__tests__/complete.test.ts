@@ -81,6 +81,19 @@ describe('computeCompletions', () => {
     expect(labelsAt(`${dsl}step "s" {\n  state db [\n    color: `)).toContain('none');
   });
 
+  it('describes color: none as clearing the declared color rather than restoring it', () => {
+    const text = `${dsl}step "s" {\n  state db [color: `;
+    const en = computeCompletions(text, text.length, true, 'en')?.items.find(
+      (i) => i.label === 'none',
+    );
+    const ja = computeCompletions(text, text.length, true, 'ja')?.items.find(
+      (i) => i.label === 'none',
+    );
+    expect(en?.detail).toContain('Clear declared color');
+    expect(ja?.detail).toContain('宣言した色を');
+    expect(ja?.detail).not.toContain('戻す');
+  });
+
   it('starts a statement with the keywords its block holds, and with no id', () => {
     expect(labelsAt(dsl)).toEqual(['node', 'group', 'step', 'title']);
     expect(labelsAt(`${dsl}group g "G" {\n  `)).toEqual(['node', 'group']);

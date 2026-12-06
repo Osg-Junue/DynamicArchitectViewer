@@ -119,7 +119,7 @@ A group is a zone: a frame drawn round its members. It contains only groups and 
 | `icon` | icon | none | Optional header icon drawn beside the zone label (e.g. `cloud`, `region`, `account`, `network`, `building`) |
 | `color` | color | none | Color of the zone |
 | `border` | border | `solid` | Border stroke style (`solid` or `dashed`, e.g. for Availability Zones) |
-| `like` | group | none | Arranges the group with the same internal layout as the named group (recursively for nested subgroups), pairing same-icon nodes by connectivity and declaration order and leaving missing slots empty; sibling groups under the same parent also stand one above the other in the order they are written, with the same outer size, unless one only follows the other in the flow as the stages of a pipeline do (`invalid-like` warning and ignored if naming itself, an ancestor, or a descendant) |
+| `like` | group | none | Arranges the group with the same internal layout as the named group (recursively for nested subgroups), pairing same-icon nodes by connectivity and declaration order and leaving missing slots empty (a `mount: border` node pairs only with another `mount: border` node); sibling groups under the same parent also stand one above the other in the order they are written, with the same outer size, unless one only follows the other in the flow as the stages of a pipeline do (`invalid-like` warning and ignored if naming itself, an ancestor, or a descendant) |
 
 ### `node`
 

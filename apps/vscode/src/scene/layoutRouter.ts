@@ -6,6 +6,7 @@ import {
   docConnections,
   RailRouter,
   restoreRouteCaches,
+  seedRoutedAhead,
   snapshotRouteCaches,
   withQuickRouting,
 } from './rails';
@@ -51,6 +52,9 @@ export function measureRoutedRails(
     if (rect) groupById.set(g.id, { id: g.id, rect });
   }
 
+  // Layout scoring relies on grid corners (`routesOnGrid`) for `polish` quick routing; never
+  // consume a worker seed or reuse a seed-populated `lastFound` (which carries no grid corners).
+  seedRoutedAhead(undefined);
   const connections = docConnections(doc);
   const rails = new RailRouter(doc, layout, nodes, connections);
   const snap = snapshotRouteCaches();

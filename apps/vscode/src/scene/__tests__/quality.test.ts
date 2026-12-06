@@ -23,16 +23,16 @@ describe('how readable a diagram is in v2', () => {
     '05-sequence-payment-retry.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
     '06-lan-office-network.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 1, forward: 1, coveredLabels: 0, aspect: 2.11 },
     '07-dynamic-architect-viewer.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
-    '01-ec-microservices.dav': { flowForward: 0.93, flowCrossings: 0, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 2, sharedCrossings: 0, jogs: 0, forward: 0.93, coveredLabels: 0, aspect: 1.15 },
+    '01-ec-microservices.dav': { flowForward: 0.93, flowCrossings: 0, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 0.93, coveredLabels: 0, aspect: 1.15 },
     '02-data-pipeline.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 3, crossings: 9, sharedCrossings: 0, jogs: 0, forward: 0.94, coveredLabels: 0, aspect: 2.46 },
-    '03-hub-spoke-network.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 4, sharedCrossings: 1, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.11 },
+    '03-hub-spoke-network.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 4, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.11 },
     '04-event-bus.dav': { flowForward: 0.9, flowCrossings: 10, flowWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 2, crossings: 12, sharedCrossings: 0, jogs: 0, forward: 0.91, coveredLabels: 0, aspect: 1.69 },
     '05-multi-region.dav': { flowForward: 0.8, flowCrossings: 2, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 4, crossings: 13, sharedCrossings: 1, jogs: 0, forward: 0.88, coveredLabels: 0, aspect: 1.82 },
     '06-cicd-feedback.dav': { flowForward: 0.75, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 0, jogs: 0, forward: 0.8, coveredLabels: 0, aspect: 2.31 },
     '07-zero-trust-nested.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 8, sharedCrossings: 1, jogs: 2, forward: 1, coveredLabels: 0, aspect: 1.71 },
     '08-iot-edge-cloud.dav': { flowForward: 1, flowCrossings: 2, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 7, sharedCrossings: 0, jogs: 1, forward: 0.92, coveredLabels: 0, aspect: 1.36 },
     '09-dense-mesh.dav': { flowForward: 0.76, flowCrossings: 13, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 31, sharedCrossings: 0, jogs: 0, forward: 0.84, coveredLabels: 0, aspect: 1.66 },
-    '10-bank-unbalanced.dav': { flowForward: 0.93, flowCrossings: 2, flowWinding: 0, stepCalloutCollisions: 1, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 1, jogs: 1, forward: 0.94, coveredLabels: 0, aspect: 1.41 },
+    '10-bank-unbalanced.dav': { flowForward: 0.93, flowCrossings: 2, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 1, jogs: 1, forward: 0.94, coveredLabels: 0, aspect: 1.41 },
   };
   const MAX_ASPECT = 6.5;
 

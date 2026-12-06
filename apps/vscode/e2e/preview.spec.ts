@@ -852,6 +852,113 @@ test('zooming out by hand leaves the pace of the packets as it is, and zooming i
   expect(await firstPhaseMs()).toBeGreaterThan(framed);
 });
 
+test('active mount: border zone strokes its gapped path instead of its hidden rect, and dashed zone stays dashed', async ({
+  page,
+}) => {
+  const dsl = `title "Mounted and dashed"
+
+node user "User" [icon: user]
+group vpc "VPC" [color: blue] {
+  node igw "Internet Gateway" [icon: gateway, mount: border]
+  node api "Order API" [icon: api]
+}
+group az "Availability Zone" [border: dashed, color: green] {
+  node db "Orders DB" [icon: database]
+}
+
+step "Cross zones" {
+  static user --> igw
+  static igw --> api
+  animate api --> db : "INSERT"
+}
+`;
+  await openWebview(page, dsl);
+  const vpc = page.locator('.dav-layer-groups .dav-group[data-id="vpc"]');
+  const az = page.locator('.dav-layer-groups .dav-group[data-id="az"]');
+  await expect(vpc).toHaveClass(/is-zone-active/);
+  await expect(az).toHaveClass(/is-zone-active/);
+
+  const vpcPath = vpc.locator('path.dav-group-border');
+  const vpcRect = vpc.locator('rect');
+  await expect(vpcPath).toHaveCount(1);
+  const pathState = await vpcPath.evaluate((el) => ({
+    d: el.getAttribute('d') ?? '',
+    inlineStroke: (el as SVGElement).style.stroke,
+    strokeOpacity: getComputedStyle(el).strokeOpacity,
+  }));
+  expect(pathState.d.match(/\bM /g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  expect(pathState.inlineStroke).not.toBe('');
+  expect(pathState.strokeOpacity).toBe('1');
+
+  const rectState = await vpcRect.evaluate((el) => ({
+    attrStroke: el.getAttribute('stroke'),
+    inlineStroke: (el as SVGElement).style.stroke,
+    computedStroke: getComputedStyle(el).stroke,
+  }));
+  expect(rectState.attrStroke).toBe('none');
+  expect(rectState.inlineStroke).toBe('');
+  expect(rectState.computedStroke).toBe('none');
+
+  const azRect = az.locator('rect');
+  const azState = await azRect.evaluate((el) => ({
+    inlineStroke: (el as SVGElement).style.stroke,
+    dash: el.getAttribute('stroke-dasharray'),
+  }));
+  expect(azState.inlineStroke).not.toBe('');
+  expect(azState.dash).toBe('7 5');
+});
+
+test('restarts the zone HUD progress bar on loop 2 in default node mode', async ({ page }) => {
+  const dsl = `title "Node loop HUD"
+
+group a "Zone A" [color: blue] {
+  node x "Alpha" [icon: api]
+}
+group b "Zone B" [color: green] {
+  node y "Beta" [icon: database]
+}
+
+step "Transfer" {
+  animate x --> y : "send"
+}
+`;
+  await openWebview(page, dsl);
+  await expect(page.getByTestId('btn-play')).toHaveAttribute('aria-pressed', 'false');
+  const bar = page.locator('.dav-zone-line i').first();
+  await expect(bar).toBeVisible();
+
+  // Tag loop 1's progress bar so loop 2's #updateZoneHud() rebuild is observable.
+  const durationMs = await bar.evaluate((el) => {
+    const htmlEl = el as HTMLElement;
+    htmlEl.dataset.loop = '1';
+    return Number.parseFloat(htmlEl.style.animationDuration);
+  });
+  expect(durationMs).toBeGreaterThanOrEqual(1000);
+
+  // On loop 2 (after durationMs + 400 ms pause), the progress bar must rebuild and run again
+  // from below 100% rather than staying frozen at 'finished'.
+  await expect
+    .poll(
+      () =>
+        page
+          .locator('.dav-zone-line i')
+          .first()
+          .evaluate((el) => {
+            const htmlEl = el as HTMLElement;
+            const anim = htmlEl.getAnimations()[0];
+            const currentTime =
+              typeof anim?.currentTime === 'number' ? anim.currentTime : Number.POSITIVE_INFINITY;
+            return {
+              rebuilt: htmlEl.dataset.loop !== '1',
+              playState: anim?.playState ?? '',
+              restarted: currentTime < Number.parseFloat(htmlEl.style.animationDuration),
+            };
+          }),
+      { timeout: Math.max(5000, durationMs + 3000) },
+    )
+    .toEqual({ rebuilt: true, playState: 'running', restarted: true });
+});
+
 /** Two steps about different nodes: the first without a description, the second with one line. */
 const TWO_FRAMES_DSL = `title "Two frames"
 

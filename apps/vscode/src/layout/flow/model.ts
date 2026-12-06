@@ -1,7 +1,7 @@
 /** The diagram as the search sees it: boxes, their children, and the lines classified. */
 import { selfLoopNodeIds } from '../../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH, textWidth } from '../../model/text';
-import type { DavDocument } from '../../model/types';
+import type { DavDocument, NodeMount } from '../../model/types';
 import { resolveLikeClasses, type TemplateGroupSlot } from '../likeGroups';
 import { zoneMinWidth, zoneNeededWidth } from '../metrics';
 import { type FlowParams, NW } from './params';
@@ -39,8 +39,10 @@ export interface Model {
   /** How far the name of a group reaches from its left border. */
   titleEnd: Float64Array;
   /** For a box that leads others built the same way: each follower and which child goes where. */
-  followers: Map<number, Array<{ target: number; map: Map<number, number> }>>;
+  followers: Map<number, Array<{ target: number; map: Map<number, number>; written: boolean }>>;
   isFollower: Uint8Array;
+  /** 1 for a group that participates in an explicit `like` relationship. */
+  inLike: Uint8Array;
   /** Sibling groups built the same way, with the nodes that correspond. */
   twinPairs: Array<{
     a: number;
@@ -100,6 +102,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     group: boolean;
     parentId: string;
     icon: string;
+    mount?: NodeMount;
   }
   const phantomSpecs: PhantomSpec[] = [];
   interface LikeLink {
@@ -135,7 +138,13 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
           let id = ns.memberNodes.get(mem);
           if (id === undefined) {
             id = `\u0000like:${cls.id}:${ns.slotId}:${mem}`;
-            phantomSpecs.push({ id, group: false, parentId: gm.get(mem) as string, icon: ns.icon });
+            phantomSpecs.push({
+              id,
+              group: false,
+              parentId: gm.get(mem) as string,
+              icon: ns.icon,
+              ...(ns.mount ? { mount: ns.mount } : {}),
+            });
           } else {
             real.set(mem, (real.get(mem) as number) + 1);
           }
@@ -215,6 +224,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     isGroup[i] = ph.group ? 1 : 0;
     parent[i] = index.get(ph.parentId) ?? 0;
     iconOf[i] = ph.icon;
+    if (ph.mount === 'border' && (parent[i] as number) > 0) mounted[i] = 1;
   }
   for (let i = 1; i < n; i++) (kids[parent[i] as number] as number[]).push(i);
 
@@ -431,7 +441,10 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     };
     up(0);
   }
-  const followers = new Map<number, Array<{ target: number; map: Map<number, number> }>>();
+  const followers = new Map<
+    number,
+    Array<{ target: number; map: Map<number, number>; written: boolean }>
+  >();
   const isFollower = new Uint8Array(n);
   const twinPairs: Array<{
     a: number;
@@ -454,7 +467,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       const map = new Map<number, number>();
       for (const [ka, kb] of bx.kids) map.set(index.get(ka) as number, index.get(kb) as number);
       const list = followers.get(a) ?? [];
-      list.push({ target: b, map });
+      list.push({ target: b, map, written: true });
       followers.set(a, list);
       isFollower[b] = 1;
       inLike[a] = 1;
@@ -487,7 +500,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       const map = new Map<number, number>();
       for (let i = 0; i < ka.length; i++) map.set(ka[i] as number, kb[i] as number);
       const list = followers.get(a) ?? [];
-      list.push({ target: b, map });
+      list.push({ target: b, map, written: false });
       followers.set(a, list);
       isFollower[b] = 1;
       for (let i = 0; i < ka.length; i++) pair(ka[i] as number, kb[i] as number, nodes);
@@ -540,6 +553,45 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     for (const f of list) {
       titleEnd[f.target] = end;
       minW[f.target] = wide;
+    }
+  }
+  // A leader written `like` takes the loop and static-label room of its written followers;
+  // the followers take the leader's places in `finish` and need nothing more.
+  const pairKey = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
+  let grown = true;
+  while (grown) {
+    grown = false;
+    for (const [a, all] of followers) {
+      if (!inLike[a]) continue;
+      const list = all.filter((f) => f.written);
+      if (list.length === 0) continue;
+      for (const ka of kids[a] as number[]) {
+        for (const f of list) {
+          const kb = f.map.get(ka);
+          if (kb !== undefined && (loop[kb] as number) > (loop[ka] as number)) {
+            loop[ka] = loop[kb] as number;
+            grown = true;
+          }
+        }
+      }
+      if (labelNeed.size === 0) continue;
+      const nodeKids = (kids[a] as number[]).filter((k) => !isGroup[k]);
+      for (let i = 0; i < nodeKids.length; i++) {
+        const u = nodeKids[i] as number;
+        for (let j = i + 1; j < nodeKids.length; j++) {
+          const v = nodeKids[j] as number;
+          for (const f of list) {
+            const fu = f.map.get(u);
+            const fv = f.map.get(v);
+            if (fu === undefined || fv === undefined) continue;
+            const need = labelNeed.get(pairKey(fu, fv)) ?? 0;
+            if (need > (labelNeed.get(pairKey(u, v)) ?? 0)) {
+              labelNeed.set(pairKey(u, v), need);
+              grown = true;
+            }
+          }
+        }
+      }
     }
   }
   // Precompute per-group edge index lists for rulesX and cost in exact ascending ei order.
@@ -625,6 +677,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     titleEnd,
     followers,
     isFollower,
+    inLike,
     twinPairs,
     phantom,
     labelNeed,
