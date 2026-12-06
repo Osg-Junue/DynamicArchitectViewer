@@ -642,6 +642,110 @@ describe('which line a callout is read as describing', () => {
     expect(r.y).toBeGreaterThan(150);
     expect(gap(r, below)).toBeLessThan(gap(r, own));
   });
+
+  it('falls back to a free place when tight parallel rivals rule out every candidate', () => {
+    // Three parallel rails: upper and lower bracket middle closely and extend slightly past both
+    // ends, so every point in the plane is within OWN_RAIL_MARGIN (24) of being as close to upper
+    // or lower as to middle. Without the rival fallback, middle's callout would be unplaced and
+    // land on the closed node body above its midpoint.
+    const upper = route([-20, 75], [320, 75]);
+    const middle = route([0, 100], [300, 100]);
+    const lower = route([-20, 125], [320, 125]);
+    const makePacket = (to: string, label: string, path: Route): Packet => ({
+      from: 'hub',
+      to,
+      fromLabel: 'Hub',
+      toLabel: to,
+      label,
+      color: DEFAULT_FLOW_COLOR,
+      path,
+      roundTrip: false,
+      durationMs: 2000,
+    });
+    const upperPkt = makePacket('u', 'Upper Flow', upper);
+    const midPkt = makePacket('m', 'Middle Flow', middle);
+    const lowerPkt = makePacket('l', 'Lower Flow', lower);
+    const closed: Rect[] = [
+      // Closed node body right where the unplaced midpoint fallback (y = 100 - 26 - h) would sit.
+      { x: 90, y: 20, width: 120, height: 55 },
+    ];
+    placePhaseCallouts([upperPkt, midPkt, lowerPkt], {
+      closed,
+      cells: [],
+      zones: [],
+      rails: [upper, middle, lower],
+    });
+    expect(midPkt.calloutAt).toBeDefined();
+    const boxes = [upperPkt, midPkt, lowerPkt].map((p) => {
+      const box = computePacketCalloutBox(p);
+      if (!box) throw new Error(`no callout for ${p.to}`);
+      return calloutRect(box);
+    });
+    const midRect = boxes[1];
+    if (!midRect) throw new Error('missing middle rect');
+    for (const area of closed) expect(rectOverlaps(midRect, area)).toBe(false);
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (a && b) expect(rectOverlaps(a, b)).toBe(false);
+      }
+    }
+    for (const rail of [upper, middle, lower]) {
+      expect(gap(midRect, rail)).toBeGreaterThanOrEqual(11.9);
+    }
+  });
+
+  it('keeps strict rival separation whenever a rival-respecting place exists within reach', () => {
+    // A place below rival is only ~67 units from own (violating the rival rule), while the only
+    // rival-respecting place is 480 units above own (still inside the 600 reach). Because a
+    // strict place exists, own must not fall back to the closer spot beside rival.
+    const own = route([0, 100], [300, 100]);
+    const rival = route([0, 145], [300, 145]);
+    const ownPkt: Packet = {
+      from: 'a',
+      to: 'b',
+      fromLabel: 'A',
+      toLabel: 'B',
+      label: 'Primary',
+      color: DEFAULT_FLOW_COLOR,
+      path: own,
+      roundTrip: false,
+      durationMs: 2000,
+    };
+    const rivalPkt: Packet = {
+      from: 'c',
+      to: 'd',
+      fromLabel: 'C',
+      toLabel: 'D',
+      label: 'Secondary',
+      color: DEFAULT_FLOW_COLOR,
+      path: rival,
+      roundTrip: false,
+      durationMs: 2000,
+    };
+    placePhaseCallouts([ownPkt, rivalPkt], {
+      closed: [
+        { x: -1000, y: -380, width: 2300, height: 465 },
+        { x: -1000, y: -380, width: 1000, height: 2400 },
+        { x: 300, y: -380, width: 1000, height: 2400 },
+      ],
+      cells: [],
+      zones: [],
+      rails: [own, rival],
+    });
+    const ownBox = computePacketCalloutBox(ownPkt);
+    const rivalBox = computePacketCalloutBox(rivalPkt);
+    if (!ownBox || !rivalBox) throw new Error('missing callout');
+    expect(ownPkt.calloutAt).toBeDefined();
+    expect(rivalPkt.calloutAt).toBeDefined();
+    const ownRect = calloutRect(ownBox);
+    const rivalRect = calloutRect(rivalBox);
+    expect(ownRect.y + ownRect.height).toBeLessThanOrEqual(-380);
+    expect(gap(ownRect, rival)).toBeGreaterThanOrEqual(gap(ownRect, own) + 23.9);
+    expect(gap(rivalRect, own)).toBeGreaterThanOrEqual(gap(rivalRect, rival) + 23.9);
+    expect(rectOverlaps(ownRect, rivalRect)).toBe(false);
+  });
 });
 
 describe('the border of a zone', () => {

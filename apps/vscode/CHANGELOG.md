@@ -66,6 +66,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - The VS Code command to copy the AI prompt template now says `.dav v2` instead of `DSL v1` in its command title and clipboard notification.
 - The web playground syntax highlighter now colors `border` (`solid`, `dashed`) and `mount` (`border`) attribute values as named constants, matching the VS Code TextMate grammar.
 - `dav export --labels` on an animated SVG (without `--still`) now fails with usage exit code `2` and writes nothing instead of silently ignoring `--labels`; `--labels` remains supported for `--still` SVG and HTML exports.
+- Parallel packets whose rails fan out tightly no longer leave a callout unplaced on top of its rail's midpoint, where it could cover another callout or a node's label. When no place within reach stays further from every rival packet's rail than its own, the callout now takes the nearest free place clear of nodes, zone names, rails, and other callouts. Phases that already placed every callout stay unchanged.
 
 **Documentation**
 
