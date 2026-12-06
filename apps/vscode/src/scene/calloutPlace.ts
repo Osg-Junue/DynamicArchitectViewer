@@ -24,9 +24,12 @@ import type { Packet } from './resolve';
  *
  * Parallel packets in the same phase normally stay at least `OWN_RAIL_MARGIN` nearer their own
  * rail than any rival packet's rail. When parallel rails fan out tightly and leave no place
- * within reach that satisfies that rule, the search falls back to the nearest place free of
- * closed areas, other callouts, and rails, relaxing only the rival-rail margin. Only if even that
- * finds no place does a callout sit above the middle of its rail, whatever is there (see
+ * within reach that satisfies that rule, the search falls back to the lowest-cost place free of
+ * closed areas, other callouts, and rails (keeping `OWN_RAIL_GAP`), relaxing the rival-rail
+ * margin and skipping `BY_OTHER_LINE_COST` (because `freedom` returns `'byRival'` before checking
+ * other lines of the step). When that fallback is used, leveling (`isFree`) accepts both
+ * `'byOther'` and `'byRival'` places in addition to `'apart'`. Only if even the fallback finds no
+ * place does a callout sit above the middle of its rail, whatever is there (see
  * `computePacketCalloutBox`).
  */
 
@@ -177,9 +180,9 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     const overDimmed = (rect: Rect) => dimmedBodies.some((body) => rectOverlaps(rect, body));
     /**
      * Whether a place is free: `apart` when it keeps every rule, `byOther` when it is free but
-     * nearer another line of the step than its own, `byRival` when only the rival-rail margin
-     * rules it out (used as a fallback if no strict place exists), and `undefined` when it is not
-     * free.
+     * nearer another line of the step than its own, `byRival` when it clears hard obstacles and
+     * `OWN_RAIL_GAP` but fails the rival-rail margin (checked before other step lines, and used as
+     * a fallback if no `apart` or `byOther` place exists), and `undefined` when it is not free.
      */
     const freedom = (rect: Rect): 'apart' | 'byOther' | 'byRival' | undefined => {
       const padded = expandRect(rect, RAIL_CLEARANCE);
@@ -214,7 +217,8 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     // A place nearer another line than its own is taken only when the best that is not would
     // be further away by more than BY_OTHER_LINE_COST.
     let best: { rect: Rect; cost: number } | undefined;
-    // Best place ruled out only by the rival-rail margin, kept in case no strict place exists.
+    // Best `byRival` place (scored without `BY_OTHER_LINE_COST`), kept in case no `apart` or
+    // `byOther` place exists.
     let bestFallback: { rect: Rect; cost: number } | undefined;
     let apart = true;
     const ownBounds = boundsOfRail(own);
@@ -267,6 +271,7 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     const fellBack = !best && bestFallback !== undefined;
     if (fellBack) {
       best = bestFallback;
+      // Fallback skips the `others` check, so leveling also accepts `byOther` and `byRival`.
       apart = false;
     }
     /** Free by the rules the place found keeps. */
