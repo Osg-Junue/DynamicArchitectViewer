@@ -92,6 +92,14 @@ interface Cons {
   soft: number[];
 }
 
+/** Optional switches for `Engine`, used by tests to exercise the reference packing paths. */
+export interface EngineOptions {
+  /** Set `false` to disable the cached X packing (`updateX`, `rulesXFast`, `blockedFast`). */
+  fastX?: boolean;
+  /** Set `false` to disable the integer-gap Y packing (`updateY`, exact integer crossing checks). */
+  intGapY?: boolean;
+}
+
 /**
  * The search for an arrangement. Each box (a group, or the root 0) orders its children twice, as a
  * sequence pair: `P[g]` and `M[g]`, with `pp[c]` and `pm[c]` a child's places in them. A child that
@@ -251,7 +259,7 @@ export class Engine {
   lean = false;
   evals = 0;
 
-  constructor(m: Model, prm: FlowParams) {
+  constructor(m: Model, prm: FlowParams, options?: EngineOptions) {
     this.m = m;
     this.prm = prm;
     const n = m.n;
@@ -446,6 +454,7 @@ export class Engine {
     this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
     this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
     this.intGapY =
+      options?.intGapY !== false &&
       Number.isInteger(prm.gapLinked) &&
       Number.isInteger(prm.gapBox) &&
       Number.isInteger(prm.gapFlowY) &&
@@ -453,6 +462,7 @@ export class Engine {
     const minGapX = Math.min(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
     const maxGapX = Math.max(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
     this.fastX =
+      options?.fastX !== false &&
       Number.isInteger(prm.gapLinked) &&
       Number.isInteger(prm.gapBox) &&
       Number.isInteger(prm.gapFlowX) &&
