@@ -171,7 +171,7 @@ npx dynamic-architect-viewer-cli@1.5.4 format docs/*.dav         # formats in pl
 | `file: map: ...` | With `--map`: which node is where, in words and small tables. How to read it is in [references/checker.md](references/checker.md). These lines do not fail the check either |
 | `file: ok (...)` | Nothing was reported for the file |
 
-`check` exits with `1` for an error, a warning or a hint. `format` leaves a file with a syntax error as it is, reports it and exits with `1`.
+`check` exits with `1` for an error, a warning or a hint. `format` leaves a file with a syntax error, or with a string that runs over a line break, as it is, reports it and exits with `1`.
 
 `outline` takes one file and prints its zones, nodes, connections and steps as Markdown. [The manual](references/manual.md) shows a whole outline and says what each part holds. How to explain a diagram from it is in the `dav-reading` skill.
 

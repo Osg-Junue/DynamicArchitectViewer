@@ -82,6 +82,8 @@ All paths are under `apps/vscode/src`.
 ```ts
 parse(text): { document, diagnostics, sourceMap }
 format(text): string                    // Returns the original text on a syntax error
+refusesToFormat(text): boolean          // Whether format returns the original text, as for a
+                                        // syntax error or a string that runs over a line break
 formatDiagnostic(diagnostic, 'ja' | 'en'): string
 computeCompletions(text, offset, explicit?, locale?): DslCompletionList | null
 findAtOffset(sourceMap, offset): { elementId: string | null; stepIndex: number | null }

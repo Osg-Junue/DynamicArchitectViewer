@@ -23,12 +23,14 @@ const STATEMENTS = new Set([
 ]);
 
 /**
- * Formats DSL text into canonical layout.
- * Comments, single blank lines and CRLF line endings are preserved.
- * Text with syntax errors is returned unchanged.
+ * Whether `format` gives `text` back as it is: for a syntax error, and for a string that runs
+ * over a line break.
  */
-export function format(text: string): string {
-  const tree = parseTree(text);
+export function refusesToFormat(text: string): boolean {
+  return refused(text, parseTree(text));
+}
+
+function refused(text: string, tree: ReturnType<typeof parseTree>): boolean {
   let hasError = false;
   tree.iterate({
     enter: (n) => {
@@ -40,7 +42,17 @@ export function format(text: string): string {
       return !hasError;
     },
   });
-  if (hasError) return text;
+  return hasError;
+}
+
+/**
+ * Formats DSL text into canonical layout.
+ * Comments, single blank lines and CRLF line endings are preserved.
+ * Text with syntax errors is returned unchanged (`refusesToFormat`).
+ */
+export function format(text: string): string {
+  const tree = parseTree(text);
+  if (refused(text, tree)) return text;
 
   const lines: string[] = [];
   new Printer(text, lines).block(tree.topNode, 0);
