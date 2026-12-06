@@ -1204,9 +1204,16 @@ export class RailRouter {
       });
       delete this.#routed.le;
     }
+    let badges: Rect[] | undefined;
+    for (const n of nodes) {
+      if (!n.visible || !n.badge) continue;
+      if (!badges) badges = [];
+      badges.push(...badgeArea(n));
+    }
+    const baseSolid = this.#routed.sw ?? [];
     const spots = placeLabels(
       labelInputs,
-      this.#routed.sw ?? [],
+      badges ? [...baseSolid, ...badges] : baseSolid,
       stepRails,
       this.#routed.gb ?? [],
       stopPoints,
