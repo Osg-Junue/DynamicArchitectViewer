@@ -32,7 +32,7 @@ describe('how readable a diagram is in v2', () => {
     '07-zero-trust-nested.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 8, sharedCrossings: 1, jogs: 2, forward: 1, coveredLabels: 0, aspect: 1.71 },
     '08-iot-edge-cloud.dav': { flowForward: 1, flowCrossings: 2, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 7, sharedCrossings: 0, jogs: 1, forward: 0.92, coveredLabels: 0, aspect: 1.36 },
     '09-dense-mesh.dav': { flowForward: 0.76, flowCrossings: 13, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 31, sharedCrossings: 0, jogs: 0, forward: 0.84, coveredLabels: 0, aspect: 1.66 },
-    '10-bank-unbalanced.dav': { flowForward: 0.93, flowCrossings: 2, flowWinding: 0, stepCalloutCollisions: 1, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 1, jogs: 1, forward: 0.94, coveredLabels: 0, aspect: 1.41 },
+    '10-bank-unbalanced.dav': { flowForward: 0.93, flowCrossings: 2, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 1, jogs: 1, forward: 0.94, coveredLabels: 0, aspect: 1.41 },
   };
   const MAX_ASPECT = 6.5;
 
