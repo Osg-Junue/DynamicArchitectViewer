@@ -170,8 +170,12 @@ export class ZonePlanner {
   }
 
   #searchHere(job: Job): void {
-    adoptLayout(job.search.key, planLayout(job.search.doc));
+    // Discard any pending worker seed and any cached routing populated from one before running
+    // `planLayout` on this thread: seeded rails lack grid corners (`routesOnGrid`), so a later
+    // `polish` quick-routing pass could otherwise hit `lastFound` with no kept routes and diverge
+    // from a fresh layout search.
     seedRoutedAhead(undefined);
+    adoptLayout(job.search.key, planLayout(job.search.doc));
     job.ready?.();
   }
 }

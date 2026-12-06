@@ -19,7 +19,12 @@ addEventListener('message', (event: MessageEvent<ZoneSearchRequest>) => {
   const { key, doc } = event.data;
   const layout = planLayout(doc);
   // One routing serves every view of this layout; carry it back so the main thread does not re-route.
-  const rails = routeAhead(() => resolveView(doc, structuredClone(layout), null));
+  let rails: RoutedAhead | undefined;
+  try {
+    rails = routeAhead(() => resolveView(doc, structuredClone(layout), null));
+  } catch {
+    rails = undefined;
+  }
   const result: ZoneSearchResult = { key, layout, rails };
   (postMessage as (message: ZoneSearchResult) => void)(result);
 });

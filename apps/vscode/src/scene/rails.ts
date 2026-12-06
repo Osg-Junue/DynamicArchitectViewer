@@ -694,11 +694,13 @@ function placeLabels(
   return result;
 }
 
+type CachedRoutes = { key: string; found: Map<string, RoutedRail>; fromSeed?: boolean };
+
 /**
  * Routing takes a while on a large diagram, and a diagram is laid out afresh after every edit.
  * The last result is kept for as long as nothing a route depends on has changed.
  */
-let lastFound: { key: string; found: Map<string, RoutedRail> } | undefined;
+let lastFound: CachedRoutes | undefined;
 
 /**
  * Rails routed ahead, as an exported diagram carries them, for a player that has no router: for
@@ -709,7 +711,7 @@ export type RoutedAhead = Record<string, Record<string, [number[], string]>>;
 
 /** Read instead of routing, while set: see `useRoutedAhead`. */
 let ahead: RoutedAhead | undefined;
-/** Read once on a matching lookup, then discarded: see `seedRoutedAhead`. */
+/** Consumed by the next routing lookup (whether it matches or misses), then discarded: see `seedRoutedAhead`. */
 let seeded: RoutedAhead | undefined;
 /** Every routing is written here too, while set: see `routeAhead`. */
 let recording: RoutedAhead | undefined;
@@ -738,11 +740,14 @@ export function useRoutedAhead(routed: RoutedAhead | undefined): void {
 
 /**
  * Offers rails routed elsewhere (such as in a layout worker) for the next routing lookup.
- * Consumed on first lookup so unrelated edits and help figures are never affected; falls back to
- * normal routing if the lookup key is not in `routed`.
+ * Consumed on the next routing lookup (whether it matches or misses) so unrelated edits and help
+ * figures are never affected; falls back to normal routing if the lookup key is not in `routed`.
+ * Passing `undefined` clears any pending seed and discards a cached routing populated from one
+ * (which carries no grid corners for `withQuickRouting`).
  */
 export function seedRoutedAhead(routed: RoutedAhead | undefined): void {
   seeded = routed;
+  if (!routed && lastFound?.fromSeed) lastFound = undefined;
 }
 
 /** A short name for everything a routing is given: two 32-bit hashes of its key. */
@@ -872,6 +877,7 @@ function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRa
             ]),
           )
         : routeEdges(...args),
+      fromSeed: !ahead && Boolean(routed),
     };
   }
   if (recording) {
@@ -1097,7 +1103,7 @@ export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
 
 /** The route cache as it stands, so that a chosen layout can have its routes put back. */
 export interface RouteCacheSnapshot {
-  found: { key: string; found: Map<string, RoutedRail> } | undefined;
+  found: CachedRoutes | undefined;
   seeded?: RoutedAhead | undefined;
 }
 

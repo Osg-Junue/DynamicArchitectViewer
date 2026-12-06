@@ -273,9 +273,147 @@ describe('worker-carried rails', () => {
     const editedCopy2 = bareLayout(structuredClone(layout));
     expect(maxRailY(edited, editedCopy2)).toBeLessThan(1000);
 
-    // Seeded rails for `edited` followed directly by a different diagram fall back seamlessly.
+    // Seeded rails for `edited` followed directly by a different diagram fall back seamlessly,
+    // AND the missed lookup consumes/discards the seed so resolving `edited` afterwards routes normally.
     useRoutedAhead(undefined);
     seedRoutedAhead(shifted);
     expect(maxRailY(figure, planLayout(figure))).toBeLessThan(1000);
+    const editedAfterMiss = bareLayout(structuredClone(layout));
+    expect(maxRailY(edited, editedAfterMiss)).toBeLessThan(1000);
+  });
+
+  it('discards seeded lastFound before #searchHere so polish quick routing keeps grid corners and matches fresh layout', async () => {
+    vi.resetModules();
+    const keepSizes: number[] = [];
+    vi.doMock('../../scene/route', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../../scene/route')>();
+      const keepingSpy = vi.fn((...args: Parameters<typeof actual.routeEdgesKeeping>) => {
+        keepSizes.push(args[4].size);
+        return actual.routeEdgesKeeping(...args);
+      });
+      return { ...actual, routeEdgesKeeping: keepingSpy };
+    });
+
+    try {
+      await import('../../scene/registerLayoutEvaluator');
+      const layoutMod = await import('../../layout');
+      const railsMod = await import('../../scene/rails');
+      const routeMod = await import('../../scene/route');
+      const resolveMod = await import('../../scene/resolve');
+      const figuresMod = await import('../docs/figures');
+      const plannerMod = await import('../zonePlanner');
+
+      const docA = loadFixture('09-dense-mesh');
+      // Same character set in a node label: changes layoutKey without changing shape or labelArea width,
+      // so the initial layout's route key matches docA's seeded lastFound.
+      const docB: DavDocument = structuredClone(docA);
+      const firstNode = docB.nodes.find((n) => n.label.length >= 2);
+      expect(firstNode).toBeDefined();
+      if (!firstNode) return;
+      firstNode.label = [...firstNode.label].reverse().join('');
+
+      // Cold baseline for docB.
+      layoutMod.adoptLayout('', undefined);
+      railsMod.useRoutedAhead(undefined);
+      const freshB = layoutMod.planLayout(structuredClone(docB));
+
+      // Simulate worker finishing docA with carried rails.
+      layoutMod.adoptLayout('', undefined);
+      railsMod.useRoutedAhead(undefined);
+      const workerLayoutA = layoutMod.planLayout(structuredClone(docA));
+      const workerRailsA = railsMod.routeAhead(() =>
+        resolveMod.resolveView(docA, structuredClone(workerLayoutA), null),
+      );
+      expect(Object.keys(workerRailsA)).toHaveLength(1);
+
+      // Main thread starts cold, receives worker result for docA, and draws from the seed.
+      layoutMod.adoptLayout('', undefined);
+      railsMod.useRoutedAhead(undefined);
+      const worker = makeReplayWorker(({ key }) => ({
+        key,
+        layout: structuredClone(workerLayoutA),
+        rails: structuredClone(workerRailsA),
+      }));
+      const planner = new plannerMod.ZonePlanner(() => worker);
+      let readyA = 0;
+      planner.whenPlanned(docA, () => readyA++, true);
+      worker.deliver();
+      expect(readyA).toBe(1);
+
+      resolveMod.resolveView(docA, layoutMod.computeLayout(docA), null);
+      const seededCache = railsMod.snapshotRouteCaches().found;
+      expect(seededCache?.fromSeed).toBe(true);
+      expect(seededCache && routeMod.routesOnGrid(seededCache.found)).toBeUndefined();
+
+      // snapshotRouteCaches / restoreRouteCaches preserve the fromSeed tag across apartFromEditing.
+      const miniFigure = parse('node a "A"\nnode b "B"\nstep "S" {\n  animate a --> b\n}').document;
+      figuresMod.apartFromEditing(() =>
+        resolveMod.resolveView(miniFigure, layoutMod.planLayout(miniFigure), null),
+      );
+      expect(railsMod.snapshotRouteCaches().found).toBe(seededCache);
+      expect(railsMod.snapshotRouteCaches().found?.fromSeed).toBe(true);
+
+      // Same-shape edit changes layoutKey; worker crashes and falls back to #searchHere on main thread.
+      expect(layoutMod.pendingLayout(docB)).toBeDefined();
+      expect(layoutMod.provisionalLayout(docB)).toBeDefined();
+      keepSizes.length = 0;
+      let readyB = 0;
+      planner.whenPlanned(docB, () => readyB++, true);
+      worker.onerror?.(new Error('worker crashed'));
+      expect(readyB).toBe(1);
+
+      expect(layoutMod.computeLayout(docB)).toEqual(freshB);
+      const afterFallback = railsMod.snapshotRouteCaches().found;
+      expect(afterFallback?.key).toBe(seededCache?.key);
+      expect(afterFallback?.found).not.toBe(seededCache?.found);
+      expect(afterFallback?.fromSeed).toBeFalsy();
+      expect(afterFallback && routeMod.routesOnGrid(afterFallback.found)?.size).toBeGreaterThan(0);
+      expect(keepSizes.length).toBeGreaterThan(0);
+      expect(keepSizes.every((size) => size > 0)).toBe(true);
+    } finally {
+      vi.doUnmock('../../scene/route');
+      vi.resetModules();
+    }
+  });
+
+  it('zoneSearch.worker still posts { key, layout } with rails undefined if resolveView throws', async () => {
+    const doc = loadFixture('04-event-bus');
+    const expectedLayout = planLayout(structuredClone(doc));
+    adoptLayout('', undefined);
+    const search = pendingLayout(doc);
+    expect(search).toBeDefined();
+    if (!search) return;
+
+    vi.resetModules();
+    vi.doMock('../../scene/resolve', () => ({
+      resolveView: () => {
+        throw new Error('simulated resolveView failure');
+      },
+    }));
+
+    let handler: ((event: MessageEvent) => void) | undefined;
+    const posted: ZoneSearchResult[] = [];
+    vi.stubGlobal('addEventListener', (type: string, cb: (event: MessageEvent) => void) => {
+      if (type === 'message') handler = cb;
+    });
+    vi.stubGlobal('postMessage', (msg: ZoneSearchResult) => {
+      posted.push(msg);
+    });
+
+    try {
+      await import('../zoneSearch.worker');
+      expect(handler).toBeDefined();
+      expect(() => handler?.({ data: search } as MessageEvent)).not.toThrow();
+      expect(posted).toHaveLength(1);
+      expect(posted[0]).toEqual({
+        key: search.key,
+        layout: expectedLayout,
+        rails: undefined,
+      });
+    } finally {
+      vi.doUnmock('../../scene/resolve');
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
