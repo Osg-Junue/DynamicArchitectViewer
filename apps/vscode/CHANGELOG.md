@@ -58,6 +58,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 **Documentation**
 
 - The guide in the extension, the agent skills, the specification and the guides describe `.dav` v2. The specification states every rule of the language, and tests hold it to the implementation and the writing skill to the specification, which its SKILL.md carries. The `dav-diagrams` skill carries two more references, [Writing a large diagram](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/large-diagrams.md) and [What the checker prints](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/checker.md).
+- The in-app help now matches the current player and grammar: the Controls table describes the Play button's arrow menu (`Play this step` / `Play all steps`) and lists zoom in/out, playback speed, minimap and edge-labels controls; figure hints describe switching steps via ruler segments, `‹ ›` buttons or the title menu; the EBNF removes the non-existent `AttrBlock?` on `StepDecl` and marks `Attr` values required; and the attribute matrix shows `solid | dashed` for `border` and `border` for `mount`.
 
 ## 1.5.4 (2026-11-17)
 

@@ -40,21 +40,21 @@ export const REFERENCE_PAGES: readonly DocPage[] = [
           [t('操作', 'Control'), t('動作', 'Action')],
           [
             [
-              t('再生（三角1つ）', 'Play step (one triangle)'),
+              t('再生（▶）', 'Play (▶)'),
               t('現在のステップを繰り返し再生します。', 'Repeats the current step.'),
             ],
             [
-              t('全再生（三角2つ）', 'Play all (two triangles)'),
+              t('再生の横のメニュー（▾）', 'Menu beside Play (▾)'),
               t(
-                '全ステップを順に再生し、最後まで行くと先頭へ戻ります。',
-                'Plays every step and loops back to the first.',
+                '「このステップを再生」または「すべてのステップを再生」（全ステップを順に再生して先頭へ戻る）を選びます。',
+                'Offers “Play this step” and “Play all steps” (plays every step in order and loops back to the first).',
               ),
             ],
             [
               t('一時停止', 'Pause'),
               t(
-                '再生中に同じボタンを押すと、その位置で止まります。もう一度押すと続きから再生します。',
-                'Pressing the running button freezes playback in place. Pressing it again continues from there.',
+                '再生中に再生ボタンを押すと、その位置で止まります。もう一度押すと続きから再生します。',
+                'Pressing Play while running freezes playback in place. Pressing it again continues from there.',
               ),
             ],
             [
@@ -65,8 +65,18 @@ export const REFERENCE_PAGES: readonly DocPage[] = [
               ),
             ],
             [
-              t('ステップ選択 / 目盛り', 'Step menu / ruler'),
-              t('任意のステップへ移動します。', 'Jumps to a step.'),
+              t('再生速度', 'Playback speed'),
+              t(
+                `再生の速さを ${SPEEDS[0]}x〜${SPEEDS[SPEEDS.length - 1]}x から選びます。`,
+                `Sets playback speed from ${SPEEDS[0]}x to ${SPEEDS[SPEEDS.length - 1]}x.`,
+              ),
+            ],
+            [
+              t('ステップ選択 / 目盛り / ‹ ›', 'Step menu / ruler / ‹ ›'),
+              t(
+                '任意のステップや前後のステップへ移動します。',
+                'Jumps to any step, or moves to the previous or next step.',
+              ),
             ],
             [
               t('ノードをクリック', 'Click a node'),
@@ -79,6 +89,10 @@ export const REFERENCE_PAGES: readonly DocPage[] = [
               t('ノードをダブルクリック', 'Double-click a node'),
               t('ソースの該当箇所へ移動します。', 'Reveals its source.'),
             ],
+            [
+              t('拡大 / 縮小（+ / −）', 'Zoom in / out (+ / −)'),
+              t('表示倍率を段階的に変更します。', 'Steps the zoom level in or out.'),
+            ],
             [t('ホイール / ドラッグ', 'Wheel / drag'), t('ズーム / 移動', 'Zoom / pan')],
             [t('フィット', 'Fit'), t('図全体を表示します。', 'Shows the whole diagram.')],
             [
@@ -86,6 +100,20 @@ export const REFERENCE_PAGES: readonly DocPage[] = [
               t(
                 '再生中のパケットへカメラを追従させます。',
                 'Keeps the camera on the running packets.',
+              ),
+            ],
+            [
+              t('ミニマップ', 'Minimap'),
+              t(
+                'ゾーンのある図で全体の縮小図を表示・非表示にします。クリックでその位置へ移動します。',
+                'Shows or hides the overview map on diagrams with zones. Click it to pan there.',
+              ),
+            ],
+            [
+              t('接続ラベルを表示', 'Show edge labels'),
+              t(
+                '概観やステップ上で接続のラベルを表示・非表示にします。',
+                'Shows or hides representative edge labels on the overview and steps.',
               ),
             ],
           ],
