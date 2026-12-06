@@ -58,6 +58,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Exporting an animated SVG for a diagram with a group named after a property every JavaScript object has (such as `toString`) no longer writes invalid camera positions (`NaN`) when nodes inside a group trade places.
 - Changing a group's `color` or `border` in the editor now redraws the preview at once without laying the diagram out again.
 - A node with a self-loop is no longer moved into a spot whose space above it is too tight for the loop and its label, preventing the loop from overlapping the node or zone header above.
+- A zone with nodes mounted on its left or right border now keeps enough width for its name and reserves room for wrapped header lines, preventing its title from overlapping badges or nodes below.
 - Groups linked with `like` now keep border-mounted slots aligned when one group lacks a `mount: border` node, and no longer pair a `mount: border` node with an unmounted node of the same icon.
 - Groups linked with `like` now stay aligned when a follower needs extra space for a self-loop, a longer `static` label, or a two-line group header.
 - Highlighting an active zone in the preview, exported HTML, and exported animated SVG now preserves the border gap around `mount: border` node labels and keeps `border: dashed` zones dashed while active.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
-import { computeLayout, type Layout, type Rect, stationRect } from '../../layout';
+import { computeLayout, type Layout, type Rect, rectOverlaps, stationRect } from '../../layout';
 import { zoneMinWidth } from '../../layout/metrics';
 import { ICON_META } from '../../model/icons';
 import { ZONE_ICON_OFFSET, ZONE_LABEL_INSET } from '../../model/text';
@@ -8,7 +8,7 @@ import { type DavDocument, ICON_NAMES } from '../../model/types';
 import { ancestorIds, parentMap } from '../../model/zones';
 import { resolveView } from '../../scene';
 import { ICON_SHAPES } from '../../scene/icons';
-import { zoneNameArea } from '../../scene/rails';
+import { badgeArea, zoneNameArea } from '../../scene/rails';
 import { collectUsedIcons } from '../icons';
 import { exportSvg } from '../svg';
 
@@ -567,6 +567,159 @@ step "Traffic and telemetry" {
       expect(svg).toContain('class="dav-packet-dot"');
       expect(svg).toContain('Production VPC');
       expect(svg).toContain('Ops Platform');
+    }
+  });
+
+  it('keeps rendered width >= zoneMinWidth and reserves wrapped header room with left/right border mounts', () => {
+    // Reproduces g2-both.dav: left + right border mounts with no interior nodes previously
+    // collapsed the rendered frame below zoneMinWidth (324 -> 212).
+    const bothDsl = `
+title "G2b"
+node user "User" [icon: user]
+node ext "Partner API" [icon: api]
+group vpc "Production Payment Processing Zone" [color: blue] {
+  node igw "Gateway" [icon: gateway, mount: border]
+  node nat "NAT" [icon: nat, mount: border]
+}
+step "s" {
+  animate user --> igw : "HTTPS"
+  animate igw --> nat : "egress"
+  animate nat --> ext : "call"
+}
+`;
+    const bothDoc = parse(bothDsl).document;
+    const bothLayout = computeLayout(bothDoc);
+    const bothVpc = must(bothLayout.groups.vpc, 'both vpc');
+    const bothLabel = must(
+      bothDoc.groups.find((g) => g.id === 'vpc'),
+      'both vpc group',
+    ).label;
+    expect(bothVpc.width).toBeGreaterThanOrEqual(zoneMinWidth(bothLabel));
+    expect(coveredByMounts(bothDoc, bothLayout)).toEqual([]);
+
+    const igwStation = stationRect(must(bothLayout.nodes.igw, 'igw'), 'gateway');
+    const natStation = stationRect(must(bothLayout.nodes.nat, 'nat'), 'nat');
+    expect(Math.abs(igwStation.x + igwStation.width / 2 - bothVpc.x)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(natStation.x + natStation.width / 2 - (bothVpc.x + bothVpc.width)),
+    ).toBeLessThanOrEqual(1);
+
+    const bothHeader = zoneNameArea(bothLabel, bothVpc);
+    expect(rectOverlaps(bothHeader, igwStation)).toBe(false);
+    expect(rectOverlaps(bothHeader, natStation)).toBe(false);
+
+    // Reproduces g2-longboth2.dav: left + right border mounts narrowed the rendered frame enough
+    // to wrap the header to 2 lines without reserving 2-line headroom, overlapping top-row badges.
+    const longBothDsl = `
+title "G2a3"
+node user "User" [icon: user]
+node ext "Partner API" [icon: api]
+group vpc "Production Payment Processing Platform Zone in the Tokyo Region West" [color: blue] {
+  node igw "Gateway" [icon: gateway, mount: border]
+  node api "Order API" [icon: api, badge: "PRIMARY ACTIVE"]
+  node nat "NAT" [icon: nat, mount: border]
+}
+step "s" {
+  animate user --> igw : "HTTPS"
+  animate igw --> api : "forward"
+  animate api --> nat : "egress"
+  animate nat --> ext : "call"
+}
+`;
+    const longDoc = parse(longBothDsl).document;
+    const longLayout = computeLayout(longDoc);
+    const longVpc = must(longLayout.groups.vpc, 'long vpc');
+    const longLabel = must(
+      longDoc.groups.find((g) => g.id === 'vpc'),
+      'long vpc group',
+    ).label;
+    expect(longVpc.width).toBeGreaterThanOrEqual(zoneMinWidth(longLabel));
+    expect(coveredByMounts(longDoc, longLayout)).toEqual([]);
+
+    const longIgw = stationRect(must(longLayout.nodes.igw, 'long igw'), 'gateway');
+    const longNat = stationRect(must(longLayout.nodes.nat, 'long nat'), 'nat');
+    expect(Math.abs(longIgw.x + longIgw.width / 2 - longVpc.x)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(longNat.x + longNat.width / 2 - (longVpc.x + longVpc.width)),
+    ).toBeLessThanOrEqual(1);
+
+    const longHeader = zoneNameArea(longLabel, longVpc);
+    const longVpcKids = new Set(longDoc.nodes.filter((n) => n.parentId === 'vpc').map((n) => n.id));
+    for (const stepIdx of [null, 0] as const) {
+      const view = resolveView(longDoc, longLayout, stepIdx);
+      for (const node of view.nodes) {
+        if (!longVpcKids.has(node.id)) continue;
+        expect(rectOverlaps(longHeader, stationRect(node.rect, node.icon))).toBe(false);
+        for (const badge of badgeArea(node)) {
+          expect(rectOverlaps(longHeader, badge)).toBe(false);
+        }
+      }
+    }
+
+    // Left-only border mount wrapping title to 2 lines (g2-longleft.dav) and right-only narrow zone.
+    const longLeftDsl = `
+node user "User" [icon: user]
+group vpc "Production Payment Processing Platform Zone Tokyo" [color: blue] {
+  node igw "Gateway" [icon: gateway, mount: border]
+  node api "Order API" [icon: api, badge: "ACTIVE"]
+}
+step "s" {
+  animate user --> igw : "HTTPS"
+  animate igw --> api : "forward"
+}
+`;
+    const leftDoc = parse(longLeftDsl).document;
+    const leftLayout = computeLayout(leftDoc);
+    const leftVpc = must(leftLayout.groups.vpc, 'left vpc');
+    const leftLabel = must(
+      leftDoc.groups.find((g) => g.id === 'vpc'),
+      'left vpc group',
+    ).label;
+    expect(leftVpc.width).toBeGreaterThanOrEqual(zoneMinWidth(leftLabel));
+    const leftHeader = zoneNameArea(leftLabel, leftVpc);
+    const leftVpcKids = new Set(leftDoc.nodes.filter((n) => n.parentId === 'vpc').map((n) => n.id));
+    for (const node of resolveView(leftDoc, leftLayout, 0).nodes) {
+      if (!leftVpcKids.has(node.id)) continue;
+      expect(rectOverlaps(leftHeader, stationRect(node.rect, node.icon))).toBe(false);
+      for (const badge of badgeArea(node)) {
+        expect(rectOverlaps(leftHeader, badge)).toBe(false);
+      }
+    }
+
+    const rightOnlyDsl = `
+node ext "Partner API" [icon: api]
+group vpc "Production Payment Processing Zone" [color: blue] {
+  node api "Order API" [icon: api, badge: "ACTIVE"]
+  node nat "NAT" [icon: nat, mount: border]
+}
+step "s" {
+  animate api --> nat : "egress"
+  animate nat --> ext : "call"
+}
+`;
+    const rightDoc = parse(rightOnlyDsl).document;
+    const rightLayout = computeLayout(rightDoc);
+    const rightVpc = must(rightLayout.groups.vpc, 'right vpc');
+    const rightLabel = must(
+      rightDoc.groups.find((g) => g.id === 'vpc'),
+      'right vpc group',
+    ).label;
+    expect(rightVpc.width).toBeGreaterThanOrEqual(zoneMinWidth(rightLabel));
+    const rightNat = stationRect(must(rightLayout.nodes.nat, 'right nat'), 'nat');
+    expect(
+      Math.abs(rightNat.x + rightNat.width / 2 - (rightVpc.x + rightVpc.width)),
+    ).toBeLessThanOrEqual(1);
+    expect(coveredByMounts(rightDoc, rightLayout)).toEqual([]);
+    const rightHeader = zoneNameArea(rightLabel, rightVpc);
+    const rightVpcKids = new Set(
+      rightDoc.nodes.filter((n) => n.parentId === 'vpc').map((n) => n.id),
+    );
+    for (const node of resolveView(rightDoc, rightLayout, 0).nodes) {
+      if (!rightVpcKids.has(node.id)) continue;
+      expect(rectOverlaps(rightHeader, stationRect(node.rect, node.icon))).toBe(false);
+      for (const badge of badgeArea(node)) {
+        expect(rectOverlaps(rightHeader, badge)).toBe(false);
+      }
     }
   });
 });

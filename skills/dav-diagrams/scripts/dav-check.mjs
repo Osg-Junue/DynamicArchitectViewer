@@ -3897,6 +3897,45 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 		for (let e of n) if (this.pinSide[e] === t) return !0;
 		return !1;
 	}
+	renderedSpanX(e, t, n) {
+		let r = this.pinsOf[e], i = [], a = [];
+		if (r && e > 0) for (let e of r) {
+			if (!this.active[e]) continue;
+			let t = this.pinSide[e];
+			t === 0 ? i.push(e) : t === 1 && a.push(e);
+		}
+		let o = t[e], s = n[e], c = o, l = s;
+		if (i.length > 0) {
+			let e = t[i[0]];
+			for (let n = 1; n < i.length; n++) {
+				let r = t[i[n]];
+				r < e && (e = r);
+			}
+			c = e + $ / 2;
+		}
+		if (a.length > 0) {
+			let e = t[a[0]];
+			for (let n = 1; n < a.length; n++) {
+				let r = t[a[n]];
+				r > e && (e = r);
+			}
+			l = e + $ / 2;
+		}
+		let u = e === 0 ? 0 : this.m.minW[e];
+		if (l - c < u) {
+			let e = s - (a.length > 0 ? An : 0);
+			if (a.length > 0 && l < e && (l = Math.min(e, c + u)), l - c < u && i.length > 0) {
+				let e = o + An;
+				c = Math.max(e, l - u);
+			}
+		}
+		return {
+			l: c,
+			r: l,
+			lefts: i,
+			rights: a
+		};
+	}
 	reindex(e) {
 		let t = this.P[e], n = this.M[e], r = this.pinsOf[e];
 		if (r) {
@@ -4094,14 +4133,14 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 			let e = i === 0 ? 0 : Dn, a = 18;
 			if (i === 0) a = 0;
 			else if (this.withLabels) {
-				let e = n[i] - t[i];
-				if (a = on(r.labels[i], e, r.hasIcon[i] === 1), r.inLike[i] && this.peers.has(i)) {
-					let t = /* @__PURE__ */ new Set([i]), n = [i];
-					for (let i = 0; i < n.length; i++) for (let o of this.peers.get(n[i]) ?? []) {
-						if (!o.written || t.has(o.box) || !this.has(o.box)) continue;
-						t.add(o.box), n.push(o.box);
-						let i = on(r.labels[o.box], e, r.hasIcon[o.box] === 1);
-						i > a && (a = i);
+				let { l: e, r: o } = this.renderedSpanX(i, t, n), s = o - e;
+				if (a = on(r.labels[i], s, r.hasIcon[i] === 1), r.inLike[i] && this.peers.has(i)) {
+					let e = /* @__PURE__ */ new Set([i]), t = [i];
+					for (let n = 0; n < t.length; n++) for (let i of this.peers.get(t[n]) ?? []) {
+						if (!i.written || e.has(i.box) || !this.has(i.box)) continue;
+						e.add(i.box), t.push(i.box);
+						let n = on(r.labels[i.box], s, r.hasIcon[i.box] === 1);
+						n > a && (a = n);
 					}
 				}
 			}
@@ -5163,28 +5202,27 @@ var yn = $t.width, bn = $t.height, xn = 16, Sn = 16 + $t.width / 2, Cn = {
 		for (let e of n) {
 			let t = this.pinsOf[e];
 			if (!t || e === 0) continue;
-			let n = (e) => t.filter((t) => this.pinSide[t] === e && this.has(t)), r = n(0);
-			if (r.length > 0) {
-				let t = Math.min(...r.map((e) => d[e]));
-				for (let e of r) d[e] = t;
-				d[e] = t + $ / 2;
-			}
-			let i = n(1);
+			let { l: n, r, lefts: i, rights: a } = this.renderedSpanX(e, d, f);
 			if (i.length > 0) {
-				let t = Math.max(...i.map((e) => d[e]));
+				let t = n - $ / 2;
 				for (let e of i) d[e] = t;
-				f[e] = t + $ / 2;
+				d[e] = n;
 			}
-			let a = n(2);
 			if (a.length > 0) {
-				let t = Math.min(...a.map((e) => p[e]));
-				for (let e of a) p[e] = t;
+				let t = r - $ / 2;
+				for (let e of a) d[e] = t;
+				f[e] = r;
+			}
+			let o = (e) => t.filter((t) => this.pinSide[t] === e && this.has(t)), s = o(2);
+			if (s.length > 0) {
+				let t = Math.min(...s.map((e) => p[e]));
+				for (let e of s) p[e] = t;
 				p[e] = t + Tn;
 			}
-			let o = n(3);
-			if (o.length > 0) {
-				let t = Math.max(...o.map((e) => p[e]));
-				for (let e of o) p[e] = t;
+			let c = o(3);
+			if (c.length > 0) {
+				let t = Math.max(...c.map((e) => p[e]));
+				for (let e of c) p[e] = t;
 				m[e] = t + Tn;
 			}
 		}
