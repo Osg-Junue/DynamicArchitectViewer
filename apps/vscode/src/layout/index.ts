@@ -34,6 +34,10 @@ function trialParams(): Partial<FlowParams> {
  * What of a diagram decides the room its layout gives everything: the groups, the nodes, which
  * lines there are, and the labels of the `static` ones. Any layout of a diagram with the same
  * shape places every node and group of this one.
+ *
+ * Group `color` and `border` are omitted because layout never reads them (only rendering in
+ * `scene/build.ts` does). Keep this list in lockstep with every field layout reads: PR #100
+ * showed that omitting a layout-visible attribute causes stale layouts to be reused across edits.
  */
 function shapeKey(doc: DavDocument): string {
   return JSON.stringify([
