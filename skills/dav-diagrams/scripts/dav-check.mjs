@@ -5970,34 +5970,35 @@ function Gn(e, t) {
 }
 // src/layout/flow/polish.ts
 function Kn(e, t, n, r, i, a) {
-	let o = [], s = r(n), c = /* @__PURE__ */ new Map(), l = /* @__PURE__ */ new Set();
+	let o = [], s = r(n), c = /* @__PURE__ */ new Map(), l = /* @__PURE__ */ new Set(), u = /* @__PURE__ */ new Map();
+	for (let e = 0; e < a.n; e++) a.loop[e] && u.set(a.ids[e], a.loop[e]);
 	for (let e of a.twinPairs) for (let [t, n] of e.nodes) {
 		let e = a.ids[t], r = a.ids[n];
 		c.set(e, [...c.get(e) ?? [], r]), l.add(r);
 	}
-	let u = Vt(e), d = /* @__PURE__ */ new Map();
-	for (let e of u) d.set(e.from, (d.get(e.from) ?? 0) + 1), d.set(e.to, (d.get(e.to) ?? 0) + 1);
-	let f = new Set(e.nodes.filter((e) => !e.visible).map((e) => e.id)), p = /* @__PURE__ */ new Set();
-	for (let e of u) f.has(e.from) && p.add(e.to), f.has(e.to) && p.add(e.from);
-	let m = /* @__PURE__ */ new Map();
+	let d = Vt(e), f = /* @__PURE__ */ new Map();
+	for (let e of d) f.set(e.from, (f.get(e.from) ?? 0) + 1), f.set(e.to, (f.get(e.to) ?? 0) + 1);
+	let p = new Set(e.nodes.filter((e) => !e.visible).map((e) => e.id)), m = /* @__PURE__ */ new Set();
+	for (let e of d) p.has(e.from) && m.add(e.to), p.has(e.to) && m.add(e.from);
+	let h = /* @__PURE__ */ new Map();
 	for (let t of e.nodes) {
-		if (!n.nodes[t.id] || t.mount === "border" || l.has(t.id) || f.has(t.id) || p.has(t.id)) continue;
+		if (!n.nodes[t.id] || t.mount === "border" || l.has(t.id) || p.has(t.id) || m.has(t.id)) continue;
 		let e = t.parentId ?? "";
-		m.set(e, [...m.get(e) ?? [], t.id]);
+		h.set(e, [...h.get(e) ?? [], t.id]);
 	}
-	let h = [], g = [], _ = [];
-	for (let [e, t] of m) {
-		let r = e === "" ? void 0 : n.groups[e], i = h.length;
-		for (let e of t) h.push({ ...n.nodes[e] }), g.push(e);
-		for (let e = i; e < h.length; e++) for (let t = e + 1; t < h.length; t++) {
-			let n = h[e], a = h[t];
+	let g = [], _ = [], v = [];
+	for (let [e, t] of h) {
+		let r = e === "" ? void 0 : n.groups[e], i = g.length;
+		for (let e of t) g.push({ ...n.nodes[e] }), _.push(e);
+		for (let e = i; e < g.length; e++) for (let t = e + 1; t < g.length; t++) {
+			let n = g[e], a = g[t];
 			if (n.width !== a.width || n.height !== a.height) continue;
 			let o = Math.abs(n.x - a.x) < .5, s = Math.abs(n.y - a.y) < .5, c = o || s;
-			for (let r = i; c && r < h.length; r++) {
-				let i = h[r];
+			for (let r = i; c && r < g.length; r++) {
+				let i = g[r];
 				r !== e && r !== t && (o && Math.abs(i.x - n.x) < .5 && i.y > Math.min(n.y, a.y) && i.y < Math.max(n.y, a.y) && (c = !1), s && Math.abs(i.y - n.y) < .5 && i.x > Math.min(n.x, a.x) && i.x < Math.max(n.x, a.x) && (c = !1));
 			}
-			_.push({
+			v.push({
 				a: e,
 				b: t,
 				key: [
@@ -6012,63 +6013,63 @@ function Kn(e, t, n, r, i, a) {
 			});
 		}
 	}
-	_.sort((e, t) => {
+	v.sort((e, t) => {
 		for (let n = 0; n < e.key.length; n++) {
 			let r = e.key[n] - t.key[n];
 			if (r !== 0) return r;
 		}
 		return 0;
 	});
-	let v = (e, t, n) => {
+	let y = (e, t, n) => {
 		let r = c.get(t) ?? [], i = c.get(n) ?? [];
 		if (r.length !== i.length) return;
 		let a = Object.assign(ln(), e.nodes), o = (e, t) => {
 			let n = a[e], r = a[t];
-			return !n || !r || n.width !== r.width || n.height !== r.height ? !1 : (a[e] = { ...r }, a[t] = { ...n }, !0);
+			return !n || !r || n.width !== r.width || n.height !== r.height || (u.get(e) ?? 0) !== (u.get(t) ?? 0) && Math.abs(n.y - r.y) >= .5 ? !1 : (a[e] = { ...r }, a[t] = { ...n }, !0);
 		};
 		if (o(t, n) && r.every((e, t) => o(e, i[t]))) return {
 			nodes: a,
 			groups: e.groups
 		};
-	}, y = (e, n) => Pn(e, n, t.bendFor, t.unseen) && (e.lines.flowAgainst ?? 0) <= (n.lines.flowAgainst ?? 0) * 1.01 + 1 && (e.lines.crowdedEnds ?? 0) <= (n.lines.crowdedEnds ?? 0), b = /* @__PURE__ */ new Map();
+	}, b = (e, n) => Pn(e, n, t.bendFor, t.unseen) && (e.lines.flowAgainst ?? 0) <= (n.lines.flowAgainst ?? 0) * 1.01 + 1 && (e.lines.crowdedEnds ?? 0) <= (n.lines.crowdedEnds ?? 0), x = /* @__PURE__ */ new Map();
 	for (let e of a.edges) {
 		if (e.kind === 1) continue;
-		let t = [a.ids[e.u], a.ids[e.v]], n = b.get(t[0]);
-		n || (n = [], b.set(t[0], n)), n.push(t);
-		let r = b.get(t[1]);
-		r || (r = [], b.set(t[1], r)), r.push(t);
+		let t = [a.ids[e.u], a.ids[e.v]], n = x.get(t[0]);
+		n || (n = [], x.set(t[0], n)), n.push(t);
+		let r = x.get(t[1]);
+		r || (r = [], x.set(t[1], r)), r.push(t);
 	}
-	let x = (e, t, n) => {
+	let S = (e, t, n) => {
 		let r = e.nodes[t] ?? e.groups[t], i = e.nodes[n] ?? e.groups[n];
 		return !r || !i || (i.x + i.width / 2 - (r.x + r.width / 2)) * 2 > -Math.min(r.width, i.width);
-	}, S = (e, t, n) => {
+	}, C = (e, t, n) => {
 		for (let r = 0; r < n.length; r++) {
-			let i = b.get(n[r]);
+			let i = x.get(n[r]);
 			if (i) for (let n = 0; n < i.length; n++) {
 				let [r, a] = i[n];
-				if (x(e, r, a) && !x(t, r, a)) return !1;
+				if (S(e, r, a) && !S(t, r, a)) return !1;
 			}
 		}
 		return !0;
-	}, C = (e) => 4 * e.lines.crossings + 2 * e.lines.sharedCrossings + e.lines.railBends + .1 * e.lines.railLen, w = (e, n) => {
+	}, w = (e) => 4 * e.lines.crossings + 2 * e.lines.sharedCrossings + e.lines.railBends + .1 * e.lines.railLen, T = (e, n) => {
 		let r = n.lines.railLen > 0 ? 1 - e.lines.railLen / n.lines.railLen : 0, i = t.bendFor > 0 && r > 0 ? Math.floor(r / t.bendFor + 1e-9) : 0;
 		return e.lines.crossings <= n.lines.crossings && e.lines.railBends <= n.lines.railBends + i;
-	}, T = Math.max(1, u.length), E = 3 * T, D = t.polish * E, O = {
+	}, E = Math.max(1, d.length), D = 3 * E, O = t.polish * D, k = {
 		layout: n,
 		drawn: s
-	}, k = 0, A = 0, j = 0;
-	for (let e = 0; e < 2 && D > 0; e++) {
-		O.drawn.lines.pin?.();
-		let e = O.drawn.lines.tangled, t = [], n = (t) => {
-			let n = g[t.a], r = g[t.b];
+	}, A = 0, j = 0, M = 0;
+	for (let e = 0; e < 2 && O > 0; e++) {
+		k.drawn.lines.pin?.();
+		let e = k.drawn.lines.tangled, t = [], n = (t) => {
+			let n = _[t.a], r = _[t.b];
 			return e?.get(n < r ? `${n}|${r}` : `${r}|${n}`) ?? 0;
-		}, a = _.map((e) => ({
+		}, a = v.map((e) => ({
 			p: e,
 			knot: n(e)
-		})).sort((e, t) => t.knot - e.knot), s = D * .4;
+		})).sort((e, t) => t.knot - e.knot), s = O * .4;
 		for (let { p: e, knot: n } of a) {
-			if (D <= s || n === 0) break;
-			let r = g[e.a], a = g[e.b], o = v(O.layout, r, a);
+			if (O <= s || n === 0) break;
+			let r = _[e.a], a = _[e.b], o = y(k.layout, r, a);
 			if (!o) continue;
 			let l = [
 				r,
@@ -6076,7 +6077,7 @@ function Kn(e, t, n, r, i, a) {
 				...c.get(r) ?? [],
 				...c.get(a) ?? []
 			];
-			if (!S(O.layout, o, l)) continue;
+			if (!C(k.layout, o, l)) continue;
 			if (!i) {
 				t.push({
 					p: e,
@@ -6088,43 +6089,43 @@ function Kn(e, t, n, r, i, a) {
 				});
 				continue;
 			}
-			D -= l.reduce((e, t) => e + (d.get(t) ?? 0), 0) + T / 8, A++;
-			let u = i(o, l), f = C(O.drawn) - C(u);
-			f <= 1e-9 || (u.lines.flowAgainst ?? 0) > (O.drawn.lines.flowAgainst ?? 0) * 1.01 + 1 || t.push({
+			O -= l.reduce((e, t) => e + (f.get(t) ?? 0), 0) + E / 8, j++;
+			let u = i(o, l), d = w(k.drawn) - w(u);
+			d <= 1e-9 || (u.lines.flowAgainst ?? 0) > (k.drawn.lines.flowAgainst ?? 0) * 1.01 + 1 || t.push({
 				p: e,
 				a: r,
 				b: a,
 				moved: l,
-				gain: f,
-				sure: w(u, O.drawn)
+				gain: d,
+				sure: T(u, k.drawn)
 			});
 		}
 		t.sort((e, t) => Number(t.sure) - Number(e.sure) || t.gain - e.gain);
 		let l = /* @__PURE__ */ new Set(), u = !1;
 		for (let e of t) {
-			if (D <= 0) break;
+			if (O <= 0) break;
 			if (e.moved.some((e) => l.has(e))) continue;
-			let t = v(O.layout, e.a, e.b);
-			if (!t || !S(O.layout, t, e.moved)) continue;
-			D -= E, k++;
+			let t = y(k.layout, e.a, e.b);
+			if (!t || !C(k.layout, t, e.moved)) continue;
+			O -= D, A++;
 			let n = r(t);
-			if (y(n, O.drawn)) {
-				O = {
+			if (b(n, k.drawn)) {
+				k = {
 					layout: t,
 					drawn: n
-				}, g[e.p.a] = e.b, g[e.p.b] = e.a;
+				}, _[e.p.a] = e.b, _[e.p.b] = e.a;
 				for (let t of e.moved) l.add(t);
-				j++, o.push(e.a < e.b ? `${e.a}|${e.b}` : `${e.b}|${e.a}`), u = !0;
+				M++, o.push(e.a < e.b ? `${e.a}|${e.b}` : `${e.b}|${e.a}`), u = !0;
 			}
 		}
 		if (!u) break;
 	}
 	return {
-		layout: O.layout,
-		drawn: O.drawn,
-		tried: k,
-		looked: A,
-		taken: j,
+		layout: k.layout,
+		drawn: k.drawn,
+		tried: A,
+		looked: j,
+		taken: M,
 		swaps: o
 	};
 }

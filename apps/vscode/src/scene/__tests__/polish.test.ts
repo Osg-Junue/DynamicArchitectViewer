@@ -32,6 +32,38 @@ describe('the order inside a group, judged on the drawn lines', () => {
     expect(top).toEqual(['p_order', 'p_pay']);
   });
 
+  it('does not swap a self-loop node across rows with a node lacking loop headroom', () => {
+    const base = LARGE_DIAGRAMS.find(([id]) => id === '04-event-bus.dav')?.[1] as string;
+    const dsl = base.replace(
+      '  animate p_click --> broker : "PageViewed" [parallel: true]\n}',
+      '  animate p_click --> broker : "PageViewed" [parallel: true]\n  animate p_user --> p_user : "retry"\n}',
+    );
+    const doc = parse(dsl).document;
+    const plain = computeFlowLayout(doc, { polish: 0 });
+    const polished = computeLayout(doc);
+
+    const uPlain = plain.nodes.p_user;
+    const uPolished = polished.nodes.p_user;
+    const group = polished.groups.producers;
+    expect(uPlain && uPolished && group).toBeTruthy();
+    if (!uPlain || !uPolished || !group) return;
+
+    // p_user must not trade rows with a non-loop sibling and lose its 30 px self-loop headroom.
+    expect(uPolished.y).toBe(uPlain.y);
+
+    const siblingsAbove = ['p_order', 'p_pay', 'p_stock', 'p_click']
+      .map((id) => polished.nodes[id])
+      .filter(
+        (r): r is NonNullable<typeof r> =>
+          r !== undefined && Math.abs(r.x - uPolished.x) < 1 && r.y < uPolished.y,
+      );
+    const clearance =
+      siblingsAbove.length > 0
+        ? Math.min(...siblingsAbove.map((r) => uPolished.y - (r.y + r.height)))
+        : uPolished.y - group.y;
+    expect(clearance).toBeGreaterThanOrEqual(44);
+  });
+
   it('never turns a line of the flow, or a static line, to point left', () => {
     // Here the telemetry database and the digital twin trade places for one crossing and three
     // bends fewer, but the twin's line into the database then points left, back against the flow.

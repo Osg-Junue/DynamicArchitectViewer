@@ -28,6 +28,10 @@ export function polishOrder(
   const start = drawn(layout);
   const twinsOf = new Map<string, string[]>();
   const following = new Set<string>();
+  const loopRoom = new Map<string, number>();
+  for (let i = 0; i < model.n; i++) {
+    if (model.loop[i]) loopRoom.set(model.ids[i] as string, model.loop[i] as number);
+  }
   for (const pair of model.twinPairs) {
     for (const [a, b] of pair.nodes) {
       const ia = model.ids[a] as string;
@@ -126,6 +130,10 @@ export function polishOrder(
       const rx = nodes[x];
       const ry = nodes[y];
       if (!rx || !ry || rx.width !== ry.width || rx.height !== ry.height) return false;
+      // A node with a self-loop has 30 px of headroom reserved above its row; do not trade it across rows with one without.
+      if ((loopRoom.get(x) ?? 0) !== (loopRoom.get(y) ?? 0) && Math.abs(rx.y - ry.y) >= 0.5) {
+        return false;
+      }
       nodes[x] = { ...ry };
       nodes[y] = { ...rx };
       return true;
