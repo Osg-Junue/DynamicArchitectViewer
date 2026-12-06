@@ -54,6 +54,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - `dav outline`, which the reading skill runs, counts the nodes in a group that a step names, in `focus`, in `state` or at an end of a connection, as nodes the step touches, as the viewer shows them. It listed them under "Nodes no step touches", which a review of the diagram then took for nodes the steps leave out. It also prints the code of a packet as the viewer draws it: a code whose first line was indented deeper than the others kept that indentation.
 - Descriptions of `color: none` in completion details, `dav outline`, and the in-app `state` example now match the specification and renderer: `color: none` clears any declared color to the default for that step only, instead of claiming to restore the declared color.
 - Copying the AI prompt template in VS Code now reports `.dav v2` in its clipboard notification instead of `DSL v1`.
+- The web playground syntax highlighter now colors `border` (`solid`, `dashed`) and `mount` (`border`) attribute values as named constants, matching the VS Code TextMate grammar.
 
 **Documentation**
 
