@@ -496,15 +496,6 @@
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .dav-node,
-  .dav-edge,
-  .dav-edge-label,
-  .dav-group {
-    transition: opacity 0.2s ease;
-  }
-}
-
 /* One rule for every element the player hides. Last, so that it outweighs a class that sets
    `display`. */
 [hidden] {

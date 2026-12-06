@@ -209,7 +209,9 @@ export function createControls(s: ViewerStrings, speed: number, on: ControlActio
     html('span', { class: 'dav-play-group' }, split.element, motionBtn, speedPick),
   );
 
-  const zoomLabel = html('span', { class: 'dav-zoom-label', 'aria-live': 'polite' });
+  // Not announced: the camera changes the zoom many times as it glides from step to step, and
+  // the step's own announcement (`dock.ts`) is what a reader wants to hear then.
+  const zoomLabel = html('span', { class: 'dav-zoom-label' });
   const followBtn = iconButton(
     CONTROL_ICONS.follow,
     { ...labelled(s.followAnim, 'btn-follow-anim'), 'aria-pressed': 'false' },

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import {
   INITIAL_DOC_ELEMENT_ID,
   serializeInitialDoc,
@@ -850,4 +850,87 @@ test('zooming out by hand leaves the pace of the packets as it is, and zooming i
 
   for (let i = 0; i < 12; i++) await page.getByTestId('btn-zoom-in').click();
   expect(await firstPhaseMs()).toBeGreaterThan(framed);
+});
+
+/** Two steps about different nodes: the first without a description, the second with one line. */
+const TWO_FRAMES_DSL = `title "Two frames"
+
+node a "Alpha" [icon: container]
+node b "Beta" [icon: container]
+node c "Gamma" [icon: cache]
+node d "Delta" [icon: cache]
+node e "Epsilon" [icon: database]
+node f "Zeta" [icon: database]
+
+step "First" {
+  focus a, b
+  static a --> b
+}
+
+step "Second" {
+  desc "One line about the second step."
+  focus e, f
+  static e --> f
+}
+`;
+
+/** How many times `selector` changes while `act` runs and for `ms` after it. */
+async function changesDuring(
+  page: Page,
+  selector: string,
+  act: () => Promise<void>,
+  ms = 700,
+): Promise<number> {
+  await page.evaluate((target) => {
+    const w = window as unknown as { __changes: number; __watch?: MutationObserver };
+    w.__watch?.disconnect();
+    w.__changes = 0;
+    w.__watch = new MutationObserver((records) => {
+      w.__changes += records.length;
+    });
+    const el = document.querySelector(target);
+    if (el) w.__watch.observe(el, { attributes: true, childList: true, characterData: true });
+  }, selector);
+  await act();
+  await page.waitForTimeout(ms);
+  return page.evaluate(() => (window as unknown as { __changes: number }).__changes);
+}
+
+test.describe('the camera', () => {
+  test.beforeEach(async ({ page }) => {
+    await openWebview(page, TWO_FRAMES_DSL);
+    await expect(page.locator('.dav-step-title')).toContainText('1 / 2');
+    await page.waitForTimeout(600);
+  });
+
+  test('glides to a step whose description takes another number of lines', async ({ page }) => {
+    const next = () => page.getByTestId('btn-next-step').click();
+    // A glide moves the diagram on every frame; a jump moves it once or twice.
+    expect(await changesDuring(page, '.dav-world', next)).toBeGreaterThan(10);
+  });
+
+  test('frames the next step after a sideways scroll, which zooms nothing', async ({ page }) => {
+    await page.locator('.dav-canvas').hover();
+    await page.mouse.wheel(120, 0);
+    await expect(page.locator('.dav-zoom-label')).toHaveText(/%$/);
+    const next = () => page.getByTestId('btn-next-step').click();
+    expect(await changesDuring(page, '.dav-world', next)).toBeGreaterThan(0);
+  });
+
+  test('leaves the zoom level as it is through a pan, and does not announce it', async ({
+    page,
+  }) => {
+    const label = page.locator('.dav-zoom-label');
+    expect(await label.getAttribute('aria-live')).toBeNull();
+    const box = await page.locator('.dav-canvas').boundingBox();
+    if (!box) throw new Error('no canvas');
+    const pan = async () => {
+      await page.mouse.move(box.x + 40, box.y + 40);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 140, box.y + 90, { steps: 10 });
+      await page.mouse.up();
+    };
+    expect(await changesDuring(page, '.dav-world', pan, 100)).toBeGreaterThan(5);
+    expect(await changesDuring(page, '.dav-zoom-label', pan, 100)).toBe(0);
+  });
 });
