@@ -422,6 +422,24 @@ export function stopPlacements<T extends { path: Rail }>(
   });
 }
 
+function parallelForeignPenalty(
+  coord: number,
+  cLo: number,
+  cHi: number,
+  beforeSide: boolean,
+  boxLo: number,
+  boxHi: number,
+  ownGap: number,
+): number {
+  if (coord > cLo + 0.5 && coord < cHi - 0.5) return INTERVENING_RAIL_PENALTY;
+  if (beforeSide ? coord <= boxLo : coord >= boxHi) {
+    const otherGap = beforeSide ? boxLo - coord : coord - boxHi;
+    if (otherGap < ownGap) return CLOSER_FOREIGN_RAIL_PENALTY;
+    if (otherGap <= ownGap + AMBIGUOUS_RAIL_MARGIN) return AMBIGUOUS_FOREIGN_RAIL_PENALTY;
+  }
+  return 0;
+}
+
 /**
  * Finds each label a place beside its own rail: on the longest stretch that no other rail runs
  * beside and that is long enough for it, clear of every node, zone name, other label and rail.
@@ -491,6 +509,7 @@ function placeLabels(
       );
 
     let best: { spot: EdgeLabelSpot; box: Rect; cost: number } | undefined;
+    let bestCost = Number.POSITIVE_INFINITY;
     const consider = (
       spot: EdgeLabelSpot,
       left: number,
@@ -499,12 +518,32 @@ function placeLabels(
       isHorizontal: boolean,
       isVertical: boolean,
     ) => {
+      if (fitCost >= bestCost) return;
       const box = {
         x: left - 2,
         y: spot.y - EDGE_LABEL_FONT_SIZE,
         width: width + 4,
         height: EDGE_LABEL_FONT_SIZE * 1.3,
       };
+      let cost = fitCost;
+      for (const o of solid) {
+        if (rectOverlaps(box, o)) {
+          cost += 300;
+          if (cost >= bestCost) return;
+        }
+      }
+      for (const o of taken) {
+        if (rectOverlaps(box, o)) {
+          cost += 200;
+          if (cost >= bestCost) return;
+        }
+      }
+      for (const st of stopRects) {
+        if (rectOverlaps(box, st)) {
+          cost += 60;
+          if (cost >= bestCost) return;
+        }
+      }
       const foreignBox = expandRect(box, FOREIGN_RAIL_CLEARANCE);
       const boxRight = box.x + box.width;
       const boxBottom = box.y + box.height;
@@ -521,56 +560,47 @@ function placeLabels(
       const xLo = Math.min(spanX, boxMidX);
       const xHi = Math.max(spanX, boxMidX);
 
-      let cost = fitCost;
-      for (const o of solid) if (rectOverlaps(box, o)) cost += 300;
-      for (const o of taken) if (rectOverlaps(box, o)) cost += 200;
-      for (const st of stopRects) if (rectOverlaps(box, st)) cost += 60;
-      const checkParallelForeign = (
-        coord: number,
-        cLo: number,
-        cHi: number,
-        beforeSide: boolean,
-        boxLo: number,
-        boxHi: number,
-      ): void => {
-        if (coord > cLo + 0.5 && coord < cHi - 0.5) cost += INTERVENING_RAIL_PENALTY;
-        else if (beforeSide ? coord <= boxLo : coord >= boxHi) {
-          const otherGap = beforeSide ? boxLo - coord : coord - boxHi;
-          if (otherGap < ownGap) cost += CLOSER_FOREIGN_RAIL_PENALTY;
-          else if (otherGap <= ownGap + AMBIGUOUS_RAIL_MARGIN)
-            cost += AMBIGUOUS_FOREIGN_RAIL_PENALTY;
-        }
-      };
       for (const s of strokes) {
         if (s.rail === edge.rail) {
-          if (segmentIntersectsRect(s.a, s.b, box)) cost += 15;
+          if (segmentIntersectsRect(s.a, s.b, box)) {
+            cost += 15;
+            if (cost >= bestCost) return;
+          }
           continue;
         }
-        if (segmentIntersectsRect(s.a, s.b, box)) cost += 120;
-        else if (segmentIntersectsRect(s.a, s.b, foreignBox)) cost += 30;
+        if (segmentIntersectsRect(s.a, s.b, foreignBox)) {
+          cost += segmentIntersectsRect(s.a, s.b, box) ? 120 : 30;
+          if (cost >= bestCost) return;
+        }
         if (
           isHorizontal &&
           Math.abs(s.a.y - s.b.y) < 0.5 &&
           Math.max(s.a.x, s.b.x) > box.x &&
           Math.min(s.a.x, s.b.x) < boxRight
         ) {
-          checkParallelForeign(s.a.y, yLo, yHi, above, box.y, boxBottom);
+          cost += parallelForeignPenalty(s.a.y, yLo, yHi, above, box.y, boxBottom, ownGap);
+          if (cost >= bestCost) return;
         } else if (
           isVertical &&
           Math.abs(s.a.x - s.b.x) < 0.5 &&
           Math.max(s.a.y, s.b.y) > box.y &&
           Math.min(s.a.y, s.b.y) < boxBottom
         ) {
-          checkParallelForeign(s.a.x, xLo, xHi, leftSide, box.x, boxRight);
+          cost += parallelForeignPenalty(s.a.x, xLo, xHi, leftSide, box.x, boxRight, ownGap);
+          if (cost >= bestCost) return;
         }
       }
       for (const b of groupBorders) {
-        if (segmentIntersectsRect(b.a, b.b, box)) cost += 65;
-        else if (segmentIntersectsRect(b.a, b.b, foreignBox)) cost += 15;
+        if (segmentIntersectsRect(b.a, b.b, foreignBox)) {
+          cost += segmentIntersectsRect(b.a, b.b, box) ? 65 : 15;
+          if (cost >= bestCost) return;
+        }
       }
-      if (!best || cost < best.cost) best = { spot, box, cost };
+      best = { spot, box, cost };
+      bestCost = cost;
     };
     for (const span of spans) {
+      if (span.fitCost >= bestCost) break;
       const level = span.p.y === span.q.y;
       const isHorizontal = Math.abs(span.p.y - span.q.y) < 0.5;
       const isVertical = !isHorizontal && Math.abs(span.p.x - span.q.x) < 0.5;
@@ -664,11 +694,13 @@ function placeLabels(
   return result;
 }
 
+type CachedRoutes = { key: string; found: Map<string, RoutedRail>; fromSeed?: boolean };
+
 /**
  * Routing takes a while on a large diagram, and a diagram is laid out afresh after every edit.
  * The last result is kept for as long as nothing a route depends on has changed.
  */
-let lastFound: { key: string; found: Map<string, RoutedRail> } | undefined;
+let lastFound: CachedRoutes | undefined;
 
 /**
  * Rails routed ahead, as an exported diagram carries them, for a player that has no router: for
@@ -679,6 +711,8 @@ export type RoutedAhead = Record<string, Record<string, [number[], string]>>;
 
 /** Read instead of routing, while set: see `useRoutedAhead`. */
 let ahead: RoutedAhead | undefined;
+/** Consumed by the next routing lookup (whether it matches or misses), then discarded: see `seedRoutedAhead`. */
+let seeded: RoutedAhead | undefined;
 /** Every routing is written here too, while set: see `routeAhead`. */
 let recording: RoutedAhead | undefined;
 
@@ -700,7 +734,20 @@ export function routeAhead(run: () => void): RoutedAhead {
 /** Has routing read the rails an exported diagram carries (`routeAhead`), or route again (`undefined`). */
 export function useRoutedAhead(routed: RoutedAhead | undefined): void {
   ahead = routed;
+  seeded = undefined;
   lastFound = undefined;
+}
+
+/**
+ * Offers rails routed elsewhere (such as in a layout worker) for the next routing lookup.
+ * Consumed on the next routing lookup (whether it matches or misses) so unrelated edits and help
+ * figures are never affected; falls back to normal routing if the lookup key is not in `routed`.
+ * Passing `undefined` clears any pending seed and discards a cached routing populated from one
+ * (which carries no grid corners for `withQuickRouting`).
+ */
+export function seedRoutedAhead(routed: RoutedAhead | undefined): void {
+  seeded = routed;
+  if (!routed && lastFound?.fromSeed) lastFound = undefined;
 }
 
 /** A short name for everything a routing is given: two 32-bit hashes of its key. */
@@ -809,9 +856,11 @@ function buildRoutesKey(
 
 function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRail> {
   const key = buildRoutesKey(...args);
-  const name = ahead || recording ? keyHash(key) : '';
+  const next = ahead ? undefined : seeded;
+  if (next) seeded = undefined;
+  const name = ahead || next || recording ? keyHash(key) : '';
   if (lastFound?.key !== key) {
-    const routed = ahead?.[name];
+    const routed = ahead?.[name] ?? next?.[name];
     lastFound = {
       key,
       found: routed
@@ -828,6 +877,7 @@ function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRa
             ]),
           )
         : routeEdges(...args),
+      fromSeed: !ahead && Boolean(routed),
     };
   }
   if (recording) {
@@ -1053,17 +1103,19 @@ export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
 
 /** The route cache as it stands, so that a chosen layout can have its routes put back. */
 export interface RouteCacheSnapshot {
-  found: { key: string; found: Map<string, RoutedRail> } | undefined;
+  found: CachedRoutes | undefined;
+  seeded?: RoutedAhead | undefined;
 }
 
 /** Captures the route cache. */
 export function snapshotRouteCaches(): RouteCacheSnapshot {
-  return { found: lastFound };
+  return { found: lastFound, seeded };
 }
 
 /** Puts back a route cache captured before. */
 export function restoreRouteCaches(snapshot: RouteCacheSnapshot): void {
   lastFound = snapshot.found;
+  seeded = snapshot.seeded;
 }
 
 /**

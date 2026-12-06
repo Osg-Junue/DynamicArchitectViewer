@@ -285,32 +285,38 @@ export function expandRect(r: Rect, pad: number): Rect {
   };
 }
 
-/** Liang–Barsky segment-rectangle intersection test. */
+/** Liang–Barsky segment-rectangle intersection test (unrolled, exact match to the four-clip form). */
 export function segmentIntersectsRect(a: Point, b: Point, r: Rect): boolean {
   if (r.width <= 0 || r.height <= 0) return false;
-  let tMin = 0;
-  let tMax = 1;
+  const rx = r.x;
+  const ry = r.y;
+  const rx2 = rx + r.width;
+  const ry2 = ry + r.height;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-
-  const clip = (p: number, q: number): boolean => {
-    if (Math.abs(p) < 1e-9) return q >= 0;
-    const t = q / p;
-    if (p < 0) {
-      if (t > tMax) return false;
-      if (t > tMin) tMin = t;
-    } else {
-      if (t < tMin) return false;
-      if (t < tMax) tMax = t;
-    }
-    return true;
-  };
-
-  return (
-    clip(-dx, a.x - r.x) &&
-    clip(dx, r.x + r.width - a.x) &&
-    clip(-dy, a.y - r.y) &&
-    clip(dy, r.y + r.height - a.y) &&
-    tMin <= tMax
-  );
+  let tMin = 0;
+  let tMax = 1;
+  if (Math.abs(dx) < 1e-9) {
+    if (!(a.x >= rx && a.x <= rx2)) return false;
+  } else {
+    const t0 = (rx - a.x) / dx;
+    const t1 = (rx2 - a.x) / dx;
+    const lo = dx > 0 ? t0 : t1;
+    const hi = dx > 0 ? t1 : t0;
+    if (lo > tMin) tMin = lo;
+    if (hi < tMax) tMax = hi;
+    if (tMin > tMax) return false;
+  }
+  if (Math.abs(dy) < 1e-9) {
+    if (!(a.y >= ry && a.y <= ry2)) return false;
+  } else {
+    const t0 = (ry - a.y) / dy;
+    const t1 = (ry2 - a.y) / dy;
+    const lo = dy > 0 ? t0 : t1;
+    const hi = dy > 0 ? t1 : t0;
+    if (lo > tMin) tMin = lo;
+    if (hi < tMax) tMax = hi;
+    if (tMin > tMax) return false;
+  }
+  return true;
 }

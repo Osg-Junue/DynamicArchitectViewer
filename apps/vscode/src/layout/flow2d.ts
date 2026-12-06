@@ -88,23 +88,21 @@ export function computeFlowLayout(
     return x1 < x0 ? 1 : Math.max(1, (x1 - x0) / prm.fitW, (y1 - y0) / prm.fitH);
   };
   const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Layout => {
-    const plainOthers: Tried[] = [];
-    const plain = layoutOnce({ ...p, fold: 0 }, into, others ? plainOthers : undefined, model);
+    const plain = layoutOnce({ ...p, fold: 0 }, into, Boolean(others), model);
     // Nothing to fold: no box holds a single line that is too large for the screen.
-    if (p.fold <= 0 || over(plain) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
-      others?.push(...plainOthers);
-      return plain;
+    if (p.fold <= 0 || over(plain.layout) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
+      if (others) plain.collectOthers(others);
+      return plain.layout;
     }
     const folded: FlowLayoutStats = {};
-    const foldedOthers: Tried[] = [];
-    const fitted = layoutOnce(p, folded, others ? foldedOthers : undefined, model);
-    if (over(fitted) >= over(plain) - 1e-6) {
-      others?.push(...plainOthers);
-      return plain;
+    const fitted = layoutOnce(p, folded, Boolean(others), model);
+    if (over(fitted.layout) >= over(plain.layout) - 1e-6) {
+      if (others) plain.collectOthers(others);
+      return plain.layout;
     }
+    if (others) fitted.collectOthers(others);
     Object.assign(into, folded);
-    others?.push(...foldedOthers);
-    return fitted;
+    return fitted.layout;
   };
   const give = (layout: Layout, from: FlowLayoutStats): Layout => {
     if (stats) Object.assign(stats, from);
@@ -198,27 +196,35 @@ export function computeFlowLayout(
 function layoutOnce(
   prm: FlowParams,
   stats: FlowLayoutStats,
-  others: Tried[] | undefined,
+  wantOthers: boolean,
   model: Model,
-): Layout {
+): { layout: Layout; collectOthers: (into: Tried[]) => void } {
   const own: FlowLayoutStats = {};
-  const layout = layoutWith(prm, false, own, others, model);
+  const base = layoutWith(prm, false, own, wantOthers, model);
   Object.assign(stats, own);
-  if (others && prm.likeLate > 0 && (own.alike ?? 0) > 0) {
-    // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
-    const lateStats: FlowLayoutStats = {};
-    const more: Tried[] = [];
-    const late = layoutWith(prm, true, lateStats, more, model);
-    const sides = lateStats.mountSides;
-    others.unshift({
-      what: 'late',
-      box: '',
-      layout: late,
-      stats: sides ? { mountSides: sides } : {},
-    });
-    others.push(...more);
-  }
-  return layout;
+  return {
+    layout: base.layout,
+    collectOthers(into: Tried[]): void {
+      if (!wantOthers) return;
+      base.collectOthers(into);
+      if (own.evals !== undefined) stats.evals = own.evals;
+      if (prm.likeLate > 0 && (own.alike ?? 0) > 0) {
+        // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
+        const lateStats: FlowLayoutStats = {};
+        const more: Tried[] = [];
+        const late = layoutWith(prm, true, lateStats, true, model);
+        late.collectOthers(more);
+        const sides = lateStats.mountSides;
+        into.unshift({
+          what: 'late',
+          box: '',
+          layout: late.layout,
+          stats: sides ? { mountSides: sides } : {},
+        });
+        into.push(...more);
+      }
+    },
+  };
 }
 
 /**
@@ -229,23 +235,12 @@ function layoutWith(
   prm: FlowParams,
   lineFirst: boolean,
   stats: FlowLayoutStats,
-  others: Tried[] | undefined,
+  wantOthers: boolean,
   model: Model,
-): Layout {
+): { layout: Layout; collectOthers: (into: Tried[]) => void } {
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm });
   const names = ['left', 'right', 'top', 'bottom'] as const;
-  /** The sides of the nodes on borders: those of the diagram as they were then, the rest as they are now. */
-  const sides = (then: Int8Array): Map<string, (typeof names)[number]> => {
-    const map = new Map<string, (typeof names)[number]>();
-    for (let k = 1; k < model.n; k++) {
-      let top = k;
-      while ((model.parent[top] as number) > 0) top = model.parent[top] as number;
-      const side = (eng.piece[top] === 0 ? then[k] : eng.pinSide[k]) as number;
-      if (side >= 0) map.set(model.ids[k] as string, names[side] as (typeof names)[number]);
-    }
-    return map;
-  };
   const late = lineFirst && eng.alike.length > 0;
   /** Arranges with `first`, then, where groups are written `like`, applies that rule to the arrangement. */
   const settle = (first: () => void): void => {
@@ -263,43 +258,19 @@ function layoutWith(
   const mainFirst = eng.pieceLined[0] === true;
   let main: Layout = { nodes: rectRecord(), groups: rectRecord() };
   let mainSides = eng.pinSide.slice();
-  const again: Array<{ what: Tried['what']; box: string; layout: Layout; sides: Int8Array }> = [];
+  let back: (() => void) | undefined;
+  let stack = false;
+  let share = false;
+  let reach = false;
   if (mainFirst) {
     settle(() => eng.improveAll());
     main = eng.finish();
     mainSides = eng.pinSide.slice();
-    const stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
-    const share = prm.shared > 0 && prm.useShared <= 0 && eng.sharedBoxes.length > 0;
-    const reach = prm.reach > 0 && !lineFirst;
-    if (others && (stack || share || reach)) {
-      // The same picture laid out another way, and what follows from that.
-      const back = eng.keep();
-      const lay = (what: Tried['what'], peers: number, shared: number): void => {
-        eng.prm.usePeers = peers;
-        eng.prm.useShared = shared;
-        if (shared > 0) eng.flatten(eng.sharedBoxes[shared - 1]?.box ?? 0);
-        eng.improveAll();
-        const box = shared > 0 ? (model.ids[eng.sharedBoxes[shared - 1]?.box ?? 0] ?? '') : '';
-        again.push({ what, box, layout: eng.finish(), sides: eng.pinSide.slice() });
-        eng.prm.usePeers = 0;
-        eng.prm.useShared = 0;
-        back();
-      };
-      if (stack) lay('stacked', 1, 0);
-      if (share) for (let k = 1; k <= eng.sharedBoxes.length; k++) lay('shared', 0, k);
-      if (reach) {
-        // The longest lines tried shorter, the boxes inside following (once, not again for the
-        // arrangement made for the lines alone where groups are written `like`).
-        if (eng.reachLines(prm.reach, prm.reachRounds)) {
-          again.push({
-            what: 'reached',
-            box: '',
-            layout: eng.finish(),
-            sides: eng.pinSide.slice(),
-          });
-        }
-        back();
-      }
+    stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
+    share = prm.shared > 0 && prm.useShared <= 0 && eng.sharedBoxes.length > 0;
+    reach = prm.reach > 0 && !lineFirst;
+    if (wantOthers && (stack || share || reach)) {
+      back = eng.keep();
     }
   }
   const parts: Layout[] = [];
@@ -311,6 +282,18 @@ function layoutWith(
     });
     parts.push(eng.finish());
   }
+  const partsSides = eng.pinSide.slice();
+  /** The sides of the nodes on borders: those of the diagram as they were then, the rest as they are now. */
+  const sides = (then: Int8Array): Map<string, (typeof names)[number]> => {
+    const map = new Map<string, (typeof names)[number]>();
+    for (let k = 1; k < model.n; k++) {
+      let top = k;
+      while ((model.parent[top] as number) > 0) top = model.parent[top] as number;
+      const side = (eng.piece[top] === 0 ? then[k] : partsSides[k]) as number;
+      if (side >= 0) map.set(model.ids[k] as string, names[side] as (typeof names)[number]);
+    }
+    return map;
+  };
   /** Puts the other pieces in rows below the diagram. */
   const whole = (layout: Layout): Layout => {
     let minX = Number.POSITIVE_INFINITY;
@@ -352,13 +335,6 @@ function layoutWith(
     }
     return layout;
   };
-  for (const t of again)
-    others?.push({
-      what: t.what,
-      box: t.box,
-      layout: whole(t.layout),
-      stats: { mountSides: sides(t.sides) },
-    });
   const layout = whole(main);
   stats.evals = eng.evals;
   stats.lines = eng.lines;
@@ -366,5 +342,49 @@ function layoutWith(
   stats.shared = eng.sharedBoxes.length;
   stats.alike = eng.alike.length;
   stats.mountSides = sides(mainSides);
-  return layout;
+
+  const collectOthers = (into: Tried[]): void => {
+    if (!back) return;
+    if (parts.length > 0) {
+      // Laying out secondary pieces called `usePiece(i)` and `arrangeRoot()` / `improveAll()`,
+      // mutating `active` / `rootIso` (which `keep()` does not snapshot) and the engine's orders;
+      // switch back to piece 0 and restore its saved arrangement before trying alternatives.
+      eng.usePiece(0);
+      back();
+    }
+    // The same picture laid out another way, and what follows from that.
+    const lay = (what: Tried['what'], peers: number, shared: number): void => {
+      eng.prm.usePeers = peers;
+      eng.prm.useShared = shared;
+      if (shared > 0) eng.flatten(eng.sharedBoxes[shared - 1]?.box ?? 0);
+      eng.improveAll();
+      const box = shared > 0 ? (model.ids[eng.sharedBoxes[shared - 1]?.box ?? 0] ?? '') : '';
+      into.push({
+        what,
+        box,
+        layout: whole(eng.finish()),
+        stats: { mountSides: sides(eng.pinSide.slice()) },
+      });
+      eng.prm.usePeers = 0;
+      eng.prm.useShared = 0;
+      back();
+    };
+    if (stack) lay('stacked', 1, 0);
+    if (share) for (let k = 1; k <= eng.sharedBoxes.length; k++) lay('shared', 0, k);
+    if (reach) {
+      // The longest lines tried shorter, the boxes inside following (once, not again for the
+      // arrangement made for the lines alone where groups are written `like`).
+      if (eng.reachLines(prm.reach, prm.reachRounds)) {
+        into.push({
+          what: 'reached',
+          box: '',
+          layout: whole(eng.finish()),
+          stats: { mountSides: sides(eng.pinSide.slice()) },
+        });
+      }
+      back();
+    }
+    stats.evals = eng.evals;
+  };
+  return { layout, collectOthers };
 }
