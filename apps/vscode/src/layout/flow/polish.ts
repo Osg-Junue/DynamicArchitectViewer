@@ -1,7 +1,7 @@
 /** The last step of a layout: two nodes of one group trade places where the lines are better. */
 import { synthesizedConnections } from '../../model/connections';
 import type { DavDocument } from '../../model/types';
-import type { Layout } from '../metrics';
+import { type Layout, rectRecord } from '../metrics';
 import { type Drawn, drawnBetter } from './judge';
 import type { Model } from './model';
 import type { FlowParams } from './params';
@@ -121,7 +121,7 @@ export function polishOrder(
     const ta = twinsOf.get(a) ?? [];
     const tb = twinsOf.get(b) ?? [];
     if (ta.length !== tb.length) return undefined;
-    const nodes = { ...from.nodes };
+    const nodes = Object.assign(rectRecord(), from.nodes);
     const swap = (x: string, y: string): boolean => {
       const rx = nodes[x];
       const ry = nodes[y];

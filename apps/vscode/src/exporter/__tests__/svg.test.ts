@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout } from '../../layout';
+import { computeFlowLayout } from '../../layout/flow2d';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import {
   calloutRect,
@@ -795,6 +796,31 @@ describe('planCamera', () => {
     for (const flow of flows) {
       expect(flow.d?.match(/\bM /g)?.length ?? 0).toBe(1);
     }
+  });
+
+  it('keeps layout.nodes prototype-less after polish swaps so a group named toString exports without NaN', () => {
+    const base = readFileSync(
+      join(__dirname, '../../scene/__tests__/fixtures/04-event-bus.dav'),
+      'utf8',
+    );
+    const dsl = base
+      .replace('group ops "運用"', 'group toString "運用"')
+      .replace(
+        '  animate replay --> broker : "再投入"\n}',
+        '  animate replay --> broker : "再投入"\n  animate p_order --> toString : "報告"\n}',
+      );
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+
+    const unpolished = computeFlowLayout(document, { polish: 0 });
+    const layout = computeLayout(document);
+    // Confirm polish actually performed at least one node swap in this diagram.
+    expect(layout).not.toEqual(unpolished);
+    expect(Object.getPrototypeOf(layout.nodes)).toBeNull();
+    expect(Object.getPrototypeOf(layout.groups)).toBeNull();
+
+    const animated = exportSvg(dsl);
+    expect(animated).not.toContain('NaN');
   });
 });
 
