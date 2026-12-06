@@ -95,6 +95,72 @@ describe('2D rectangle and segment geometry helpers', () => {
         }
       }
     }
+
+    // Tiny axis-aligned segments (0 < |d| < 1e-9) straddling an edge: Liang–Barsky treats |p| < 1e-9
+    // as parallel and tests point `a` alone, so starting outside yields false and inside yields true.
+    for (const eps of [1e-13, 1e-12, 1e-10, 5e-10]) {
+      const tinyCases: Array<[{ x: number; y: number }, { x: number; y: number }, boolean]> = [
+        [{ x: box.x - eps / 2, y: 220 }, { x: box.x + eps / 2, y: 220 }, false],
+        [{ x: box.x + eps / 2, y: 220 }, { x: box.x - eps / 2, y: 220 }, true],
+        [
+          { x: box.x + box.width + eps / 2, y: 220 },
+          { x: box.x + box.width - eps / 2, y: 220 },
+          false,
+        ],
+        [
+          { x: box.x + box.width - eps / 2, y: 220 },
+          { x: box.x + box.width + eps / 2, y: 220 },
+          true,
+        ],
+        [{ x: 140, y: box.y - eps / 2 }, { x: 140, y: box.y + eps / 2 }, false],
+        [{ x: 140, y: box.y + eps / 2 }, { x: 140, y: box.y - eps / 2 }, true],
+        [
+          { x: 140, y: box.y + box.height + eps / 2 },
+          { x: 140, y: box.y + box.height - eps / 2 },
+          false,
+        ],
+        [
+          { x: 140, y: box.y + box.height - eps / 2 },
+          { x: 140, y: box.y + box.height + eps / 2 },
+          true,
+        ],
+      ];
+      for (const [a, b, expected] of tinyCases) {
+        expect(reference(a, b, box)).toBe(expected);
+        expect(segmentIntersectsRect(a, b, box)).toBe(expected);
+      }
+    }
+
+    // Long axis-aligned segments ending 1 ULP outside a rect edge: (edge - a) / dx rounds to 1,
+    // so Liang–Barsky reports a hit where a direct endpoint comparison would miss.
+    const stepUlp = (value: number, delta: bigint): number => {
+      const buf = new Float64Array([value]);
+      const bits = new BigInt64Array(buf.buffer);
+      bits[0] = (bits[0] as bigint) + delta;
+      return buf[0] as number;
+    };
+    const ulpCases: Array<[{ x: number; y: number }, { x: number; y: number }]> = [
+      [
+        { x: -1500, y: 220 },
+        { x: stepUlp(box.x, -1n), y: 220 },
+      ],
+      [
+        { x: 18500, y: 220 },
+        { x: stepUlp(box.x + box.width, 1n), y: 220 },
+      ],
+      [
+        { x: 140, y: -1500 },
+        { x: 140, y: stepUlp(box.y, -1n) },
+      ],
+      [
+        { x: 140, y: 18500 },
+        { x: 140, y: stepUlp(box.y + box.height, 1n) },
+      ],
+    ];
+    for (const [a, b] of ulpCases) {
+      expect(reference(a, b, box)).toBe(true);
+      expect(segmentIntersectsRect(a, b, box)).toBe(true);
+    }
   });
 });
 

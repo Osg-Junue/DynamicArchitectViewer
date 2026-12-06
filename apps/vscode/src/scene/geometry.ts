@@ -285,7 +285,7 @@ export function expandRect(r: Rect, pad: number): Rect {
   };
 }
 
-/** Liang–Barsky segment-rectangle intersection test, with an exact fast path for axis-aligned segments. */
+/** Liang–Barsky segment-rectangle intersection test (unrolled, exact match to the four-clip form). */
 export function segmentIntersectsRect(a: Point, b: Point, r: Rect): boolean {
   if (r.width <= 0 || r.height <= 0) return false;
   const rx = r.x;
@@ -294,12 +294,6 @@ export function segmentIntersectsRect(a: Point, b: Point, r: Rect): boolean {
   const ry2 = ry + r.height;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  if (dy === 0) {
-    return a.y >= ry && a.y <= ry2 && (dx >= 0 ? b.x >= rx && a.x <= rx2 : a.x >= rx && b.x <= rx2);
-  }
-  if (dx === 0) {
-    return a.x >= rx && a.x <= rx2 && (dy >= 0 ? b.y >= ry && a.y <= ry2 : a.y >= ry && b.y <= ry2);
-  }
   let tMin = 0;
   let tMax = 1;
   if (Math.abs(dx) < 1e-9) {

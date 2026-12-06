@@ -6555,10 +6555,7 @@ function Mr(e, t) {
 }
 function Nr(e, t, n) {
 	if (n.width <= 0 || n.height <= 0) return !1;
-	let r = n.x, i = n.y, a = r + n.width, o = i + n.height, s = t.x - e.x, c = t.y - e.y;
-	if (c === 0) return e.y >= i && e.y <= o && (s >= 0 ? t.x >= r && e.x <= a : e.x >= r && t.x <= a);
-	if (s === 0) return e.x >= r && e.x <= a && (c >= 0 ? t.y >= i && e.y <= o : e.y >= i && t.y <= o);
-	let l = 0, u = 1;
+	let r = n.x, i = n.y, a = r + n.width, o = i + n.height, s = t.x - e.x, c = t.y - e.y, l = 0, u = 1;
 	if (Math.abs(s) < 1e-9) {
 		if (!(e.x >= r && e.x <= a)) return !1;
 	} else {
