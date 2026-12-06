@@ -84,7 +84,18 @@ export class Camera {
   frame(frame: Frame, smooth: boolean): void {
     const box = this.#viewSize();
     if (box.width === 0 || box.height === 0) return;
-    const pose = framePose(box, frame);
+    this.#moveTo(framePose(box, frame), smooth);
+  }
+
+  /** Eases to a view centered on a diagram position. */
+  centerOn(x: number, y: number): void {
+    const { width, height } = this.#viewSize();
+    const { zoom } = this.#pose;
+    this.#moveTo({ zoom, panX: width / 2 - x * zoom, panY: height / 2 - y * zoom }, true);
+  }
+
+  /** Eases to `pose`, or goes there at once when not `smooth` or when motion is reduced. */
+  #moveTo(pose: Pose, smooth: boolean): void {
     if (!smooth || this.#reducedMotion) {
       this.#target = null;
       this.#pose = pose;
@@ -92,14 +103,6 @@ export class Camera {
       return;
     }
     this.#target = pose;
-    this.#onStartEasing();
-  }
-
-  /** Eases to a view centered on a diagram position. */
-  centerOn(x: number, y: number): void {
-    const { width, height } = this.#viewSize();
-    const { zoom } = this.#pose;
-    this.#target = { zoom, panX: width / 2 - x * zoom, panY: height / 2 - y * zoom };
     this.#onStartEasing();
   }
 
@@ -130,7 +133,9 @@ export class Camera {
   advance(elapsedMs: number): void {
     const target = this.#target;
     if (!target) return;
-    const alpha = 1 - Math.exp(-elapsedMs / EASE_MS);
+    // The first frame after a start can come out below zero: a frame is timed from when it began,
+    // which may be before the moment the loop was started. It would move away from the target.
+    const alpha = 1 - Math.exp(-Math.max(0, elapsedMs) / EASE_MS);
     const { zoom, panX, panY } = this.#pose;
     this.#pose = {
       zoom: zoom + (target.zoom - zoom) * alpha,

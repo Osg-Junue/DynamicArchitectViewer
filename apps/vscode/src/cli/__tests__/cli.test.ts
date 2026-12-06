@@ -440,6 +440,17 @@ describe('dav format', () => {
     expect(stderr).toContain('syntax error');
     expect(read('checkout.dav')).toBe(broken);
   });
+
+  it('reports a string that runs over a line break instead of calling the file formatted', async () => {
+    const broken = 'node   a "first\\\nsecond"\nstep "S" {\n  focus a\n}\n';
+    const { status, stderr } = await dav('format', fileWith(broken));
+
+    expect(status).toBe(1);
+    expect(stderr).toContain('invalid-escape');
+    expect(stderr).toContain('runs over a line break');
+    expect(read('checkout.dav')).toBe(broken);
+    expect((await dav('format', '--check', fileWith(broken, 'b.dav'))).status).toBe(1);
+  });
 });
 
 describe('dav check and dav outline', () => {

@@ -2554,7 +2554,7 @@ function mt(e) {
 			arrow: $(n),
 			roundTrip: n.direction === "bidirectional"
 		};
-		return n.label && (i.label = n.label), n.description && (i.desc = n.description), n.icon && (i.icon = n.icon), n.color && (i.color = n.color), n.code?.body.trim() && (i.code = { body: n.code.body.trim() }, n.code.lang && (i.code.lang = n.code.lang), n.code.title && (i.code.title = n.code.title)), i;
+		return n.label && (i.label = n.label), n.description && (i.desc = n.description), n.icon && (i.icon = n.icon), n.color && (i.color = n.color), n.code?.body.trim() && (i.code = { body: a(n.code.body, { stripAllOuterBlankLines: !0 }) }, n.code.lang && (i.code.lang = n.code.lang), n.code.title && (i.code.title = n.code.title)), i;
 	}));
 }
 function ht(e) {
@@ -2603,7 +2603,11 @@ function ht(e) {
 		...e.states.map((e) => e.target),
 		...e.animations.flatMap((e) => [e.from, e.to]),
 		...e.statics.flatMap((e) => [e.from, e.to])
-	]));
+	])), u = new Map(e.groups.map((e) => [e.id, e.parentId])), d = (e) => {
+		if (l.has(e.id)) return !0;
+		for (let t = e.parentId; t !== void 0; t = u.get(t)) if (l.has(t)) return !0;
+		return !1;
+	};
 	return {
 		title: e.title,
 		counts: {
@@ -2619,7 +2623,7 @@ function ht(e) {
 		endPoints: e.nodes.filter((e) => o(e.id) && !s(e.id)).map((e) => e.id),
 		unconnected: e.nodes.filter((e) => !o(e.id) && !s(e.id)).map((e) => e.id),
 		steps: c,
-		neverInAStep: e.steps.length > 0 ? e.nodes.filter((e) => !l.has(e.id)).map((e) => e.id) : [],
+		neverInAStep: e.steps.length > 0 ? e.nodes.filter((e) => !d(e)).map((e) => e.id) : [],
 		edgesWithoutPackets: e.steps.length > 0 ? t.filter((e) => !e.animated).map((e) => `${e.from} ${$(e)} ${e.to}`) : []
 	};
 }

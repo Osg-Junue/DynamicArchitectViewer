@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { formatDiagnostic, parse } from '../dsl';
 import { synthesizedConnections } from '../model/connections';
+import { normalizeCodeIndent } from '../model/text';
 import type {
   Animation,
   DavConnection,
@@ -145,7 +146,8 @@ function phasesOf(step: DavStep): Phase[] {
       if (a.icon) phase.icon = a.icon;
       if (a.color) phase.color = a.color;
       if (a.code?.body.trim()) {
-        phase.code = { body: a.code.body.trim() };
+        // As the viewer draws it (`scene/calloutMeasure.ts`).
+        phase.code = { body: normalizeCodeIndent(a.code.body, { stripAllOuterBlankLines: true }) };
         if (a.code.lang) phase.code.lang = a.code.lang;
         if (a.code.title) phase.code.title = a.code.title;
       }
@@ -228,6 +230,15 @@ function outlineOf(doc: DavDocument): Outline {
       ...s.statics.flatMap((st) => [st.from, st.to]),
     ]),
   );
+  // A step that names a group shows all that is in it, as the viewer does (`scene/resolve.ts`).
+  const groupParent = new Map(doc.groups.map((g) => [g.id, g.parentId]));
+  const touched = (node: DavNode): boolean => {
+    if (inSteps.has(node.id)) return true;
+    for (let group = node.parentId; group !== undefined; group = groupParent.get(group)) {
+      if (inSteps.has(group)) return true;
+    }
+    return false;
+  };
 
   return {
     title: doc.title,
@@ -244,8 +255,7 @@ function outlineOf(doc: DavDocument): Outline {
     endPoints: doc.nodes.filter((n) => comesIn(n.id) && !goesOut(n.id)).map((n) => n.id),
     unconnected: doc.nodes.filter((n) => !comesIn(n.id) && !goesOut(n.id)).map((n) => n.id),
     steps,
-    neverInAStep:
-      doc.steps.length > 0 ? doc.nodes.filter((n) => !inSteps.has(n.id)).map((n) => n.id) : [],
+    neverInAStep: doc.steps.length > 0 ? doc.nodes.filter((n) => !touched(n)).map((n) => n.id) : [],
     edgesWithoutPackets:
       doc.steps.length > 0
         ? connections.filter((e) => !e.animated).map((e) => `${e.from} ${arrowOf(e)} ${e.to}`)
