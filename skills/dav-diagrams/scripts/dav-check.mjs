@@ -6555,19 +6555,23 @@ function Mr(e, t) {
 }
 function Nr(e, t, n) {
 	if (n.width <= 0 || n.height <= 0) return !1;
-	let r = 0, i = 1, a = t.x - e.x, o = t.y - e.y, s = (e, t) => {
-		if (Math.abs(e) < 1e-9) return t >= 0;
-		let n = t / e;
-		if (e < 0) {
-			if (n > i) return !1;
-			n > r && (r = n);
-		} else {
-			if (n < r) return !1;
-			n < i && (i = n);
-		}
-		return !0;
-	};
-	return s(-a, e.x - n.x) && s(a, n.x + n.width - e.x) && s(-o, e.y - n.y) && s(o, n.y + n.height - e.y) && r <= i;
+	let r = n.x, i = n.y, a = r + n.width, o = i + n.height, s = t.x - e.x, c = t.y - e.y;
+	if (c === 0) return e.y >= i && e.y <= o && (s >= 0 ? t.x >= r && e.x <= a : e.x >= r && t.x <= a);
+	if (s === 0) return e.x >= r && e.x <= a && (c >= 0 ? t.y >= i && e.y <= o : e.y >= i && t.y <= o);
+	let l = 0, u = 1;
+	if (Math.abs(s) < 1e-9) {
+		if (!(e.x >= r && e.x <= a)) return !1;
+	} else {
+		let t = (r - e.x) / s, n = (a - e.x) / s, i = s > 0 ? t : n, o = s > 0 ? n : t;
+		if (i > l && (l = i), o < u && (u = o), l > u) return !1;
+	}
+	if (Math.abs(c) < 1e-9) {
+		if (!(e.y >= i && e.y <= o)) return !1;
+	} else {
+		let t = (i - e.y) / c, n = (o - e.y) / c, r = c > 0 ? t : n, a = c > 0 ? n : t;
+		if (r > l && (l = r), a < u && (u = a), l > u) return !1;
+	}
+	return !0;
 }
 // src/scene/routeGrid.ts
 var Pr = 8, Fr = 12, Ir = 12, Lr = 5, Rr = 7, zr = 2.5, Br = 1.25, Vr = (e) => ({
@@ -9164,7 +9168,16 @@ var rc = 7, ic = 30, ac = 15, oc = 20, sc = 28, cc = 2, lc = 6, uc = 220, dc = 1
 	.42,
 	.58
 ];
-function hc(e, t, r, i = [], a = []) {
+function hc(e, t, n, r, i, a, o) {
+	if (e > t + .5 && e < n - .5) return uc;
+	if (r ? e <= i : e >= a) {
+		let t = r ? i - e : e - a;
+		if (t < o) return dc;
+		if (t <= o + pc) return fc;
+	}
+	return 0;
+}
+function gc(e, t, r, i = [], a = []) {
 	let o = r.flatMap((e) => e.points.slice(0, -1).flatMap((t, n) => {
 		let r = e.points[n + 1];
 		return r ? [{
@@ -9203,32 +9216,35 @@ function hc(e, t, r, i = [], a = []) {
 				fitsShared: l,
 				fitCost: s ? 0 : l ? 2 : 4
 			}];
-		}).sort((e, t) => Number(t.fitsUnshared) - Number(e.fitsUnshared) || Number(t.fitsShared) - Number(e.fitsShared) || t.length - e.length), m, h = (e, r, l, d, f, p) => {
-			let h = {
+		}).sort((e, t) => Number(t.fitsUnshared) - Number(e.fitsUnshared) || Number(t.fitsShared) - Number(e.fitsShared) || t.length - e.length), m, h = Infinity, g = (e, r, l, d, f, p) => {
+			if (l >= h) return;
+			let g = {
 				x: r - 2,
 				y: e.y - n,
 				width: c + 4,
 				height: n * 1.3
-			}, g = Mr(h, cc), _ = h.x + h.width, v = h.y + h.height, y = h.x + h.width / 2, b = h.y + h.height / 2, { x, y: S } = d.p, C = b < S, w = y < x, T = f ? Math.max(0, C ? S - v : h.y - S) : Math.max(0, w ? x - _ : h.x - x), E = Math.min(S, b), D = Math.max(S, b), O = Math.min(x, y), k = Math.max(x, y), A = l;
-			for (let e of t) un(h, e) && (A += 300);
-			for (let e of u) un(h, e) && (A += 200);
-			for (let e of s) un(h, e) && (A += 60);
-			let j = (e, t, n, r, i, a) => {
-				if (e > t + .5 && e < n - .5) A += uc;
-				else if (r ? e <= i : e >= a) {
-					let t = r ? i - e : e - a;
-					t < T ? A += dc : t <= T + pc && (A += fc);
-				}
-			};
-			for (let e of o) e.rail === a.rail ? Nr(e.a, e.b, h) && (A += 15) : (Nr(e.a, e.b, h) ? A += 120 : Nr(e.a, e.b, g) && (A += 30), f && Math.abs(e.a.y - e.b.y) < .5 && Math.max(e.a.x, e.b.x) > h.x && Math.min(e.a.x, e.b.x) < _ ? j(e.a.y, E, D, C, h.y, v) : p && Math.abs(e.a.x - e.b.x) < .5 && Math.max(e.a.y, e.b.y) > h.y && Math.min(e.a.y, e.b.y) < v && j(e.a.x, O, k, w, h.x, _));
-			for (let e of i) Nr(e.a, e.b, h) ? A += 65 : Nr(e.a, e.b, g) && (A += 15);
-			(!m || A < m.cost) && (m = {
+			}, _ = l;
+			for (let e of t) if (un(g, e) && (_ += 300, _ >= h)) return;
+			for (let e of u) if (un(g, e) && (_ += 200, _ >= h)) return;
+			for (let e of s) if (un(g, e) && (_ += 60, _ >= h)) return;
+			let v = Mr(g, cc), y = g.x + g.width, b = g.y + g.height, x = g.x + g.width / 2, S = g.y + g.height / 2, { x: C, y: w } = d.p, T = S < w, E = x < C, D = f ? Math.max(0, T ? w - b : g.y - w) : Math.max(0, E ? C - y : g.x - C), O = Math.min(w, S), k = Math.max(w, S), A = Math.min(C, x), j = Math.max(C, x);
+			for (let e of o) if (e.rail === a.rail) {
+				if (Nr(e.a, e.b, g) && (_ += 15, _ >= h)) return;
+			} else {
+				if (Nr(e.a, e.b, v) && (_ += Nr(e.a, e.b, g) ? 120 : 30, _ >= h)) return;
+				if (f && Math.abs(e.a.y - e.b.y) < .5 && Math.max(e.a.x, e.b.x) > g.x && Math.min(e.a.x, e.b.x) < y) {
+					if (_ += hc(e.a.y, O, k, T, g.y, b, D), _ >= h) return;
+				} else if (p && Math.abs(e.a.x - e.b.x) < .5 && Math.max(e.a.y, e.b.y) > g.y && Math.min(e.a.y, e.b.y) < b && (_ += hc(e.a.x, A, j, E, g.x, y, D), _ >= h)) return;
+			}
+			for (let e of i) if (Nr(e.a, e.b, v) && (_ += Nr(e.a, e.b, g) ? 65 : 15, _ >= h)) return;
+			m = {
 				spot: e,
-				box: h,
-				cost: A
-			});
+				box: g,
+				cost: _
+			}, h = _;
 		};
 		for (let e of l) {
+			if (e.fitCost >= h) break;
 			let t = e.p.y === e.q.y, n = Math.abs(e.p.y - e.q.y) < .5, r = !n && Math.abs(e.p.x - e.q.x) < .5, l = mc.map((t) => ({
 				x: e.p.x + (e.q.x - e.p.x) * t,
 				y: e.p.y + (e.q.y - e.p.y) * t,
@@ -9268,7 +9284,7 @@ function hc(e, t, r, i = [], a = []) {
 				}
 				h(r + u + lc), h(s - u - lc);
 			}
-			let u = (t, i, a) => h(t, i, a, e, n, r);
+			let u = (t, i, a) => g(t, i, a, e, n, r);
 			for (let { x: n, y: r, extraCost: i, isMid: a } of l) {
 				for (let a of [
 					rc,
@@ -9322,9 +9338,9 @@ function hc(e, t, r, i = [], a = []) {
 	}
 	return p;
 }
-var gc, _c = /* @__PURE__ */ new WeakMap();
-function vc(e) {
-	let t = _c.get(e);
+var _c, vc = /* @__PURE__ */ new WeakMap();
+function yc(e) {
+	let t = vc.get(e);
 	if (t) return t;
 	let n = Vt(e), r = Mt(e.groups), i = Mt(e.nodes), a = new Map(e.nodes.map((e) => [e.id, e])), o = Ut(e), s = /* @__PURE__ */ new Map(), c = (e, t, n) => {
 		let r = s.get(e);
@@ -9358,35 +9374,35 @@ function vc(e) {
 		ll: l,
 		em: s,
 		gd: d
-	}, _c.set(e, t), t;
-}
-function yc(e) {
-	return vc(e).c;
+	}, vc.set(e, t), t;
 }
 function bc(e) {
+	return yc(e).c;
+}
+function xc(e) {
 	return e ? `${e.x},${e.y},${e.width},${e.height}` : "";
 }
-function xc(e, t, n, r) {
+function Sc(e, t, n, r) {
 	return [
 		`N${e.length}`,
-		...e.map((e) => `${bc(e.station)}|${bc(e.area)}|${bc(e.labelArea)}|${+!!e.hasLoop}|${bc(e.badge)}|${bc(e.groupBorder)}|${e.mountedAxis ?? ""}`),
+		...e.map((e) => `${xc(e.station)}|${xc(e.area)}|${xc(e.labelArea)}|${+!!e.hasLoop}|${xc(e.badge)}|${xc(e.groupBorder)}|${e.mountedAxis ?? ""}`),
 		`G${t.length}`,
-		...t.map((e) => `${bc(e.rect)}:${e.depth}`),
+		...t.map((e) => `${xc(e.rect)}:${e.depth}`),
 		`W${n.length}`,
-		...n.map(bc),
+		...n.map(xc),
 		`E${r.length}`,
 		...r.map((e) => `${e.id}:${e.from}>${e.to}:${+!!e.contained}:${+!!e.bothWays}:${e.bundleFrom ?? ""}:${e.bundleTo ?? ""}:${e.style ?? ""}${[...e.home].map((e) => `,${e}`).join("")}`)
 	].join(";");
 }
-function Sc(...e) {
-	let t = xc(...e);
-	return gc?.key !== t && (gc = {
+function Cc(...e) {
+	let t = Sc(...e);
+	return _c?.key !== t && (_c = {
 		key: t,
 		found: ys(...e)
-	}), gc.found;
+	}), _c.found;
 }
-function Cc(e, t, n, r) {
-	let i = vc(e), a = new Map(n.map((e, t) => [e.id, t])), o = e.groups.flatMap((e) => {
+function wc(e, t, n, r) {
+	let i = yc(e), a = new Map(n.map((e, t) => [e.id, t])), o = e.groups.flatMap((e) => {
 		let n = t.groups[e.id];
 		return n ? [{
 			id: e.id,
@@ -9463,15 +9479,15 @@ function Cc(e, t, n, r) {
 		...b,
 		...x
 	], T;
-	if (wc) {
+	if (Tc) {
 		let e = /* @__PURE__ */ new Set();
-		for (let t of wc.moved) {
+		for (let t of Tc.moved) {
 			let n = a.get(t);
 			n !== void 0 && e.add(n);
 		}
-		let t = new Set(_.filter((t) => e.has(t.from) || e.has(t.to)).map((e) => e.id)), n = gc ? wc.onGrid(gc.found) : void 0;
-		T = wc.route(S, C, w, _, n ?? /* @__PURE__ */ new Map(), t);
-	} else T = Sc(S, C, w, _);
+		let t = new Set(_.filter((t) => e.has(t.from) || e.has(t.to)).map((e) => e.id)), n = _c ? Tc.onGrid(_c.found) : void 0;
+		T = Tc.route(S, C, w, _, n ?? /* @__PURE__ */ new Map(), t);
+	} else T = Cc(S, C, w, _);
 	let E = /* @__PURE__ */ new Map(), D = (e) => {
 		let t = a.get(e);
 		if (t === void 0) return;
@@ -9511,10 +9527,10 @@ function Cc(e, t, n, r) {
 		loopNodes: f
 	};
 }
-var wc;
-function Tc(e, t) {
-	let n = wc;
-	wc = {
+var Tc;
+function Ec(e, t) {
+	let n = Tc;
+	Tc = {
 		moved: new Set(e),
 		route: vs,
 		onGrid: is
@@ -9522,19 +9538,19 @@ function Tc(e, t) {
 	try {
 		return t();
 	} finally {
-		wc = n;
+		Tc = n;
 	}
 }
-function Ec() {
-	return { found: gc };
+function Dc() {
+	return { found: _c };
 }
-function Dc(e) {
-	gc = e.found;
+function Oc(e) {
+	_c = e.found;
 }
-var Oc = class {
+var kc = class {
 	#e;
 	constructor(e, t, n, r) {
-		this.#e = Cc(e, t, n, r ?? yc(e));
+		this.#e = wc(e, t, n, r ?? bc(e));
 	}
 	railOf(e, t) {
 		if (e.id === t.id) return hr(e.icon ? cn(e.rect, e.icon) : e.rect, 0);
@@ -9600,14 +9616,14 @@ var Oc = class {
 				];
 			}), delete this.#e.le;
 		}
-		let o = hc(a, this.#e.sw ?? [], i, this.#e.gb ?? [], n);
+		let o = gc(a, this.#e.sw ?? [], i, this.#e.gb ?? [], n);
 		e.forEach((e, t) => {
 			let n = o[t];
 			n && (e.labelAt = n);
 		});
 	}
-}, kc = /* @__PURE__ */ new WeakMap();
-function Ac(e, t, n) {
+}, Ac = /* @__PURE__ */ new WeakMap();
+function jc(e, t, n) {
 	let r = [], i = /* @__PURE__ */ new Map();
 	for (let n of e.nodes) {
 		let e = t.nodes[n.id];
@@ -9635,7 +9651,7 @@ function Ac(e, t, n) {
 			rect: e
 		});
 	}
-	let o = yc(e), s = new Oc(e, t, r, o), c = Ec(), l = (e) => {
+	let o = bc(e), s = new kc(e, t, r, o), c = Dc(), l = (e) => {
 		let t = i.get(e);
 		if (t) return {
 			endpoint: t,
@@ -9657,8 +9673,8 @@ function Ac(e, t, n) {
 	}
 	let d;
 	if (n) {
-		let e = kc.get(n);
-		e || (e = new Set(n.map(([e, t]) => `${e} > ${t}`)), kc.set(n, e)), d = 0;
+		let e = Ac.get(n);
+		e || (e = new Set(n.map(([e, t]) => `${e} > ${t}`)), Ac.set(n, e)), d = 0;
 		for (let t of u) {
 			if (!("points" in t.path)) continue;
 			let n = e.has(`${t.from} > ${t.to}`);
@@ -9673,33 +9689,33 @@ function Ac(e, t, n) {
 	return {
 		...$t(u),
 		...d === void 0 ? {} : { flowAgainst: d },
-		pin: () => Dc(c)
+		pin: () => Oc(c)
 	};
 }
-function jc(e, t, n, r) {
-	let { pin: i, ...a } = Tc(n, () => Ac(e, t, r));
+function Mc(e, t, n, r) {
+	let { pin: i, ...a } = Ec(n, () => jc(e, t, r));
 	return a;
 }
-Gt(Ac), Jt(jc);
+Gt(jc), Jt(Mc);
 // src/skill/lines.ts
-var Mc = (e) => e.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, (e) => /^\t+$/.test(e) ? e : " "), Nc = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->", Pc = 1, Fc = (e, t) => `${e} ${t}${e === 1 ? "" : "s"}`;
-function Ic(e, t) {
+var Nc = (e) => e.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, (e) => /^\t+$/.test(e) ? e : " "), Pc = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->", Fc = 1, Ic = (e, t) => `${e} ${t}${e === 1 ? "" : "s"}`;
+function Lc(e, t) {
 	let n = [...new Set(e)].sort((e, t) => e - t), [r = 0] = n, i = n[n.length - 1] ?? r;
 	return n.length === 1 ? `${t} ${r}` : i - r + 1 === n.length ? `${t}s ${r} to ${i}` : `${t}s ${n.slice(0, -1).join(", ")} and ${i}`;
 }
-function Lc(e) {
+function Rc(e) {
 	return [...new Set(e.map(Math.round))].sort((e, t) => e - t);
 }
-function Rc(e, t, n, r, i) {
+function zc(e, t, n, r, i) {
 	if (e.length === 0 || t.length === 0) return "";
 	let a = e.flatMap((e) => n[t.indexOf(e)] ?? []);
-	if (a.length === e.length) return `, ${i} its ${Ic(a, r)}`;
+	if (a.length === e.length) return `, ${i} its ${Lc(a, r)}`;
 	let [o] = e, s = o === void 0 || e.length > 1 ? -1 : t.findIndex((e) => e > o);
 	return s > 0 ? `, between its ${r}s ${n[s - 1]} and ${n[s]}` : "";
 }
-var zc = (e, t) => e.length === 1 && t.length === 1 && e[0] === t[0], Bc = (e, t, n, r) => Math.min(e + t, n + r) - Math.max(e, n) >= Math.min(t, r) / 2, Vc = (e, t) => Bc(e.y, e.height, t.y, t.height), Hc = (e, t) => Bc(e.x, e.width, t.x, t.width);
-function Uc(e, t) {
-	let { rect: n } = e, r = t.filter((t) => t !== e), i = (e, t) => [...e].sort((e, n) => t(e.rect) - t(n.rect))[0], a = r.filter((e) => Vc(n, e.rect)), o = r.filter((e) => Hc(n, e.rect)), s = i(a.filter((e) => e.rect.x + e.rect.width <= n.x + Pc), (e) => n.x - (e.x + e.width)), c = i(a.filter((e) => e.rect.x >= n.x + n.width - Pc), (e) => e.x - (n.x + n.width)), l = i(o.filter((e) => e.rect.y + e.rect.height <= n.y + Pc), (e) => n.y - (e.y + e.height)), u = i(o.filter((e) => e.rect.y >= n.y + n.height - Pc), (e) => e.y - (n.y + n.height)), d = (t, n) => t.grid ? `${n} ${t.name}${Rc(e.ys, t.grid.ys, t.grid.rows, "row", "level with")}` : `${n} ${t.name}${zc(e.ys, t.ys) ? ", level" : ""}`, f = (t, n, r) => t.grid ? `${n} ${t.name}${Rc(e.xs, t.grid.xs, t.grid.columns, "column", r)}` : `${zc(e.xs, t.xs) ? "straight " : ""}${n} ${t.name}`, p = [
+var Bc = (e, t) => e.length === 1 && t.length === 1 && e[0] === t[0], Vc = (e, t, n, r) => Math.min(e + t, n + r) - Math.max(e, n) >= Math.min(t, r) / 2, Hc = (e, t) => Vc(e.y, e.height, t.y, t.height), Uc = (e, t) => Vc(e.x, e.width, t.x, t.width);
+function Wc(e, t) {
+	let { rect: n } = e, r = t.filter((t) => t !== e), i = (e, t) => [...e].sort((e, n) => t(e.rect) - t(n.rect))[0], a = r.filter((e) => Hc(n, e.rect)), o = r.filter((e) => Uc(n, e.rect)), s = i(a.filter((e) => e.rect.x + e.rect.width <= n.x + Fc), (e) => n.x - (e.x + e.width)), c = i(a.filter((e) => e.rect.x >= n.x + n.width - Fc), (e) => e.x - (n.x + n.width)), l = i(o.filter((e) => e.rect.y + e.rect.height <= n.y + Fc), (e) => n.y - (e.y + e.height)), u = i(o.filter((e) => e.rect.y >= n.y + n.height - Fc), (e) => e.y - (n.y + n.height)), d = (t, n) => t.grid ? `${n} ${t.name}${zc(e.ys, t.grid.ys, t.grid.rows, "row", "level with")}` : `${n} ${t.name}${Bc(e.ys, t.ys) ? ", level" : ""}`, f = (t, n, r) => t.grid ? `${n} ${t.name}${zc(e.xs, t.grid.xs, t.grid.columns, "column", r)}` : `${Bc(e.xs, t.xs) ? "straight " : ""}${n} ${t.name}`, p = [
 		s && d(s, "right of"),
 		c && d(c, "left of"),
 		l && f(l, "below", "under"),
@@ -9714,7 +9730,7 @@ function Uc(e, t) {
 	let _ = m(g.rect);
 	return `${h.y < _.y ? "above" : "below"} and ${h.x < _.x ? "left" : "right"} of ${g.name}`;
 }
-function Wc(e, t, n) {
+function Gc(e, t, n) {
 	let r = e.flatMap((e) => {
 		let n = t[e.id];
 		return n ? [{
@@ -9722,12 +9738,12 @@ function Wc(e, t, n) {
 			x: Math.round(n.x),
 			y: Math.round(n.y)
 		}] : [];
-	}), i = Lc(r.map((e) => e.x)), a = Lc(r.map((e) => e.y)), o = i.map((e) => n.xs.indexOf(e) + 1), s = a.map((e) => n.ys.indexOf(e) + 1), c = new Map(r.map((e) => [e.node.id, o[i.indexOf(e.x)] ?? 0])), l = new Map(r.map((e) => [e.node.id, s[a.indexOf(e.y)] ?? 0])), u = a.map((e) => i.map((t) => {
+	}), i = Rc(r.map((e) => e.x)), a = Rc(r.map((e) => e.y)), o = i.map((e) => n.xs.indexOf(e) + 1), s = a.map((e) => n.ys.indexOf(e) + 1), c = new Map(r.map((e) => [e.node.id, o[i.indexOf(e.x)] ?? 0])), l = new Map(r.map((e) => [e.node.id, s[a.indexOf(e.y)] ?? 0])), u = a.map((e) => i.map((t) => {
 		let n = r.find((n) => n.x === t && n.y === e);
 		return n ? `${n.node.id}${n.node.visible ? "" : " (hidden)"}` : "-";
 	})), d = [["column", ...o.map(String)], ...u.map((e, t) => [`row ${s[t]}`, ...e])], f = d[0]?.map((e, t) => Math.max(...d.map((e) => e[t]?.length ?? 0))), p = d.map((e) => e.map((e, t) => e.padEnd(f?.[t] ?? 0)).join(" | ").trimEnd());
 	return {
-		size: `${Fc(i.length, "column")} x ${Fc(a.length, "row")}`,
+		size: `${Ic(i.length, "column")} x ${Ic(a.length, "row")}`,
 		lines: p,
 		xs: i,
 		ys: a,
@@ -9737,22 +9753,22 @@ function Wc(e, t, n) {
 		rowOf: l
 	};
 }
-function Gc(e) {
+function Kc(e) {
 	if (!Rn(e)) return [];
 	let t = Wn(e);
 	if (t.length <= 1) return t;
 	let n = new Map(e.groups.map((e, t) => [e.id, t])), r = (e) => Math.min(...e.members.map((e) => n.get(e) ?? 2 ** 53 - 1));
 	return [...t].sort((e, t) => r(e) - r(t));
 }
-function Kc(e, t) {
+function qc(e, t) {
 	if (!e.isParallelSiblings) return "template";
 	let n = e.members.map((e) => t.groups[e]).filter((e) => e !== void 0), r = n[0];
 	if (!r || n.length !== e.members.length || n.some((e, t) => n.some((n, r) => t < r && un(e, n)))) return "unaligned";
-	let i = (e, t) => Math.abs(e - t) <= Pc;
+	let i = (e, t) => Math.abs(e - t) <= Fc;
 	return n.every((e) => i(e.y, r.y) && i(e.height, r.height)) ? "aligned row" : n.every((e) => i(e.x, r.x) && i(e.width, r.width)) ? "aligned column" : "unaligned";
 }
-function qc(e, t) {
-	let n = Gc(e);
+function Jc(e, t) {
+	let n = Kc(e);
 	if (n.length === 0) return [];
 	let r = [], i = (e, t) => t.nodeSlots.map((t) => e.members.map((e) => t.memberNodes.get(e) ?? "(empty)").join(" = ")).join(", "), a = (e, t, n) => {
 		let o = "  ".repeat(n);
@@ -9762,26 +9778,26 @@ function qc(e, t) {
 		}
 	};
 	for (let e of n) {
-		let n = Kc(e, t), o = i(e, e.mapping.rootSlot), s = e.mapping.rootSlot.childGroupSlots.length > 0, c = `like (${e.members.join(", ")}) [${n}]`;
+		let n = qc(e, t), o = i(e, e.mapping.rootSlot), s = e.mapping.rootSlot.childGroupSlots.length > 0, c = `like (${e.members.join(", ")}) [${n}]`;
 		r.push(o ? `${c}: ${o}` : s ? `${c}:` : `${c}: (empty)`), a(e, e.mapping.rootSlot, 1);
 	}
 	return r;
 }
-function Jc(e) {
+function Yc(e) {
 	if (e.nodes.length === 0) return [];
 	let t = cr(e), n = [], r = Nt(e.groups), i = (e) => `"${e.label || e.id}"`, a = e.nodes.flatMap((e) => t.nodes[e.id] ?? []), o = {
-		xs: Lc(a.map((e) => e.x)),
-		ys: Lc(a.map((e) => e.y))
+		xs: Rc(a.map((e) => e.x)),
+		ys: Rc(a.map((e) => e.y))
 	};
 	if (r.length === 0) {
-		let r = Wc(e.nodes, t.nodes, o);
+		let r = Gc(e.nodes, t.nodes, o);
 		n.push(`no zones, ${r.size}`, ...r.lines.map((e) => `  ${e}`));
 	} else {
-		n.push(`${Fc(o.xs.length, "column")} x ${Fc(o.ys.length, "row")} in all, numbered from the left and from the top across the whole diagram`);
+		n.push(`${Ic(o.xs.length, "column")} x ${Ic(o.ys.length, "row")} in all, numbered from the left and from the top across the whole diagram`);
 		let a = Mt(e.groups), s = (t) => e.nodes.filter((e) => It(a, e.parentId).includes(t)), c = [...r.flatMap((e) => {
 			let n = t.groups[e.id];
 			if (!n) return [];
-			let r = s(e.id), a = r.length > 0 ? Wc(r, t.nodes, o) : void 0, c = `zone ${i(e)} (${e.id})`;
+			let r = s(e.id), a = r.length > 0 ? Gc(r, t.nodes, o) : void 0, c = `zone ${i(e)} (${e.id})`;
 			return [{
 				id: e.id,
 				title: c,
@@ -9806,7 +9822,7 @@ function Jc(e) {
 			}];
 		})].sort((e, t) => e.rect.x - t.rect.x || e.rect.y - t.rect.y);
 		for (let e of c) {
-			let t = Uc(e, c);
+			let t = Wc(e, c);
 			n.push(`${e.title}${e.grid ? `, ${e.grid.size}` : ""}${t ? `: ${t}` : ""}`);
 		}
 		for (let t of c) {
@@ -9818,7 +9834,7 @@ function Jc(e) {
 					let c = s(o.id).flatMap((e) => r.columnOf.get(e.id) ?? []), l = s(o.id).flatMap((e) => r.rowOf.get(e.id) ?? []);
 					if (c.length === 0) continue;
 					let u = e.groups.find((e) => e.id === o.parentId), d = u && u.id !== t.zone.id ? i(u) : "it";
-					n.push(`  inside ${d}, zone ${i(o)} (${o.id}): ${Ic(c, "column")}, ${Ic(l, "row")}`);
+					n.push(`  inside ${d}, zone ${i(o)} (${o.id}): ${Lc(c, "column")}, ${Lc(l, "row")}`);
 				}
 			}
 		}
@@ -9830,16 +9846,16 @@ function Jc(e) {
 	for (let r of Vt(e)) {
 		let [e] = $n([[r.from, r.to]], t);
 		if (r.from === r.to || !e) continue;
-		let i = Math.round(e.bx - e.ax), a = Math.round(e.by - e.ay), o = i > 0 ? "right" : "left", s = Math.abs(a) < Pc ? `${o}, level` : Math.abs(i) < Pc ? `straight ${a > 0 ? "down" : "up"}` : `${a > 0 ? "down" : "up"} and ${o}`, [c, d] = [l(r.from), l(r.to)], [f, p] = [u(c), u(d)];
+		let i = Math.round(e.bx - e.ax), a = Math.round(e.by - e.ay), o = i > 0 ? "right" : "left", s = Math.abs(a) < Fc ? `${o}, level` : Math.abs(i) < Fc ? `straight ${a > 0 ? "down" : "up"}` : `${a > 0 ? "down" : "up"} and ${o}`, [c, d] = [l(r.from), l(r.to)], [f, p] = [u(c), u(d)];
 		f !== void 0 && f === p && ([f, p] = [`${f} (${c})`, `${p} (${d})`]);
 		let m = c === d ? "" : f && p ? `, from ${f} into ${p}` : p ? `, into ${p}` : `, out of ${f}`;
-		n.push(`${r.from} ${Nc(r)} ${r.to}: ${s}${m}`);
+		n.push(`${r.from} ${Pc(r)} ${r.to}: ${s}${m}`);
 	}
-	return n.push(...qc(e, t)), n;
+	return n.push(...Jc(e, t)), n;
 }
 // src/skill/layoutReport.ts
-var Yc = 4, Xc = 1.5, Zc = 3, Qc = 10, $c = (e) => new Set(e.map(Math.round)).size, el = (e) => $c(e.map((e) => e.x)), tl = (e) => $c(e.map((e) => e.y)), nl = (e) => `${el(e)} x ${tl(e)}`, rl = (e, t) => e >= t ? `${(e / t).toFixed(1)} : 1` : `1 : ${(t / e).toFixed(1)}`;
-function il(e, t) {
+var Xc = 4, Zc = 1.5, Qc = 3, $c = 10, el = (e) => new Set(e.map(Math.round)).size, tl = (e) => el(e.map((e) => e.x)), nl = (e) => el(e.map((e) => e.y)), rl = (e) => `${tl(e)} x ${nl(e)}`, il = (e, t) => e >= t ? `${(e / t).toFixed(1)} : 1` : `1 : ${(t / e).toFixed(1)}`;
+function al(e, t) {
 	let n = Ft(e), r = Pt(e.groups), i = Nt(e.groups), a = new Map([...i.map((e, t) => [e.id, t]), ...e.nodes.map((e, t) => [e.id, i.length + t])]), o = (e) => a.get(e) ?? 0, s = new Map(i.map((e) => [e.id, `"${e.label || e.id}"`])), c = (e) => s.get(e) ?? e, l = (e) => {
 		let t = (e) => n.get(e) ?? r.get(e) ?? e, [i = "", a = ""] = [t(e.from), t(e.to)].sort((e, t) => o(e) - o(t));
 		return {
@@ -9859,11 +9875,11 @@ function il(e, t) {
 	}
 	return [...u.values()].sort((e, t) => t.count - e.count);
 }
-function al(e, t, n) {
-	let r = e.find((e) => e.from === t.from && e.to === t.to || e.from === t.to && e.to === t.from), i = r ? Nc(r) : "-->";
+function ol(e, t, n) {
+	let r = e.find((e) => e.from === t.from && e.to === t.to || e.from === t.to && e.to === t.from), i = r ? Pc(r) : "-->";
 	return `${t.from} ${i} ${t.to} points back: it closes the loop ${t.loop.join(" → ")}, which the lines before it set out, so it does not set where the two stand. ${t.from} stands in column ${n(t.from)}, and ${t.to} in column ${n(t.to)}.`;
 }
-function ol(e) {
+function sl(e) {
 	let t = 0, n = 0, r = 0, i = (a, o) => {
 		o || r++;
 		for (let r of a.nodeSlots) t++, r.memberNodes.size < e.members.length && n++;
@@ -9875,7 +9891,7 @@ function ol(e) {
 		subgroups: r
 	};
 }
-function sl(e) {
+function cl(e) {
 	if (e.nodes.length === 0) return {
 		summary: [],
 		notes: []
@@ -9885,32 +9901,32 @@ function sl(e) {
 		return n ? [n] : [];
 	}, i = e.nodes.flatMap((e) => r(e.id)), a = dn([...i, ...Object.values(t.groups)]), o = Math.round(a.width), s = Math.round(a.height), c = $n(Qn(e), t), l = c.flatMap((e, t) => c.slice(t + 1).filter((t) => !tr(e, t) && nr(e, t)).map((t) => [e, t])), u = (e) => {
 		let t = n.find((t) => t.from === e.from && t.to === e.to);
-		return `${e.from} ${t ? Nc(t) : "-->"} ${e.to}`;
-	}, d = l.map(([e, t]) => `${u(e)} and ${u(t)}`), f = d.length, p = [`layout: ${o} x ${s} (${rl(o, s)}), ${el(i)} columns x ${tl(i)} rows of nodes, ${f} ${f === 1 ? "crossing" : "crossings"}`], m = Mt(e.groups), h = (t) => e.nodes.filter((e) => It(m, e.parentId).includes(t)), g = Nt(e.groups).map((e) => ({
+		return `${e.from} ${t ? Pc(t) : "-->"} ${e.to}`;
+	}, d = l.map(([e, t]) => `${u(e)} and ${u(t)}`), f = d.length, p = [`layout: ${o} x ${s} (${il(o, s)}), ${tl(i)} columns x ${nl(i)} rows of nodes, ${f} ${f === 1 ? "crossing" : "crossings"}`], m = Mt(e.groups), h = (t) => e.nodes.filter((e) => It(m, e.parentId).includes(t)), g = Nt(e.groups).map((e) => ({
 		g: e,
 		rects: h(e.id).flatMap((e) => r(e.id))
 	})).filter(({ rects: e }) => e.length > 0);
-	g.length > 0 && p.push(`layout: zones, as columns x rows of nodes: ${g.map(({ g: e, rects: t }) => `"${e.label || e.id}" ${nl(t)}`).join(", ")}`);
-	let _ = Gc(e);
+	g.length > 0 && p.push(`layout: zones, as columns x rows of nodes: ${g.map(({ g: e, rects: t }) => `"${e.label || e.id}" ${rl(t)}`).join(", ")}`);
+	let _ = Kc(e);
 	if (_.length > 0) {
 		let e = _.map((e) => {
-			let n = ol(e), r = Kc(e, t), i = n.subgroups > 0 ? ` across ${n.subgroups} ${n.subgroups === 1 ? "subgroup" : "subgroups"}` : "", a = n.empty > 0 ? ` (${n.empty} empty)` : "";
+			let n = sl(e), r = qc(e, t), i = n.subgroups > 0 ? ` across ${n.subgroups} ${n.subgroups === 1 ? "subgroup" : "subgroups"}` : "", a = n.empty > 0 ? ` (${n.empty} empty)` : "";
 			return `(${e.members.join(", ")}): ${n.nodes} ${n.nodes === 1 ? "slot" : "slots"}${i}${a}, ${r}`;
 		});
 		p.push(`layout: like ${e.join("; ")}`);
 	}
 	if (g.length > 0 && f > 0) {
-		let t = il(e, l), n = t.slice(Qc), r = n.reduce((e, { count: t }) => e + t, 0), i = `${t.slice(0, Qc).map(({ zones: e, count: t }) => `${e} ${t}`).join(", ")}${n.length > 0 ? `, and ${r} more in ${n.length} other pairs` : ""}`;
+		let t = al(e, l), n = t.slice($c), r = n.reduce((e, { count: t }) => e + t, 0), i = `${t.slice(0, $c).map(({ zones: e, count: t }) => `${e} ${t}`).join(", ")}${n.length > 0 ? `, and ${r} more in ${n.length} other pairs` : ""}`;
 		p.push(`layout: crossings by the zones the two connections join, "A" for one inside a zone and "A"–"B" for one between two: ${i}`);
 	}
 	let v = [];
-	s > o * Xc && v.push({
+	s > o * Zc && v.push({
 		code: "tall-diagram",
 		message: `The diagram is ${(s / o).toFixed(1)} times as tall as it is wide. Nodes that stand at the same place in the flow are stacked in one column: where one of them really feeds another, write that connection in the step where it happens, and it moves to the right.`
 	});
 	for (let t of e.groups) {
 		let n = e.nodes.filter((e) => e.parentId === t.id).flatMap((e) => r(e.id));
-		n.length >= Yc && el(n) === 1 && v.push({
+		n.length >= Xc && tl(n) === 1 && v.push({
 			code: "stacked-zone",
 			message: `Zone "${t.label || t.id}" stacks its ${n.length} nodes in one column, because no connection runs between them. That is right for peers, such as replicas, separate stores, outside services or people, and the note can then be left. If one of them feeds another, write that connection in the step where it happens, and they spread to the right.`
 		});
@@ -9918,94 +9934,94 @@ function sl(e) {
 	let y = [...new Set(i.map((e) => Math.round(e.x)))].sort((e, t) => e - t), b = (e) => y.indexOf(Math.round(t.nodes[e]?.x ?? NaN)) + 1;
 	for (let r of qn(e)) t.nodes[r.from] && t.nodes[r.to] && v.push({
 		code: "back-edge",
-		message: al(n, r, b)
+		message: ol(n, r, b)
 	});
 	return f > 0 && v.push({
 		code: "crossings",
-		message: `${f === 1 ? "One pair of connections crosses" : `${f} pairs of connections cross`}, counted on straight lines between the nodes: ${d.slice(0, Zc).join("; ")}${f > Zc ? "; and more" : ""}. The layout has weighed them against the length of the lines, so there is nothing to rewrite for them: see only whether one of those connections is written the wrong way round.`
+		message: `${f === 1 ? "One pair of connections crosses" : `${f} pairs of connections cross`}, counted on straight lines between the nodes: ${d.slice(0, Qc).join("; ")}${f > Qc ? "; and more" : ""}. The layout has weighed them against the length of the lines, so there is nothing to rewrite for them: see only whether one of those connections is written the wrong way round.`
 	}), {
 		summary: p,
 		notes: v
 	};
 }
 // src/scene/calloutMeasure.ts
-var cl = d, ll = 14, ul = 16, dl = 414, fl = 180, pl = 2, ml = 4, hl = 4, gl = 202, _l = {
+var ll = d, ul = 14, dl = 16, fl = 414, pl = 180, ml = 2, hl = 4, gl = 4, _l = 202, vl = {
 	withLabel: 54,
 	bare: 26
-}, vl = 18, yl = 15, bl = 12.5, xl = 440, Sl = 15;
-function Cl(e) {
+}, yl = 18, bl = 15, xl = 12.5, Sl = 440, Cl = 15;
+function wl(e) {
 	let t = y(e.body, { stripAllOuterBlankLines: !0 });
 	if (!t) return;
-	let n = t.split("\n"), r = (n.length > 10 ? [...n.slice(0, 9), "…"] : n).map((e) => js(e, bl, xl, "mono", cl)), i = e.lang?.trim() ?? "", a = e.title?.trim() ?? "", o = i && a ? `${i} · ${a}` : i || a, s = o ? js(o, bl, 412, "mono", cl) : "", c = s ? 30 : 0, l = (e) => cl(e, bl, "mono");
+	let n = t.split("\n"), r = (n.length > 10 ? [...n.slice(0, 9), "…"] : n).map((e) => js(e, xl, Sl, "mono", ll)), i = e.lang?.trim() ?? "", a = e.title?.trim() ?? "", o = i && a ? `${i} · ${a}` : i || a, s = o ? js(o, xl, 412, "mono", ll) : "", c = s ? 30 : 0, l = (e) => ll(e, xl, "mono");
 	return {
 		header: s,
 		headerHeight: c,
 		lines: r,
-		minBoxW: Math.max(s ? l(`{ } ${s}`) : 0, ...r.map(l)) + ml + 26,
-		height: c + 21 + (r.length - 1) * 19 + Sl
+		minBoxW: Math.max(s ? l(`{ } ${s}`) : 0, ...r.map(l)) + hl + 26,
+		height: c + 21 + (r.length - 1) * 19 + Cl
 	};
 }
-function wl(e) {
+function Tl(e) {
 	let t = 0;
 	for (let n of e) n === "…" && t++;
 	return t;
 }
-function Tl(e, t, n) {
-	let r = Ms(e, 14, t, hl, "normal", cl), i = r.length;
+function El(e, t, n) {
+	let r = Ms(e, 14, t, gl, "normal", ll), i = r.length;
 	if (e.includes("\n") || i < 2) return r;
-	let a = wl(e);
-	if (wl(r.join("")) > a || n >= t) return r;
+	let a = Tl(e);
+	if (Tl(r.join("")) > a || n >= t) return r;
 	let o = r, s = n, c = t;
 	for (let t = 0; t < 8; t++) {
-		let t = (s + c) / 2, n = Ms(e, 14, t, hl, "normal", cl);
-		n.length <= i && wl(n.join("")) <= a ? (o = n, c = t) : s = t;
+		let t = (s + c) / 2, n = Ms(e, 14, t, gl, "normal", ll);
+		n.length <= i && Tl(n.join("")) <= a ? (o = n, c = t) : s = t;
 	}
 	return o;
 }
-var El = .25;
-function Dl(e, t) {
-	let n = Ms(e, 14, t, hl, "normal", cl);
+var Dl = .25;
+function Ol(e, t) {
+	let n = Ms(e, 14, t, gl, "normal", ll);
 	if (n.length < 2 || e.includes("\n")) return n;
-	let r = (e) => cl(e[e.length - 1] ?? "", 14, "normal") < El * t;
+	let r = (e) => ll(e[e.length - 1] ?? "", 14, "normal") < Dl * t;
 	if (!r(n)) return n;
-	let i = wl(e);
-	for (let a = t - 6; a >= Math.max(gl, t * .55); a -= 6) {
-		let t = Ms(e, 14, a, hl, "normal", cl);
-		if (t.length !== n.length || wl(t.join("")) > i) break;
+	let i = Tl(e);
+	for (let a = t - 6; a >= Math.max(_l, t * .55); a -= 6) {
+		let t = Ms(e, 14, a, gl, "normal", ll);
+		if (t.length !== n.length || Tl(t.join("")) > i) break;
 		if (!r(t)) return t;
 	}
 	return n;
 }
-var Ol = (e) => e.reduce((e, t) => Math.max(e, cl(t, 14, "normal")), 0);
-function kl(e, t, n) {
-	let r = t > 0 ? (e ? _l.withLabel : _l.bare) + (t - 1) * 22 : e ? 27 : void 0;
+var kl = (e) => e.reduce((e, t) => Math.max(e, ll(t, 14, "normal")), 0);
+function Al(e, t, n) {
+	let r = t > 0 ? (e ? vl.withLabel : vl.bare) + (t - 1) * 22 : e ? 27 : void 0;
 	if (n === void 0) return {
 		offsetY: 0,
-		height: t === 0 ? 36 : (r ?? 0) + vl
+		height: t === 0 ? 36 : (r ?? 0) + yl
 	};
-	let i = r === void 0 ? ul : r + yl;
+	let i = r === void 0 ? dl : r + bl;
 	return {
 		offsetY: i,
-		height: i + n + ul
+		height: i + n + dl
 	};
 }
-function Al(e) {
-	let t = jl(e), n = e.code ? y(e.code.body, { stripAllOuterBlankLines: !0 }).split("\n") : [], r = t?.code?.lines ?? [], i = n.length > 10;
+function jl(e) {
+	let t = Ml(e), n = e.code ? y(e.code.body, { stripAllOuterBlankLines: !0 }).split("\n") : [], r = t?.code?.lines ?? [], i = n.length > 10;
 	return {
 		label: !!e.label && t?.label !== e.label,
-		description: wl((t?.descLines ?? []).join("")) > wl(e.description ?? ""),
+		description: Tl((t?.descLines ?? []).join("")) > Tl(e.description ?? ""),
 		codeLines: i ? n.length : 0,
 		wideCodeLines: n.flatMap((e, t) => t < r.length - +!!i && r[t] !== e ? [t + 1] : [])
 	};
 }
-function jl(e) {
-	let t = e.code ? Cl(e.code) : void 0, n = e.label ? js(e.label, 15, dl, "bold", cl) : "", r = n ? cl(n, 15, "bold") : 0, i = e.stopLabel === void 0 ? 0 : 28, a = n ? 0 : i, o = n ? i + r + pl : 0, s = Math.max(o, t ? t.minBoxW : 0), c = e.description || t !== void 0 ? 16 : ll, l = (e) => Math.max(t ? fl : e.length > 0 ? 210 : 60, Math.ceil(Math.max(s, e.length > 0 ? Ol(e) + pl : 0) + c * 2)) + a, u = [];
+function Ml(e) {
+	let t = e.code ? wl(e.code) : void 0, n = e.label ? js(e.label, 15, fl, "bold", ll) : "", r = n ? ll(n, 15, "bold") : 0, i = e.stopLabel === void 0 ? 0 : 28, a = n ? 0 : i, o = n ? i + r + ml : 0, s = Math.max(o, t ? t.minBoxW : 0), c = e.description || t !== void 0 ? 16 : ul, l = (e) => Math.max(t ? pl : e.length > 0 ? 210 : 60, Math.ceil(Math.max(s, e.length > 0 ? kl(e) + ml : 0) + c * 2)) + a, u = [];
 	if (e.description) {
-		let t = Math.max(dl, s - pl);
-		u = Tl(e.description, t, gl), u = Dl(e.description, Math.max(s, Ol(u) + pl) - pl);
+		let t = Math.max(fl, s - ml);
+		u = El(e.description, t, _l), u = Ol(e.description, Math.max(s, kl(u) + ml) - ml);
 	}
 	if (!n && u.length === 0 && !t) return null;
-	let { offsetY: d, height: f } = kl(n !== "", u.length, t?.height), p = l(u), m = {
+	let { offsetY: d, height: f } = Al(n !== "", u.length, t?.height), p = l(u), m = {
 		halfW: p / 2,
 		height: f,
 		padX: c,
@@ -10024,18 +10040,18 @@ function jl(e) {
 	}), m;
 }
 // src/scene/textCuts.ts
-var Ml = (e, t, n, r) => js(e, t, n, r) !== e;
-function Nl(e, t) {
+var Nl = (e, t, n, r) => js(e, t, n, r) !== e;
+function Pl(e, t) {
 	let n = [], r = en.width;
 	for (let t of e.nodes) Ns(t.label, 14, r, 2, "bold") && n.push({
 		kind: "node-label",
 		node: t.id,
 		text: t.label
-	}), t.sub && Ml(t.sub, 11.5, r) && n.push({
+	}), t.sub && Nl(t.sub, 11.5, r) && n.push({
 		kind: "node-sub",
 		node: t.id,
 		text: t.sub
-	}), t.badge && Ml(t.badge, 11, 120, "bold") && n.push({
+	}), t.badge && Nl(t.badge, 11, 120, "bold") && n.push({
 		kind: "node-badge",
 		node: t.id,
 		text: t.badge
@@ -10049,13 +10065,13 @@ function Nl(e, t) {
 		});
 	}
 	for (let t of e.steps) {
-		for (let e of t.states) e.badge && Ml(e.badge, 11, 120, "bold") && n.push({
+		for (let e of t.states) e.badge && Nl(e.badge, 11, 120, "bold") && n.push({
 			kind: "state-badge",
 			step: t.index,
 			target: e.target,
 			text: e.badge
 		});
-		for (let e of t.statics) e.label && Ml(e.label, 11.5, 188) && n.push({
+		for (let e of t.statics) e.label && Nl(e.label, 11.5, 188) && n.push({
 			kind: "static-label",
 			step: t.index,
 			from: e.from,
@@ -10067,7 +10083,7 @@ function Nl(e, t) {
 				step: t.index,
 				from: e.from,
 				to: e.to
-			}, i = Al(e);
+			}, i = jl(e);
 			i.label && e.label && n.push({
 				kind: "packet-label",
 				...r,
@@ -10091,9 +10107,9 @@ function Nl(e, t) {
 	return n;
 }
 // src/skill/review.ts
-var Pl = 3, Fl = (e) => `step ${e.index + 1} "${e.title}"`, Il = (e) => `animate ${e.from} ${Nc(e)} ${e.to}`;
-function Ll(e, t) {
-	let n = "step" in e ? t.steps[e.step] : void 0, r = n ? `${Fl(n)}: ` : "";
+var Fl = 3, Il = (e) => `step ${e.index + 1} "${e.title}"`, Ll = (e) => `animate ${e.from} ${Pc(e)} ${e.to}`;
+function Rl(e, t) {
+	let n = "step" in e ? t.steps[e.step] : void 0, r = n ? `${Il(n)}: ` : "";
 	switch (e.kind) {
 		case "node-label": return `The label of node ${e.node} is too long for its place and is cut off: "${e.text}". Shorten it, and move detail into sub.`;
 		case "zone-label": return `The label of group ${e.group} is too long for its zone and is cut off: "${e.text}". Shorten it.`;
@@ -10102,7 +10118,7 @@ function Ll(e, t) {
 		case "state-badge": return `${r}the badge set on ${e.target} is too long and is cut off: "${e.text}". A badge is a word or two.`;
 		case "static-label": {
 			let t = n?.statics.find((t) => t.from === e.from && t.to === e.to && t.label === e.text);
-			return `${r}the label of static ${e.from} ${t ? Nc(t) : "-->"} ${e.to} is too long and is cut off: "${e.text}". Shorten it.`;
+			return `${r}the label of static ${e.from} ${t ? Pc(t) : "-->"} ${e.to} is too long and is cut off: "${e.text}". Shorten it.`;
 		}
 		case "packet-label": return `${r}the label of the packet from ${e.from} to ${e.to} is too long and is cut off: "${e.text}". Keep the label short, and move the rest into desc.`;
 		case "packet-desc": return `${r}the desc of the packet from ${e.from} to ${e.to} is longer than the four lines a callout shows, and is cut off. Shorten it to one or two sentences.`;
@@ -10110,7 +10126,7 @@ function Ll(e, t) {
 		case "code-width": return `${r}line ${e.line} of the code of the packet from ${e.from} to ${e.to} is too wide and is cut off. Break it, or shorten it to about 55 characters, or 35 Japanese ones.`;
 	}
 }
-function Rl(e) {
+function zl(e) {
 	let t = [], n = (e, n) => {
 		t.push({
 			code: e,
@@ -10118,62 +10134,62 @@ function Rl(e) {
 		});
 	};
 	for (let t of e.steps) {
-		t.description.trim() || n("step-without-desc", `${Fl(t)} has no desc. Add one or two sentences that say what happens in it and why.`), t.animations.length === 0 && t.statics.length === 0 && t.states.length === 0 && t.focus.length === 0 && n("empty-step", `${Fl(t)} shows nothing: it has no animate, static, state or focus.`);
-		for (let e of t.animations) e.label || n("animate-without-label", `${Fl(t)}: ${Il(e)} has no label. Name what is sent, such as : "POST /orders".`), e.description?.trim() || n("animate-without-desc", `${Fl(t)}: ${Il(e)} has no desc. Add [desc: "..."] that says what this message does or decides.`);
+		t.description.trim() || n("step-without-desc", `${Il(t)} has no desc. Add one or two sentences that say what happens in it and why.`), t.animations.length === 0 && t.statics.length === 0 && t.states.length === 0 && t.focus.length === 0 && n("empty-step", `${Il(t)} shows nothing: it has no animate, static, state or focus.`);
+		for (let e of t.animations) e.label || n("animate-without-label", `${Il(t)}: ${Ll(e)} has no label. Name what is sent, such as : "POST /orders".`), e.description?.trim() || n("animate-without-desc", `${Il(t)}: ${Ll(e)} has no desc. Add [desc: "..."] that says what this message does or decides.`);
 	}
 	let r = e.steps.flatMap((e) => e.animations);
-	r.length >= Pl && !r.some((e) => e.code?.body.trim()) && n("no-code", "No animate shows a code block. Attach the request, query, event or response that matters most to one to three of them.");
+	r.length >= Fl && !r.some((e) => e.code?.body.trim()) && n("no-code", "No animate shows a code block. Attach the request, query, event or response that matters most to one to three of them.");
 	let i = e.groups.length > 0 ? cr(e) : void 0;
-	for (let t of Nl(e, i)) n("text-cut", Ll(t, e));
+	for (let t of Pl(e, i)) n("text-cut", Rl(t, e));
 	return t;
 }
 // src/skill/check.ts
-var zl = "Usage: node dav-check.mjs [--write] [--detail] [--map] <file.dav>...", Bl = [
+var Bl = "Usage: node dav-check.mjs [--write] [--detail] [--map] <file.dav>...", Vl = [
 	"--write",
 	"--detail",
 	"--map"
-], Vl = 0, Hl = 1, Ul = 2;
-function Wl(e, t) {
+], Hl = 0, Ul = 1, Wl = 2;
+function Gl(e, t) {
 	let n = Number.isNaN(t) ? 0 : Math.max(0, Math.min(e.length, Math.trunc(t))), r = n === 0 ? 1 : n - e.lastIndexOf("\n", n - 1);
 	return `${b(e, n)}:${r}`;
 }
-function Gl(e, t, n) {
-	return Mc(`${e}:${Wl(t, n.from)}: ${n.severity} ${n.code}: ${bt(n)}`);
+function Kl(e, t, n) {
+	return Nc(`${e}:${Gl(t, n.from)}: ${n.severity} ${n.code}: ${bt(n)}`);
 }
-function Kl(n, r, i, a) {
+function ql(n, r, i, a) {
 	let o = e(n, "utf8").replace(/^﻿/, "");
 	if (r) {
 		let e = Et(o);
 		e !== o && (t(n, e), o = e);
 	}
-	let { document: s, diagnostics: c } = ft(o), l = (e) => console.log(Mc(e));
-	for (let e of c) l(Gl(n, o, e));
-	let u = i && c.length === 0 ? Rl(s) : [];
+	let { document: s, diagnostics: c } = ft(o), l = (e) => console.log(Nc(e));
+	for (let e of c) l(Kl(n, o, e));
+	let u = i && c.length === 0 ? zl(s) : [];
 	for (let e of u) l(`${n}: hint ${e.code}: ${e.message}`);
 	if (i && c.length === 0) {
-		let { summary: e, notes: t } = sl(s);
+		let { summary: e, notes: t } = cl(s);
 		for (let t of e) l(`${n}: ${t}`);
 		for (let e of t) l(`${n}: note ${e.code}: ${e.message}`);
 	}
-	if (a && c.length === 0) for (let e of Jc(s)) l(`${n}: map: ${e}`);
+	if (a && c.length === 0) for (let e of Yc(s)) l(`${n}: map: ${e}`);
 	if (c.length === 0 && u.length === 0) {
 		let { nodes: e, steps: t } = s, r = Vt(s);
 		l(`${n}: ok (${e.length} nodes, ${r.length} edges, ${t.length} steps)`);
 	}
 	return c.length === 0 && u.length === 0;
 }
-function ql(e, t = zl) {
-	if (e.includes("--help") || e.includes("-h")) return console.log(t), Vl;
-	let n = e.filter((e) => !Bl.includes(e));
-	if (n.length === 0 || n.some((e) => e.startsWith("-"))) return console.error(t), Ul;
+function Jl(e, t = Bl) {
+	if (e.includes("--help") || e.includes("-h")) return console.log(t), Hl;
+	let n = e.filter((e) => !Vl.includes(e));
+	if (n.length === 0 || n.some((e) => e.startsWith("-"))) return console.error(t), Wl;
 	let r = !0;
 	for (let t of n) try {
 		let n = (t) => e.includes(t);
-		Kl(t, n("--write"), n("--detail"), n("--map")) || (r = !1);
+		ql(t, n("--write"), n("--detail"), n("--map")) || (r = !1);
 	} catch (e) {
-		return console.error(`${t}: ${e instanceof Error ? e.message : String(e)}`), Ul;
+		return console.error(`${t}: ${e instanceof Error ? e.message : String(e)}`), Wl;
 	}
-	return r ? Vl : Hl;
+	return r ? Hl : Ul;
 }
 // src/skill/checkEntry.ts
-process.exitCode = ql(process.argv.slice(2));
+process.exitCode = Jl(process.argv.slice(2));

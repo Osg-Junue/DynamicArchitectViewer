@@ -44,6 +44,58 @@ describe('2D rectangle and segment geometry helpers', () => {
       ),
     ).toBe(false);
   });
+
+  it('matches reference Liang–Barsky across axis-aligned, reversed, degenerate, near-axis, and diagonal segments', () => {
+    const reference = (
+      a: { x: number; y: number },
+      b: { x: number; y: number },
+      r: Rect,
+    ): boolean => {
+      if (r.width <= 0 || r.height <= 0) return false;
+      let tMin = 0;
+      let tMax = 1;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const clip = (p: number, q: number): boolean => {
+        if (Math.abs(p) < 1e-9) return q >= 0;
+        const t = q / p;
+        if (p < 0) {
+          if (t > tMax) return false;
+          if (t > tMin) tMin = t;
+        } else {
+          if (t < tMin) return false;
+          if (t < tMax) tMax = t;
+        }
+        return true;
+      };
+      return (
+        clip(-dx, a.x - r.x) &&
+        clip(dx, r.x + r.width - a.x) &&
+        clip(-dy, a.y - r.y) &&
+        clip(dy, r.y + r.height - a.y) &&
+        tMin <= tMax
+      );
+    };
+
+    const xs = [90, 100, 140, 180, 190];
+    const ys = [190, 200, 220, 240, 250];
+    for (const ax of xs) {
+      for (const ay of ys) {
+        for (const bx of xs) {
+          for (const by of ys) {
+            const a = { x: ax, y: ay };
+            const b = { x: bx, y: by };
+            expect(segmentIntersectsRect(a, b, box)).toBe(reference(a, b, box));
+            // Near-axis-aligned within 1e-9 tolerance
+            const nearH = { x: bx, y: ay + 1e-12 };
+            const nearV = { x: ax + 1e-12, y: by };
+            expect(segmentIntersectsRect(a, nearH, box)).toBe(reference(a, nearH, box));
+            expect(segmentIntersectsRect(a, nearV, box)).toBe(reference(a, nearV, box));
+          }
+        }
+      }
+    }
+  });
 });
 
 describe('points along a route', () => {
