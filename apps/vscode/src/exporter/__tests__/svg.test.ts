@@ -952,7 +952,7 @@ describe('planCamera', () => {
     expect(activeRects[0]?.['stroke-dasharray']).toBe('7 5');
   });
 
-  it('keeps dashed animated arrows (..>, <.>) dashed when lit and hides underlying resting rails', () => {
+  it('keeps dashed animated arrows (..>, <.>) dashed when lit in phase with unsplit resting rails', () => {
     const dsl = [
       'title "Dashed flows"',
       'node a "Client"',
@@ -973,21 +973,22 @@ describe('planCamera', () => {
       expect(flows.find((f) => f['data-edge'] === 'c-&gt;d')?.['stroke-dasharray']).toBe('1 9');
     }
 
-    // Still step SVG for examples/03 step 3 (user ..> s3) draws a dotted lit flow with no grey
-    // resting rail left underneath it.
+    // Still step SVG for examples/03 step 3 (user ..> s3) draws a dotted lit flow directly atop
+    // the identical resting rail path so every colored dot cleanly covers the grey dot underneath.
     const ex03 = readFileSync(
       join(__dirname, '../../../../../examples/03-event-driven-async.dav'),
       'utf8',
     );
     const ex03Step3 = exportSvg(ex03, { step: 2, animate: false });
     const ex03Flows = attrs(ex03Step3, 'path').filter((a) => a.class === 'dav-flow');
+    const ex03Rails = attrs(ex03Step3, 'path').filter((a) => a.class === 'dav-rail');
     expect(ex03Flows).toHaveLength(1);
+    expect(ex03Rails).toHaveLength(1);
     expect(ex03Flows[0]?.['stroke-dasharray']).toBe('1 9');
-    expect(attrs(ex03Step3, 'path').filter((a) => a.class === 'dav-rail')).toHaveLength(0);
+    expect(ex03Flows[0]?.d).toBe(ex03Rails[0]?.d);
 
-    // Crossing-gap dashed rail (03-hub-spoke-network step 2 ztna..>hq_ad) and merged dashed trunk
-    // (05-multi-region step 2 cdn..>o_lb + health..>o_lb) keep active flows continuous & dotted
-    // while removing/hiding the lit resting dashed rails so no misaligned grey dots show.
+    // Crossing-gap dashed rail (03-hub-spoke-network step 2 ztna..>hq_ad) matches its resting rail
+    // path verbatim (including pass-under gaps) so post-gap dash phases align with zero grey peek.
     const hubDsl = readFileSync(
       join(__dirname, '../../scene/__tests__/fixtures/03-hub-spoke-network.dav'),
       'utf8',
@@ -996,14 +997,14 @@ describe('planCamera', () => {
     const ztnaFlow = attrs(hubStill, 'path').find(
       (a) => a.class === 'dav-flow' && a['data-edge'] === 'ztna-&gt;hq_ad',
     );
+    const ztnaRails = attrs(hubStill, 'path').filter(
+      (a) => a.class === 'dav-rail' && a['stroke-dasharray'] === '1 9',
+    );
     expect(ztnaFlow?.['stroke-dasharray']).toBe('1 9');
-    expect(ztnaFlow?.d?.match(/\bM /g)?.length ?? 0).toBe(1);
-    expect(
-      attrs(hubStill, 'path').some(
-        (a) => a.class === 'dav-rail' && a['data-edge'] === 'ztna-&gt;hq_ad',
-      ),
-    ).toBe(false);
+    expect(ztnaRails.some((r) => r.d === ztnaFlow?.d)).toBe(true);
 
+    // Merged dashed trunk (05-multi-region step 2): resting `.dav-rail` paths stay unsplit without
+    // `data-edge`, and active dashed edges emit phase-aligned dotted `.dav-flow` overlays.
     const multiDsl = readFileSync(
       join(__dirname, '../../scene/__tests__/fixtures/05-multi-region.dav'),
       'utf8',
@@ -1012,17 +1013,14 @@ describe('planCamera', () => {
     const trunkRails = attrs(multiStill, 'path').filter(
       (a) => a.class === 'dav-rail' && a['stroke-dasharray'] === '1 9',
     );
-    // Unlit static branch `health->o_lb` stays visible; lit `cdn->o_lb` and `runbook->*` resting
-    // rails are omitted while their dotted flows are lit.
     expect(trunkRails.length).toBeGreaterThanOrEqual(1);
     expect(trunkRails.every((r) => r['data-edge'] === undefined)).toBe(true);
     const multiDashedFlows = attrs(multiStill, 'path').filter(
       (a) => a.class === 'dav-flow' && a['stroke-dasharray'] === '1 9',
     );
     expect(multiDashedFlows.some((f) => f['data-edge'] === 'cdn-&gt;o_lb')).toBe(true);
-    expect(
-      multiDashedFlows.some((f) => f['data-edge'] === 'runbook-&gt;dns,runbook-&gt;o_db'),
-    ).toBe(true);
+    expect(multiDashedFlows.some((f) => f['data-edge'] === 'runbook-&gt;dns')).toBe(true);
+    expect(multiDashedFlows.some((f) => f['data-edge'] === 'runbook-&gt;o_db')).toBe(true);
   });
 });
 

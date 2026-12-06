@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectOverlaps, stationRect } from '../../layout';
 import { ICON_NAMES } from '../../model/types';
 import { SAMPLE_TEMPLATES } from '../../samples';
+import { mergeStraightIntervals } from '../build';
 import { type Bezier, pointAt, type Rail, type Route, railEnds } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import {
@@ -1339,7 +1342,7 @@ describe('orthogonal crossing gaps in buildScene', () => {
     expect(trunkPaths.some((p) => String(p.attrs.d).includes('L 100 94 M 100 106'))).toBe(false);
   });
 
-  it('gives dashed active flows stroke-dasharray and partitions active dashed trunks without double-dot overlap', () => {
+  it('keeps dashed resting rails unsplit and aligns dashed active flows via stroke-dashoffset', () => {
     const simpleDoc = parse(
       [
         'node a "A"',
@@ -1357,52 +1360,168 @@ describe('orthogonal crossing gaps in buildScene', () => {
     const dashedFlow = flows.find((e) => e.attrs['data-edge'] === 'b->c');
     expect(solidFlow?.attrs['stroke-dasharray']).toBeUndefined();
     expect(dashedFlow?.attrs['stroke-dasharray']).toBe('1 9');
-    const rails = findAll(simpleScene, (e) => e.attrs.class === 'dav-rail');
-    expect(rails.filter((r) => r.attrs['data-edge'] === 'b->c')).toHaveLength(1);
-    expect(rails.filter((r) => r.attrs['data-edge'] === 'a->b')).toHaveLength(0);
+    // Unmerged dashed active flow matches its resting rail path exactly so dots align with no rail hiding.
+    const dashedEdgeGroup = findAll(simpleScene, (e) => e.attrs['data-id'] === 'b->c')[0];
+    const dashedRail = dashedEdgeGroup
+      ? findAll(dashedEdgeGroup, (e) => e.attrs.class === 'dav-rail')[0]
+      : undefined;
+    expect(dashedRail?.attrs['data-edge']).toBeUndefined();
+    expect(dashedFlow?.attrs.d).toBe(dashedRail?.attrs.d);
 
-    // Merged dashed fan-in trunk where both edges are active: shared trunk segment emits once in
-    // dav-layer-flows with comma-separated data-edge and zero collinear overlapping segments.
-    const fanInScene = buildScene(
+    // Merged dashed fan-in trunk where both edges are active: resting `.dav-rail` chains stay
+    // identical to the inactive view, and each active edge's `.dav-flow` aligns via `stroke-dashoffset`.
+    const inactiveFanIn = emptyView([
+      makeEdge(
+        'a->hub',
+        [
+          { x: 40, y: 40 },
+          { x: 100, y: 40 },
+          { x: 100, y: 220 },
+        ],
+        'dashed',
+      ),
+      makeEdge(
+        'b->hub',
+        [
+          { x: 160, y: 80 },
+          { x: 100, y: 80 },
+          { x: 100, y: 220 },
+        ],
+        'dashed',
+      ),
+    ]);
+    const activeFanIn = emptyView([
+      {
+        ...(inactiveFanIn.edges[0] as ResolvedView['edges'][number]),
+        active: true,
+        flowColor: 'blue',
+      },
+      {
+        ...(inactiveFanIn.edges[1] as ResolvedView['edges'][number]),
+        active: true,
+        flowColor: 'green',
+      },
+    ]);
+    const inactiveScene = buildScene(inactiveFanIn);
+    const activeScene = buildScene(activeFanIn);
+    const edgesOf = (sc: VElement) =>
+      sc.children.find((ch) => typeof ch !== 'string' && ch.attrs.class === 'dav-layer-edges');
+    // Resting `.dav-layer-edges` is byte-identical whether trunk edges are active or inactive.
+    expect(edgesOf(activeScene)).toEqual(edgesOf(inactiveScene));
+
+    const trunkFlows = findAll(activeScene, (e) => e.attrs.class === 'dav-flow');
+    expect(trunkFlows.every((f) => f.attrs['stroke-dasharray'] === '1 9')).toBe(true);
+    // `b->hub` joins the vertical trunk after `a->hub`'s horizontal + rounded corner + upper stem
+    // (`51 + 14.609 + 40 = 105.609 px`), so its shared-trunk flow carries `stroke-dashoffset="5.6"`.
+    const bFlows = trunkFlows.filter((f) => f.attrs['data-edge'] === 'b->hub');
+    const bShared = bFlows.find((f) => String(f.attrs.d).includes('L 100 220'));
+    expect(bShared?.attrs['stroke-dashoffset']).toBe(5.6);
+    expect(bShared?.attrs['marker-end']).toBe('url(#dav-arrow)');
+  });
+
+  it('merges collinear straight intervals with original 0.15 px tolerance and > 0.05 px length filter', () => {
+    expect(
+      mergeStraightIntervals([
+        [0, 10],
+        [10.1, 10.12],
+        [10.2, 20],
+      ]),
+    ).toEqual([[0, 20]]);
+    expect(
+      mergeStraightIntervals([
+        [5, 5.1],
+        [5.05, 5.1],
+      ]),
+    ).toEqual([[5, 5.1]]);
+    expect(
+      mergeStraightIntervals([
+        [0, 91.02],
+        [0, 91],
+      ]),
+    ).toEqual([[0, 91.02]]);
+  });
+
+  it('preserves unlit resting rails on merged dashed trunks in fixtures and keeps flows in view.edges order', () => {
+    for (const [fixture, step] of [
+      ['05-multi-region.dav', 1],
+      ['06-cicd-feedback.dav', 0],
+      ['08-iot-edge-cloud.dav', 2],
+    ] as const) {
+      const dsl = readFileSync(join(__dirname, 'fixtures', fixture), 'utf8');
+      const doc = parse(dsl).document;
+      const view = resolveView(doc, computeLayout(doc), step);
+      const inactive = {
+        ...view,
+        edges: view.edges.map((e) => ({ ...e, active: false })),
+      };
+      const layer = (sc: VElement, cls: string) =>
+        sc.children.find((ch) => typeof ch !== 'string' && ch.attrs.class === cls);
+      expect(layer(buildScene(view), 'dav-layer-edges')).toEqual(
+        layer(buildScene(inactive), 'dav-layer-edges'),
+      );
+    }
+
+    // `.dav-flow` elements stay in `view.edges` order, placing dashed trunk flows at their
+    // trunk's first edge rather than hoisting them before earlier active flows.
+    const orderedScene = buildScene(
       emptyView([
         {
-          ...makeEdge(
-            'a->hub',
-            [
-              { x: 40, y: 40 },
-              { x: 100, y: 40 },
-              { x: 100, y: 220 },
-            ],
-            'dashed',
-          ),
+          ...makeEdge('s0->s1', [
+            { x: 0, y: 20 },
+            { x: 200, y: 20 },
+          ]),
           active: true,
-          flowColor: 'blue',
         },
         {
           ...makeEdge(
-            'b->hub',
+            't1->hub',
             [
-              { x: 160, y: 80 },
+              { x: 40, y: 80 },
               { x: 100, y: 80 },
               { x: 100, y: 220 },
             ],
             'dashed',
           ),
           active: true,
-          flowColor: 'green',
+        },
+        {
+          ...makeEdge('s2->s3', [
+            { x: 0, y: 260 },
+            { x: 200, y: 260 },
+          ]),
+          active: true,
+        },
+        {
+          ...makeEdge(
+            't2->hub',
+            [
+              { x: 160, y: 120 },
+              { x: 100, y: 120 },
+              { x: 100, y: 220 },
+            ],
+            'dashed',
+          ),
+          active: true,
+        },
+        {
+          ...makeEdge('s4->s5', [
+            { x: 0, y: 300 },
+            { x: 200, y: 300 },
+          ]),
+          active: true,
         },
       ]),
     );
-    const trunkFlows = findAll(fanInScene, (e) => e.attrs.class === 'dav-flow');
-    expect(trunkFlows.every((f) => f.attrs['stroke-dasharray'] === '1 9')).toBe(true);
-    const sharedFlow = trunkFlows.find((f) => f.attrs['data-edge'] === 'a->hub,b->hub');
-    expect(sharedFlow).toBeDefined();
-    expect(sharedFlow?.attrs['marker-end']).toBe('url(#dav-arrow)');
-    // Resting rail shares the exact same partitioned data-edge keys so each segment hides when lit.
-    const trunkRails = findAll(fanInScene, (e) => e.attrs.class === 'dav-rail');
-    expect(trunkRails.map((r) => r.attrs['data-edge']).sort()).toEqual(
-      trunkFlows.map((f) => f.attrs['data-edge']).sort(),
+    const flowIds = findAll(orderedScene, (e) => e.attrs.class === 'dav-flow').map((e) =>
+      String(e.attrs['data-edge']),
     );
+    const firstOf = (id: string) => flowIds.indexOf(id);
+    expect(firstOf('s0->s1')).toBe(0);
+    expect(firstOf('t1->hub')).toBeGreaterThan(firstOf('s0->s1'));
+    expect(firstOf('t2->hub')).toBeGreaterThan(firstOf('s0->s1'));
+    expect(firstOf('s2->s3')).toBeGreaterThan(firstOf('t1->hub'));
+    expect(firstOf('s2->s3')).toBeGreaterThan(firstOf('t2->hub'));
+    expect(firstOf('s4->s5')).toBeGreaterThan(firstOf('s2->s3'));
   });
 
   it('includes focused or animated empty-group endpoints inside stepFrame', () => {

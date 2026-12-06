@@ -48,13 +48,10 @@ export function collectSceneTargets(sceneLayer: SVGGElement): SceneTargets {
           el.querySelector<SVGElement>('rect'),
       }),
     ),
-    flows: Array.from(
-      sceneLayer.querySelectorAll<SVGElement>('.dav-flow,.dav-rail[data-edge]'),
-      (el) => ({
-        edgeId: el.getAttribute('data-edge') ?? '',
-        el,
-      }),
-    ),
+    flows: Array.from(sceneLayer.querySelectorAll<SVGElement>('.dav-flow'), (el) => ({
+      edgeId: el.getAttribute('data-edge') ?? '',
+      el,
+    })),
     edgeLabels: Array.from(
       sceneLayer.querySelectorAll<SVGElement>('.dav-edge-label text'),
       (el) => ({
@@ -91,12 +88,8 @@ export function syncPhaseHighlights(
     stopped ? [...(pinned ? running : []), ...phases.flat()] : running,
   );
   for (const { edgeId, el } of targets.flows) {
-    const color = edgeId.includes(',')
-      ? [...activeEdges].find(([id]) => edgeId.split(',').includes(id))?.[1]
-      : activeEdges.get(edgeId);
-    if (el.classList.contains('dav-rail')) {
-      el.toggleAttribute('hidden', color !== undefined);
-    } else if (color === undefined) {
+    const color = activeEdges.get(edgeId);
+    if (color === undefined) {
       el.setAttribute('hidden', '');
     } else {
       el.removeAttribute('hidden');

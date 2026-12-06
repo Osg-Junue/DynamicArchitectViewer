@@ -38,22 +38,6 @@ const activeLabelAttrs = (color: string) => ({
   'font-weight': 700,
 });
 
-function edgeIdsOf(el: VElement): string[] {
-  const raw = el.attrs['data-edge'];
-  return raw === undefined ? [] : String(raw).split(',');
-}
-
-function firstColorOf(
-  colors: ReadonlyMap<string, string>,
-  edgeIds: readonly string[],
-): string | undefined {
-  if (edgeIds.length === 1) return colors.get(edgeIds[0] as string);
-  for (const [id, color] of colors) {
-    if (edgeIds.includes(id)) return color;
-  }
-  return undefined;
-}
-
 /**
  * Does over time what the preview's player does for the running phase: shows its flows, bolds its
  * rail labels, lights its numbered stop and outlines the zones it moves between.
@@ -64,32 +48,20 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
   const colors = phases.map((phase) => flowColors(phase.packets));
   const span: Interval = [step.start, step.end];
   const during = (phase: PhaseSlot): Interval => [phase.start, phase.end];
-  const edgeIntervalsByColor = (edgeIds: readonly string[]): Map<string, Interval[]> => {
+  const edgeIntervalsByColor = (edgeId: string): Map<string, Interval[]> => {
     const byColor = new Map<string, Interval[]>();
     phases.forEach((phase, j) => {
-      const phaseColors = colors[j];
-      const color = phaseColors ? firstColorOf(phaseColors, edgeIds) : undefined;
+      const color = colors[j]?.get(edgeId);
       if (color !== undefined) pushToMap(byColor, color, during(phase));
     });
     return byColor;
   };
 
-  for (const edgeGroup of layer(scene, 'dav-layer-edges')?.children ?? []) {
-    if (!isElement(edgeGroup)) continue;
-    edgeGroup.children = edgeGroup.children.flatMap((rail) => {
-      if (!isElement(rail) || rail.attrs['data-edge'] === undefined) return [rail];
-      const lit = [...edgeIntervalsByColor(edgeIdsOf(rail)).values()].flat();
-      if (lit.length === 0) return [rail];
-      const resting = complement(lit, span);
-      return resting.length > 0 ? [clock.showDuring(withAttrs(rail, {}), resting)] : [];
-    });
-  }
-
   const flows = layer(scene, 'dav-layer-flows');
   if (flows) {
     flows.children = flows.children.flatMap((flow) => {
       if (!isElement(flow)) return [];
-      const byColor = edgeIntervalsByColor(edgeIdsOf(flow));
+      const byColor = edgeIntervalsByColor(String(flow.attrs['data-edge']));
       return [...byColor].map(([color, intervals]) =>
         clock.showDuring(withAttrs(flow, { stroke: paint(color) }), intervals),
       );
@@ -99,7 +71,7 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
   for (const label of layer(scene, 'dav-layer-labels')?.children ?? []) {
     const text = isElement(label) ? label.children[0] : undefined;
     if (!isElement(label) || !isElement(text) || text.attrs['data-edge'] === undefined) continue;
-    const byColor = edgeIntervalsByColor([String(text.attrs['data-edge'])]);
+    const byColor = edgeIntervalsByColor(String(text.attrs['data-edge']));
     label.children = [
       clock.showDuring(withAttrs(text, {}), complement([...byColor.values()].flat(), span)),
       ...[...byColor].map(([color, intervals]) =>
@@ -190,20 +162,11 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
  */
 export function stillHighlights(scene: VElement, view: ResolvedView): void {
   const colors = flowColors(view.phases.flat());
-  for (const edgeGroup of layer(scene, 'dav-layer-edges')?.children ?? []) {
-    if (!isElement(edgeGroup)) continue;
-    edgeGroup.children = edgeGroup.children.filter(
-      (rail) =>
-        !isElement(rail) ||
-        rail.attrs['data-edge'] === undefined ||
-        firstColorOf(colors, edgeIdsOf(rail)) === undefined,
-    );
-  }
   const flows = layer(scene, 'dav-layer-flows');
   if (flows) {
     flows.children = flows.children.flatMap((flow) => {
       if (!isElement(flow)) return [];
-      const color = firstColorOf(colors, edgeIdsOf(flow));
+      const color = colors.get(String(flow.attrs['data-edge']));
       return color === undefined ? [] : [withAttrs(flow, { stroke: paint(color) })];
     });
   }

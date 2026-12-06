@@ -88,7 +88,7 @@ test.describe('exported HTML', () => {
     await viewer.waitForTimeout(600);
     expect(await viewer.locator('.dav-packet-dot').first().getAttribute('transform')).toBe(before);
 
-    // Exported HTML with reduced motion keeps dashed animated lines dotted and hides resting grey rails.
+    // Exported HTML with reduced motion keeps dashed animated lines dotted in phase with resting rails.
     const dashedFile = info.outputPath('reduced-dashed.html');
     await writeExport(
       dashedFile,
@@ -106,12 +106,12 @@ test.describe('exported HTML', () => {
     await viewer.goto(pathToFileURL(dashedFile).href);
     const solidFlow = viewer.locator('.dav-flow[data-edge="a->b"]');
     const dashedFlow = viewer.locator('.dav-flow[data-edge="b->c"]');
-    const dashedRail = viewer.locator('.dav-rail[data-edge="b->c"]');
+    const dashedRail = viewer.locator('.dav-edge[data-id="b->c"] .dav-rail');
     await expect(solidFlow).not.toHaveAttribute('hidden', '');
     expect(await solidFlow.getAttribute('stroke-dasharray')).toBeNull();
     await expect(dashedFlow).not.toHaveAttribute('hidden', '');
     await expect(dashedFlow).toHaveAttribute('stroke-dasharray', '1 9');
-    await expect(dashedRail).toHaveAttribute('hidden', '');
+    expect(await dashedFlow.getAttribute('d')).toBe(await dashedRail.getAttribute('d'));
     await context.close();
   });
 });

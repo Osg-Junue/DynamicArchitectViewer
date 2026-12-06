@@ -1060,26 +1060,25 @@ test('keeps dashed animated arrows dashed when lit while playing and when stoppe
     ].join('\n'),
   );
 
-  // Phase 1 plays solid `a->b`: dashed `b->c` is unlit so its grey rail is visible and its flow is hidden.
+  // Phase 1 plays solid `a->b`: dashed `b->c` is unlit so its flow is hidden while its resting rail stays visible.
   const solidFlow = page.locator('.dav-flow[data-edge="a->b"]');
   const dashedFlow = page.locator('.dav-flow[data-edge="b->c"]');
-  const dashedRail = page.locator('.dav-rail[data-edge="b->c"]');
+  const dashedRail = page.locator('.dav-edge[data-id="b->c"] .dav-rail');
   await expect(solidFlow).not.toHaveAttribute('hidden', '');
   expect(await solidFlow.getAttribute('stroke-dasharray')).toBeNull();
   await expect(dashedFlow).toHaveAttribute('stroke-dasharray', '1 9');
   await expect(dashedFlow).toHaveAttribute('hidden', '');
   await expect(dashedRail).not.toHaveAttribute('hidden', '');
+  expect(await dashedFlow.getAttribute('d')).toBe(await dashedRail.getAttribute('d'));
 
-  // Picking node `b` switches to phase 2 (`b ..> c`): dotted flow is lit and its resting rail hides.
+  // Picking node `b` switches to phase 2 (`b ..> c`): dotted flow lights up directly over the resting rail.
   await page.locator('.dav-node[data-id="b"]').click();
   await expect(dashedFlow).not.toHaveAttribute('hidden', '');
-  await expect(dashedRail).toHaveAttribute('hidden', '');
 
-  // Stopping motion lights all flows of the step: solid stays solid, dashed stays dotted without grey rail.
+  // Stopping motion lights all flows of the step: solid stays solid, dashed stays dotted in phase with its rail.
   await page.getByTestId('btn-motion').click();
   await expect(solidFlow).not.toHaveAttribute('hidden', '');
   await expect(dashedFlow).not.toHaveAttribute('hidden', '');
   await expect(dashedFlow).toHaveAttribute('stroke-dasharray', '1 9');
-  await expect(dashedRail).toHaveAttribute('hidden', '');
   expect(errors).toEqual([]);
 });
