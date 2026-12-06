@@ -82,6 +82,25 @@ export function polishOrder(
       following.add(ib);
     }
   }
+  // A group drawn alike can lead others in turn: the twins of a twin move as well.
+  const direct = new Map(twinsOf);
+  for (const [id, first] of direct) {
+    const all: string[] = [];
+    const seen = new Set<string>([id]);
+    for (const t of first) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      all.push(t);
+    }
+    for (let h = 0; h < all.length; h++) {
+      for (const t of direct.get(all[h] as string) ?? []) {
+        if (seen.has(t)) continue;
+        seen.add(t);
+        all.push(t);
+      }
+    }
+    twinsOf.set(id, all);
+  }
   const connections = synthesizedConnections(doc);
   const railsAt = new Map<string, number>();
   for (const c of connections) {
