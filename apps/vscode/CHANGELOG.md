@@ -74,6 +74,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Edge labels now avoid visible node badges, including badges set or changed by a step's `state`, so badges no longer cover label text.
 - Single-step still SVGs (`dav export --still --step`) are now framed tightly on what they draw—nodes, zones, badges, lines, and edge labels—removing empty top space reserved for undrawn callouts and keeping outer edge labels inside the image.
 - Edge labels shown with the edge-labels toggle or `dav export --labels` now avoid labels on animated self-loops, so neighboring edge labels no longer overlap a self-loop's label.
+- Exporting a standalone HTML file or a still SVG from the preview's Export menu now carries the preview's "Show edge labels" toggle (animated SVG exports remain without edge labels).
 
 **Documentation**
 

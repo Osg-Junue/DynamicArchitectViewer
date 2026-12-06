@@ -314,6 +314,10 @@ export class Player {
     return this.#stepIndex;
   }
 
+  get showLabels(): boolean {
+    return this.#showLabels;
+  }
+
   isPlaying(): boolean {
     return this.#isAllRunning() || this.#isStepRunning();
   }

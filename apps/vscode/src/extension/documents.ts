@@ -11,6 +11,7 @@ export interface PickedSvgExport {
   animate: boolean;
   camera: SvgCamera;
   step: number | null;
+  labels?: boolean;
 }
 
 interface SvgKindOption {
@@ -69,11 +70,12 @@ async function saveExportedFile(
 export async function exportDocumentToHtml(
   doc: vscode.TextDocument,
   overrideDsl?: string,
+  labels?: boolean,
 ): Promise<void> {
   const dsl = overrideDsl ?? doc.getText();
   if (refuseFatal(parse(dsl))) return;
   const { exportHtml } = await import('../exporter');
-  const html = await exportHtml(dsl, { locale: uiLocale() });
+  const html = await exportHtml(dsl, { locale: uiLocale(), ...(labels ? { labels: true } : {}) });
   await saveExportedFile(
     defaultExportUri(doc, 'html'),
     { [t('スタンドアロン HTML', 'Standalone HTML')]: ['html'] },
@@ -149,6 +151,7 @@ export async function exportDocumentToSvg(
     locale: uiLocale(),
     ...options,
     ...(step === null ? {} : { step }),
+    ...(!options.animate && picked?.labels ? { labels: true } : {}),
   });
   await saveExportedFile(
     defaultExportUri(doc, 'svg', step === null ? '' : `-step${step + 1}`),

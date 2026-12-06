@@ -121,8 +121,8 @@ export const REFERENCE_PAGES: readonly DocPage[] = [
         h2(t('書き出し', 'Export')),
         p(
           t(
-            'ツールバーの「書き出す」で、図をファイルに保存します。ステップを表示している間は、すべてのステップか、そのステップだけかを選べます（HTML には常にすべてのステップが入ります）。構文エラーがある間は書き出せません。',
-            'The Export button in the toolbar saves the diagram as a file. While a step is shown, the menu offers every step or only that step (an HTML file always holds every step). Nothing is exported while the text has a syntax error.',
+            'ツールバーの「書き出す」で、図をファイルに保存します。ステップを表示している間は、すべてのステップか、そのステップだけかを選べます（HTML には常にすべてのステップが入ります）。プレビューで「接続ラベルを表示」がオンのとき、単一 HTML と静止画 SVG には接続ラベルが引き継がれます（アニメーション SVG には含まれません）。構文エラーがある間は書き出せません。',
+            'The Export button in the toolbar saves the diagram as a file. While a step is shown, the menu offers every step or only that step (an HTML file always holds every step). When "Show edge labels" is on in the preview, Standalone HTML and Still SVG exports carry edge labels (Animated SVG does not). Nothing is exported while the text has a syntax error.',
           ),
         ),
         table(
