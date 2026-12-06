@@ -96,6 +96,7 @@ export class Player {
   #playMode: 'node' | 'step' | 'all';
   #speed = 1;
   #view: ResolvedView;
+  readonly #views = new Map<string, ResolvedView>();
 
   #phase = 0;
   /** The reader turned animation off. */
@@ -151,12 +152,7 @@ export class Player {
     // In a browser the callouts are sized by the text as it is drawn, not by an estimate.
     measureCalloutsWith(browserTextMeasure());
     this.#showLabels = options.showLabels ?? false;
-    this.#view = resolveView(
-      data.document,
-      data.layout,
-      initialStep,
-      this.#showLabels ? { showLabels: true } : undefined,
-    );
+    this.#view = this.#resolveStep(initialStep);
     this.#stepIndex = this.#view.stepIndex;
     this.#playMode =
       !hasSteps || !options.autoplay || this.#reducedMotion
@@ -277,6 +273,7 @@ export class Player {
   /** Replaces the diagram (e.g. after an edit) while keeping the current step if possible. */
   update(data: PlayerData): void {
     this.#data = data;
+    this.#views.clear();
     const count = data.document.steps.length;
     if (count === 0 && this.#playMode !== 'node') {
       this.#playMode = 'node';
@@ -523,16 +520,24 @@ export class Player {
     this.#camera.centerOn(x, y);
   }
 
-  #showStep(index: number | null, opts: { keepPhase?: boolean } = {}): void {
-    this.#applyView(
-      resolveView(
+  #resolveStep(index: number | null): ResolvedView {
+    const step = index !== null && this.#data.document.steps[index] !== undefined ? index : null;
+    const key = `${step ?? ''}:${this.#showLabels ? 1 : 0}`;
+    let view = this.#views.get(key);
+    if (!view) {
+      view = resolveView(
         this.#data.document,
         this.#data.layout,
-        index,
+        step,
         this.#showLabels ? { showLabels: true } : undefined,
-      ),
-      opts,
-    );
+      );
+      this.#views.set(key, view);
+    }
+    return view;
+  }
+
+  #showStep(index: number | null, opts: { keepPhase?: boolean } = {}): void {
+    this.#applyView(this.#resolveStep(index), opts);
   }
 
   #applyView(view: ResolvedView, opts: { keepPhase?: boolean } = {}): void {

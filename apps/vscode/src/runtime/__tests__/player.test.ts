@@ -1,0 +1,407 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parse } from '../../dsl';
+import { computeLayout } from '../../layout';
+import * as scene from '../../scene';
+import { ICON_SHAPES } from '../../scene/icons';
+import { Player, type PlayerData } from '../player';
+
+vi.mock('../../scene', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../scene')>();
+  return { ...actual, resolveView: vi.fn(actual.resolveView) };
+});
+
+/** Minimal DOM implementation sufficient to mount `Player` and inspect rendered SVG trees in Node. */
+class FakeNode {
+  parentNode: FakeElement | null = null;
+  constructor(public text: string) {}
+  remove(): void {
+    this.parentNode?.removeChild(this);
+  }
+}
+
+class FakeElement {
+  parentNode: FakeElement | null = null;
+  readonly childNodes: Array<FakeElement | FakeNode> = [];
+  readonly attrs = new Map<string, string>();
+  readonly dataset: Record<string, string> = {};
+  readonly style = {
+    props: new Map<string, string>(),
+    transform: '',
+    setProperty(name: string, value: string) {
+      this.props.set(name, value);
+    },
+    removeProperty(name: string) {
+      this.props.delete(name);
+    },
+  };
+  hidden = false;
+  disabled = false;
+  title = '';
+  readonly isConnected = true;
+
+  constructor(public readonly tagName: string) {}
+
+  get firstChild(): FakeElement | FakeNode | null {
+    return this.childNodes[0] ?? null;
+  }
+
+  get children(): FakeElement[] {
+    return this.childNodes.filter((n): n is FakeElement => n instanceof FakeElement);
+  }
+
+  get textContent(): string {
+    return this.childNodes.map((n) => (n instanceof FakeNode ? n.text : n.textContent)).join('');
+  }
+
+  set textContent(value: string) {
+    this.childNodes.length = 0;
+    if (value) this.appendChild(new FakeNode(value));
+  }
+
+  readonly classList = {
+    add: (...names: string[]) => {
+      const set = new Set((this.attrs.get('class') ?? '').split(/\s+/).filter(Boolean));
+      for (const n of names) set.add(n);
+      this.attrs.set('class', [...set].join(' '));
+    },
+    remove: (...names: string[]) => {
+      const set = new Set((this.attrs.get('class') ?? '').split(/\s+/).filter(Boolean));
+      for (const n of names) set.delete(n);
+      this.attrs.set('class', [...set].join(' '));
+    },
+    contains: (name: string) =>
+      (this.attrs.get('class') ?? '').split(/\s+/).filter(Boolean).includes(name),
+    toggle: (name: string, force?: boolean) => {
+      const on = force ?? !this.classList.contains(name);
+      if (on) this.classList.add(name);
+      else this.classList.remove(name);
+      return on;
+    },
+  };
+
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value);
+    if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+      this.dataset[key] = value;
+    }
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+  }
+
+  toggleAttribute(name: string, force?: boolean): boolean {
+    const on = force ?? !this.attrs.has(name);
+    if (on) this.attrs.set(name, '');
+    else this.attrs.delete(name);
+    return on;
+  }
+
+  appendChild<T extends FakeElement | FakeNode>(child: T): T {
+    child.parentNode = this;
+    this.childNodes.push(child);
+    return child;
+  }
+
+  append(...items: Array<FakeElement | FakeNode | string>): void {
+    for (const item of items) {
+      this.appendChild(typeof item === 'string' ? new FakeNode(item) : item);
+    }
+  }
+
+  removeChild<T extends FakeElement | FakeNode>(child: T): T {
+    const idx = this.childNodes.indexOf(child);
+    if (idx >= 0) this.childNodes.splice(idx, 1);
+    child.parentNode = null;
+    return child;
+  }
+
+  remove(): void {
+    this.parentNode?.removeChild(this);
+  }
+
+  contains(other: FakeElement | FakeNode | null): boolean {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  addEventListener(): void {}
+  removeEventListener(): void {}
+  focus(): void {}
+  scrollIntoView(): void {}
+  getContext(): null {
+    return null;
+  }
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
+    return { left: 0, top: 0, width: 960, height: 600 };
+  }
+
+  #matchesSimple(part: string): boolean {
+    const [tagPart = '', ...classes] = part.split('.');
+    if (tagPart && this.tagName.toLowerCase() !== tagPart.toLowerCase()) return false;
+    return classes.every((c) => this.classList.contains(c));
+  }
+
+  #matchesChain(parts: readonly string[]): boolean {
+    if (!this.#matchesSimple(parts[parts.length - 1] ?? '')) return false;
+    if (parts.length === 1) return true;
+    let cur = this.parentNode;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      while (cur && !cur.#matchesSimple(parts[i] ?? '')) cur = cur.parentNode;
+      if (!cur) return false;
+      cur = cur.parentNode;
+    }
+    return true;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    const chains = selector.split(',').map((s) => s.trim().split(/\s+/));
+    const found: FakeElement[] = [];
+    const walk = (el: FakeElement) => {
+      for (const child of el.children) {
+        if (chains.some((parts) => child.#matchesChain(parts))) found.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return found;
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+function serializeElement(el: FakeElement): string {
+  const attrs = [...el.attrs.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}="${v}"`)
+    .join(' ');
+  const inner = el.childNodes
+    .map((n) => (n instanceof FakeNode ? n.text : serializeElement(n)))
+    .join('');
+  return `<${el.tagName}${attrs ? ` ${attrs}` : ''}>${inner}</${el.tagName}>`;
+}
+
+function makeData(dsl: string): PlayerData {
+  const { document: doc } = parse(dsl);
+  return { document: doc, layout: computeLayout(doc), icons: ICON_SHAPES };
+}
+
+const SAMPLE_DSL = `title "Cache Test"
+group app "App" {
+  node a "Gateway" [icon: api]
+  node b "Service" [icon: server]
+  node c "Store" [icon: database]
+}
+step "First" {
+  animate a --> b : "POST /orders"
+  static b --> c : "Pool"
+}
+step "Second" {
+  animate b --> c : "INSERT"
+}
+`;
+
+const EDITED_DSL = `title "Cache Test Edited"
+group app "App" {
+  node a "Gateway" [icon: api]
+  node b "Service" [icon: server]
+  node c "Store" [icon: database]
+}
+step "First Updated" {
+  animate a --> b : "PUT /orders"
+  static b --> c : "Pool"
+}
+step "Second" {
+  animate b --> c : "UPDATE"
+}
+`;
+
+describe('Player step view cache', () => {
+  const savedGlobals = new Map<string, unknown>();
+
+  beforeEach(() => {
+    vi.mocked(scene.resolveView).mockClear();
+    const rootDocEl = new FakeElement('html');
+    const fakeDoc = {
+      documentElement: rootDocEl,
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createTextNode: (text: string) => new FakeNode(text),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      querySelector: () => null,
+    };
+    const stubs: Record<string, unknown> = {
+      document: fakeDoc,
+      window: { addEventListener: () => {}, removeEventListener: () => {} },
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      matchMedia: () => ({ matches: false }),
+    };
+    for (const [k, v] of Object.entries(stubs)) {
+      savedGlobals.set(k, (globalThis as Record<string, unknown>)[k]);
+      (globalThis as Record<string, unknown>)[k] = v;
+    }
+  });
+
+  afterEach(() => {
+    for (const [k, v] of savedGlobals) {
+      if (v === undefined) delete (globalThis as Record<string, unknown>)[k];
+      else (globalThis as Record<string, unknown>)[k] = v;
+    }
+    savedGlobals.clear();
+  });
+
+  function mountPlayer(dsl = SAMPLE_DSL) {
+    const container = new FakeElement('div');
+    const player = new Player(container as unknown as HTMLElement, makeData(dsl));
+    return { player, container };
+  }
+
+  function sceneSnapshot(player: Player): string {
+    const world = player.getWorldElement() as unknown as FakeElement;
+    const sceneLayer = world.children[0];
+    if (!sceneLayer) throw new Error('missing scene layer');
+    return serializeElement(sceneLayer);
+  }
+
+  it('caches resolved views per step and renders the exact same view and DOM on revisits without re-running resolveView', () => {
+    const resolveSpy = vi.mocked(scene.resolveView);
+    const { player } = mountPlayer();
+    try {
+      // Initial step 0 resolved once in constructor.
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+      const step0View = player.getView();
+      const step0Dom = sceneSnapshot(player);
+      const step0Durations = [...step0View.phaseDurations];
+
+      // First visit to step 1 and overview resolves each once.
+      player.next();
+      expect(player.getStepIndex()).toBe(1);
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      const step1View = player.getView();
+      const step1Dom = sceneSnapshot(player);
+
+      player.goTo(null);
+      expect(player.getStepIndex()).toBeNull();
+      expect(resolveSpy).toHaveBeenCalledTimes(3);
+      const overviewDom = sceneSnapshot(player);
+
+      // Out-of-range index normalizes to overview and hits the cached overview entry.
+      player.goTo(99);
+      expect(player.getStepIndex()).toBeNull();
+      expect(resolveSpy).toHaveBeenCalledTimes(3);
+      expect(sceneSnapshot(player)).toBe(overviewDom);
+
+      // Simulate pacing mutated at another zoom before revisiting step 0: `#applyView` must
+      // re-run `#pace(0)` so durations are recomputed cleanly on cache hit.
+      step0View.phaseDurations[0] = 999_999;
+      if (step0View.phases[0]?.[0]) step0View.phases[0][0].durationMs = 999_999;
+
+      // Revisiting step 0 and step 1 (e.g. looping via next()/prev()) reuses cached views and
+      // produces identical SVG DOM and re-paced phase durations.
+      player.next();
+      expect(player.getStepIndex()).toBe(0);
+      expect(resolveSpy).toHaveBeenCalledTimes(3);
+      expect(player.getView()).toBe(step0View);
+      expect(sceneSnapshot(player)).toBe(step0Dom);
+      expect(player.getView().phaseDurations).toEqual(step0Durations);
+      expect(player.getView().phases[0]?.[0]?.durationMs).not.toBe(999_999);
+
+      player.next();
+      expect(player.getStepIndex()).toBe(1);
+      expect(resolveSpy).toHaveBeenCalledTimes(3);
+      expect(player.getView()).toBe(step1View);
+      expect(sceneSnapshot(player)).toBe(step1Dom);
+    } finally {
+      player.destroy();
+    }
+  });
+
+  it('keys the cache by showLabels so toggleLabels() never returns a stale view', () => {
+    const resolveSpy = vi.mocked(scene.resolveView);
+    const { player } = mountPlayer();
+    try {
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+      const labelsOffView = player.getView();
+      const labelsOffDom = sceneSnapshot(player);
+      expect(
+        labelsOffView.edges.find((e) => e.from === 'a' && e.to === 'b')?.label,
+      ).toBeUndefined();
+
+      // Turning labels on resolves fresh with showLabels: true.
+      player.toggleLabels();
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      const labelsOnView = player.getView();
+      const labelsOnDom = sceneSnapshot(player);
+      expect(labelsOnView).not.toBe(labelsOffView);
+      expect(labelsOnView.edges.find((e) => e.from === 'a' && e.to === 'b')?.label).toBe(
+        'POST /orders',
+      );
+      expect(labelsOnDom).not.toBe(labelsOffDom);
+
+      // Toggling back off and on again hits both cached entries without extra resolveView calls.
+      player.toggleLabels();
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      expect(player.getView()).toBe(labelsOffView);
+      expect(sceneSnapshot(player)).toBe(labelsOffDom);
+
+      player.toggleLabels();
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      expect(player.getView()).toBe(labelsOnView);
+      expect(sceneSnapshot(player)).toBe(labelsOnDom);
+    } finally {
+      player.destroy();
+    }
+  });
+
+  it('clears the cache in update() so edited documents always resolve fresh', () => {
+    const resolveSpy = vi.mocked(scene.resolveView);
+    const { player } = mountPlayer(SAMPLE_DSL);
+    try {
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+      const beforeView = player.getView();
+      expect(beforeView.stepTitle).toBe('First');
+      expect(beforeView.phases[0]?.[0]?.label).toBe('POST /orders');
+
+      // Populate step 1 in the cache as well.
+      player.goTo(1);
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+      expect(player.getView().phases[0]?.[0]?.label).toBe('INSERT');
+
+      // Back to step 0 (cache hit).
+      player.goTo(0);
+      expect(resolveSpy).toHaveBeenCalledTimes(2);
+
+      // Update with edited diagram: cache is cleared and step 0 resolves fresh.
+      player.update(makeData(EDITED_DSL));
+      expect(resolveSpy).toHaveBeenCalledTimes(3);
+      expect(player.getView()).not.toBe(beforeView);
+      expect(player.getView().stepTitle).toBe('First Updated');
+      expect(player.getView().phases[0]?.[0]?.label).toBe('PUT /orders');
+
+      // Step 1 was also cleared and resolves fresh with updated packet label.
+      player.goTo(1);
+      expect(resolveSpy).toHaveBeenCalledTimes(4);
+      expect(player.getView().phases[0]?.[0]?.label).toBe('UPDATE');
+
+      // Revisiting step 0 now hits the post-update cache.
+      player.goTo(0);
+      expect(resolveSpy).toHaveBeenCalledTimes(4);
+      expect(player.getView().stepTitle).toBe('First Updated');
+    } finally {
+      player.destroy();
+    }
+  });
+});

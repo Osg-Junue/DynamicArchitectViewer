@@ -68,6 +68,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - `dav export --labels` on an animated SVG (without `--still`) now fails with usage exit code `2` and writes nothing instead of silently ignoring `--labels`; `--labels` remains supported for `--still` SVG and HTML exports.
 - Parallel packets whose rails fan out tightly no longer leave a callout unplaced on top of its rail's midpoint, where it could cover another callout or a node's label. When no place within reach stays further from every rival packet's rail than its own, the callout now takes the nearest free place clear of nodes, zone names, rails, and other callouts. Phases that already placed every callout stay unchanged.
 - Placing packet callouts is faster in the preview, in exported HTML, and in exported SVGs, with every callout in the same place.
+- Returning to a step you already viewed or looping through steps in the preview and exported HTML is faster because resolved step views are reused until the diagram changes.
 
 **Documentation**
 
