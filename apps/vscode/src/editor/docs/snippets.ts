@@ -141,7 +141,7 @@ step "Primary fails" {
 }
 
 step "Clear declared badge" {
-  desc "color: none restores the declared color. An empty badge removes it for this step."
+  desc "color: none clears any declared color to the default. An empty badge removes it."
   state db [badge: "", color: none]
 }`;
 

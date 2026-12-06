@@ -52,6 +52,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - A long run of spaces or of letters in a line no longer slows the editor, the preview and `dav` down: a few patterns took time that grew with the square of the run, such as 0.75 s for each parse of a file with a line of 40,000 spaces, which runs at every edit. The checker and `dav-outline` print a line or paragraph separator (U+2028, U+2029) in a label as a space, as they do a line break, since some readers start a new line there
 - `dav format` reports a file with a string that runs over a line break, and exits with `1`, as it does for a syntax error. The formatter leaves such a file as it is, and `dav format` said it was unchanged, so `--check` passed it.
 - `dav outline`, which the reading skill runs, counts the nodes in a group that a step names, in `focus`, in `state` or at an end of a connection, as nodes the step touches, as the viewer shows them. It listed them under "Nodes no step touches", which a review of the diagram then took for nodes the steps leave out. It also prints the code of a packet as the viewer draws it: a code whose first line was indented deeper than the others kept that indentation.
+- Descriptions of `color: none` in completion details, `dav outline`, and the in-app `state` example now match the specification and renderer: `color: none` clears any declared color to the default for that step only, instead of claiming to restore the declared color.
 
 **Documentation**
 

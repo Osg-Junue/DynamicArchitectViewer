@@ -940,6 +940,16 @@ step "Fail over" {
     expect(stdout).not.toContain('Still showing:');
   });
 
+  it('reports color: none as clearing the color rather than restoring it', () => {
+    const { status, stdout } = outline(
+      fileWith(
+        'node db "DB" [color: blue, badge: "OK"]\nstep "Clear" {\n  state db [badge: "", color: none]\n}\n',
+      ),
+    );
+    expect(status).toBe(0);
+    expect(stdout).toContain('State in this step: db: badge removed, color cleared');
+  });
+
   it('prints the same content as JSON with --json', () => {
     const { status, stdout } = outline('--json', fileWith(dsl));
     expect(status).toBe(0);
