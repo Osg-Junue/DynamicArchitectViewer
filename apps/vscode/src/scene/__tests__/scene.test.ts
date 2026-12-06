@@ -1339,6 +1339,72 @@ describe('orthogonal crossing gaps in buildScene', () => {
     expect(trunkPaths.some((p) => String(p.attrs.d).includes('L 100 94 M 100 106'))).toBe(false);
   });
 
+  it('gives dashed active flows stroke-dasharray and partitions active dashed trunks without double-dot overlap', () => {
+    const simpleDoc = parse(
+      [
+        'node a "A"',
+        'node b "B"',
+        'node c "C"',
+        'step "Mixed" {',
+        '  animate a --> b : "sync"',
+        '  animate b ..> c : "async"',
+        '}',
+      ].join('\n'),
+    ).document;
+    const simpleScene = buildScene(resolveView(simpleDoc, computeLayout(simpleDoc), 0));
+    const flows = findAll(simpleScene, (e) => e.attrs.class === 'dav-flow');
+    const solidFlow = flows.find((e) => e.attrs['data-edge'] === 'a->b');
+    const dashedFlow = flows.find((e) => e.attrs['data-edge'] === 'b->c');
+    expect(solidFlow?.attrs['stroke-dasharray']).toBeUndefined();
+    expect(dashedFlow?.attrs['stroke-dasharray']).toBe('1 9');
+    const rails = findAll(simpleScene, (e) => e.attrs.class === 'dav-rail');
+    expect(rails.filter((r) => r.attrs['data-edge'] === 'b->c')).toHaveLength(1);
+    expect(rails.filter((r) => r.attrs['data-edge'] === 'a->b')).toHaveLength(0);
+
+    // Merged dashed fan-in trunk where both edges are active: shared trunk segment emits once in
+    // dav-layer-flows with comma-separated data-edge and zero collinear overlapping segments.
+    const fanInScene = buildScene(
+      emptyView([
+        {
+          ...makeEdge(
+            'a->hub',
+            [
+              { x: 40, y: 40 },
+              { x: 100, y: 40 },
+              { x: 100, y: 220 },
+            ],
+            'dashed',
+          ),
+          active: true,
+          flowColor: 'blue',
+        },
+        {
+          ...makeEdge(
+            'b->hub',
+            [
+              { x: 160, y: 80 },
+              { x: 100, y: 80 },
+              { x: 100, y: 220 },
+            ],
+            'dashed',
+          ),
+          active: true,
+          flowColor: 'green',
+        },
+      ]),
+    );
+    const trunkFlows = findAll(fanInScene, (e) => e.attrs.class === 'dav-flow');
+    expect(trunkFlows.every((f) => f.attrs['stroke-dasharray'] === '1 9')).toBe(true);
+    const sharedFlow = trunkFlows.find((f) => f.attrs['data-edge'] === 'a->hub,b->hub');
+    expect(sharedFlow).toBeDefined();
+    expect(sharedFlow?.attrs['marker-end']).toBe('url(#dav-arrow)');
+    // Resting rail shares the exact same partitioned data-edge keys so each segment hides when lit.
+    const trunkRails = findAll(fanInScene, (e) => e.attrs.class === 'dav-rail');
+    expect(trunkRails.map((r) => r.attrs['data-edge']).sort()).toEqual(
+      trunkFlows.map((f) => f.attrs['data-edge']).sort(),
+    );
+  });
+
   it('includes focused or animated empty-group endpoints inside stepFrame', () => {
     const dsl = [
       'node client "Client"',

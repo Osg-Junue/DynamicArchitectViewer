@@ -39,6 +39,7 @@ export { activeLabelFill, buildPacket };
 
 export function buildScene(view: ResolvedView, icons: IconShapes): VElement {
   const mountedMasks = view.nodes.flatMap((n) => (n.mounted ? [mountedLabelBox(n)] : []));
+  const { edges, flows } = edgeLayerElements(view.edges);
   return h(
     'g',
     { class: 'dav-scene' },
@@ -49,8 +50,8 @@ export function buildScene(view: ResolvedView, icons: IconShapes): VElement {
         .sort((a, b) => a.depth - b.depth)
         .map((g) => groupElement(g, mountedMasks)),
     ),
-    h('g', { class: 'dav-layer-edges' }, ...edgeLayerElements(view.edges)),
-    h('g', { class: 'dav-layer-flows' }, ...view.edges.map(flowElement)),
+    h('g', { class: 'dav-layer-edges' }, ...edges),
+    h('g', { class: 'dav-layer-flows' }, ...flows),
     h(
       'g',
       { class: 'dav-layer-labels' },
@@ -443,20 +444,43 @@ function formatOrthogonalRoute(e: ResolvedEdge, gapsByLine: CrossingGaps): strin
   return cmds.join(' ');
 }
 
+function railPath(
+  d: string,
+  stroke: string,
+  dash: string | undefined,
+  markerEnd: string | undefined,
+  markerStart: string | undefined,
+  cls: string,
+  edge?: string,
+): VElement {
+  return h('path', {
+    d,
+    fill: 'none',
+    stroke,
+    'stroke-dasharray': dash,
+    'stroke-linecap': 'round',
+    'marker-end': markerEnd,
+    'marker-start': markerStart,
+    class: cls,
+    'data-edge': edge || undefined,
+  });
+}
+
 function edgeElement(e: ResolvedEdge, gapsByLine?: CrossingGaps): VElement {
   return h(
     'g',
     { class: 'dav-edge', 'data-id': e.id },
-    h('path', {
-      d: gapsByLine ? formatOrthogonalRoute(e, gapsByLine) : svgPath(e.path),
-      fill: 'none',
-      stroke: paint(e.color),
-      'stroke-dasharray': e.style === 'dashed' ? '1 9' : undefined,
-      'stroke-linecap': 'round',
-      'marker-end': ARROW,
-      'marker-start': arrowStart(e),
-      class: 'dav-rail',
-    }),
+    railPath(
+      gapsByLine ? formatOrthogonalRoute(e, gapsByLine) : svgPath(e.path),
+      paint(e.color),
+      e.style === 'dashed' ? '1 9' : undefined,
+      ARROW,
+      arrowStart(e),
+      'dav-rail',
+      // Active dashed rails hide while their dotted `.dav-flow` overlay is lit so crossing gaps
+      // never expose out-of-phase grey dots between colored dots.
+      e.active && e.style === 'dashed' ? e.id : undefined,
+    ),
   );
 }
 
@@ -494,6 +518,7 @@ interface DrawPrim {
   k1: string;
   out0: AxisDir;
   in1: AxisDir;
+  flowKey?: string | undefined;
 }
 
 interface DrawnChain {
@@ -504,6 +529,7 @@ interface DrawnChain {
   endInDir: AxisDir;
   markerStart?: string;
   markerEnd?: string;
+  flowKey?: string | undefined;
 }
 
 interface MergedStraight {
@@ -516,6 +542,7 @@ interface MergedStraight {
   emphasized: boolean;
   hasCornerLo: boolean;
   hasCornerHi: boolean;
+  flowKey?: string | undefined;
 }
 
 interface OrthogonalEdgeInfo {
@@ -599,12 +626,14 @@ function mergeComponentStraights(
   if (!first) return [];
   const style = first.edge.style;
   const emphasized = first.edge.color !== THEME_COLOR.edge;
+  const splitActive = style === 'dashed' && infos.length > 1 && infos.some((i) => i.edge.active);
   const cornerEnds = new Set<string>();
   const byLine = new Map<
     string,
-    { axis: 'h' | 'v'; fixedKey: number; segs: Array<[number, number]> }
+    { axis: 'h' | 'v'; fixedKey: number; segs: Array<[number, number, string]> }
   >();
   for (const info of infos) {
+    const aid = splitActive && info.edge.active ? info.edge.id : '';
     for (const c of info.corners) {
       cornerEnds.add(ptKey(c.from));
       cornerEnds.add(ptKey(c.to));
@@ -616,24 +645,34 @@ function mergeComponentStraights(
         entry = { axis: s.axis, fixedKey: s.fixedKey, segs: [] };
         byLine.set(key, entry);
       }
-      entry.segs.push([s.lo, s.hi]);
+      entry.segs.push([s.lo, s.hi, aid]);
     }
   }
   const out: MergedStraight[] = [];
   for (const { axis, fixedKey, segs } of byLine.values()) {
-    segs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    const merged: Array<[number, number]> = [];
+    const merged: Array<[number, number, string | undefined]> = [];
+    const ptSet = new Set<number>();
     for (const [lo, hi] of segs) {
+      ptSet.add(lo);
+      ptSet.add(hi);
+    }
+    const pts = [...ptSet].sort((a, b) => a - b);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i] as number;
+      const b = pts[i + 1] as number;
+      if (b - a <= 0.05) continue;
+      const mid = (a + b) / 2;
+      const hit = segs.filter(([lo, hi]) => lo <= mid && mid <= hi);
+      if (hit.length === 0) continue;
+      const key = splitActive
+        ? [...new Set(hit.map((s) => s[2]).filter(Boolean))].join(',')
+        : undefined;
       const prev = merged[merged.length - 1];
-      if (prev && lo <= prev[1] + 0.15) {
-        prev[1] = Math.max(prev[1], hi);
-      } else {
-        merged.push([lo, hi]);
-      }
+      if (prev && Math.abs(prev[1] - a) <= 0.15 && prev[2] === key) prev[1] = b;
+      else merged.push([a, b, key]);
     }
     const fixed = fixedKey / 10;
-    for (const [lo, hi] of merged) {
-      if (hi - lo <= 0.05) continue;
+    for (const [lo, hi, flowKey] of merged) {
       const pLo: Point = axis === 'h' ? { x: lo, y: fixed } : { x: fixed, y: lo };
       const pHi: Point = axis === 'h' ? { x: hi, y: fixed } : { x: fixed, y: hi };
       out.push({
@@ -646,6 +685,7 @@ function mergeComponentStraights(
         emphasized,
         hasCornerLo: cornerEnds.has(ptKey(pLo)),
         hasCornerHi: cornerEnds.has(ptKey(pHi)),
+        flowKey,
       });
     }
   }
@@ -777,8 +817,8 @@ function formatChainPath(
   chain: DrawnChain,
   style: ResolvedEdge['style'],
   emphasized: boolean,
-  gapsByLine: CrossingGaps,
-  protectedByLine: ReadonlyMap<string, readonly Interval[]>,
+  gapsByLine?: CrossingGaps,
+  protectedByLine?: ReadonlyMap<string, readonly Interval[]>,
 ): string {
   const first = chain.segs[0];
   if (!first) return '';
@@ -787,6 +827,10 @@ function formatChainPath(
     const seg = chain.segs[i] as DrawPrim;
     if (seg.via) {
       cmds.push(`Q ${fmtPt(seg.via)} ${fmtPt(seg.p1)}`);
+      continue;
+    }
+    if (!gapsByLine) {
+      cmds.push(`L ${fmtPt(seg.p1)}`);
       continue;
     }
     const marginStart =
@@ -809,7 +853,7 @@ function formatChainPath(
     const lineKey = `${isH ? 'h' : 'v'}:${Math.round((isH ? seg.p0.y : seg.p0.x) * 10)}`;
     const segLo = isH ? Math.min(seg.p0.x, seg.p1.x) : Math.min(seg.p0.y, seg.p1.y);
     const segHi = isH ? Math.max(seg.p0.x, seg.p1.x) : Math.max(seg.p0.y, seg.p1.y);
-    const lineProt = protectedByLine.get(lineKey);
+    const lineProt = protectedByLine?.get(lineKey);
     const interiorProt = lineProt?.filter(([pLo, pHi]) => pHi > segLo + 0.5 && pLo < segHi - 0.5);
     cmds.push(
       ...emitStraightCmds(
@@ -831,37 +875,54 @@ function formatChainPath(
  * Renders a connected component of overlapping same-`(style, color)` rails with collinear trunk
  * segments, shared rounded corners, and coincident arrowheads deduplicated so dashed/dotted
  * trunks (`stroke-dasharray: 1 9`) stay evenly spaced with zero double-ink overlap.
+ *
+ * When a dashed trunk contains active edges, segments and corners are partitioned by covering
+ * active edge IDs so resting grey dots hide when lit and colored `.dav-flow` dots draw once.
  */
 function mergedTrunkElement(
   infos: readonly OrthogonalEdgeInfo[],
   mergedStraights: readonly MergedStraight[],
   gapsByLine: CrossingGaps,
+  flows: VElement[],
 ): VElement {
   const first = infos[0] as OrthogonalEdgeInfo;
-  const style = first.edge.style;
-  const color = first.edge.color;
-
+  const { style, color } = first.edge;
+  const hasActiveDashed = style === 'dashed' && infos.some((i) => i.edge.active);
   const prims: DrawPrim[] = [];
-  for (const { axis, fixedKey, lo, hi } of mergedStraights) {
+  for (const { axis, fixedKey, lo, hi, flowKey } of mergedStraights) {
     const fixed = fixedKey / 10;
     const p0: Point = axis === 'h' ? { x: round(lo), y: fixed } : { x: fixed, y: round(lo) };
     const p1: Point = axis === 'h' ? { x: round(hi), y: fixed } : { x: fixed, y: round(hi) };
     const dir: AxisDir = axis === 'h' ? [1, 0] : [0, 1];
-    prims.push({ p0, p1, k0: ptKey(p0), k1: ptKey(p1), out0: dir, in1: dir });
+    prims.push({ p0, p1, k0: ptKey(p0), k1: ptKey(p1), out0: dir, in1: dir, flowKey });
   }
 
-  const seenCorners = new Set<string>();
+  const seenCorners = new Map<string, DrawPrim>();
   for (const info of infos) {
+    const aid = hasActiveDashed && info.edge.active ? info.edge.id : '';
     for (const c of info.corners) {
       const ka = ptKey(c.from);
       const kv = ptKey(c.via);
       const kb = ptKey(c.to);
       const canon = ka <= kb ? `${ka}|${kv}|${kb}` : `${kb}|${kv}|${ka}`;
-      if (seenCorners.has(canon)) continue;
-      seenCorners.add(canon);
-      const out0: AxisDir = [Math.sign(c.via.x - c.from.x), Math.sign(c.via.y - c.from.y)];
-      const in1: AxisDir = [Math.sign(c.to.x - c.via.x), Math.sign(c.to.y - c.via.y)];
-      prims.push({ p0: c.from, via: c.via, p1: c.to, k0: ka, k1: kb, out0, in1 });
+      let prim = seenCorners.get(canon);
+      if (!prim) {
+        const out0: AxisDir = [Math.sign(c.via.x - c.from.x), Math.sign(c.via.y - c.from.y)];
+        const in1: AxisDir = [Math.sign(c.to.x - c.via.x), Math.sign(c.to.y - c.via.y)];
+        prim = {
+          p0: c.from,
+          via: c.via,
+          p1: c.to,
+          k0: ka,
+          k1: kb,
+          out0,
+          in1,
+          flowKey: hasActiveDashed ? '' : undefined,
+        };
+        seenCorners.set(canon, prim);
+        prims.push(prim);
+      }
+      if (aid) prim.flowKey = prim.flowKey ? `${prim.flowKey},${aid}` : aid;
     }
   }
 
@@ -914,6 +975,7 @@ function mergedTrunkElement(
     const other = list[0] === curIdx ? (list[1] as number) : (list[0] as number);
     if (other === curIdx || used?.[other]) return undefined;
     const op = prims[other] as DrawPrim;
+    if ((prims[curIdx] as DrawPrim).flowKey !== op.flowKey) return undefined;
     const fromStart = op.k0 === endKey;
     const o = orient(other, fromStart);
     return sameDir(inDir, o.out0) ? { idx: other, fromStart } : undefined;
@@ -944,6 +1006,7 @@ function mergedTrunkElement(
       startOutDir: firstSeg.out0,
       endKey: curEndKey,
       endInDir: curInDir,
+      flowKey: (prims[startIdx] as DrawPrim).flowKey,
     });
   };
 
@@ -963,8 +1026,19 @@ function mergedTrunkElement(
   }
 
   // Deduplicate arrowheads and attach to matching chain endpoints.
-  const seenArrows = new Set<string>();
+  const arrows = new Map<string, { a: ArrowTip; key: string }>();
+  for (const info of infos) {
+    const aid = hasActiveDashed && info.edge.active ? info.edge.id : '';
+    for (const a of info.arrows) {
+      const k = `${a.tipKey}|${a.dir[0]},${a.dir[1]}`;
+      const cur = arrows.get(k);
+      if (!cur) arrows.set(k, { a, key: aid });
+      else if (aid) cur.key = cur.key ? `${cur.key},${aid}` : aid;
+    }
+  }
   const stubPaths: VElement[] = [];
+  const flowStroke = (k: string) =>
+    paint(infos.find((i) => i.edge.id === k.split(',')[0])?.edge.flowColor ?? DEFAULT_FLOW_COLOR);
   const protectedByLine = new Map<string, Interval[]>();
   const addProtected = (lineKey: string, lo: number, hi: number) => {
     let list = protectedByLine.get(lineKey);
@@ -991,58 +1065,54 @@ function mergedTrunkElement(
   const stroke = paint(color);
   const dash = style === 'dashed' ? '1 9' : undefined;
   const emphasized = color !== THEME_COLOR.edge;
-  for (const info of infos) {
-    for (const a of info.arrows) {
-      const aKey = `${a.tipKey}|${a.dir[0]},${a.dir[1]}`;
-      if (seenArrows.has(aKey)) continue;
-      seenArrows.add(aKey);
-      const endMatch = chains.find(
-        (c) => !c.markerEnd && c.endKey === a.tipKey && sameDir(c.endInDir, a.dir),
-      );
-      if (endMatch) {
-        endMatch.markerEnd = ARROW;
-        continue;
-      }
-      const startMatch = chains.find(
-        (c) => !c.markerStart && c.startKey === a.tipKey && sameDir(c.startOutDir, revDir(a.dir)),
-      );
-      if (startMatch) {
-        startMatch.markerStart = ARROW;
-        continue;
-      }
-      const tail: Point = { x: a.tip.x - a.dir[0] * 0.1, y: a.tip.y - a.dir[1] * 0.1 };
-      const isH = a.dir[1] === 0;
-      const lineKey = `${isH ? 'h' : 'v'}:${Math.round((isH ? a.tip.y : a.tip.x) * 10)}`;
-      const tipCoord = isH ? a.tip.x : a.tip.y;
-      const dirSign = isH ? a.dir[0] : a.dir[1];
-      addProtected(lineKey, tipCoord - dirSign * CROSSING_ARROW_CLEAR, tipCoord);
-      stubPaths.push(
-        h('path', {
-          d: `M ${fmtPt(tail)} L ${fmtPt(a.tip)}`,
-          fill: 'none',
-          stroke,
-          'stroke-linecap': 'round',
-          'marker-end': ARROW,
-          class: 'dav-rail',
-        }),
-      );
+  const emit = (
+    d: string,
+    flowD: string,
+    ds: string | undefined,
+    mEnd: string | undefined,
+    mStart: string | undefined,
+    key?: string,
+  ) => {
+    if (key) flows.push(railPath(flowD, flowStroke(key), ds, mEnd, mStart, 'dav-flow', key));
+    return railPath(d, stroke, ds, mEnd, mStart, 'dav-rail', key);
+  };
+  for (const { a, key } of arrows.values()) {
+    const endMatch = chains.find(
+      (c) => !c.markerEnd && c.endKey === a.tipKey && sameDir(c.endInDir, a.dir),
+    );
+    if (endMatch) {
+      endMatch.markerEnd = ARROW;
+      continue;
     }
+    const startMatch = chains.find(
+      (c) => !c.markerStart && c.startKey === a.tipKey && sameDir(c.startOutDir, revDir(a.dir)),
+    );
+    if (startMatch) {
+      startMatch.markerStart = ARROW;
+      continue;
+    }
+    const tail: Point = { x: a.tip.x - a.dir[0] * 0.1, y: a.tip.y - a.dir[1] * 0.1 };
+    const isH = a.dir[1] === 0;
+    const lineKey = `${isH ? 'h' : 'v'}:${Math.round((isH ? a.tip.y : a.tip.x) * 10)}`;
+    const tipCoord = isH ? a.tip.x : a.tip.y;
+    const dirSign = isH ? a.dir[0] : a.dir[1];
+    addProtected(lineKey, tipCoord - dirSign * CROSSING_ARROW_CLEAR, tipCoord);
+    const stubD = `M ${fmtPt(tail)} L ${fmtPt(a.tip)}`;
+    stubPaths.push(emit(stubD, stubD, undefined, ARROW, undefined, key));
   }
 
   return h(
     'g',
     { class: 'dav-edge dav-edge-trunk', 'data-ids': infos.map((i) => i.edge.id).join(',') },
     ...chains.map((c) =>
-      h('path', {
-        d: formatChainPath(c, style, emphasized, gapsByLine, protectedByLine),
-        fill: 'none',
-        stroke,
-        'stroke-dasharray': dash,
-        'stroke-linecap': 'round',
-        'marker-end': c.markerEnd,
-        'marker-start': c.markerStart,
-        class: 'dav-rail',
-      }),
+      emit(
+        formatChainPath(c, style, emphasized, gapsByLine, protectedByLine),
+        c.flowKey ? formatChainPath(c, style, emphasized) : '',
+        dash,
+        c.markerEnd,
+        c.markerStart,
+        c.flowKey,
+      ),
     ),
     ...stubPaths,
   );
@@ -1069,7 +1139,10 @@ function resolvedEdgesTrunkCompat(a: ResolvedEdge, b: ResolvedEdge): boolean {
  * while edges of identical `(style, color)` that overlap collinearly along a shared trunk are
  * deduplicated per connected component so dashed/solid trunks render crisply once.
  */
-function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
+function edgeLayerElements(edges: readonly ResolvedEdge[]): {
+  edges: VElement[];
+  flows: VElement[];
+} {
   const buckets = new Map<string, OrthogonalEdgeInfo[]>();
   const orthByIdx = new Map<number, OrthogonalEdgeInfo>();
   edges.forEach((e, idx) => {
@@ -1157,6 +1230,7 @@ function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
 
   const emitted = new Set<number>();
   const out: VElement[] = [];
+  const flows: VElement[] = [];
   edges.forEach((e, idx) => {
     if (!orthByIdx.has(idx)) {
       out.push(edgeElement(e));
@@ -1170,9 +1244,14 @@ function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
     }
     if (emitted.has(r)) return;
     emitted.add(r);
-    out.push(mergedTrunkElement(comp, compStraights.get(r) ?? [], gapsByLine));
+    out.push(mergedTrunkElement(comp, compStraights.get(r) ?? [], gapsByLine, flows));
   });
-  return out;
+  edges.forEach((e, idx) => {
+    if (e.style === 'dashed' && (comps.get(find(idx))?.length ?? 0) >= 2) return;
+    const flow = flowElement(e);
+    if (flow) flows.push(flow);
+  });
+  return { edges: out, flows };
 }
 
 /**
@@ -1181,16 +1260,15 @@ function edgeLayerElements(edges: readonly ResolvedEdge[]): VElement[] {
  */
 function flowElement(e: ResolvedEdge): VElement | null {
   if (!e.active) return null;
-  return h('path', {
-    d: svgPath(e.path),
-    fill: 'none',
-    stroke: e.flowColor ? paint(e.flowColor) : DEFAULT_FLOW_COLOR,
-    'stroke-linecap': 'round',
-    'marker-end': ARROW,
-    'marker-start': arrowStart(e),
-    class: 'dav-flow',
-    'data-edge': e.id,
-  });
+  return railPath(
+    svgPath(e.path),
+    paint(e.flowColor ?? DEFAULT_FLOW_COLOR),
+    e.style === 'dashed' ? '1 9' : undefined,
+    ARROW,
+    arrowStart(e),
+    'dav-flow',
+    e.id,
+  );
 }
 
 function edgeLabelElement(e: ResolvedEdge): VElement | null {
