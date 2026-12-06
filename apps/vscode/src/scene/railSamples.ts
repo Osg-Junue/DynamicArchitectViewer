@@ -2,9 +2,14 @@
 import type { Rect } from '../layout';
 import type { Point } from './geometry';
 
+/** `Math.hypot(dx, dy)` for non-negative values, skipping `Math.hypot` when either axis is zero. */
+function hypot0(dx: number, dy: number): number {
+  return dx === 0 ? dy : dy === 0 ? dx : Math.hypot(dx, dy);
+}
+
 /** Distance from a point to a rectangle; zero inside it. */
 export function reach(rect: Rect, p: Point): number {
-  return Math.hypot(
+  return hypot0(
     Math.max(rect.x - p.x, 0, p.x - (rect.x + rect.width)),
     Math.max(rect.y - p.y, 0, p.y - (rect.y + rect.height)),
   );
@@ -63,6 +68,10 @@ function firstAtLeast(values: readonly number[], v: number): number {
 
 /** The least of `max(lo - v, 0, v - hi)` over ascending `values`, as `reach` works it out. */
 function spanGap(values: readonly number[], lo: number, hi: number): number {
+  const first = values[0];
+  if (first !== undefined && hi < first) return first - hi;
+  const last = values[values.length - 1];
+  if (last !== undefined && lo > last) return lo - last;
   const i = firstAtLeast(values, lo);
   const after = values[i];
   if (after !== undefined && after <= hi) return 0;
@@ -73,20 +82,33 @@ function spanGap(values: readonly number[], lo: number, hi: number): number {
   return best;
 }
 
-/** How near a rectangle the nearest of the samples that `runs` groups is. */
-export function nearestRun(rect: Rect, runs: Runs): number {
+/**
+ * How near a rectangle the nearest of the samples that `runs` groups is.
+ * When `ceiling` is given, samples at distance `>= ceiling` are skipped and the result is capped at
+ * `ceiling`; whenever the true distance is `< ceiling`, the return value is exact.
+ */
+export function nearestRun(rect: Rect, runs: Runs, ceiling = Number.POSITIVE_INFINITY): number {
   const right = rect.x + rect.width;
   const bottom = rect.y + rect.height;
-  let best = Number.POSITIVE_INFINITY;
+  let best = ceiling;
   for (const run of runs.level) {
     const dy = Math.max(rect.y - run.at, 0, run.at - bottom);
-    best = Math.min(best, Math.hypot(spanGap(run.along, rect.x, right), dy));
+    if (dy >= best) continue;
+    const dx = spanGap(run.along, rect.x, right);
+    if (dx < best) best = Math.min(best, hypot0(dx, dy));
   }
   for (const run of runs.upright) {
     const dx = Math.max(rect.x - run.at, 0, run.at - right);
-    best = Math.min(best, Math.hypot(dx, spanGap(run.along, rect.y, bottom)));
+    if (dx >= best) continue;
+    const dy = spanGap(run.along, rect.y, bottom);
+    if (dy < best) best = Math.min(best, hypot0(dx, dy));
   }
-  for (const p of runs.loose) best = Math.min(best, reach(rect, p));
+  for (const p of runs.loose) {
+    const dx = Math.max(rect.x - p.x, 0, p.x - right);
+    if (dx >= best) continue;
+    const dy = Math.max(rect.y - p.y, 0, p.y - bottom);
+    if (dy < best) best = Math.min(best, hypot0(dx, dy));
+  }
   return best;
 }
 
@@ -139,7 +161,7 @@ export function boundsOfPoints(points: readonly Point[]): Bounds {
  * `nearestRun` cannot come out below some value.
  */
 export function reachBounds(rect: Rect, b: Bounds): number {
-  return Math.hypot(
+  return hypot0(
     Math.max(rect.x - b.maxX, 0, b.minX - (rect.x + rect.width)),
     Math.max(rect.y - b.maxY, 0, b.minY - (rect.y + rect.height)),
   );

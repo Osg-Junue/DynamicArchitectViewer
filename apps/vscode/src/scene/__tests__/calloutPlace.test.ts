@@ -786,3 +786,155 @@ describe('the border of a zone', () => {
     expect(at.y).toBeLessThan(148);
   });
 });
+
+describe('exactness and determinism of accelerated callout placement', () => {
+  const route = (...points: Array<[number, number]>): Route => ({
+    points: points.map(([x, y]) => ({ x, y })),
+  });
+  const makePacket = (to: string, label: string, path: Route): Packet => ({
+    from: 'src',
+    to,
+    fromLabel: 'Src',
+    toLabel: to,
+    label,
+    color: DEFAULT_FLOW_COLOR,
+    path,
+    roundTrip: false,
+    durationMs: 2000,
+  });
+
+  it('stays deterministic across repeated calls, cached rails, duplicated rails, and negative cell boundaries', () => {
+    // Place rails and closed obstacles directly on 64px spatial-grid boundaries (including negative
+    // coordinates) with a mix of rival, alongside, and unrelated step rails.
+    const r0 = route([-128, -64], [0, -64], [0, 0], [192, 0]);
+    const r1 = route([-128, -64], [0, -64], [0, 0], [192, 0]); // alongside r0
+    const r2 = route([-64, 64], [192, 64]);
+    const r3 = route([-64, 128], [192, 128]);
+    const extra = route([-64, 192], [256, 192]);
+    const closed: Rect[] = [
+      { x: -64, y: -128, width: 64, height: 64 },
+      { x: 64, y: -64, width: 64, height: 64 },
+      { x: 0, y: 64, width: 64, height: 64 },
+    ];
+    const cells: Rect[] = [{ x: -128, y: 0, width: 64, height: 64 }];
+    const zones: Rect[] = [{ x: -192, y: -192, width: 512, height: 448 }];
+    const dimmedBodies: Rect[] = [{ x: 128, y: -128, width: 64, height: 64 }];
+
+    const runWith = (cloneAll: boolean, duplicateRails: boolean) => {
+      const mk = (r: Route) => (cloneAll ? { points: r.points.map((p) => ({ ...p })) } : r);
+      const p0 = makePacket('a', 'Primary Call', mk(r0));
+      const p1 = makePacket('b', 'Alongside Reply', mk(r1));
+      const p2 = makePacket('c', 'Parallel One', mk(r2));
+      const p3 = makePacket('d', 'Parallel Two', mk(r3));
+      const phase = [p0, p1, p2, p3];
+      const baseRails = [p0.path, p1.path, p2.path, p3.path, mk(extra)];
+      const around = {
+        closed: cloneAll ? closed.map((c) => ({ ...c })) : closed,
+        cells,
+        zones,
+        dimmedBodies,
+        rails: duplicateRails ? [...baseRails, ...baseRails] : baseRails,
+      };
+      placePhaseCallouts(phase, around);
+      return phase.map((p) => p.calloutAt);
+    };
+
+    const cold = runWith(true, false);
+    const warm = runWith(false, false);
+    const warmAgain = runWith(false, false);
+    const deduped = runWith(false, true);
+    for (const at of cold) expect(at).toBeDefined();
+    expect(warm).toEqual(cold);
+    expect(warmAgain).toEqual(cold);
+    expect(deduped).toEqual(cold);
+  });
+
+  it('preserves leveling, byOther fallback, and tight parallel fallback deterministically', () => {
+    // 1. Leveling: two side-by-side parallel rails offset by 8px so moving the second callout away
+    //    from its own rail to align with the first stays free and within LEVEL_REACH and LEVEL_COST.
+    const leftRail = route([0, 100], [180, 100]);
+    const rightRail = route([360, 92], [540, 92]);
+    const runLevel = (fresh: boolean) => {
+      const l = fresh ? { points: leftRail.points.map((p) => ({ ...p })) } : leftRail;
+      const r = fresh ? { points: rightRail.points.map((p) => ({ ...p })) } : rightRail;
+      const p0 = makePacket('l', 'Left', l);
+      const p1 = makePacket('r', 'Right', r);
+      placePhaseCallouts([p0, p1], { closed: [], cells: [], zones: [], rails: [l, r] });
+      return [p0.calloutAt, p1.calloutAt] as const;
+    };
+    const [lvl0, lvl1] = runLevel(true);
+    expect(lvl0).toBeDefined();
+    expect(lvl1).toBeDefined();
+    expect(lvl1?.y).toBe(lvl0?.y);
+    expect(runLevel(false)).toEqual([lvl0, lvl1]);
+
+    // 2. byOther placement: only room is past another step line; fresh and cached runs match.
+    const ownLine = route([0, 100], [300, 100]);
+    const otherLine = route([0, 150], [300, 150]);
+    const byOtherClosed: Rect[] = [
+      { x: -1000, y: -1000, width: 2300, height: 1070 },
+      { x: -1000, y: 70, width: 1000, height: 2000 },
+      { x: 300, y: 70, width: 1000, height: 2000 },
+    ];
+    const runByOther = (fresh: boolean) => {
+      const o = fresh ? { points: ownLine.points.map((p) => ({ ...p })) } : ownLine;
+      const t = fresh ? { points: otherLine.points.map((p) => ({ ...p })) } : otherLine;
+      const p = makePacket('b', 'Scan', o);
+      placePhaseCallouts([p], {
+        closed: fresh ? byOtherClosed.map((c) => ({ ...c })) : byOtherClosed,
+        cells: [],
+        zones: [],
+        rails: [o, t],
+      });
+      return p.calloutAt;
+    };
+    const byOtherCold = runByOther(true);
+    expect(byOtherCold).toBeDefined();
+    expect(byOtherCold?.y).toBeGreaterThan(150);
+    expect(runByOther(false)).toEqual(byOtherCold);
+
+    // 3. Tight parallel fallback + leveling: four densely packed parallel rails where inner rails
+    //    cannot keep OWN_RAIL_MARGIN from their neighbours, forcing the fallback path.
+    const denseRails = [0, 24, 48, 72].map((dy) => route([-20, 100 + dy], [320, 100 + dy]));
+    const runDense = (fresh: boolean) => {
+      const rails = denseRails.map((r) =>
+        fresh ? { points: r.points.map((p) => ({ ...p })) } : r,
+      );
+      const phase = rails.map((r, i) => makePacket(`n${i}`, `Flow ${i}`, r));
+      placePhaseCallouts(phase, {
+        closed: [{ x: 100, y: 15, width: 100, height: 60 }],
+        cells: [],
+        zones: [],
+        rails,
+      });
+      return phase;
+    };
+    const denseCold = runDense(true);
+    const denseWarm = runDense(false);
+    expect(denseWarm.map((p) => p.calloutAt)).toEqual(denseCold.map((p) => p.calloutAt));
+    const denseRects = denseCold.map((p) => {
+      expect(p.calloutAt).toBeDefined();
+      const box = computePacketCalloutBox(p);
+      if (!box) throw new Error('expected callout box');
+      return calloutRect(box);
+    });
+    for (let i = 0; i < denseRects.length; i++) {
+      for (let j = i + 1; j < denseRects.length; j++) {
+        expect(rectOverlaps(denseRects[i] as Rect, denseRects[j] as Rect)).toBe(false);
+      }
+    }
+
+    // 3. Multi-phase real diagram with labels on & off stays identical across fresh and warm calls.
+    const doc = parse(readExample('04-enterprise-zero-trust-payment.dav')).document;
+    const layoutA = computeLayout(doc);
+    const layoutB = computeLayout(doc);
+    for (const showLabels of [false, true]) {
+      for (let s = 0; s < doc.steps.length; s++) {
+        const viewA = resolveView(doc, layoutA, s, showLabels ? { showLabels: true } : undefined);
+        const viewB = resolveView(doc, layoutB, s, showLabels ? { showLabels: true } : undefined);
+        const coords = (v: typeof viewA) => v.phases.map((ph) => ph.map((p) => p.calloutAt));
+        expect(coords(viewB)).toEqual(coords(viewA));
+      }
+    }
+  });
+});

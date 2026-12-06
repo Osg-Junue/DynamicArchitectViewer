@@ -9,7 +9,7 @@
  *    stations line up and nothing is spread further than it has to be.
  */
 import type { DavDocument } from '../model/types';
-import { Engine } from './flow/engine';
+import { Engine, type EngineOptions } from './flow/engine';
 import {
   type Counted,
   type Drawn,
@@ -23,7 +23,7 @@ import { polishOrder } from './flow/polish';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
 import { getQuickRailEvaluator, getRailEvaluator } from './routerHook';
 
-export { Engine } from './flow/engine';
+export { Engine, type EngineOptions } from './flow/engine';
 export type { Counted, FlowLayoutStats } from './flow/judge';
 export { buildModel } from './flow/model';
 export { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
@@ -71,6 +71,7 @@ export function computeFlowLayout(
   doc: DavDocument,
   params: Partial<FlowParams> = {},
   stats?: FlowLayoutStats,
+  options?: EngineOptions,
 ): Layout {
   const prm = { ...DEFAULT_FLOW_PARAMS, ...params };
   const model = buildModel(doc, prm);
@@ -88,14 +89,14 @@ export function computeFlowLayout(
     return x1 < x0 ? 1 : Math.max(1, (x1 - x0) / prm.fitW, (y1 - y0) / prm.fitH);
   };
   const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Layout => {
-    const plain = layoutOnce({ ...p, fold: 0 }, into, Boolean(others), model);
+    const plain = layoutOnce({ ...p, fold: 0 }, into, Boolean(others), model, options);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain.layout) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
       if (others) plain.collectOthers(others);
       return plain.layout;
     }
     const folded: FlowLayoutStats = {};
-    const fitted = layoutOnce(p, folded, Boolean(others), model);
+    const fitted = layoutOnce(p, folded, Boolean(others), model, options);
     if (over(fitted.layout) >= over(plain.layout) - 1e-6) {
       if (others) plain.collectOthers(others);
       return plain.layout;
@@ -198,9 +199,10 @@ function layoutOnce(
   stats: FlowLayoutStats,
   wantOthers: boolean,
   model: Model,
+  options?: EngineOptions,
 ): { layout: Layout; collectOthers: (into: Tried[]) => void } {
   const own: FlowLayoutStats = {};
-  const base = layoutWith(prm, false, own, wantOthers, model);
+  const base = layoutWith(prm, false, own, wantOthers, model, options);
   Object.assign(stats, own);
   return {
     layout: base.layout,
@@ -212,7 +214,7 @@ function layoutOnce(
         // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
         const lateStats: FlowLayoutStats = {};
         const more: Tried[] = [];
-        const late = layoutWith(prm, true, lateStats, true, model);
+        const late = layoutWith(prm, true, lateStats, true, model, options);
         late.collectOthers(more);
         const sides = lateStats.mountSides;
         into.unshift({
@@ -237,9 +239,10 @@ function layoutWith(
   stats: FlowLayoutStats,
   wantOthers: boolean,
   model: Model,
+  options?: EngineOptions,
 ): { layout: Layout; collectOthers: (into: Tried[]) => void } {
   // its own values: they are switched while the second picture is made
-  const eng = new Engine(model, { ...prm });
+  const eng = new Engine(model, { ...prm }, options);
   const names = ['left', 'right', 'top', 'bottom'] as const;
   const late = lineFirst && eng.alike.length > 0;
   /** Arranges with `first`, then, where groups are written `like`, applies that rule to the arrangement. */

@@ -8,7 +8,6 @@ import {
   type Runs,
   reach,
   reachBounds,
-  runsEnter,
   runsOf,
 } from './railSamples';
 import type { Packet } from './resolve';
@@ -99,16 +98,41 @@ const SAMPLE_SPACING = 10;
 /** Callouts of one phase whose edges are this close are set level, if that costs this little. */
 const LEVEL_REACH = 30;
 const LEVEL_COST = 14;
+/** Grid bucket width for spatial pre-filtering of closed areas and rail samples. */
+const CELL = 64;
 
-function samples(rail: Rail): Point[] {
-  const count = Math.max(8, Math.ceil(railLength(rail) / SAMPLE_SPACING));
-  return Array.from({ length: count + 1 }, (_, i) => pointAt(rail, i / count));
+interface Sampled {
+  points: Point[];
+  bounds: Bounds;
+  runs: Runs;
+  along: WeakMap<Sampled, boolean>;
+}
+
+/** A rail's samples, bounds, and runs, computed once for as long as the rail is kept. */
+const sampledRails = new WeakMap<Rail, Sampled>();
+
+function sampledOf(rail: Rail): Sampled {
+  let s = sampledRails.get(rail);
+  if (!s) {
+    const count = Math.max(8, Math.ceil(railLength(rail) / SAMPLE_SPACING));
+    const points = Array.from({ length: count + 1 }, (_, i) => pointAt(rail, i / count));
+    s = { points, bounds: boundsOfPoints(points), runs: runsOf(points), along: new WeakMap() };
+    sampledRails.set(rail, s);
+  }
+  return s;
 }
 
 /** Whether two rails run together all the way: the shorter never leaves the side of the longer. */
-function alongside(a: readonly Point[], b: readonly Point[]): boolean {
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  return short.every((p) => long.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < OWN_RAIL_MARGIN));
+function alongside(a: Sampled, b: Sampled): boolean {
+  if (a === b) return true;
+  let v = a.along.get(b);
+  if (v === undefined) {
+    const [short, long] =
+      a.points.length <= b.points.length ? [a.points, b.points] : [b.points, a.points];
+    v = short.every((p) => long.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < OWN_RAIL_MARGIN));
+    a.along.set(b, v);
+  }
+  return v;
 }
 
 /** The callout is clear of the zone, or wholly inside it. */
@@ -122,46 +146,76 @@ function respectsZone(rect: Rect, zone: Rect): boolean {
   );
 }
 
+const cellKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + cy + 32768;
+
+function putCell<T>(grid: Map<number, T[]>, k: number, item: T): void {
+  const list = grid.get(k);
+  if (list) list.push(item);
+  else grid.set(k, [item]);
+}
+
+function visitRect(rect: Rect, visit: (key: number) => unknown): boolean {
+  const x1 = Math.floor((rect.x + rect.width) / CELL);
+  const y1 = Math.floor((rect.y + rect.height) / CELL);
+  for (let cx = Math.floor(rect.x / CELL); cx <= x1; cx++) {
+    for (let cy = Math.floor(rect.y / CELL); cy <= y1; cy++) {
+      if (visit(cellKey(cx, cy))) return true;
+    }
+  }
+  return false;
+}
+
+const closedGrids = new WeakMap<readonly Rect[], Map<number, Rect[]>>();
+
+interface Candidate {
+  rect: Rect;
+  base: number;
+  gap: number;
+}
+
+const compareCandidate = (a: Candidate, b: Candidate): number =>
+  a.base - b.base || a.rect.y - b.rect.y || a.rect.x - b.rect.x;
+
+function siftDown(heap: Candidate[], i0: number): void {
+  const n = heap.length;
+  let i = i0;
+  const item = heap[i] as Candidate;
+  for (;;) {
+    let c = 2 * i + 1;
+    if (c >= n) break;
+    if (c + 1 < n && compareCandidate(heap[c + 1] as Candidate, heap[c] as Candidate) < 0) c++;
+    if (compareCandidate(heap[c] as Candidate, item) >= 0) break;
+    heap[i] = heap[c] as Candidate;
+    i = c;
+  }
+  heap[i] = item;
+}
+
 export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurroundings): void {
   for (const packet of phase) delete packet.calloutAt;
   const { closed, cells, zones, dimmedBodies = [] } = around;
-  // Each rail sampled once, so that a packet's samples are the same array wherever they are used.
-  const sampled = new Map<Rail, Point[]>();
-  const sampleOf = (rail: Rail): Point[] => {
-    let points = sampled.get(rail);
-    if (!points) {
-      points = samples(rail);
-      sampled.set(rail, points);
-    }
-    return points;
-  };
   const entries = phase
     .flatMap((packet, index) => {
       const box = computePacketCalloutBox(packet);
-      return box ? [{ packet, index, size: calloutRect(box), own: sampleOf(packet.path) }] : [];
+      return box ? [{ packet, index, size: calloutRect(box), own: sampledOf(packet.path) }] : [];
     })
     // The shortest rails first: they leave the least choice.
-    .sort((a, b) => a.own.length - b.own.length || a.index - b.index);
-  const rails = around.rails.map(sampleOf);
-  // The bounds and the runs of each rail's samples, worked out once.
-  const railBounds = new Map<readonly Point[], Bounds>();
-  const boundsOfRail = (points: readonly Point[]): Bounds => {
-    let bounds = railBounds.get(points);
-    if (!bounds) {
-      bounds = boundsOfPoints(points);
-      railBounds.set(points, bounds);
+    .sort((a, b) => a.own.points.length - b.own.points.length || a.index - b.index);
+  const rails = [...new Set(around.rails.map(sampledOf))];
+  let shut = closedGrids.get(closed);
+  if (!shut) {
+    const grid = new Map<number, Rect[]>();
+    for (const r of closed) visitRect(r, (k) => putCell(grid, k, r));
+    closedGrids.set(closed, grid);
+    shut = grid;
+  }
+  const closedGrid = shut;
+  const sampleGrid = new Map<number, Point[]>();
+  for (const s of rails) {
+    for (const p of s.points) {
+      putCell(sampleGrid, cellKey(Math.floor(p.x / CELL), Math.floor(p.y / CELL)), p);
     }
-    return bounds;
-  };
-  const railRuns = new Map<readonly Point[], Runs>();
-  const runsOfRail = (points: readonly Point[]): Runs => {
-    let runs = railRuns.get(points);
-    if (!runs) {
-      runs = runsOf(points);
-      railRuns.set(points, runs);
-    }
-    return runs;
-  };
+  }
   const taken: Rect[] = [];
 
   for (const { packet, size, own } of entries) {
@@ -172,8 +226,8 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
       .map((e) => e.own);
     // Nor is any other line of the step to be nearer than its own, so that a callout is not
     // read as describing the line it happens to sit by, unless no place that is not is near.
-    const others = rails.filter((points) => !alongside(points, own) && !rivals.includes(points));
-    const ownRuns = runsOfRail(own);
+    const others = rails.filter((s) => !alongside(s, own) && !rivals.includes(s));
+    const ownRuns = own.runs;
     const middle = pointAt(packet.path, 0.5);
     const acrossBorder = (rect: Rect) => zones.some((zone) => !respectsZone(rect, zone));
     const inCell = (rect: Rect) => cells.some((cell) => rectOverlaps(rect, cell));
@@ -184,35 +238,45 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
      * `OWN_RAIL_GAP` but fails the rival-rail margin (checked before other step lines, and used as
      * a fallback if no `apart` or `byOther` place exists), and `undefined` when it is not free.
      */
-    const freedom = (rect: Rect): 'apart' | 'byOther' | 'byRival' | undefined => {
-      const padded = expandRect(rect, RAIL_CLEARANCE);
+    const freedom = (rect: Rect, known?: number): 'apart' | 'byOther' | 'byRival' | undefined => {
+      if (visitRect(rect, (k) => closedGrid.get(k)?.some((area) => rectOverlaps(rect, area)))) {
+        return undefined;
+      }
       const spaced = expandRect(rect, CALLOUT_CLEARANCE);
-      if (closed.some((area) => rectOverlaps(rect, area))) return undefined;
       if (taken.some((other) => rectOverlaps(spaced, other))) return undefined;
-      if (rails.some((points) => runsEnter(padded, runsOfRail(points)))) return undefined;
-      const mine = nearestRun(rect, ownRuns);
+      const padded = expandRect(rect, RAIL_CLEARANCE);
+      const pr = padded.x + padded.width;
+      const pb = padded.y + padded.height;
+      if (
+        visitRect(padded, (k) =>
+          sampleGrid.get(k)?.some((p) => p.x > padded.x && p.x < pr && p.y > padded.y && p.y < pb),
+        )
+      ) {
+        return undefined;
+      }
+      const mine = known ?? nearestRun(rect, ownRuns);
       if (mine < OWN_RAIL_GAP) return undefined;
       /** Whether a rail comes nearer the place than `than`; its box is asked first. */
-      const nearer = (points: readonly Point[], than: number): boolean =>
-        reachBounds(rect, boundsOfRail(points)) < than &&
-        nearestRun(rect, runsOfRail(points)) < than;
-      if (rivals.some((points) => nearer(points, mine + OWN_RAIL_MARGIN))) return 'byRival';
-      return others.some((points) => nearer(points, mine)) ? 'byOther' : 'apart';
+      const nearer = (s: Sampled, than: number): boolean =>
+        reachBounds(rect, s.bounds) < than && nearestRun(rect, s.runs, than) < than;
+      if (rivals.some((s) => nearer(s, mine + OWN_RAIL_MARGIN))) return 'byRival';
+      return others.some((s) => nearer(s, mine)) ? 'byOther' : 'apart';
     };
     /** What a place's distance from the middle of the rail adds to its distance from the rail. */
     const fromMiddle = (rect: Rect): number =>
       reach(rect, middle) * MIDDLE_WEIGHT +
       Math.hypot(rect.x + rect.width / 2 - middle.x, rect.y + rect.height / 2 - middle.y) *
         CENTER_WEIGHT;
-    /** How good a place is: its distance, and what it costs to be there. */
-    const cost = (rect: Rect): number =>
-      nearestRun(rect, ownRuns) +
-      fromMiddle(rect) +
+    /** How good a place is given `base = nearestRun(rect, ownRuns) + fromMiddle(rect)`. */
+    const costFrom = (rect: Rect, base: number): number =>
+      base +
       // Above its rail before below it, and either before beside it, when all else is equal.
       (middle.y >= rect.y + rect.height ? 0 : middle.y <= rect.y ? 0.5 : 1) +
       (acrossBorder(rect) ? BORDER_COST : 0) +
       (inCell(rect) ? CELL_COST : 0) +
       (overDimmed(rect) ? DIMMED_NODE_COST : 0);
+    const cost = (rect: Rect): number =>
+      costFrom(rect, nearestRun(rect, ownRuns) + fromMiddle(rect));
 
     // A place nearer another line than its own is taken only when the best that is not would
     // be further away by more than BY_OTHER_LINE_COST.
@@ -221,7 +285,7 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     // `byOther` place exists.
     let bestFallback: { rect: Rect; cost: number } | undefined;
     let apart = true;
-    const ownBounds = boundsOfRail(own);
+    const ownBounds = own.bounds;
     /**
      * Places this near the rail were looked at in a nearer reach already, or cost more than the
      * best place found then: either way none of them is better than the best.
@@ -233,33 +297,39 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
       const tooFar = (gap: number): boolean =>
         gap > within || (best !== undefined && gap >= best.cost);
       const box = expandRect(railBox(packet.path), limit);
-      const candidates: Array<{ rect: Rect; base: number }> = [];
+      const heap: Candidate[] = [];
       for (let y = box.y - size.height; y <= box.y + box.height; y += SEARCH_STEP) {
         for (let x = box.x - size.width; x <= box.x + box.width; x += SEARCH_STEP) {
           const rect = { x, y, width: size.width, height: size.height };
           // No nearer the rail than to the bounds of its samples, which is quicker to tell.
           if (tooFar(reachBounds(rect, ownBounds))) continue;
-          const gap = nearestRun(rect, ownRuns);
+          const gap = nearestRun(rect, ownRuns, within + 1);
           if (gap < OWN_RAIL_GAP || gap <= searched || tooFar(gap)) continue;
-          candidates.push({ rect, base: gap + fromMiddle(rect) });
+          heap.push({ rect, base: gap + fromMiddle(rect), gap });
         }
       }
       searched = limit;
       // Nearest first; ties in reading order, to stay deterministic.
-      candidates.sort((a, b) => a.base - b.base || a.rect.y - b.rect.y || a.rect.x - b.rect.x);
-      for (const { rect, base } of candidates) {
-        // No place further down the list can cost less than its distance alone.
+      for (let i = (heap.length >> 1) - 1; i >= 0; i--) siftDown(heap, i);
+      while (heap.length > 0) {
+        const { rect, base, gap } = heap[0] as Candidate;
+        const last = heap.pop() as Candidate;
+        if (heap.length > 0) {
+          heap[0] = last;
+          siftDown(heap, 0);
+        }
+        // No place further down the heap can cost less than its distance alone.
         if (best && base >= best.cost) break;
-        const free = freedom(rect);
+        const free = freedom(rect, gap);
         if (!free) continue;
         if (free === 'byRival') {
           if (!best && (!bestFallback || base < bestFallback.cost)) {
-            const total = cost(rect);
+            const total = costFrom(rect, base);
             if (!bestFallback || total < bestFallback.cost) bestFallback = { rect, cost: total };
           }
           continue;
         }
-        const total = cost(rect) + (free === 'byOther' ? BY_OTHER_LINE_COST : 0);
+        const total = costFrom(rect, base) + (free === 'byOther' ? BY_OTHER_LINE_COST : 0);
         if (!best || total < best.cost) {
           best = { rect, cost: total };
           apart = free === 'apart';

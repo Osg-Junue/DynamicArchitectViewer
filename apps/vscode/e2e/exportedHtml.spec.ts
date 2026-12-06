@@ -47,6 +47,19 @@ test.describe('exported HTML', () => {
       await page.locator('.dav-scene').innerHTML(),
     );
 
+    // Revisiting a step and toggling labels reuse cached views without stale DOM.
+    const step4Off = await viewer.locator('.dav-scene').innerHTML();
+    await viewer.getByTestId('btn-labels').click();
+    await expect(viewer.getByTestId('btn-labels')).toHaveAttribute('aria-pressed', 'true');
+    const step4On = await viewer.locator('.dav-scene').innerHTML();
+    expect(step4On).not.toBe(step4Off);
+    await viewer.getByTestId('btn-labels').click();
+    await expect(viewer.getByTestId('btn-labels')).toHaveAttribute('aria-pressed', 'false');
+    expect(await viewer.locator('.dav-scene').innerHTML()).toBe(step4Off);
+    await choose(viewer, 'select-step', '0');
+    await choose(viewer, 'select-step', '3');
+    expect(await viewer.locator('.dav-scene').innerHTML()).toBe(step4Off);
+
     expect(errors).toEqual([]);
   });
 

@@ -70,6 +70,10 @@ describe('the runs of a rail', () => {
         expect(nearestRun(rect, runs)).toBe(one);
         // And the bounds never claim more than that.
         expect(reachBounds(rect, boundsOfPoints(points))).toBeLessThanOrEqual(one);
+        // With a ceiling, distances below the ceiling stay exact and distances at or above cap.
+        expect(nearestRun(rect, runs, one + 1e-6)).toBe(one);
+        expect(nearestRun(rect, runs, one)).toBe(one);
+        if (one > 1) expect(nearestRun(rect, runs, one - 1)).toBe(one - 1);
       }
     }
   });

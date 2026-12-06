@@ -3,7 +3,7 @@ import { selfLoopNodeIds } from '../../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH, textWidth } from '../../model/text';
 import type { DavDocument, NodeMount } from '../../model/types';
 import { resolveLikeClasses, type TemplateGroupSlot } from '../likeGroups';
-import { zoneMinWidth, zoneNeededWidth } from '../metrics';
+import { SELF_LOOP_ROOM, zoneMinWidth, zoneNeededWidth } from '../metrics';
 import { type FlowParams, NW } from './params';
 
 /** kind 0: runs with the flow from u to v. 1: closes a loop (a response or a retry). 2: static. */
@@ -419,7 +419,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const loop = new Float64Array(n);
   for (const id of selfLoopNodeIds(doc)) {
     const i = index.get(id);
-    if (i !== undefined) loop[i] = 30;
+    if (i !== undefined) loop[i] = SELF_LOOP_ROOM;
   }
   // Sibling groups built the same way are arranged the same way: one leads, the others follow.
   const sig: string[] = new Array(n).fill('');

@@ -92,6 +92,14 @@ interface Cons {
   soft: number[];
 }
 
+/** Optional switches for `Engine`, used by tests to exercise the reference packing paths. */
+export interface EngineOptions {
+  /** Set `false` to disable the cached X packing (`updateX`, `rulesXFast`, `blockedFast`). */
+  fastX?: boolean;
+  /** Set `false` to disable the integer-gap Y packing (`updateY`, exact integer crossing checks). */
+  intGapY?: boolean;
+}
+
 /**
  * The search for an arrangement. Each box (a group, or the root 0) orders its children twice, as a
  * sequence pair: `P[g]` and `M[g]`, with `pp[c]` and `pm[c]` a child's places in them. A child that
@@ -251,7 +259,7 @@ export class Engine {
   lean = false;
   evals = 0;
 
-  constructor(m: Model, prm: FlowParams) {
+  constructor(m: Model, prm: FlowParams, options?: EngineOptions) {
     this.m = m;
     this.prm = prm;
     const n = m.n;
@@ -446,6 +454,7 @@ export class Engine {
     this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
     this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
     this.intGapY =
+      options?.intGapY !== false &&
       Number.isInteger(prm.gapLinked) &&
       Number.isInteger(prm.gapBox) &&
       Number.isInteger(prm.gapFlowY) &&
@@ -453,6 +462,7 @@ export class Engine {
     const minGapX = Math.min(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
     const maxGapX = Math.max(prm.gapBox, prm.gapLinked, prm.gapFlowX, prm.gapPeerX);
     this.fastX =
+      options?.fastX !== false &&
       Number.isInteger(prm.gapLinked) &&
       Number.isInteger(prm.gapBox) &&
       Number.isInteger(prm.gapFlowX) &&
@@ -1102,6 +1112,62 @@ export class Engine {
     return false;
   }
 
+  /**
+   * Horizontal span `[l, r]` of group `g` after left/right border-mounted nodes pull its sides
+   * inward to their station centers, widened back within `g`'s solved footprint when needed so
+   * the rendered frame stays at least `m.minW[g]` wide. Shared by `consY` (header wrapping) and
+   * `finish` (final borders and pin placement) so header headroom always matches rendered width.
+   */
+  private renderedSpanX(
+    g: number,
+    left: Float64Array,
+    right: Float64Array,
+  ): { l: number; r: number; lefts: number[]; rights: number[] } {
+    const pins = this.pinsOf[g];
+    const lefts: number[] = [];
+    const rights: number[] = [];
+    if (pins && g > 0) {
+      for (const k of pins) {
+        if (!this.active[k]) continue;
+        const side = this.pinSide[k];
+        if (side === 0) lefts.push(k);
+        else if (side === 1) rights.push(k);
+      }
+    }
+    const baseL = left[g] as number;
+    const baseR = right[g] as number;
+    let l = baseL;
+    let r = baseR;
+    if (lefts.length > 0) {
+      let x = left[lefts[0] as number] as number;
+      for (let i = 1; i < lefts.length; i++) {
+        const kx = left[lefts[i] as number] as number;
+        if (kx < x) x = kx;
+      }
+      l = x + NW / 2;
+    }
+    if (rights.length > 0) {
+      let x = left[rights[0] as number] as number;
+      for (let i = 1; i < rights.length; i++) {
+        const kx = left[rights[i] as number] as number;
+        if (kx > x) x = kx;
+      }
+      r = x + NW / 2;
+    }
+    const minW = g === 0 ? 0 : (this.m.minW[g] as number);
+    if (r - l < minW) {
+      const maxR = baseR - (rights.length > 0 ? PIN_INSET : 0);
+      if (rights.length > 0 && r < maxR) {
+        r = Math.min(maxR, l + minW);
+      }
+      if (r - l < minW && lefts.length > 0) {
+        const minL = baseL + PIN_INSET;
+        l = Math.max(minL, r - minW);
+      }
+    }
+    return { l, r, lefts, rights };
+  }
+
   reindex(g: number): void {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
@@ -1453,7 +1519,8 @@ export class Engine {
       if (g === 0) {
         header = 0;
       } else if (this.withLabels) {
-        const w = (right[g] as number) - (left[g] as number);
+        const { l, r } = this.renderedSpanX(g, left, right);
+        const w = r - l;
         header = groupHeaderHeight(m.labels[g] as string, w, m.hasIcon[g] === 1);
         if (m.inLike[g] && this.peers.has(g)) {
           const seen = new Set<number>([g]);
@@ -3764,20 +3831,19 @@ export class Engine {
     for (const g of list) {
       const pins = this.pinsOf[g];
       if (!pins || g === 0) continue;
+      const { l, r, lefts, rights } = this.renderedSpanX(g, left, right);
+      if (lefts.length > 0) {
+        const x = l - NW / 2;
+        for (const k of lefts) left[k] = x;
+        left[g] = l;
+      }
+      if (rights.length > 0) {
+        const x = r - NW / 2;
+        for (const k of rights) left[k] = x;
+        right[g] = r;
+      }
       const on = (side: number): number[] =>
         pins.filter((k) => this.pinSide[k] === side && this.has(k));
-      const lefts = on(0);
-      if (lefts.length > 0) {
-        const x = Math.min(...lefts.map((k) => left[k] as number));
-        for (const k of lefts) left[k] = x;
-        left[g] = x + NW / 2;
-      }
-      const rights = on(1);
-      if (rights.length > 0) {
-        const x = Math.max(...rights.map((k) => left[k] as number));
-        for (const k of rights) left[k] = x;
-        right[g] = x + NW / 2;
-      }
       const tops = on(2);
       if (tops.length > 0) {
         const y = Math.min(...tops.map((k) => top[k] as number));

@@ -58,6 +58,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Exporting an animated SVG for a diagram with a group named after a property every JavaScript object has (such as `toString`) no longer writes invalid camera positions (`NaN`) when nodes inside a group trade places.
 - Changing a group's `color` or `border` in the editor now redraws the preview at once without laying the diagram out again.
 - A node with a self-loop is no longer moved into a spot whose space above it is too tight for the loop and its label, preventing the loop from overlapping the node or zone header above.
+- A zone with nodes mounted on its left or right border now keeps enough width for its name and reserves room for wrapped header lines, preventing its title from overlapping badges or nodes below.
 - Groups linked with `like` now keep border-mounted slots aligned when one group lacks a `mount: border` node, and no longer pair a `mount: border` node with an unmounted node of the same icon.
 - Groups linked with `like` now stay aligned when a follower needs extra space for a self-loop, a longer `static` label, or a two-line group header.
 - Highlighting an active zone in the preview, exported HTML, and exported animated SVG now preserves the border gap around `mount: border` node labels and keeps `border: dashed` zones dashed while active.
@@ -67,6 +68,8 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - The web playground syntax highlighter now colors `border` (`solid`, `dashed`) and `mount` (`border`) attribute values as named constants, matching the VS Code TextMate grammar.
 - `dav export --labels` on an animated SVG (without `--still`) now fails with usage exit code `2` and writes nothing instead of silently ignoring `--labels`; `--labels` remains supported for `--still` SVG and HTML exports.
 - Parallel packets whose rails fan out tightly no longer leave a callout unplaced on top of its rail's midpoint, where it could cover another callout or a node's label. When no place within reach stays further from every rival packet's rail than its own, the callout now takes the nearest free place clear of nodes, zone names, rails, and other callouts. Phases that already placed every callout stay unchanged.
+- Placing packet callouts is faster in the preview, in exported HTML, and in exported SVGs, with every callout in the same place.
+- Returning to a step you already viewed or looping through steps in the preview and exported HTML is faster because resolved step views are reused until the diagram changes.
 
 **Documentation**
 
