@@ -908,6 +908,57 @@ step "Cross zones" {
   expect(azState.dash).toBe('7 5');
 });
 
+test('restarts the zone HUD progress bar on loop 2 in default node mode', async ({ page }) => {
+  const dsl = `title "Node loop HUD"
+
+group a "Zone A" [color: blue] {
+  node x "Alpha" [icon: api]
+}
+group b "Zone B" [color: green] {
+  node y "Beta" [icon: database]
+}
+
+step "Transfer" {
+  animate x --> y : "send"
+}
+`;
+  await openWebview(page, dsl);
+  await expect(page.getByTestId('btn-play')).toHaveAttribute('aria-pressed', 'false');
+  const bar = page.locator('.dav-zone-line i').first();
+  await expect(bar).toBeVisible();
+
+  // Tag loop 1's progress bar so loop 2's #updateZoneHud() rebuild is observable.
+  const durationMs = await bar.evaluate((el) => {
+    const htmlEl = el as HTMLElement;
+    htmlEl.dataset.loop = '1';
+    return Number.parseFloat(htmlEl.style.animationDuration);
+  });
+  expect(durationMs).toBeGreaterThanOrEqual(1000);
+
+  // On loop 2 (after durationMs + 400 ms pause), the progress bar must rebuild and run again
+  // from below 100% rather than staying frozen at 'finished'.
+  await expect
+    .poll(
+      () =>
+        page
+          .locator('.dav-zone-line i')
+          .first()
+          .evaluate((el) => {
+            const htmlEl = el as HTMLElement;
+            const anim = htmlEl.getAnimations()[0];
+            const currentTime =
+              typeof anim?.currentTime === 'number' ? anim.currentTime : Number.POSITIVE_INFINITY;
+            return {
+              rebuilt: htmlEl.dataset.loop !== '1',
+              playState: anim?.playState ?? '',
+              restarted: currentTime < Number.parseFloat(htmlEl.style.animationDuration),
+            };
+          }),
+      { timeout: Math.max(5000, durationMs + 3000) },
+    )
+    .toEqual({ rebuilt: true, playState: 'running', restarted: true });
+});
+
 /** Two steps about different nodes: the first without a description, the second with one line. */
 const TWO_FRAMES_DSL = `title "Two frames"
 

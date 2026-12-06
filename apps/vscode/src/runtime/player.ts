@@ -743,6 +743,7 @@ export class Player {
           this.#elapsed = 0;
           this.#pace(this.#phase, false);
           this.#packets.reset();
+          this.#updateZoneHud();
         }
       }
     } else if (this.#phase < phases.length) {
