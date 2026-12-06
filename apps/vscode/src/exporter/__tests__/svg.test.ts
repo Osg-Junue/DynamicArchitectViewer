@@ -18,10 +18,12 @@ import {
   round,
   type Size,
   stepFrame,
+  stillDiagramFrame,
   visibleWorld,
   wholeDiagramFrame,
 } from '../../scene';
-import { railLength } from '../../scene/geometry';
+import { railBox, railLength } from '../../scene/geometry';
+import { badgeArea, edgeLabelArea } from '../../scene/rails';
 import { exportSvg, paceForCamera, planCamera, schedule } from '../svg';
 import { escapeHtml, toXml } from '../xml';
 
@@ -473,7 +475,9 @@ describe('exportSvg with step', () => {
     expect(wholeOne).toContain('<animateTransform');
     expect(attrs(wholeOne, 'animate').map((a) => a.attributeName)).not.toContain('viewBox');
     expect(wholeOne).not.toContain('class="dav-minimap-view"');
-    expect(canvasOf(wholeOne)?.viewBox).toBe(canvasOf(stillOne)?.viewBox);
+    // Still step SVG draws no callouts and frames tightly without callout headroom, while
+    // animated camera: 'whole' keeps room for packet callouts.
+    expect(Number(canvasOf(stillOne)?.height)).toBeLessThan(Number(canvasOf(wholeOne)?.height));
   });
 
   it('leaves out the step ruler', () => {
@@ -540,7 +544,78 @@ describe('exportSvg with step', () => {
     expect(still).not.toContain(`<path d="M 0 ${headHeight} H 960"`);
     expect(still.indexOf(divider)).toBeGreaterThan(still.indexOf('Step 1 / 2'));
     expect(rootOf(still)?.height).toBe(String(headHeight + 1 + Number(canvas?.height)));
-    expect(rootOf(still)?.height).toBe(rootOf(wholeAnim)?.height);
+    expect(Number(rootOf(still)?.height)).toBeLessThan(Number(rootOf(wholeAnim)?.height));
+  });
+
+  it('frames step still SVGs tightly without callout headroom and never clips outer --labels text', () => {
+    // examples/03 step 1 previously reserved ~48% empty canvas above the diagram for undrawn callouts.
+    const ex03 = readFileSync(
+      join(__dirname, '../../../../../examples/03-event-driven-async.dav'),
+      'utf8',
+    );
+    const { document: ex03Doc } = parse(ex03);
+    const ex03Layout = computeLayout(ex03Doc);
+    const ex03View = resolveView(ex03Doc, ex03Layout, 0);
+    const ex03Still = exportSvg(ex03, { step: 0, animate: false });
+    const ex03WholeAnim = exportSvg(ex03, { step: 0, camera: 'whole' });
+    const stillCanvas = canvasOf(ex03Still);
+    const wholeCanvasEl = canvasOf(ex03WholeAnim);
+    expect(Number(stillCanvas?.height)).toBeLessThan(Number(wholeCanvasEl?.height) - 80);
+
+    const tightRect = stillDiagramFrame(ex03Layout, ex03View).rect;
+    const [, stillVy = 0, , stillVh = 0] = (stillCanvas?.viewBox ?? '').split(' ').map(Number);
+    const topDrawnY = Math.min(
+      ...Object.values(ex03Layout.nodes).map((r) => r.y),
+      ...Object.values(ex03Layout.groups).map((r) => r.y),
+      ...ex03View.nodes.flatMap(badgeArea).map((r) => r.y),
+      ...ex03View.edges.map((e) => railBox(e.path).y),
+    );
+    // Top margin above drawn content is just SCENE_PADDING (48) plus aspect-ratio centering, never
+    // BUBBLE_HEADROOM + callout card height.
+    expect(topDrawnY - stillVy).toBeLessThan(85);
+    expect(stillVy).toBeLessThanOrEqual(tightRect.y + 0.1);
+    expect(stillVy + stillVh).toBeGreaterThanOrEqual(tightRect.y + tightRect.height - 0.1);
+
+    // A step with a long outer edge label (--labels) must keep every drawn element inside viewBox.
+    const outerLabelDsl = [
+      'title "Outer label framing"',
+      'node a "Alpha"',
+      'node b "Beta"',
+      'node c "Gamma"',
+      'step "Wrap around" {',
+      '  animate a --> c : "Very Long Outer Bypass Edge Label Text"',
+      '  animate a --> b : "Direct"',
+      '  animate b --> c : "Next"',
+      '}',
+    ].join('\n');
+    for (const dsl of [outerLabelDsl, ex03, sampleDsl('enterprise-zero-trust-10anim')]) {
+      const { document } = parse(dsl);
+      const layout = computeLayout(document);
+      for (let s = 0; s < document.steps.length; s++) {
+        for (const labels of [false, true]) {
+          const view = resolveView(document, layout, s, labels ? { showLabels: true } : undefined);
+          const svg = exportSvg(document, { step: s, animate: false, labels });
+          const [vx = 0, vy = 0, vw = 0, vh = 0] = (canvasOf(svg)?.viewBox ?? '')
+            .split(' ')
+            .map(Number);
+          const drawn = [
+            ...Object.values(layout.nodes),
+            ...Object.values(layout.groups),
+            ...view.nodes.flatMap(badgeArea),
+            ...view.edges.map((e) => railBox(e.path)),
+            ...view.edges.flatMap((e) =>
+              e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [],
+            ),
+          ];
+          for (const r of drawn) {
+            expect(r.x).toBeGreaterThanOrEqual(vx - 0.1);
+            expect(r.y).toBeGreaterThanOrEqual(vy - 0.1);
+            expect(r.x + r.width).toBeLessThanOrEqual(vx + vw + 0.1);
+            expect(r.y + r.height).toBeLessThanOrEqual(vy + vh + 0.1);
+          }
+        }
+      }
+    }
   });
 
   it('omits a trailing dot and space in <desc> when a step has an empty title', () => {

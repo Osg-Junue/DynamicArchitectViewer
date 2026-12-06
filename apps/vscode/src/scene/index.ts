@@ -31,6 +31,7 @@ export {
   packetsOnScreen,
   type Size,
   stepFrame,
+  stillDiagramFrame,
   visibleWorld,
   wholeDiagramFrame,
 } from './framing';
