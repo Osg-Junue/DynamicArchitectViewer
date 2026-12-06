@@ -20,7 +20,7 @@ function iconHistogram(nodes: readonly DavNode[]): Map<string, number> {
 export interface TemplateNodeSlot {
   readonly slotId: string;
   readonly icon: string;
-  mount?: NodeMount;
+  readonly mount?: NodeMount;
   readonly memberNodes: Map<string, string>;
 }
 
@@ -652,8 +652,6 @@ function buildLikeClassMapping(
               const extra = Math.abs(tv - cv);
               score += shared * 10 - extra * 6;
             }
-            // 4. Mount mode agreement
-            if ((ns.mount ?? '') === (cn.mount ?? '')) score += 100;
             row.push(score);
           }
           scoreMatrix.push(row);
@@ -675,7 +673,6 @@ function buildLikeClassMapping(
         const matchedSlot = assignedNodeSlot.get(cn.id);
         if (matchedSlot) {
           matchedSlot.memberNodes.set(memberRootId, cn.id);
-          if (!matchedSlot.mount && cn.mount) matchedSlot.mount = cn.mount;
           nodeSlotByActual.set(cn.id, matchedSlot);
         } else {
           const nSlotId = `${slotPrefix}_n_${nextNodeSlotNum++}`;

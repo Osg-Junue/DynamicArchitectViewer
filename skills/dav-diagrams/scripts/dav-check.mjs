@@ -5516,24 +5516,24 @@ function Hn(e, t, n) {
 			for (let e = 0; e < n.length; e++) {
 				let a = n[e], s = b(a), c = x(a), l = S(a), u = [];
 				for (let e = 0; e < r.length; e++) {
-					let n = r[e], i = C(n.id), d = 0;
+					let n = r[e], i = C(n.id), a = 0;
 					for (let [e, t] of i.ext) {
 						let n = s.get(e);
-						n !== void 0 && (d += n === t ? 30 : 20);
+						n !== void 0 && (a += n === t ? 30 : 20);
 					}
 					for (let e of t.outByNode.get(n.id) ?? []) if (o.has(e.to)) {
 						let t = v.get(e.to);
-						t && c.has(`out:${t.slotId}`) && (d += 30);
+						t && c.has(`out:${t.slotId}`) && (a += 30);
 					}
 					for (let e of t.inByNode.get(n.id) ?? []) if (o.has(e.from)) {
 						let t = v.get(e.from);
-						t && c.has(`in:${t.slotId}`) && (d += 30);
+						t && c.has(`in:${t.slotId}`) && (a += 30);
 					}
 					for (let e of /* @__PURE__ */ new Set([...l.keys(), ...i.iconBag.keys()])) {
-						let t = l.get(e) ?? 0, n = i.iconBag.get(e) ?? 0, r = Math.min(t, n), a = Math.abs(t - n);
-						d += r * 10 - a * 6;
+						let t = l.get(e) ?? 0, n = i.iconBag.get(e) ?? 0, r = Math.min(t, n), o = Math.abs(t - n);
+						a += r * 10 - o * 6;
 					}
-					(a.mount ?? "") === (n.mount ?? "") && (d += 100), u.push(d);
+					u.push(a);
 				}
 				i.push(u);
 			}
@@ -5545,7 +5545,7 @@ function Hn(e, t, n) {
 			let o = t.directNodes.get(n) ?? [];
 			for (let t = 0; t < o.length; t++) {
 				let n = o[t], c = v.get(n.id);
-				if (c) c.memberNodes.set(r, n.id), !c.mount && n.mount && (c.mount = n.mount), a.set(n.id, c);
+				if (c) c.memberNodes.set(r, n.id), a.set(n.id, c);
 				else {
 					let c = {
 						slotId: `${s}_n_${i++}`,
