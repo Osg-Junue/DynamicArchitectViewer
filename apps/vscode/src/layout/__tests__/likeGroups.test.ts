@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
-import { computeLayout, type Layout } from '../index';
+import { computeLayout, type Layout, type Rect, rectContains } from '../index';
 import { resolveLikeClasses } from '../likeGroups';
+import { STATION_CENTER } from '../metrics';
 import { checkStructure, isTwinAligned } from '../structure';
 
 const ROOT = resolve(__dirname, '../../../../..');
@@ -624,5 +625,152 @@ step "S" {
     const sharedCy = shared.y + shared.height / 2;
     expect(sharedCy).toBeGreaterThanOrEqual(topEnd - 8);
     expect(sharedCy).toBeLessThanOrEqual(botStart + 8);
+  });
+
+  it('keeps twin alignment and border placement when like groups have mount: border phantoms or mismatches', () => {
+    const isOnBorder = (layout: Layout, groupId: string, nodeId: string): boolean => {
+      const g = layout.groups[groupId];
+      const n = layout.nodes[nodeId];
+      if (!g || !n) return false;
+      const cx = n.x + n.width / 2;
+      const cy = n.y + STATION_CENTER;
+      return (
+        Math.abs(cx - g.x) <= 1 ||
+        Math.abs(cx - (g.x + g.width)) <= 1 ||
+        Math.abs(cy - g.y) <= 1 ||
+        Math.abs(cy - (g.y + g.height)) <= 1
+      );
+    };
+
+    // Case A: leader has a border-mounted gateway; follower lacks it (border phantom in follower).
+    const caseA = parse(`
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_gw "Gateway" [icon: gateway, mount: border]
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B" [like: a] {
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_gw
+  animate a_gw --> a_app
+  animate a_app --> a_db
+  animate user --> b_app
+  animate b_app --> b_db
+}
+`).document;
+    const layoutA = computeLayout(caseA);
+    expect(checkStructure(caseA, layoutA)).toEqual([]);
+    expectSameFrameSize(layoutA, 'a', 'b');
+    expect(isTwinAligned(layoutA, 'a', 'b')).toBe(true);
+    expectSameRelPos(layoutA, 'a', 'a_app', 'b', 'b_app');
+    expectSameRelPos(layoutA, 'a', 'a_db', 'b', 'b_db');
+    expect(isOnBorder(layoutA, 'a', 'a_gw')).toBe(true);
+
+    // Case B: leader has a border-mounted gateway; follower has an unmounted gateway of the same icon.
+    const caseB = parse(`
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_gw "Gateway" [icon: gateway, mount: border]
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B" [like: a] {
+  node b_gw "Gateway" [icon: gateway]
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_gw
+  animate a_gw --> a_app
+  animate a_app --> a_db
+  animate user --> b_gw
+  animate b_gw --> b_app
+  animate b_app --> b_db
+}
+`).document;
+    const [clsB] = resolveLikeClasses(caseB);
+    expect(clsB?.mapping.nodeSlotByActual.get('a_gw')?.slotId).not.toBe(
+      clsB?.mapping.nodeSlotByActual.get('b_gw')?.slotId,
+    );
+    const layoutB = computeLayout(caseB);
+    expect(checkStructure(caseB, layoutB)).toEqual([]);
+    expectSameFrameSize(layoutB, 'a', 'b');
+    expect(isTwinAligned(layoutB, 'a', 'b')).toBe(true);
+    expectSameRelPos(layoutB, 'a', 'a_app', 'b', 'b_app');
+    expectSameRelPos(layoutB, 'a', 'a_db', 'b', 'b_db');
+    expect(isOnBorder(layoutB, 'a', 'a_gw')).toBe(true);
+    expect(isOnBorder(layoutB, 'b', 'b_gw')).toBe(false);
+    expect(rectContains(layoutB.groups.b as Rect, layoutB.nodes.b_gw as Rect)).toBe(true);
+
+    // Case E: follower has a border-mounted gateway lacking in leader (border phantom in leader).
+    const caseE = parse(`
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+  node a_cache "Cache" [icon: cache]
+}
+group b "Zone B" [like: a] {
+  node b_gw "Gateway" [icon: gateway, mount: border]
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_app
+  animate a_app --> a_db
+  animate a_app --> a_cache
+  animate user --> b_gw
+  animate b_gw --> b_app
+  animate b_app --> b_db
+}
+`).document;
+    const layoutE = computeLayout(caseE);
+    expect(checkStructure(caseE, layoutE)).toEqual([]);
+    expectSameFrameSize(layoutE, 'a', 'b');
+    expect(isTwinAligned(layoutE, 'a', 'b')).toBe(true);
+    expectSameRelPos(layoutE, 'a', 'a_app', 'b', 'b_app');
+    expectSameRelPos(layoutE, 'a', 'a_db', 'b', 'b_db');
+    expect(isOnBorder(layoutE, 'b', 'b_gw')).toBe(true);
+    expect(rectContains(layoutE.groups.a as Rect, layoutE.nodes.a_cache as Rect)).toBe(true);
+
+    // Control Case D: both gateways are border-mounted and pair together.
+    const caseD = parse(`
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_gw "Gateway" [icon: gateway, mount: border]
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B" [like: a] {
+  node b_gw "Gateway" [icon: gateway, mount: border]
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_gw
+  animate a_gw --> a_app
+  animate a_app --> a_db
+  animate user --> b_gw
+  animate b_gw --> b_app
+  animate b_app --> b_db
+}
+`).document;
+    const [clsD] = resolveLikeClasses(caseD);
+    expect(clsD?.mapping.nodeSlotByActual.get('a_gw')?.slotId).toBe(
+      clsD?.mapping.nodeSlotByActual.get('b_gw')?.slotId,
+    );
+    const layoutD = computeLayout(caseD);
+    expect(checkStructure(caseD, layoutD)).toEqual([]);
+    expectSameFrameSize(layoutD, 'a', 'b');
+    expect(isTwinAligned(layoutD, 'a', 'b')).toBe(true);
+    expectSameRelPos(layoutD, 'a', 'a_gw', 'b', 'b_gw');
+    expectSameRelPos(layoutD, 'a', 'a_app', 'b', 'b_app');
+    expectSameRelPos(layoutD, 'a', 'a_db', 'b', 'b_db');
+    expect(isOnBorder(layoutD, 'a', 'a_gw')).toBe(true);
+    expect(isOnBorder(layoutD, 'b', 'b_gw')).toBe(true);
   });
 });

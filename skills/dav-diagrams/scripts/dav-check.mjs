@@ -5420,9 +5420,9 @@ function Un(e, t, n) {
 		_(l, r);
 		let v = /* @__PURE__ */ new Map(), y = [];
 		for (let [e, n] of g) {
-			let r = t.directNodes.get(n) ?? [], i = /* @__PURE__ */ new Map(), a = /* @__PURE__ */ new Map();
-			for (let t of e.nodeSlots) Fn(i, t.icon, t);
-			for (let e of r) Fn(a, e.icon.toLowerCase(), e);
+			let r = t.directNodes.get(n) ?? [], i = /* @__PURE__ */ new Map(), a = /* @__PURE__ */ new Map(), o = (e, t) => t ? `${e}\0${t}` : e;
+			for (let t of e.nodeSlots) Fn(i, o(t.icon, t.mount), t);
+			for (let e of r) Fn(a, o(e.icon.toLowerCase(), e.mount), e);
 			for (let [t, n] of a) {
 				let r = i.get(t);
 				r && r.length !== 0 && (r.length === 1 && n.length === 1 ? v.set(n[0].id, r[0]) : y.push({
@@ -5667,7 +5667,8 @@ function Gn(e, t) {
 						id: e,
 						group: !1,
 						parentId: l.get(r),
-						icon: n.icon
+						icon: n.icon,
+						...n.mount ? { mount: n.mount } : {}
 					})) : i.set(r, i.get(r) + 1), a.set(r, e);
 				}
 				r.set(n.slotId, a);
@@ -5718,7 +5719,7 @@ function Gn(e, t) {
 	}
 	for (let e of o) {
 		let t = i.get(e.id);
-		t < c || (p[t] = 1, u[t] = +!!e.group, f[t] = i.get(e.parentId) ?? 0, b[t] = e.icon);
+		t < c || (p[t] = 1, u[t] = +!!e.group, f[t] = i.get(e.parentId) ?? 0, b[t] = e.icon, e.mount === "border" && f[t] > 0 && (m[t] = 1));
 	}
 	for (let e = 1; e < l; e++) h[f[e]].push(e);
 	let x = new Int32Array(l), S = new Int32Array(l);

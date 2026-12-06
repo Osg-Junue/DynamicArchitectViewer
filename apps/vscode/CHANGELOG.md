@@ -55,6 +55,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Exporting an animated SVG for a diagram with a group named after a JavaScript `Object.prototype` property (such as `toString`) no longer writes `NaN` into the camera animation after `polishOrder` swaps nodes.
 - Changing a group's `color` or `border` in the editor no longer invalidates the layout cache and triggers a full re-layout.
 - Layout polishing no longer swaps a node with a self-loop across rows with a node that has no self-loop headroom reserved above it.
+- Groups linked with `like` now keep border-mounted slots aligned when one group lacks a `mount: border` node, and no longer pair a `mount: border` node with an unmounted node of the same icon.
 
 **Documentation**
 

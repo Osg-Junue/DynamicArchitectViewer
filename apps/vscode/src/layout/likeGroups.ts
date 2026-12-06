@@ -505,8 +505,11 @@ function buildLikeClassMapping(
       const candDirect = idx.directNodes.get(actualGroupId) ?? [];
       const tplByIcon = new Map<string, TemplateNodeSlot[]>();
       const candByIcon = new Map<string, DavNode[]>();
-      for (const ns of tplSlot.nodeSlots) addToMapList(tplByIcon, ns.icon, ns);
-      for (const n of candDirect) addToMapList(candByIcon, n.icon.toLowerCase(), n);
+      const matchKey = (icon: string, mount?: NodeMount): string =>
+        mount ? `${icon}\0${mount}` : icon;
+      for (const ns of tplSlot.nodeSlots) addToMapList(tplByIcon, matchKey(ns.icon, ns.mount), ns);
+      for (const n of candDirect)
+        addToMapList(candByIcon, matchKey(n.icon.toLowerCase(), n.mount), n);
 
       for (const [ic, candList] of candByIcon) {
         const tplList = tplByIcon.get(ic);

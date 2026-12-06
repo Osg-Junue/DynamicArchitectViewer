@@ -1,7 +1,7 @@
 /** The diagram as the search sees it: boxes, their children, and the lines classified. */
 import { selfLoopNodeIds } from '../../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH, textWidth } from '../../model/text';
-import type { DavDocument } from '../../model/types';
+import type { DavDocument, NodeMount } from '../../model/types';
 import { resolveLikeClasses, type TemplateGroupSlot } from '../likeGroups';
 import { zoneMinWidth, zoneNeededWidth } from '../metrics';
 import { type FlowParams, NW } from './params';
@@ -100,6 +100,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     group: boolean;
     parentId: string;
     icon: string;
+    mount?: NodeMount;
   }
   const phantomSpecs: PhantomSpec[] = [];
   interface LikeLink {
@@ -135,7 +136,13 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
           let id = ns.memberNodes.get(mem);
           if (id === undefined) {
             id = `\u0000like:${cls.id}:${ns.slotId}:${mem}`;
-            phantomSpecs.push({ id, group: false, parentId: gm.get(mem) as string, icon: ns.icon });
+            phantomSpecs.push({
+              id,
+              group: false,
+              parentId: gm.get(mem) as string,
+              icon: ns.icon,
+              ...(ns.mount ? { mount: ns.mount } : {}),
+            });
           } else {
             real.set(mem, (real.get(mem) as number) + 1);
           }
@@ -215,6 +222,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     isGroup[i] = ph.group ? 1 : 0;
     parent[i] = index.get(ph.parentId) ?? 0;
     iconOf[i] = ph.icon;
+    if (ph.mount === 'border' && (parent[i] as number) > 0) mounted[i] = 1;
   }
   for (let i = 1; i < n; i++) (kids[parent[i] as number] as number[]).push(i);
 
