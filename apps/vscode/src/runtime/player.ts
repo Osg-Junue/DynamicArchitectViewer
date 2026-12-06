@@ -258,7 +258,9 @@ export class Player {
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => {
         this.#camera.invalidateSize();
-        this.#reframe();
+        // The bar under the canvas grows and shrinks with the description of a step: a glide to
+        // the step just shown goes on to where the new size frames it, instead of jumping there.
+        this.#reframe(this.#camera.isEasing);
       });
       ro.observe(viewport);
       this.#cleanups.push(() => ro.disconnect());
@@ -284,7 +286,7 @@ export class Player {
     this.#syncZones();
     this.#renderChrome();
     this.#showStep(index, { keepPhase: true });
-    this.#reframe();
+    this.#reframe(false);
   }
 
   destroy(): void {
@@ -778,9 +780,9 @@ export class Player {
   // Pan & zoom
   // ---------------------------------------------------------------------------
 
-  #reframe(): void {
-    if (this.#followAnim) this.#focusCurrentPhase(false);
-    else if (!this.#userMoved) this.#frameStep(false);
+  #reframe(smooth: boolean): void {
+    if (this.#followAnim) this.#focusCurrentPhase(smooth);
+    else if (!this.#userMoved) this.#frameStep(smooth);
     this.#repace();
   }
 
@@ -813,7 +815,9 @@ export class Player {
   }
 
   #onCameraMove(): void {
-    this.#controls.zoomLabel.textContent = `${Math.round(this.#camera.zoom * 100)}%`;
+    // Written only when it changes: a pan leaves it as it is, and a glide changes it now and then.
+    const zoom = `${Math.round(this.#camera.zoom * 100)}%`;
+    if (this.#controls.zoomLabel.textContent !== zoom) this.#controls.zoomLabel.textContent = zoom;
     this.#updateCameraOverlays();
   }
 
