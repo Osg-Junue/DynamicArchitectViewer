@@ -6146,13 +6146,13 @@ function Jn(e, t = {}, n) {
 		for (let r of [...Object.values(e.nodes), ...Object.values(e.groups)]) t = Math.min(t, r.x), n = Math.min(n, r.y), i = Math.max(i, r.x + r.width), a = Math.max(a, r.y + r.height);
 		return i < t ? 1 : Math.max(1, (i - t) / r.fitW, (a - n) / r.fitH);
 	}, o = (e, t, n) => {
-		let r = [], o = Yn({
+		let r = Yn({
 			...e,
 			fold: 0
-		}, t, n ? r : void 0, i);
-		if (e.fold <= 0 || a(o) <= 1 + 1e-6 || (t.lines ?? 0) === 0) return n?.push(...r), o;
-		let s = {}, c = [], l = Yn(e, s, n ? c : void 0, i);
-		return a(l) >= a(o) - 1e-6 ? (n?.push(...r), o) : (Object.assign(t, s), n?.push(...c), l);
+		}, t, !!n, i);
+		if (e.fold <= 0 || a(r.layout) <= 1 + 1e-6 || (t.lines ?? 0) === 0) return n && r.collectOthers(n), r.layout;
+		let o = {}, s = Yn(e, o, !!n, i);
+		return a(s.layout) >= a(r.layout) - 1e-6 ? (n && r.collectOthers(n), r.layout) : (n && s.collectOthers(n), Object.assign(t, o), s.layout);
 	}, s = (e, t) => (n && Object.assign(n, t), e), c = r.peerCost > 0 && r.usePeers <= 0 || r.shared > 0 && r.useShared <= 0 || r.likeLate > 0 || r.polish > 0 ? Kt() : void 0, l = {}, u = [], d = o(r, l, c ? u : void 0), f = /* @__PURE__ */ new Set([JSON.stringify(d)]), p = u.filter((e) => {
 		let t = JSON.stringify(e.layout);
 		return !f.has(t) && (f.add(t), !0);
@@ -6232,17 +6232,23 @@ function Jn(e, t = {}, n) {
 	});
 }
 function Yn(e, t, n, r) {
-	let i = {}, a = Xn(e, !1, i, n, r);
-	if (Object.assign(t, i), n && e.likeLate > 0 && (i.alike ?? 0) > 0) {
-		let t = {}, i = [], a = Xn(e, !0, t, i, r), o = t.mountSides;
-		n.unshift({
-			what: "late",
-			box: "",
-			layout: a,
-			stats: o ? { mountSides: o } : {}
-		}), n.push(...i);
-	}
-	return a;
+	let i = {}, { layout: a, collect: o } = Xn(e, !1, i, n, r);
+	return Object.assign(t, i), {
+		layout: a,
+		collectOthers(a) {
+			if (n && (o(a), i.evals !== void 0 && (t.evals = i.evals), e.likeLate > 0 && (i.alike ?? 0) > 0)) {
+				let t = {}, n = [], i = Xn(e, !0, t, !0, r);
+				i.collect(n);
+				let o = t.mountSides;
+				a.unshift({
+					what: "late",
+					box: "",
+					layout: i.layout,
+					stats: o ? { mountSides: o } : {}
+				}), a.push(...n);
+			}
+		}
+	};
 }
 function Xn(e, t, n, r, i) {
 	let a = new Nn(i, { ...e }), o = [
@@ -6250,55 +6256,33 @@ function Xn(e, t, n, r, i) {
 		"right",
 		"top",
 		"bottom"
-	], s = (e) => {
+	], s = t && a.alike.length > 0, c = (e) => {
+		s && (a.prm.likeOff = 1), e(), s && (a.prm.likeOff = 0, a.improveAll());
+	};
+	s && (a.prm.likeOff = 1), a.arrangeAll(), a.prm.likeOff = 0;
+	let l = a.pieceLined[0] === !0, u = {
+		nodes: ln(),
+		groups: ln()
+	}, d = a.pinSide.slice(), f, p = !1, m = !1, h = !1;
+	l && (c(() => a.improveAll()), u = a.finish(), d = a.pinSide.slice(), p = e.peerCost > 0 && e.usePeers <= 0 && a.copies.length > 0, m = e.shared > 0 && e.useShared <= 0 && a.sharedBoxes.length > 0, h = e.reach > 0 && !t, r && (p || m || h) && (f = a.keep()));
+	let g = [];
+	for (let e = +!!l; e < a.pieces.length; e++) a.usePiece(e), c(() => {
+		a.arrangeRoot(), a.improveAll();
+	}), g.push(a.finish());
+	let _ = a.pinSide.slice(), v = (e) => {
 		let t = /* @__PURE__ */ new Map();
 		for (let n = 1; n < i.n; n++) {
 			let r = n;
 			for (; i.parent[r] > 0;) r = i.parent[r];
-			let s = a.piece[r] === 0 ? e[n] : a.pinSide[n];
+			let s = a.piece[r] === 0 ? e[n] : _[n];
 			s >= 0 && t.set(i.ids[n], o[s]);
 		}
 		return t;
-	}, c = t && a.alike.length > 0, l = (e) => {
-		c && (a.prm.likeOff = 1), e(), c && (a.prm.likeOff = 0, a.improveAll());
-	};
-	c && (a.prm.likeOff = 1), a.arrangeAll(), a.prm.likeOff = 0;
-	let u = a.pieceLined[0] === !0, d = {
-		nodes: ln(),
-		groups: ln()
-	}, f = a.pinSide.slice(), p = [];
-	if (u) {
-		l(() => a.improveAll()), d = a.finish(), f = a.pinSide.slice();
-		let n = e.peerCost > 0 && e.usePeers <= 0 && a.copies.length > 0, o = e.shared > 0 && e.useShared <= 0 && a.sharedBoxes.length > 0, s = e.reach > 0 && !t;
-		if (r && (n || o || s)) {
-			let t = a.keep(), r = (e, n, r) => {
-				a.prm.usePeers = n, a.prm.useShared = r, r > 0 && a.flatten(a.sharedBoxes[r - 1]?.box ?? 0), a.improveAll();
-				let o = r > 0 ? i.ids[a.sharedBoxes[r - 1]?.box ?? 0] ?? "" : "";
-				p.push({
-					what: e,
-					box: o,
-					layout: a.finish(),
-					sides: a.pinSide.slice()
-				}), a.prm.usePeers = 0, a.prm.useShared = 0, t();
-			};
-			if (n && r("stacked", 1, 0), o) for (let e = 1; e <= a.sharedBoxes.length; e++) r("shared", 0, e);
-			s && (a.reachLines(e.reach, e.reachRounds) && p.push({
-				what: "reached",
-				box: "",
-				layout: a.finish(),
-				sides: a.pinSide.slice()
-			}), t());
-		}
-	}
-	let m = [];
-	for (let e = +!!u; e < a.pieces.length; e++) a.usePiece(e), l(() => {
-		a.arrangeRoot(), a.improveAll();
-	}), m.push(a.finish());
-	let h = (e) => {
+	}, y = (e) => {
 		let t = Infinity, n = -Infinity, r = -Infinity;
 		for (let i of [...Object.values(e.nodes), ...Object.values(e.groups)]) t = Math.min(t, i.x), n = Math.max(n, i.x + i.width), r = Math.max(r, i.y + i.height);
 		let i = t === Infinity, a = i ? nn.x : t, o = i ? nn.y : r + 44, s = i ? 1800 : Math.max(1800, n - t), c = a, l = o;
-		for (let t of m) {
+		for (let t of g) {
 			let n = 0, r = 0;
 			for (let e of [...Object.values(t.nodes), ...Object.values(t.groups)]) n = Math.max(n, e.x + e.width - nn.x), r = Math.max(r, e.y + e.height - nn.y);
 			c > a && c + n > a + s && (c = a, o = l + 44, l = o);
@@ -6316,15 +6300,31 @@ function Xn(e, t, n, r, i) {
 			l = Math.max(l, o + r), c += n + 80;
 		}
 		return e;
+	}, b = y(u);
+	return n.evals = a.evals, n.lines = a.lines, n.copies = a.copies.length, n.shared = a.sharedBoxes.length, n.alike = a.alike.length, n.mountSides = v(d), {
+		layout: b,
+		collect: (t) => {
+			if (!f) return;
+			g.length > 0 && (a.usePiece(0), f());
+			let r = (e, n, r) => {
+				a.prm.usePeers = n, a.prm.useShared = r, r > 0 && a.flatten(a.sharedBoxes[r - 1]?.box ?? 0), a.improveAll();
+				let o = r > 0 ? i.ids[a.sharedBoxes[r - 1]?.box ?? 0] ?? "" : "";
+				t.push({
+					what: e,
+					box: o,
+					layout: y(a.finish()),
+					stats: { mountSides: v(a.pinSide.slice()) }
+				}), a.prm.usePeers = 0, a.prm.useShared = 0, f();
+			};
+			if (p && r("stacked", 1, 0), m) for (let e = 1; e <= a.sharedBoxes.length; e++) r("shared", 0, e);
+			h && (a.reachLines(e.reach, e.reachRounds) && t.push({
+				what: "reached",
+				box: "",
+				layout: y(a.finish()),
+				stats: { mountSides: v(a.pinSide.slice()) }
+			}), f()), n.evals = a.evals;
+		}
 	};
-	for (let e of p) r?.push({
-		what: e.what,
-		box: e.box,
-		layout: h(e.layout),
-		stats: { mountSides: s(e.sides) }
-	});
-	let g = h(d);
-	return n.evals = a.evals, n.lines = a.lines, n.copies = a.copies.length, n.shared = a.sharedBoxes.length, n.alike = a.alike.length, n.mountSides = s(f), g;
 }
 // src/layout/links.ts
 var Zn = /* @__PURE__ */ new WeakMap();
