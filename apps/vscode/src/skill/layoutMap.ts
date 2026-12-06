@@ -370,8 +370,8 @@ export function layoutMap(doc: DavDocument): string[] {
   // Each connection, by where its second endpoint lies from its first, on a straight line.
   const zoneOf = zoneOfNodes(doc);
   const zoneOfGroup = zoneOfGroups(doc.groups);
-  const zoneCalled = (id: string) => {
-    const zid = zoneOf.get(id) ?? zoneOfGroup.get(id);
+  const zoneIdOf = (id: string) => zoneOf.get(id) ?? zoneOfGroup.get(id);
+  const zoneCalled = (zid: string | undefined) => {
     const zone = zid !== undefined ? doc.groups.find((g) => g.id === zid) : undefined;
     return zone ? called(zone) : undefined;
   };
@@ -387,9 +387,13 @@ export function layoutMap(doc: DavDocument): string[] {
         : Math.abs(across) < SAME
           ? `straight ${down > 0 ? 'down' : 'up'}`
           : `${down > 0 ? 'down' : 'up'} and ${sideways}`;
-    const [from, to] = [zoneCalled(edge.from), zoneCalled(edge.to)];
+    // Zones are told apart by their ids: two of them may have one name.
+    const [fromZone, toZone] = [zoneIdOf(edge.from), zoneIdOf(edge.to)];
+    let [from, to] = [zoneCalled(fromZone), zoneCalled(toZone)];
+    if (from !== undefined && from === to)
+      [from, to] = [`${from} (${fromZone})`, `${to} (${toZone})`];
     const crossing =
-      from === to
+      fromZone === toZone
         ? ''
         : from && to
           ? `, from ${from} into ${to}`

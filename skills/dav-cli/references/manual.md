@@ -174,6 +174,7 @@ Formats each file in place, as the editor's formatter does. Comments are kept.
 | `file: unchanged` | The file was formatted already |
 | `file: not formatted; ...` | With `--check`: `dav format` would change the file. The command exits with `1` |
 | `file: not formatted, because it has a syntax error` | The file is left as it is. The error is printed with its line and column, and the command exits with `1` |
+| `file: not formatted, because a string in it runs over a line break` | The file is left as it is. The error of the string, `invalid-escape`, is printed with its line and column, and the command exits with `1` |
 
 ## `dav outline`
 

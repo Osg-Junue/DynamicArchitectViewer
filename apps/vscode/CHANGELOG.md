@@ -30,6 +30,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 
 - `dav check --detail` no longer gives the note `left-links`, which named the links between zones that point left and advised turning edges round. In v2 a way back that points left is expected, and turning an arrow round to move a zone makes the diagram say something that is not so.
 - `dav check --detail` gives the columns and rows the zones take, counts the crossings by the zones that the two connections join, such as `"GCP" × "GCP"–"External" 44`, lists the groups written `like` with how they stand, and names in a note `back-edge` each connection that closes a loop the connections before it set out, with the loop: such a connection points back and does not set where its two ends stand. The notes `tall-diagram` and `stacked-zone` say to write the missing connection in the step where it happens.
+- `dav check --map` says that a connection between two zones of one name runs from one into the other, and names each by its id too. It said nothing of a crossing there, as for a connection inside one zone.
 
 **Fixes**
 
@@ -42,6 +43,8 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - `dav export` no longer writes over a diagram it is given under a name in other case, such as `-o one/DIAGRAM.DAV` for `one/diagram.dav`, on Windows and macOS, where a file name does not tell case apart; nor does it write `one/diagram.dav` and `two/Diagram.dav` to one file in `--out-dir`. It stops with an error, as for names in the same case
 - After a window reload, a preview opened while the restored one was still opening its document no longer leaves two previews, one of which stopped following the text when the other was closed
 - A long run of spaces or of letters in a line no longer slows the editor, the preview and `dav` down: a few patterns took time that grew with the square of the run, such as 0.75 s for each parse of a file with a line of 40,000 spaces, which runs at every edit. The checker and `dav-outline` print a line or paragraph separator (U+2028, U+2029) in a label as a space, as they do a line break, since some readers start a new line there
+- `dav format` reports a file with a string that runs over a line break, and exits with `1`, as it does for a syntax error. The formatter leaves such a file as it is, and `dav format` said it was unchanged, so `--check` passed it.
+- `dav outline`, which the reading skill runs, counts the nodes in a group that a step names, in `focus`, in `state` or at an end of a connection, as nodes the step touches, as the viewer shows them. It listed them under "Nodes no step touches", which a review of the diagram then took for nodes the steps leave out. It also prints the code of a packet as the viewer draws it: a code whose first line was indented deeper than the others kept that indentation.
 
 **Documentation**
 

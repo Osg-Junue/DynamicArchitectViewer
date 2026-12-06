@@ -624,6 +624,14 @@ step "Flow" {
       ]);
     });
 
+    it('tells a link between two zones of one name from a link inside one zone', () => {
+      const { lines } = map(
+        'group r1 "Region" {\n  node db1 "DB 1"\n}\ngroup r2 "Region" {\n  node db2 "DB 2"\n}\nstep "S" {\n  static db1 ..> db2\n}\n',
+      );
+
+      expect(lines).toContain('db1 ..> db2: right, level, from "Region" (r1) into "Region" (r2)');
+    });
+
     it('says which pieces are beside a zone and a node outside every zone', () => {
       const { lines } = map(zoned);
 
@@ -953,6 +961,24 @@ step "Fail over" {
     );
     expect(stdout).toContain('Nodes no step touches: c');
     expect(stdout).toContain('Edges no packet rides: b ..> d');
+  });
+
+  it('counts what is in a group a step names as touched, as the viewer shows it', () => {
+    const { stdout } = outline(
+      fileWith(
+        'node a\ngroup g "G" {\n  node b\n  group h "H" {\n    node c\n  }\n}\nnode d\nstep "S" {\n  focus g\n  animate a --> d\n}\n',
+      ),
+    );
+    expect(stdout).not.toContain('Nodes no step touches');
+  });
+
+  it('prints code as the viewer draws it', () => {
+    const { stdout } = outline(
+      fileWith(
+        'node a\nnode b\nstep "S" {\n  animate a --> b {\n    code ```\n        first\n      second\n    ```\n  }\n}\n',
+      ),
+    );
+    expect(stdout).toContain('   code:\n       first\n     second\n');
   });
 
   it('keeps a label with a line break on its line, so that it cannot pass for a line of the outline', () => {
