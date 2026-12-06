@@ -35,7 +35,7 @@ export const GROUP_HEADER = 18;
 export const ORIGIN = { x: 40, y: 40 };
 export const EMPTY_GROUP_CONTENT = { width: 160, height: 40 };
 /** Space above a node for its self-loop and that loop's label. */
-const SELF_LOOP_ROOM = 30;
+export const SELF_LOOP_ROOM = 30;
 
 /** Width required for a group's header label (and optional icon) to fit cleanly on one line. */
 export function zoneNeededWidth(label: string, hasIcon = false): number {
