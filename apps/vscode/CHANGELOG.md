@@ -57,6 +57,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Layout polishing no longer swaps a node with a self-loop across rows with a node that has no self-loop headroom reserved above it.
 - Groups linked with `like` now keep border-mounted slots aligned when one group lacks a `mount: border` node, and no longer pair a `mount: border` node with an unmounted node of the same icon.
 - Groups linked with `like` now stay aligned when a follower needs extra space for a self-loop, a longer `static` label, or a two-line group header.
+- Highlighting an active zone in the preview, exported HTML, and exported animated SVG now preserves the border gap around `mount: border` node labels and keeps `border: dashed` zones dashed while active.
 
 **Documentation**
 

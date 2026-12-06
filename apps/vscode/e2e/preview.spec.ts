@@ -852,6 +852,62 @@ test('zooming out by hand leaves the pace of the packets as it is, and zooming i
   expect(await firstPhaseMs()).toBeGreaterThan(framed);
 });
 
+test('active mount: border zone strokes its gapped path instead of its hidden rect, and dashed zone stays dashed', async ({
+  page,
+}) => {
+  const dsl = `title "Mounted and dashed"
+
+node user "User" [icon: user]
+group vpc "VPC" [color: blue] {
+  node igw "Internet Gateway" [icon: gateway, mount: border]
+  node api "Order API" [icon: api]
+}
+group az "Availability Zone" [border: dashed, color: green] {
+  node db "Orders DB" [icon: database]
+}
+
+step "Cross zones" {
+  static user --> igw
+  static igw --> api
+  animate api --> db : "INSERT"
+}
+`;
+  await openWebview(page, dsl);
+  const vpc = page.locator('.dav-layer-groups .dav-group[data-id="vpc"]');
+  const az = page.locator('.dav-layer-groups .dav-group[data-id="az"]');
+  await expect(vpc).toHaveClass(/is-zone-active/);
+  await expect(az).toHaveClass(/is-zone-active/);
+
+  const vpcPath = vpc.locator('path.dav-group-border');
+  const vpcRect = vpc.locator('rect');
+  await expect(vpcPath).toHaveCount(1);
+  const pathState = await vpcPath.evaluate((el) => ({
+    d: el.getAttribute('d') ?? '',
+    inlineStroke: (el as SVGElement).style.stroke,
+    strokeOpacity: getComputedStyle(el).strokeOpacity,
+  }));
+  expect(pathState.d.match(/\bM /g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  expect(pathState.inlineStroke).not.toBe('');
+  expect(pathState.strokeOpacity).toBe('1');
+
+  const rectState = await vpcRect.evaluate((el) => ({
+    attrStroke: el.getAttribute('stroke'),
+    inlineStroke: (el as SVGElement).style.stroke,
+    computedStroke: getComputedStyle(el).stroke,
+  }));
+  expect(rectState.attrStroke).toBe('none');
+  expect(rectState.inlineStroke).toBe('');
+  expect(rectState.computedStroke).toBe('none');
+
+  const azRect = az.locator('rect');
+  const azState = await azRect.evaluate((el) => ({
+    inlineStroke: (el as SVGElement).style.stroke,
+    dash: el.getAttribute('stroke-dasharray'),
+  }));
+  expect(azState.inlineStroke).not.toBe('');
+  expect(azState.dash).toBe('7 5');
+});
+
 /** Two steps about different nodes: the first without a description, the second with one line. */
 const TWO_FRAMES_DSL = `title "Two frames"
 

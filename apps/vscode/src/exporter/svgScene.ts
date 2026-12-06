@@ -103,35 +103,55 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
 
   const groups = layer(scene, 'dav-layer-groups');
   if (groups) {
+    const borders = new Map<string, VElement>();
+    for (const child of groups.children) {
+      if (!isElement(child) || child.attrs['data-id'] === undefined) continue;
+      const border =
+        childWithClass(child, 'dav-group-border') ??
+        child.children.find((c): c is VElement => isElement(c) && c.tag === 'rect');
+      if (border) borders.set(String(child.attrs['data-id']), border);
+    }
     const rects = new Map(view.groups.map((g) => [g.id, g.rect]));
-    const outlines = new Map<string, { rect: Rect; color: string; intervals: Interval[] }>();
+    const outlines = new Map<
+      string,
+      { id: string; rect: Rect; color: string; intervals: Interval[] }
+    >();
     for (const phase of phases) {
       for (const place of zoneMoves(view, phase.packets).flat()) {
         const rect = rects.get(place.id);
         if (!rect) continue;
         const color = zoneColor(place.color);
         const key = idPair(place.id, color);
-        const outline = outlines.get(key) ?? { rect, color, intervals: [] };
+        const outline = outlines.get(key) ?? { id: place.id, rect, color, intervals: [] };
         if (!outline.intervals.some(([a]) => a === phase.start)) {
           outline.intervals.push(during(phase));
         }
         outlines.set(key, outline);
       }
     }
-    for (const { rect, color, intervals } of outlines.values()) {
-      groups.children.push(
-        clock.showDuring(
-          h('rect', {
-            ...roundRect(rect),
-            rx: 14,
-            fill: 'none',
-            stroke: color,
-            'stroke-width': 1.25,
-            'vector-effect': 'non-scaling-stroke',
-          }),
-          intervals,
-        ),
-      );
+    for (const { id, rect, color, intervals } of outlines.values()) {
+      const border = borders.get(id);
+      const dash = border?.attrs['stroke-dasharray'];
+      const outlineEl =
+        border?.tag === 'path'
+          ? h('path', {
+              d: String(border.attrs.d ?? ''),
+              fill: 'none',
+              stroke: color,
+              'stroke-width': 1.25,
+              ...(dash !== undefined ? { 'stroke-dasharray': dash } : {}),
+              'vector-effect': 'non-scaling-stroke',
+            })
+          : h('rect', {
+              ...roundRect(rect),
+              rx: 14,
+              fill: 'none',
+              stroke: color,
+              'stroke-width': 1.25,
+              ...(dash !== undefined ? { 'stroke-dasharray': dash } : {}),
+              'vector-effect': 'non-scaling-stroke',
+            });
+      groups.children.push(clock.showDuring(outlineEl, intervals));
     }
   }
 }
