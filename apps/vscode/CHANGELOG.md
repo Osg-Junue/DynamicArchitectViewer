@@ -55,6 +55,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Descriptions of `color: none` in completion details, `dav outline`, and the in-app `state` example now match the specification and renderer: `color: none` clears any declared color to the default for that step only, instead of claiming to restore the declared color.
 - Copying the AI prompt template in VS Code now reports `.dav v2` in its clipboard notification instead of `DSL v1`.
 - The web playground syntax highlighter now colors `border` (`solid`, `dashed`) and `mount` (`border`) attribute values as named constants, matching the VS Code TextMate grammar.
+- `dav export --labels` on an animated SVG (without `--still`) now fails with usage exit code `2` and writes nothing instead of silently ignoring `--labels`; `--labels` remains supported for `--still` SVG and HTML exports.
 
 **Documentation**
 

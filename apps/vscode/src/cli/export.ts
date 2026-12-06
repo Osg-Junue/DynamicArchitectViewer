@@ -28,7 +28,7 @@ Options:
   --out-dir <dir>          The directory to write to, instead of next to each diagram
   --camera <follow|whole>  SVG: follow the flow (default), or keep the whole diagram in view
   --still                  SVG: a still picture instead of an animation
-  --labels                 Draw edge labels on a still SVG or by default in HTML
+  --labels                 Draw edge labels on a still SVG (--still) or by default in HTML
   --step <n>               SVG: only step n, numbered from 1 as in the preview
   --locale <en|ja>         Language of the texts around the diagram (default: en)
   --check                  Write nothing, and fail when a file is missing or out of date
@@ -65,6 +65,9 @@ function planOf(values: {
     (values.camera !== undefined || values.still || values.step !== undefined)
   ) {
     throw new UsageError('--camera, --still and --step apply to an SVG, not to HTML');
+  }
+  if (format === 'svg' && values.labels && !values.still) {
+    throw new UsageError('--labels applies to a still SVG (--still) or to HTML');
   }
   let step: number | null = null;
   if (values.step !== undefined) {

@@ -103,6 +103,7 @@ What stops an export:
 | The diagram has only warnings | They are printed, and the diagram is exported |
 | `--step` names a step the diagram does not have | That diagram is not exported, and the command exits with `1` |
 | `--camera`, `--still` or `--step` with HTML | Exit code `2`: they apply to an SVG |
+| `--labels` with an animated SVG (without `--still`) | Exit code `2`: it applies to a still SVG or to HTML |
 | `--out` with several diagrams, or with `--out-dir` | Exit code `2` |
 | Two diagrams of one name sent to one directory | Exit code `2`, and nothing is written: one file would replace the other |
 
