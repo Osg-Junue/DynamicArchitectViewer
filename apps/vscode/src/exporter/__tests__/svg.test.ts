@@ -11,6 +11,7 @@ import {
   framePose,
   HOLD_MS,
   h,
+  measureCalloutsWith,
   pointAt,
   resolveView,
   round,
@@ -54,6 +55,18 @@ function sampleDsl(id: string): string {
 }
 
 describe('exportSvg', () => {
+  it('measures callouts by the estimate, whatever a player in the same page measures them by', () => {
+    const dsl = SAMPLE_TEMPLATES[0]?.dsl ?? '';
+    const estimated = exportSvg(dsl);
+    // As the playground's player does with the browser's fonts.
+    measureCalloutsWith((text, size) => [...text].length * 0.3 * size);
+    try {
+      expect(exportSvg(dsl)).toBe(estimated);
+    } finally {
+      measureCalloutsWith(null);
+    }
+  });
+
   it('takes a packet round the corner of its rail instead of cutting across it', () => {
     // a sends to b and to c, which stand one above the other: the first line runs straight and
     // the second, the one the second step plays, turns a corner.

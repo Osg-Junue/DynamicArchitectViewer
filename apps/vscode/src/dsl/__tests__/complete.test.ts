@@ -81,6 +81,24 @@ describe('computeCompletions', () => {
     expect(labelsAt(`${dsl}step "s" {\n  state db [\n    color: `)).toContain('none');
   });
 
+  it('starts a statement with the keywords its block holds, and with no id', () => {
+    expect(labelsAt(dsl)).toEqual(['node', 'group', 'step', 'title']);
+    expect(labelsAt(`${dsl}group g "G" {\n  `)).toEqual(['node', 'group']);
+    expect(labelsAt(`${dsl}step "s" {\n  `)).toEqual([
+      'desc',
+      'focus',
+      'state',
+      'animate',
+      'static',
+    ]);
+  });
+
+  it('reads past a comment in an attribute block that spans lines', () => {
+    expect(labelsAt(`${dsl}node x [\n  // TODO: pick one\n  `)).toContain('icon');
+    expect(labelsAt(`${dsl}node x [\n  // was icon:\n  `)).toContain('icon');
+    expect(labelsAt(`${dsl}node x [\n  // was icon:\n  `)).not.toContain('database');
+  });
+
   it('completes code and desc inside AnimateBody and suppresses after keyword', () => {
     expect(labelsAt(`${dsl}step "s" {\n  animate api --> db {\n    `)).toEqual(['code', 'desc']);
     expect(labelsAt(`${dsl}step "s" {\n  animate api --> db {\n    co`)).toEqual(['code', 'desc']);
