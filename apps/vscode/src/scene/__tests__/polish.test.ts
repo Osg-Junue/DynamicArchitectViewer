@@ -175,6 +175,56 @@ step "S" {
     expect(headerRes.layout.nodes.a?.y).toBe(368);
   });
 
+  it('refuses a swap that crowds a self-loop only where it would be kept', () => {
+    // A refused swap is drawn as any other, so the work left for the other swaps is what it is
+    // without the rule, and a picture that never kept such a swap does not change.
+    const column = (loop: boolean) =>
+      parse(`
+group g "Hub" {
+  node a "A" [icon: server]
+  node b "B" [icon: server]
+  node c "C" [icon: server]
+}
+step "S" {
+  animate ${loop ? 'a --> a : "retry"' : 'a --> b'}
+}
+`).document;
+    // c sits 14 px below b: a, with its loop, has no room there
+    const tight: Layout = {
+      groups: { g: { x: 40, y: 40, width: 208, height: 492 } },
+      nodes: {
+        a: { x: 56, y: 104, width: 176, height: 118 },
+        b: { x: 56, y: 266, width: 176, height: 118 },
+        c: { x: 56, y: 398, width: 176, height: 118 },
+      },
+    };
+    // with c on top the lines cross less, so a and c trading places is better
+    const drawn = (l: Layout) => ({
+      over: 1,
+      lines: {
+        crossings: (l.nodes.c?.y ?? 0) < 200 ? 0 : 2,
+        sharedCrossings: 0,
+        railBends: 0,
+        railLen: 100,
+        railLeft: 0,
+        y1: 0,
+        tangled: new Map([['a|c', 2]]),
+      },
+    });
+    const run = (loop: boolean) => {
+      const doc = column(loop);
+      const model = buildModel(doc, DEFAULT_FLOW_PARAMS);
+      return polishOrder(doc, DEFAULT_FLOW_PARAMS, tight, drawn, undefined, model);
+    };
+    // without the loop the swap is kept
+    expect(run(false).taken).toBe(1);
+    // with it, the swap is still drawn in full, and then not kept
+    const withLoop = run(true);
+    expect(withLoop.tried).toBe(1);
+    expect(withLoop.taken).toBe(0);
+    expect(withLoop.layout.nodes.a?.y).toBe(104);
+  });
+
   it('never turns a line of the flow, or a static line, to point left', () => {
     // Here the telemetry database and the digital twin trade places for one crossing and three
     // bends fewer, but the twin's line into the database then points left, back against the flow.

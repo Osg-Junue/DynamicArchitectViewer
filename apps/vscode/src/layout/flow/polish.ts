@@ -174,13 +174,17 @@ export function polishOrder(
       if (!rx || !ry || rx.width !== ry.width || rx.height !== ry.height) return false;
       nodes[x] = { ...ry };
       nodes[y] = { ...rx };
-      return (
-        hasLoopRoom(x, nodes[x], nodes, from.groups) && hasLoopRoom(y, nodes[y], nodes, from.groups)
-      );
+      return true;
     };
     if (!swap(a, b) || !ta.every((x, k) => swap(x, tb[k] as string))) return undefined;
     return { nodes, groups: from.groups };
   };
+  /** Whether every moved node with a self-loop still has the room its loop needs. */
+  const roomy = (l: Layout, moved: readonly string[]): boolean =>
+    moved.every((id) => {
+      const place = l.nodes[id];
+      return !place || hasLoopRoom(id, place, l.nodes, l.groups);
+    });
   // A swap is kept where its lines are better, the flow and the static lines lead no further
   // against their way, and no face of a node gets its rails closer together.
   const better = (d: Drawn, cur: Drawn): boolean =>
@@ -303,6 +307,9 @@ export function polishOrder(
       tried++;
       const d = drawn(next);
       if (!better(d, cur.drawn)) continue;
+      // Refused only here, where it would be kept: refused earlier, it would leave the work it
+      // takes to the other swaps, and pictures that never kept it would change.
+      if (!roomy(next, s.moved)) continue;
       cur = { layout: next, drawn: d };
       holder[s.p.a] = s.b;
       holder[s.p.b] = s.a;
