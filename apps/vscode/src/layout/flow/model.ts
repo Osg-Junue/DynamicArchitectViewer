@@ -41,6 +41,8 @@ export interface Model {
   /** For a box that leads others built the same way: each follower and which child goes where. */
   followers: Map<number, Array<{ target: number; map: Map<number, number> }>>;
   isFollower: Uint8Array;
+  /** 1 for a group that participates in an explicit `like` relationship. */
+  inLike: Uint8Array;
   /** Sibling groups built the same way, with the nodes that correspond. */
   twinPairs: Array<{
     a: number;
@@ -535,19 +537,90 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     };
     walk(0);
   }
-  // Groups drawn alike share the room their names ask for, so that their frames can be the same.
-  for (const [a, list] of followers) {
-    let end = titleEnd[a] as number;
-    let wide = minW[a] as number;
-    for (const f of list) {
-      end = Math.max(end, titleEnd[f.target] as number);
-      wide = Math.max(wide, minW[f.target] as number);
-    }
-    titleEnd[a] = end;
-    minW[a] = wide;
-    for (const f of list) {
-      titleEnd[f.target] = end;
-      minW[f.target] = wide;
+  // Groups drawn alike share the room their names, self-loops, and static labels ask for,
+  // so that their frames and internal spacing can stay identical.
+  const pairKey = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
+  let synced = true;
+  while (synced) {
+    synced = false;
+    for (const [a, list] of followers) {
+      let end = titleEnd[a] as number;
+      let wide = minW[a] as number;
+      for (const f of list) {
+        end = Math.max(end, titleEnd[f.target] as number);
+        wide = Math.max(wide, minW[f.target] as number);
+      }
+      if (end > (titleEnd[a] as number)) {
+        titleEnd[a] = end;
+        synced = true;
+      }
+      if (wide > (minW[a] as number)) {
+        minW[a] = wide;
+        synced = true;
+      }
+      for (const f of list) {
+        if (end > (titleEnd[f.target] as number)) {
+          titleEnd[f.target] = end;
+          synced = true;
+        }
+        if (wide > (minW[f.target] as number)) {
+          minW[f.target] = wide;
+          synced = true;
+        }
+      }
+      if (!inLike[a]) continue;
+      for (const ka of kids[a] as number[]) {
+        let lp = loop[ka] as number;
+        for (const f of list) {
+          const kb = f.map.get(ka);
+          if (kb !== undefined) lp = Math.max(lp, loop[kb] as number);
+        }
+        if (lp > (loop[ka] as number)) {
+          loop[ka] = lp;
+          synced = true;
+        }
+        for (const f of list) {
+          const kb = f.map.get(ka);
+          if (kb !== undefined && lp > (loop[kb] as number)) {
+            loop[kb] = lp;
+            synced = true;
+          }
+        }
+      }
+      if (labelNeed.size > 0) {
+        const nodeKids = (kids[a] as number[]).filter((k) => !isGroup[k]);
+        for (let i = 0; i < nodeKids.length; i++) {
+          const u = nodeKids[i] as number;
+          for (let j = i + 1; j < nodeKids.length; j++) {
+            const v = nodeKids[j] as number;
+            let need = labelNeed.get(pairKey(u, v)) ?? 0;
+            for (const f of list) {
+              const fu = f.map.get(u);
+              const fv = f.map.get(v);
+              if (fu !== undefined && fv !== undefined) {
+                need = Math.max(need, labelNeed.get(pairKey(fu, fv)) ?? 0);
+              }
+            }
+            if (need <= 0) continue;
+            const k0 = pairKey(u, v);
+            if (need > (labelNeed.get(k0) ?? 0)) {
+              labelNeed.set(k0, need);
+              synced = true;
+            }
+            for (const f of list) {
+              const fu = f.map.get(u);
+              const fv = f.map.get(v);
+              if (fu !== undefined && fv !== undefined) {
+                const kf = pairKey(fu, fv);
+                if (need > (labelNeed.get(kf) ?? 0)) {
+                  labelNeed.set(kf, need);
+                  synced = true;
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
   // Precompute per-group edge index lists for rulesX and cost in exact ascending ei order.
@@ -633,6 +706,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     titleEnd,
     followers,
     isFollower,
+    inLike,
     twinPairs,
     phantom,
     labelNeed,

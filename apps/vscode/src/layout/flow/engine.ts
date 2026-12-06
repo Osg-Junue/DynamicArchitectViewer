@@ -1446,16 +1446,26 @@ export class Engine {
     for (const g of list) {
       if (!m.isGroup[g]) continue;
       const pad = g === 0 ? 0 : PAD;
-      const header =
-        g === 0
-          ? 0
-          : this.withLabels
-            ? groupHeaderHeight(
-                m.labels[g] as string,
-                (right[g] as number) - (left[g] as number),
-                m.hasIcon[g] === 1,
-              )
-            : GROUP_HEADER;
+      let header = GROUP_HEADER;
+      if (g === 0) {
+        header = 0;
+      } else if (this.withLabels) {
+        const w = (right[g] as number) - (left[g] as number);
+        header = groupHeaderHeight(m.labels[g] as string, w, m.hasIcon[g] === 1);
+        if (m.inLike[g] && this.peers.has(g)) {
+          const seen = new Set<number>([g]);
+          const q = [g];
+          for (let qi = 0; qi < q.length; qi++) {
+            for (const p of this.peers.get(q[qi] as number) ?? []) {
+              if (seen.has(p.box) || !this.has(p.box)) continue;
+              seen.add(p.box);
+              q.push(p.box);
+              const ph = groupHeaderHeight(m.labels[p.box] as string, w, m.hasIcon[p.box] === 1);
+              if (ph > header) header = ph;
+            }
+          }
+        }
+      }
       const ks: number[] = [];
       for (const k of m.kids[g] as number[]) if (this.active[k]) ks.push(k);
       const minH =

@@ -773,4 +773,81 @@ step "Requests" {
     expect(isOnBorder(layoutD, 'a', 'a_gw')).toBe(true);
     expect(isOnBorder(layoutD, 'b', 'b_gw')).toBe(true);
   });
+
+  it('keeps twin alignment when a follower has a self-loop, longer static label, or two-line header', () => {
+    const cases: Array<[string, string]> = [
+      [
+        'follower self-loop',
+        `
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B" [like: a] {
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_app
+  animate a_app --> a_db
+  animate user --> b_app
+  animate b_app --> b_db
+  animate b_app --> b_app : "retry"
+}
+`,
+      ],
+      [
+        'follower static label',
+        `
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B" [like: a] {
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_app
+  animate a_app --> a_db
+  animate user --> b_app
+  static b_app --> b_db : "Nightly batch export of every order"
+}
+`,
+      ],
+      [
+        'follower two-line header',
+        `
+node user "User" [icon: users]
+group a "Zone A" {
+  node a_app "App" [icon: server]
+  node a_db "DB" [icon: database]
+}
+group b "Zone B: the disaster recovery standby zone in the second region, kept warm" [like: a] {
+  node b_app "App" [icon: server]
+  node b_db "DB" [icon: database]
+}
+step "Requests" {
+  animate user --> a_app
+  animate a_app --> a_db
+  animate user --> b_app
+  animate b_app --> b_db
+}
+`,
+      ],
+    ];
+
+    for (const [label, dsl] of cases) {
+      const { document, diagnostics } = parse(dsl);
+      expect(diagnostics, label).toEqual([]);
+      const layout = computeLayout(document);
+      expect(checkStructure(document, layout), label).toEqual([]);
+      expectSameFrameSize(layout, 'a', 'b');
+      expect(isTwinAligned(layout, 'a', 'b'), label).toBe(true);
+      expectSameRelPos(layout, 'a', 'a_app', 'b', 'b_app');
+      expectSameRelPos(layout, 'a', 'a_db', 'b', 'b_db');
+    }
+  });
 });
