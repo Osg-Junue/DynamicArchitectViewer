@@ -42,6 +42,9 @@ export function bindPointer(viewport: HTMLElement, svgEl: SVGSVGElement, on: Poi
   };
   const wheel = (e: WheelEvent) => {
     e.preventDefault();
+    // A sideways scroll (Shift with the wheel, a swipe across a trackpad) zooms nothing, and so
+    // leaves the camera to the player.
+    if (e.deltaY === 0) return;
     const box = svgEl.getBoundingClientRect();
     on.zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - box.left, e.clientY - box.top);
   };
