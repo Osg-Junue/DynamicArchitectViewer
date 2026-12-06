@@ -90,26 +90,35 @@ function withCalloutBounds(base: Rect, packets: readonly Packet[], calloutPad: n
   return callouts.length > 0 ? boundsOf([base, boundsOf(callouts, calloutPad, 0)], 0, 0) : base;
 }
 
+/** Everything a still picture draws: nodes, groups, badges, rails, and edge labels, with no callout headroom. */
+export function stillDiagramFrame(layout: Layout, view: ResolvedView): Frame {
+  return {
+    rect: boundsOf(
+      [
+        ...Object.values(layout.nodes),
+        ...Object.values(layout.groups),
+        ...view.nodes.flatMap(badgeArea),
+        ...view.edges.map((e) => railBox(e.path)),
+        ...view.edges.flatMap((e) =>
+          e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [],
+        ),
+      ],
+      undefined,
+      0,
+    ),
+    maxZoom: MAX_FIT_ZOOM,
+  };
+}
+
 /** Everything the diagram draws, including packet callouts that reach past its edge. */
 export function wholeDiagramFrame(layout: Layout, view: ResolvedView): Frame {
-  const base =
-    view.phases.length === 0
-      ? boundsOf(
-          [
-            ...Object.values(layout.nodes),
-            ...Object.values(layout.groups),
-            ...view.nodes.flatMap(badgeArea),
-            ...view.edges.map((e) => railBox(e.path)),
-            ...view.edges.flatMap((e) =>
-              e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [],
-            ),
-          ],
-          undefined,
-          0,
-        )
-      : boundsOf([...Object.values(layout.nodes), ...Object.values(layout.groups)]);
+  if (view.phases.length === 0) return stillDiagramFrame(layout, view);
   return {
-    rect: withCalloutBounds(base, view.phases.flat(), CALLOUT_FRAME_PAD),
+    rect: withCalloutBounds(
+      boundsOf([...Object.values(layout.nodes), ...Object.values(layout.groups)]),
+      view.phases.flat(),
+      CALLOUT_FRAME_PAD,
+    ),
     maxZoom: MAX_FIT_ZOOM,
   };
 }

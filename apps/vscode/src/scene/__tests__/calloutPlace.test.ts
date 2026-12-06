@@ -1,8 +1,10 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectContains, rectOverlaps } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import { CALLOUT_GAP } from '../callout';
+import { CALLOUT_GAP, measureCalloutsWith } from '../callout';
 import { placePhaseCallouts } from '../calloutPlace';
 import { pointAt, type Route } from '../geometry';
 import {
@@ -23,6 +25,7 @@ import {
   closedAreas,
   covers,
   findAll,
+  LARGE_DIAGRAMS,
   nameStrips,
   nodeParts,
   overlap,
@@ -936,5 +939,78 @@ describe('exactness and determinism of accelerated callout placement', () => {
         expect(coords(viewB)).toEqual(coords(viewA));
       }
     }
+  });
+
+  it('matches frozen 0a3b6fb golden callout coordinates across all 17 repo diagrams and all views', () => {
+    type GoldenCoords = Record<
+      string,
+      {
+        off: Array<Array<Array<[number, number] | null>>>;
+        on: Array<Array<Array<[number, number] | null>>>;
+      }
+    >;
+    const golden = JSON.parse(
+      readFileSync(resolve(__dirname, 'calloutPlace.golden.json'), 'utf8'),
+    ) as GoldenCoords;
+
+    const examplesDir = resolve(__dirname, '../../../../../examples');
+    const diagrams: Array<readonly [string, string]> = [
+      ...readdirSync(examplesDir)
+        .filter((f) => f.endsWith('.dav'))
+        .sort()
+        .map((f) => [`examples/${f}`, readExample(f)] as const),
+      ...LARGE_DIAGRAMS.map(([name, dsl]) => [`fixtures/${name}`, dsl] as const),
+    ];
+    expect(diagrams).toHaveLength(17);
+    expect(Object.keys(golden).sort()).toEqual(diagrams.map(([key]) => key).sort());
+
+    const was = measureCalloutsWith(null);
+    let totalViews = 0;
+    let totalPackets = 0;
+    try {
+      for (const [key, dsl] of diagrams) {
+        const doc = parse(dsl).document;
+        const layout = computeLayout(doc);
+        const order: Array<number | null> = [null, ...doc.steps.map((_, i) => i)];
+        const collect = (showLabels: boolean) =>
+          order.map((step) => {
+            totalViews++;
+            const view = resolveView(
+              doc,
+              layout,
+              step,
+              showLabels ? { showLabels: true } : undefined,
+            );
+            return view.phases.map((phase) =>
+              phase.map((p): [number, number] | null => {
+                totalPackets++;
+                return p.calloutAt ? [p.calloutAt.x, p.calloutAt.y] : null;
+              }),
+            );
+          });
+        expect({ off: collect(false), on: collect(true) }, key).toEqual(golden[key]);
+      }
+    } finally {
+      measureCalloutsWith(was);
+    }
+    expect(totalViews).toBe(156);
+    expect(totalPackets).toBe(698);
+  });
+
+  it('does not cache around.closed by array reference when obstacles are updated between calls', () => {
+    const rail = route([0, 100], [200, 100]);
+    const closed: Rect[] = [];
+    const first = makePacket('a', 'Call', rail);
+    placePhaseCallouts([first], { closed, cells: [], zones: [], rails: [rail] });
+    const firstBox = computePacketCalloutBox(first);
+    if (!first.calloutAt || !firstBox) throw new Error('expected placed callout');
+    const firstRect = calloutRect(firstBox);
+    // Block the exact spot taken on the first call by mutating the same `closed` array in place.
+    closed.push(firstRect);
+    const second = makePacket('a', 'Call', rail);
+    placePhaseCallouts([second], { closed, cells: [], zones: [], rails: [rail] });
+    const secondBox = computePacketCalloutBox(second);
+    if (!second.calloutAt || !secondBox) throw new Error('expected placed callout');
+    expect(rectOverlaps(calloutRect(secondBox), firstRect)).toBe(false);
   });
 });

@@ -18,10 +18,12 @@ import {
   round,
   type Size,
   stepFrame,
+  stillDiagramFrame,
   visibleWorld,
   wholeDiagramFrame,
 } from '../../scene';
-import { railLength } from '../../scene/geometry';
+import { railBox, railLength } from '../../scene/geometry';
+import { badgeArea, edgeLabelArea } from '../../scene/rails';
 import { exportSvg, paceForCamera, planCamera, schedule } from '../svg';
 import { escapeHtml, toXml } from '../xml';
 
@@ -473,7 +475,9 @@ describe('exportSvg with step', () => {
     expect(wholeOne).toContain('<animateTransform');
     expect(attrs(wholeOne, 'animate').map((a) => a.attributeName)).not.toContain('viewBox');
     expect(wholeOne).not.toContain('class="dav-minimap-view"');
-    expect(canvasOf(wholeOne)?.viewBox).toBe(canvasOf(stillOne)?.viewBox);
+    // Still step SVG draws no callouts and frames tightly without callout headroom, while
+    // animated camera: 'whole' keeps room for packet callouts.
+    expect(Number(canvasOf(stillOne)?.height)).toBeLessThan(Number(canvasOf(wholeOne)?.height));
   });
 
   it('leaves out the step ruler', () => {
@@ -540,7 +544,78 @@ describe('exportSvg with step', () => {
     expect(still).not.toContain(`<path d="M 0 ${headHeight} H 960"`);
     expect(still.indexOf(divider)).toBeGreaterThan(still.indexOf('Step 1 / 2'));
     expect(rootOf(still)?.height).toBe(String(headHeight + 1 + Number(canvas?.height)));
-    expect(rootOf(still)?.height).toBe(rootOf(wholeAnim)?.height);
+    expect(Number(rootOf(still)?.height)).toBeLessThan(Number(rootOf(wholeAnim)?.height));
+  });
+
+  it('frames step still SVGs tightly without callout headroom and never clips outer --labels text', () => {
+    // examples/03 step 1 previously reserved ~48% empty canvas above the diagram for undrawn callouts.
+    const ex03 = readFileSync(
+      join(__dirname, '../../../../../examples/03-event-driven-async.dav'),
+      'utf8',
+    );
+    const { document: ex03Doc } = parse(ex03);
+    const ex03Layout = computeLayout(ex03Doc);
+    const ex03View = resolveView(ex03Doc, ex03Layout, 0);
+    const ex03Still = exportSvg(ex03, { step: 0, animate: false });
+    const ex03WholeAnim = exportSvg(ex03, { step: 0, camera: 'whole' });
+    const stillCanvas = canvasOf(ex03Still);
+    const wholeCanvasEl = canvasOf(ex03WholeAnim);
+    expect(Number(stillCanvas?.height)).toBeLessThan(Number(wholeCanvasEl?.height) - 80);
+
+    const tightRect = stillDiagramFrame(ex03Layout, ex03View).rect;
+    const [, stillVy = 0, , stillVh = 0] = (stillCanvas?.viewBox ?? '').split(' ').map(Number);
+    const topDrawnY = Math.min(
+      ...Object.values(ex03Layout.nodes).map((r) => r.y),
+      ...Object.values(ex03Layout.groups).map((r) => r.y),
+      ...ex03View.nodes.flatMap(badgeArea).map((r) => r.y),
+      ...ex03View.edges.map((e) => railBox(e.path).y),
+    );
+    // Top margin above drawn content is just SCENE_PADDING (48) plus aspect-ratio centering, never
+    // BUBBLE_HEADROOM + callout card height.
+    expect(topDrawnY - stillVy).toBeLessThan(85);
+    expect(stillVy).toBeLessThanOrEqual(tightRect.y + 0.1);
+    expect(stillVy + stillVh).toBeGreaterThanOrEqual(tightRect.y + tightRect.height - 0.1);
+
+    // A step with a long outer edge label (--labels) must keep every drawn element inside viewBox.
+    const outerLabelDsl = [
+      'title "Outer label framing"',
+      'node a "Alpha"',
+      'node b "Beta"',
+      'node c "Gamma"',
+      'step "Wrap around" {',
+      '  animate a --> c : "Very Long Outer Bypass Edge Label Text"',
+      '  animate a --> b : "Direct"',
+      '  animate b --> c : "Next"',
+      '}',
+    ].join('\n');
+    for (const dsl of [outerLabelDsl, ex03, sampleDsl('enterprise-zero-trust-10anim')]) {
+      const { document } = parse(dsl);
+      const layout = computeLayout(document);
+      for (let s = 0; s < document.steps.length; s++) {
+        for (const labels of [false, true]) {
+          const view = resolveView(document, layout, s, labels ? { showLabels: true } : undefined);
+          const svg = exportSvg(document, { step: s, animate: false, labels });
+          const [vx = 0, vy = 0, vw = 0, vh = 0] = (canvasOf(svg)?.viewBox ?? '')
+            .split(' ')
+            .map(Number);
+          const drawn = [
+            ...Object.values(layout.nodes),
+            ...Object.values(layout.groups),
+            ...view.nodes.flatMap(badgeArea),
+            ...view.edges.map((e) => railBox(e.path)),
+            ...view.edges.flatMap((e) =>
+              e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [],
+            ),
+          ];
+          for (const r of drawn) {
+            expect(r.x).toBeGreaterThanOrEqual(vx - 0.1);
+            expect(r.y).toBeGreaterThanOrEqual(vy - 0.1);
+            expect(r.x + r.width).toBeLessThanOrEqual(vx + vw + 0.1);
+            expect(r.y + r.height).toBeLessThanOrEqual(vy + vh + 0.1);
+          }
+        }
+      }
+    }
   });
 
   it('omits a trailing dot and space in <desc> when a step has an empty title', () => {
@@ -875,6 +950,77 @@ describe('planCamera', () => {
     );
     expect(activeRects).toHaveLength(1);
     expect(activeRects[0]?.['stroke-dasharray']).toBe('7 5');
+  });
+
+  it('keeps dashed animated arrows (..>, <.>) dashed when lit in phase with unsplit resting rails', () => {
+    const dsl = [
+      'title "Dashed flows"',
+      'node a "Client"',
+      'node b "Queue"',
+      'node c "Worker"',
+      'node d "Archive"',
+      'step "Async" {',
+      '  animate a --> b : "sync"',
+      '  animate b ..> c : "deliver"',
+      '  animate c <.> d : "confirm"',
+      '}',
+    ].join('\n');
+
+    for (const svg of [exportSvg(dsl), exportSvg(dsl, { step: 0, animate: false })]) {
+      const flows = attrs(svg, 'path').filter((a) => a.class === 'dav-flow');
+      expect(flows.find((f) => f['data-edge'] === 'a-&gt;b')?.['stroke-dasharray']).toBeUndefined();
+      expect(flows.find((f) => f['data-edge'] === 'b-&gt;c')?.['stroke-dasharray']).toBe('1 9');
+      expect(flows.find((f) => f['data-edge'] === 'c-&gt;d')?.['stroke-dasharray']).toBe('1 9');
+    }
+
+    // Still step SVG for examples/03 step 3 (user ..> s3) draws a dotted lit flow directly atop
+    // the identical resting rail path so every colored dot cleanly covers the grey dot underneath.
+    const ex03 = readFileSync(
+      join(__dirname, '../../../../../examples/03-event-driven-async.dav'),
+      'utf8',
+    );
+    const ex03Step3 = exportSvg(ex03, { step: 2, animate: false });
+    const ex03Flows = attrs(ex03Step3, 'path').filter((a) => a.class === 'dav-flow');
+    const ex03Rails = attrs(ex03Step3, 'path').filter((a) => a.class === 'dav-rail');
+    expect(ex03Flows).toHaveLength(1);
+    expect(ex03Rails).toHaveLength(1);
+    expect(ex03Flows[0]?.['stroke-dasharray']).toBe('1 9');
+    expect(ex03Flows[0]?.d).toBe(ex03Rails[0]?.d);
+
+    // Crossing-gap dashed rail (03-hub-spoke-network step 2 ztna..>hq_ad) matches its resting rail
+    // path verbatim (including pass-under gaps) so post-gap dash phases align with zero grey peek.
+    const hubDsl = readFileSync(
+      join(__dirname, '../../scene/__tests__/fixtures/03-hub-spoke-network.dav'),
+      'utf8',
+    );
+    const hubStill = exportSvg(hubDsl, { step: 1, animate: false });
+    const ztnaFlow = attrs(hubStill, 'path').find(
+      (a) => a.class === 'dav-flow' && a['data-edge'] === 'ztna-&gt;hq_ad',
+    );
+    const ztnaRails = attrs(hubStill, 'path').filter(
+      (a) => a.class === 'dav-rail' && a['stroke-dasharray'] === '1 9',
+    );
+    expect(ztnaFlow?.['stroke-dasharray']).toBe('1 9');
+    expect(ztnaRails.some((r) => r.d === ztnaFlow?.d)).toBe(true);
+
+    // Merged dashed trunk (05-multi-region step 2): resting `.dav-rail` paths stay unsplit without
+    // `data-edge`, and active dashed edges emit phase-aligned dotted `.dav-flow` overlays.
+    const multiDsl = readFileSync(
+      join(__dirname, '../../scene/__tests__/fixtures/05-multi-region.dav'),
+      'utf8',
+    );
+    const multiStill = exportSvg(multiDsl, { step: 1, animate: false });
+    const trunkRails = attrs(multiStill, 'path').filter(
+      (a) => a.class === 'dav-rail' && a['stroke-dasharray'] === '1 9',
+    );
+    expect(trunkRails.length).toBeGreaterThanOrEqual(1);
+    expect(trunkRails.every((r) => r['data-edge'] === undefined)).toBe(true);
+    const multiDashedFlows = attrs(multiStill, 'path').filter(
+      (a) => a.class === 'dav-flow' && a['stroke-dasharray'] === '1 9',
+    );
+    expect(multiDashedFlows.some((f) => f['data-edge'] === 'cdn-&gt;o_lb')).toBe(true);
+    expect(multiDashedFlows.some((f) => f['data-edge'] === 'runbook-&gt;dns')).toBe(true);
+    expect(multiDashedFlows.some((f) => f['data-edge'] === 'runbook-&gt;o_db')).toBe(true);
   });
 });
 

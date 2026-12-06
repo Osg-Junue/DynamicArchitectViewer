@@ -12,6 +12,7 @@ import {
   type Pose,
   resolveView,
   type Size,
+  stillDiagramFrame,
   THEME_COLOR,
   type VElement,
   type VNode,
@@ -237,7 +238,7 @@ function stepStillSvg(
 ) {
   const view = resolveView(doc, layout, index, labels ? { showLabels: true } : undefined);
   const icons = collectUsedIcons(doc);
-  const { rect } = wholeDiagramFrame(layout, view);
+  const { rect } = stillDiagramFrame(layout, view);
   const canvas = wholeCanvas(rect);
   const slot: StepSlot = { index, view, start: 0, phasesEnd: 0, end: 1, phases: [] };
   // A clock whose one moment is the whole file: nothing in it changes, so nothing animates.

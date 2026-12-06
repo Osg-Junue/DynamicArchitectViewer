@@ -54,7 +54,11 @@ export interface CalloutSurroundings {
    * adjacent free space when available.
    */
   dimmedBodies?: readonly Rect[];
-  /** Every rail drawn in the step: its edges, and the paths of its packets. */
+  /**
+   * Every rail drawn in the step: its edges, and the paths of its packets.
+   * Rail objects (both straight `Route` and curved `Bezier` rails) are cached by reference in a
+   * module-level `WeakMap` and must not be mutated after first use.
+   */
   rails: readonly Rail[];
 }
 
@@ -98,7 +102,7 @@ const SAMPLE_SPACING = 10;
 /** Callouts of one phase whose edges are this close are set level, if that costs this little. */
 const LEVEL_REACH = 30;
 const LEVEL_COST = 14;
-/** Grid bucket width for spatial pre-filtering of closed areas and rail samples. */
+/** Grid bucket width for spatial pre-filtering of rail samples. */
 const CELL = 64;
 
 interface Sampled {
@@ -148,24 +152,19 @@ function respectsZone(rect: Rect, zone: Rect): boolean {
 
 const cellKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + cy + 32768;
 
-function putCell<T>(grid: Map<number, T[]>, k: number, item: T): void {
-  const list = grid.get(k);
-  if (list) list.push(item);
-  else grid.set(k, [item]);
-}
-
-function visitRect(rect: Rect, visit: (key: number) => unknown): boolean {
-  const x1 = Math.floor((rect.x + rect.width) / CELL);
-  const y1 = Math.floor((rect.y + rect.height) / CELL);
+function sampleInRect(grid: Map<number, Point[]>, rect: Rect): boolean {
+  const pr = rect.x + rect.width;
+  const pb = rect.y + rect.height;
+  const x1 = Math.floor(pr / CELL);
+  const y1 = Math.floor(pb / CELL);
   for (let cx = Math.floor(rect.x / CELL); cx <= x1; cx++) {
     for (let cy = Math.floor(rect.y / CELL); cy <= y1; cy++) {
-      if (visit(cellKey(cx, cy))) return true;
+      const list = grid.get(cellKey(cx, cy));
+      if (list?.some((p) => p.x > rect.x && p.x < pr && p.y > rect.y && p.y < pb)) return true;
     }
   }
   return false;
 }
-
-const closedGrids = new WeakMap<readonly Rect[], Map<number, Rect[]>>();
 
 interface Candidate {
   rect: Rect;
@@ -202,18 +201,13 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     // The shortest rails first: they leave the least choice.
     .sort((a, b) => a.own.points.length - b.own.points.length || a.index - b.index);
   const rails = [...new Set(around.rails.map(sampledOf))];
-  let shut = closedGrids.get(closed);
-  if (!shut) {
-    const grid = new Map<number, Rect[]>();
-    for (const r of closed) visitRect(r, (k) => putCell(grid, k, r));
-    closedGrids.set(closed, grid);
-    shut = grid;
-  }
-  const closedGrid = shut;
   const sampleGrid = new Map<number, Point[]>();
   for (const s of rails) {
     for (const p of s.points) {
-      putCell(sampleGrid, cellKey(Math.floor(p.x / CELL), Math.floor(p.y / CELL)), p);
+      const k = cellKey(Math.floor(p.x / CELL), Math.floor(p.y / CELL));
+      const list = sampleGrid.get(k);
+      if (list) list.push(p);
+      else sampleGrid.set(k, [p]);
     }
   }
   const taken: Rect[] = [];
@@ -239,21 +233,10 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
      * a fallback if no `apart` or `byOther` place exists), and `undefined` when it is not free.
      */
     const freedom = (rect: Rect, known?: number): 'apart' | 'byOther' | 'byRival' | undefined => {
-      if (visitRect(rect, (k) => closedGrid.get(k)?.some((area) => rectOverlaps(rect, area)))) {
-        return undefined;
-      }
+      if (closed.some((area) => rectOverlaps(rect, area))) return undefined;
       const spaced = expandRect(rect, CALLOUT_CLEARANCE);
       if (taken.some((other) => rectOverlaps(spaced, other))) return undefined;
-      const padded = expandRect(rect, RAIL_CLEARANCE);
-      const pr = padded.x + padded.width;
-      const pb = padded.y + padded.height;
-      if (
-        visitRect(padded, (k) =>
-          sampleGrid.get(k)?.some((p) => p.x > padded.x && p.x < pr && p.y > padded.y && p.y < pb),
-        )
-      ) {
-        return undefined;
-      }
+      if (sampleInRect(sampleGrid, expandRect(rect, RAIL_CLEARANCE))) return undefined;
       const mine = known ?? nearestRun(rect, ownRuns);
       if (mine < OWN_RAIL_GAP) return undefined;
       /** Whether a rail comes nearer the place than `than`; its box is asked first. */
