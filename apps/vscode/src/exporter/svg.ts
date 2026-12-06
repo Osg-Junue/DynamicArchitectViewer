@@ -8,6 +8,7 @@ import {
   buildScene,
   fitText,
   h,
+  measureCalloutsWith,
   type Pose,
   resolveView,
   type Size,
@@ -91,6 +92,18 @@ const SVG_STYLES = sceneStyles
 
 /** Generates an SVG file that needs no script and makes no external request. */
 export function exportSvg(source: string | DavDocument, options: SvgExportOptions = {}): string {
+  // An exported picture is measured by the estimate wherever it is made, so that it is the same
+  // file the CLI writes: in the playground, the player in the same page has the callouts measured
+  // by the browser (`Player`).
+  const measured = measureCalloutsWith(null);
+  try {
+    return svgOf(source, options);
+  } finally {
+    measureCalloutsWith(measured);
+  }
+}
+
+function svgOf(source: string | DavDocument, options: SvgExportOptions): string {
   const document = typeof source === 'string' ? parse(source).document : source;
   const layout = computeLayout(document);
   const locale = options.locale ?? 'en';

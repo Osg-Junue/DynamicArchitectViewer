@@ -11,9 +11,14 @@ import { fitText, type TextMeasure, textWidth, wrapText } from './text';
  */
 let measure: TextMeasure = textWidth;
 
-/** Measures the text of callouts with `by` from here on; with the estimate again when `null`. */
-export function measureCalloutsWith(by: TextMeasure | null): void {
+/**
+ * Measures the text of callouts with `by` from here on; with the estimate again when `null`.
+ * Gives the measure used until now, to put back.
+ */
+export function measureCalloutsWith(by: TextMeasure | null): TextMeasure {
+  const was = measure;
   measure = by ?? textWidth;
+  return was;
 }
 
 export const CALLOUT_RADIUS = 10;

@@ -1,5 +1,5 @@
 import { type ParseResult, parse, parseTree } from '../../dsl';
-import { computeLayout, type Layout, type Rect, stationRect } from '../../layout';
+import { type Layout, planLayout, type Rect, stationRect } from '../../layout';
 import type { ColorName, DavDocument, IconName } from '../../model/types';
 import { clear, html, renderSvg, svg } from '../../runtime/dom';
 import type { ViewerLocale } from '../../runtime/i18n';
@@ -14,6 +14,7 @@ import {
   sceneBounds,
 } from '../../scene';
 import { ICON_SHAPES } from '../../scene/icons';
+import { restoreRouteCaches, snapshotRouteCaches } from '../../scene/rails';
 import { mapStepLines, renderCodeLines } from './code';
 
 export type Translate = (ja: string, en: string) => string;
@@ -40,7 +41,22 @@ interface CopyFeedbackOptions {
 function compile(dsl: string): { parsed: ParseResult; document: DavDocument; layout: Layout } {
   const parsed = parse(dsl);
   const { document } = parsed;
-  return { parsed, document, layout: computeLayout(document) };
+  return { parsed, document, layout: planLayout(document) };
+}
+
+/**
+ * Runs `draw`, which lays out and routes a figure, without the figure taking the place of the
+ * diagram being edited where one layout and one routing are kept (`computeLayout`,
+ * `scene/rails.ts`): the next edit of that diagram finds them still there. So figures are laid
+ * out by `planLayout`, which keeps nothing.
+ */
+export function apartFromEditing<T>(draw: () => T): T {
+  const routes = snapshotRouteCaches();
+  try {
+    return draw();
+  } finally {
+    restoreRouteCaches(routes);
+  }
 }
 
 export async function copyWithFeedback(
@@ -101,10 +117,12 @@ function svgFrame(frame: Rect, view: ResolvedView, label: string): SVGSVGElement
 
 /** The whole diagram at one moment, drawn by the real scene builder. */
 export function staticDiagram(dsl: string, label: string, stepIndex: number | null = null) {
-  const { document, layout } = compile(dsl);
-  const view = resolveView(document, layout, stepIndex);
-  const headroom = view.edges.some((e) => e.from === e.to) ? 30 : 0;
-  return svgFrame(sceneBounds(view, 10, headroom), view, label);
+  return apartFromEditing(() => {
+    const { document, layout } = compile(dsl);
+    const view = resolveView(document, layout, stepIndex);
+    const headroom = view.edges.some((e) => e.from === e.to) ? 30 : 0;
+    return svgFrame(sceneBounds(view, 10, headroom), view, label);
+  });
 }
 
 /** A single icon exactly as it appears on the canvas, cropped to its station. */
@@ -115,8 +133,10 @@ export function stationPreview(icon: IconName, color?: ColorName): SVGSVGElement
     nodes: [{ id: 'n', label: '', icon, visible: true, ...(color ? { color } : {}) }],
     steps: [],
   };
-  const layout = computeLayout(document);
-  const view = resolveView(document, layout, null);
+  const { layout, view } = apartFromEditing(() => {
+    const layout = planLayout(document);
+    return { layout, view: resolveView(document, layout, null) };
+  });
   const rect = layout.nodes.n;
   if (!rect) return svgFrame({ x: 0, y: 0, width: 0, height: 0 }, view, icon);
   const station = stationRect(rect, icon);
@@ -260,6 +280,16 @@ export function liveFigure(
   locale: ViewerLocale,
   t: Translate,
   options: LiveFigureOptions = {},
+): LiveFigure {
+  // Its player routes the figure once, when it is made: every later view reads that routing.
+  return apartFromEditing(() => drawLiveFigure(dsl, locale, t, options));
+}
+
+function drawLiveFigure(
+  dsl: string,
+  locale: ViewerLocale,
+  t: Translate,
+  options: LiveFigureOptions,
 ): LiveFigure {
   const { parsed, document, layout } = compile(dsl);
   const hasSteps = document.steps.length > 0;

@@ -74,6 +74,13 @@ const STATEMENT_KEYWORDS: readonly LocalizedItem[] = [
   },
 ];
 
+/** The statements each block holds, as the grammar has them; the body of `animate` has its own. */
+const STATEMENTS_IN: Readonly<Record<Exclude<EnclosingBlock, 'animate'>, ReadonlySet<string>>> = {
+  top: new Set(['title', 'group', 'node', 'step']),
+  group: new Set(['group', 'node']),
+  step: new Set(['desc', 'focus', 'state', 'animate', 'static']),
+};
+
 const ANIMATE_BODY_KEYWORDS: readonly LocalizedItem[] = [
   {
     label: 'code',
@@ -210,7 +217,11 @@ export function computeCompletions(
   // 1. Inside an attribute block, which may span lines.
   const open = ctx.openBracket;
   if (open >= 0) {
-    const inside = text.slice(open + 1, pos);
+    // What is written in the block so far, with its strings emptied and its comments left out.
+    const inside = text
+      .slice(open + 1, pos)
+      .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
+      .replace(/\/\/[^\n]*/g, '');
     const headBeforeBracket = text.slice(text.lastIndexOf('\n', open) + 1, open);
     const owner = attributeOwner(headBeforeBracket);
     const value = /\b(icon|color|border|mount|like|visible|parallel)\s*:\s*([A-Za-z0-9_]*)$/.exec(
@@ -315,33 +326,39 @@ export function computeCompletions(
   const code = beforeOnLine.replace(/"(?:[^"\\]|\\.)*"/g, '""');
   if (code.includes(':') || /^\s*(?:node|group|title|step|desc)\b/.test(code)) return null;
 
-  const { document } = parse(text);
-  const nodes: DslCompletionItem[] = document.nodes.map((n) => ({
-    label: n.id,
-    kind: 'variable',
-    detail: `node "${n.label}"`,
-  }));
-  const groups: DslCompletionItem[] = document.groups.map((g) => ({
-    label: g.id,
-    kind: 'class',
-    detail: `group "${g.label}"`,
-  }));
+  const ids = (): DslCompletionItem[] => {
+    const { document } = parse(text);
+    return [
+      ...document.nodes.map(
+        (n): DslCompletionItem => ({ label: n.id, kind: 'variable', detail: `node "${n.label}"` }),
+      ),
+      ...document.groups.map(
+        (g): DslCompletionItem => ({ label: g.id, kind: 'class', detail: `group "${g.label}"` }),
+      ),
+    ];
+  };
 
   // 3. Each statement references only the kinds of element the analyzer accepts there.
-  if (/^\s*focus\b/.test(code)) return { from, to: pos, items: [...nodes, ...groups] };
-  if (/^\s*state\s+\w*$/.test(code)) return { from, to: pos, items: [...nodes, ...groups] };
+  if (/^\s*focus\b/.test(code)) return { from, to: pos, items: ids() };
+  if (/^\s*state\s+\w*$/.test(code)) return { from, to: pos, items: ids() };
   if (/^\s*state\b/.test(code)) return null;
   if (AFTER_ARROW_RE.test(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {
-    return { from, to: pos, items: [...nodes, ...groups] };
+    return { from, to: pos, items: ids() };
   }
   if (CONNECTION_STMT_RE.test(code)) return null;
 
   if (wordLength === 0 && !explicit) return null;
 
+  // 4. The start of a statement: every statement starts with a keyword, and each block holds
+  // statements of its own.
+  const statements = STATEMENTS_IN[ctx.enclosingBlock];
   return {
     from,
     to: pos,
-    items: [...localized(STATEMENT_KEYWORDS, locale), ...nodes, ...groups],
+    items: localized(
+      STATEMENT_KEYWORDS.filter((k) => statements.has(k.label)),
+      locale,
+    ),
   };
 }
 
