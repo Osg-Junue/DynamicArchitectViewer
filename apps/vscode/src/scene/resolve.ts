@@ -30,6 +30,7 @@ import {
   type RailEndpoint,
   RailRouter,
   stopPlacements,
+  stopSurroundings,
   zoneNameArea,
 } from './rails';
 import { PHASE_MS, pacePhases } from './timing';
@@ -126,6 +127,15 @@ export interface ResolvedView {
   phases: Packet[][];
   /** Duration of each phase at 1x. */
   phaseDurations: number[];
+  /** The numbered stops of a step of several phases, in the order they are drawn. */
+  stops?: Stop[];
+}
+
+/** A numbered stop: the packet it numbers, the packet's phase, and where it is drawn. */
+export interface Stop {
+  packet: Packet;
+  phase: number;
+  at: Point;
 }
 
 /** Kept around what is drawn of a node: its station, its badge and its labels. */
@@ -348,7 +358,6 @@ function resolvePhases(
 
 function resolveEdges(
   ctx: StepContext,
-  nodes: readonly ResolvedNode[],
   nodeById: ReadonlyMap<string, ResolvedNode>,
   groupById: ReadonlyMap<string, ResolvedGroup>,
   rails: RailRouter,
@@ -356,7 +365,6 @@ function resolveEdges(
   overview: ReturnType<typeof docConnections>,
   canonicalIds: ReadonlyMap<string, string>,
   showLabels: boolean,
-  stopPoints: readonly Point[],
 ): ResolvedEdge[] {
   const edges: ResolvedEdge[] = [];
   const stepPairs = new Set<string>();
@@ -401,10 +409,6 @@ function resolveEdges(
     if (!stepPairs.has(pk)) {
       pushEdge(conn, DEFAULT_EDGE_COLOR, undefined, overviewLabels?.get(pk), true);
     }
-  }
-
-  if (ctx.step || showLabels) {
-    rails.attachLabels(edges, nodes, stopPoints);
   }
   return edges;
 }
@@ -477,19 +481,26 @@ export function resolveView(
   );
 
   const visibleNodes = nodes.filter((n) => n.visible);
-  const stopPoints = stopPlacements(phases).map((s) => s.at);
+  const showLabels = options?.showLabels ?? false;
   const edges = resolveEdges(
     ctx,
-    nodes,
     nodeById,
     groupById,
     rails,
     activeEdges,
     overview,
     canonicalIds,
-    options?.showLabels ?? false,
-    stopPoints,
+    showLabels,
   );
+  const zoneNames = groups.map((g) => zoneNameArea(g.label, g.rect, Boolean(g.icon)));
+  const stops = stopPlacements(phases, stopSurroundings(edges, visibleNodes, zoneNames));
+  if (ctx.step || showLabels) {
+    rails.attachLabels(
+      edges,
+      nodes,
+      stops.map((s) => s.at),
+    );
+  }
   if (phases.length > 0) {
     const stepRails = edges.map((e) => e.path);
     const closed = [
@@ -498,9 +509,7 @@ export function resolveView(
         .flatMap((n) => [...(n.dimmed ? [] : nodeBody(n)), ...badgeArea(n)])
         .map((part) => expandRect(part, CALLOUT_NODE_CLEARANCE)),
       // A zone's name; the rest of the strip across the top of the zone is free.
-      ...groups.map((g) =>
-        expandRect(zoneNameArea(g.label, g.rect, Boolean(g.icon)), CALLOUT_ZONE_NAME_CLEARANCE),
-      ),
+      ...zoneNames.map((name) => expandRect(name, CALLOUT_ZONE_NAME_CLEARANCE)),
       ...edges.flatMap((e) => (e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [])),
     ];
     const cells = visibleNodes
@@ -532,6 +541,7 @@ export function resolveView(
     phases,
     phaseDurations,
   };
+  if (stops.length > 0) view.stops = stops;
   if (step) {
     view.stepTitle = step.title;
     view.description = step.description;

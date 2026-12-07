@@ -5,7 +5,6 @@ import { type Point, type Route, round, routePieces, svgPath } from './geometry'
 import type { IconShapes } from './icons';
 import { buildPacket, iconGlyph, stopTextFill } from './packet';
 import { activeLabelFill, paint, THEME_COLOR } from './paint';
-import { stopPlacements } from './rails';
 import {
   DEFAULT_FLOW_COLOR,
   type Packet,
@@ -1340,7 +1339,7 @@ function edgeLabelElement(e: ResolvedEdge): VElement | null {
 
 /** Numbered stops showing the order of a step's animation phases. */
 function stopElements(view: ResolvedView): VElement[] {
-  return stopPlacements(view.phases).map(({ packet, phase, at }) => stopElement(packet, phase, at));
+  return (view.stops ?? []).map(({ packet, phase, at }) => stopElement(packet, phase, at));
 }
 
 function stopElement(packet: Packet, phase: number, { x, y }: Point): VElement {
