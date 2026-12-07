@@ -1,4 +1,6 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { emptyStrings } from '../complete';
 import { computeCompletions, findAtOffset, parse } from '../index';
 
 describe('findAtOffset', () => {
@@ -208,6 +210,103 @@ describe('computeCompletions', () => {
     // a like that would close a circle with one written further down (a2 like a1)
     expect(offered('group a1 "A1"', ' like ')).toEqual(['c']);
     expect(offered('group c "C"', ' ')).toEqual(['like']);
+  });
+
+  it('reads the block and the statement of a "[" as the grammar does, on any line', () => {
+    // Read from the start of each line, these were lost: a statement on one line with its
+    // block, over two lines, or after a space the grammar skips as it skips any other.
+    const nodeKeys = ['icon', 'sub', 'badge', 'color', 'mount', 'visible'];
+    expect(labelsAt('group edge "Edge" { node gw "Gateway" [')).toEqual(nodeKeys);
+    expect(labelsAt('node a\nnode b\nstep "Call" { animate a --> b [')).toEqual([
+      'icon',
+      'color',
+      'parallel',
+      'desc',
+      'code',
+    ]);
+    expect(labelsAt('node a\nstep "Mark" { state a [')).toEqual(['badge', 'color', 'visible']);
+    expect(labelsAt('node a\nstep "Mark" { state a [color: ')).toContain('none');
+    expect(labelsAt('node a\nnode b\nstep "Wire" { static a --> b [')).toEqual(['color']);
+    expect(labelsAt('node gw "Gateway"\n  [')).toEqual(nodeKeys.filter((k) => k !== 'mount'));
+    const stepKeywords = ['desc', 'focus', 'state', 'animate', 'static'];
+    expect(labelsAt('node a\n\u3000step "S" {\n  ')).toEqual(stepKeywords);
+    expect(labelsAt('node a\n\u00a0step "S" {\n  ')).toEqual(stepKeywords);
+    expect(labelsAt('group out {\n\u3000\u3000group inner {\n    ')).toEqual(['node', 'group']);
+    expect(labelsAt('group\n  g {\n  ')).toEqual(['node', 'group']);
+    expect(labelsAt('node a\nnode b\nstep "S" {\n  animate a --> b\n    : "x" {\n    ')).toEqual([
+      'code',
+      'desc',
+    ]);
+    // A name typed as far as a keyword is not read as that keyword.
+    expect(labelsAt('group g {\n  node step')).toBeUndefined();
+  });
+
+  it('keeps the block a statement of another block is misplaced in', () => {
+    // The tree recovers from such a statement by closing the block there, or by reading on into
+    // the next statement; the braces and the keywords before them do neither.
+    const stepKeywords = ['desc', 'focus', 'state', 'animate', 'static'];
+    expect(labelsAt('step "s" {\n  node x\n  ')).toEqual(stepKeywords);
+    expect(labelsAt('node a\nnode b\nstep "s" {\n  animate a --> b {\n    node x\n    ')).toEqual([
+      'code',
+      'desc',
+    ]);
+    expect(labelsAt('node a\nstep "s" {\n  group g like\n}\nstep "t" {\n  ')).toEqual(stepKeywords);
+    expect(labelsAt('node a\nstep "s" {\n  group g like\n  state a [')).toEqual([
+      'badge',
+      'color',
+      'visible',
+    ]);
+    // A state with no name yet: the attributes of a state.
+    expect(labelsAt('node a\nstep "s" {\n  state [')).toEqual(['badge', 'color', 'visible']);
+  });
+
+  it('offers no attribute that the checker warns about where it is taken', () => {
+    const states = 'group g {\n  node gw\n}\nstep "S" {\n  state ';
+    const cases = {
+      'node gw "Gateway" [': ['icon', 'sub', 'badge', 'color', 'visible'],
+      'group g {\n  node gw "Gateway" [': ['icon', 'sub', 'badge', 'color', 'mount', 'visible'],
+      [`${states}g [`]: ['color'],
+      [`${states}gw [`]: ['badge', 'color', 'visible'],
+    };
+    const values: Record<string, string> = {
+      icon: 'server',
+      sub: '"x"',
+      badge: '"x"',
+      color: 'red',
+      mount: 'border',
+      visible: 'true',
+    };
+    for (const [text, keys] of Object.entries(cases)) {
+      expect(labelsAt(text)).toEqual(keys);
+      for (const key of keys) {
+        const taken = `${text}${key}: ${values[key]}]\n${'}\n'.repeat(text.split('{').length - 1)}`;
+        const warned = parse(taken).diagnostics.filter((d) => d.code.startsWith('attribute'));
+        expect(warned, `${text} ${key}`).toEqual([]);
+      }
+    }
+  });
+
+  it('empties the strings before the cursor in one pass, as the regexes it stands for', () => {
+    const unit = fc.constantFrom('"', '\\', 'a', ' ', '\n', '\r', '\u2028', '/', '`');
+    fc.assert(
+      fc.property(fc.string({ unit, maxLength: 24 }), (s) => {
+        expect(emptyStrings(s, true)).toBe(s.replace(/"(?:[^"\\\n]|\\.)*"/g, '""'));
+        expect(emptyStrings(s, false)).toBe(s.replace(/"(?:[^"\\]|\\.)*"/g, '""'));
+      }),
+      { numRuns: 5000 },
+    );
+    // After a quote that never closes, the regexes read to the end from each escaped quote:
+    // 40,000 of them took 1.4 to 1.9 s for each list asked for.
+    const fill = '\\"'.repeat(40_000);
+    for (const text of [
+      `node api "API" [\n  // "${fill}\n  icon: `,
+      `node api\nnode db\nstep "s" {\n  animate api --> db {\n    code \`\`\`"${fill}\`\`\` `,
+      `node api\nnode db\nstep "s" {\n  animate api --> db { code \`\`\`"${fill}\`\`\` } `,
+    ]) {
+      const start = performance.now();
+      computeCompletions(text, text.length, true);
+      expect(performance.now() - start).toBeLessThan(300);
+    }
   });
 
   it('offers like after the identifier of a group, and nothing where a label may follow', () => {

@@ -1,3 +1,4 @@
+import type { SyntaxNode } from '@lezer/common';
 import { ICON_META } from '../model/icons';
 import {
   BORDER_STYLES,
@@ -10,7 +11,13 @@ import {
 import { parse } from './analyze';
 import type { Locale } from './diagnostics';
 import { judgeLikes, type WrittenLike } from './likeRules';
-import { ARROW_TOKENS, ATTRIBUTE_SCHEMA, type AttrOwner } from './schema';
+import {
+  ARROW_TOKENS,
+  ATTRIBUTE_SCHEMA,
+  type AttrOwner,
+  STATE_ATTRIBUTES_BY_TARGET,
+} from './schema';
+import { parseTree } from './syntax';
 
 export type CompletionItemKind = 'keyword' | 'property' | 'constant' | 'variable' | 'class';
 
@@ -185,7 +192,17 @@ const ARROW_PATTERN = ARROW_TOKENS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '
 const AFTER_ARROW_RE = new RegExp(`(?:${ARROW_PATTERN})\\s*\\w*$`);
 const CONNECTION_STMT_RE = new RegExp(`${ARROW_PATTERN}|^\\s*(?:animate|static)\\b`);
 
-const STATEMENT_OWNER: Readonly<Record<string, AttrOwner>> = {
+/** The statements of the syntax tree that hold an attribute block, by what owns its attributes. */
+const ATTRIBUTE_OWNER: Readonly<Record<string, AttrOwner>> = {
+  Node: 'node',
+  Group: 'group',
+  State: 'state',
+  Animate: 'animate',
+  Static: 'static',
+};
+
+/** The keywords of the statements that hold an attribute block, by what owns its attributes. */
+const KEYWORD_OWNER: Readonly<Record<string, AttrOwner>> = {
   node: 'node',
   group: 'group',
   state: 'state',
@@ -193,10 +210,122 @@ const STATEMENT_OWNER: Readonly<Record<string, AttrOwner>> = {
   static: 'static',
 };
 
-/** The statement kind owning an attribute block, from the line text before its `[`. */
-function attributeOwner(statementHead: string): AttrOwner | null {
-  const keyword = /^\s*(node|group|state|animate|static)\b/.exec(statementHead)?.[1];
-  return keyword ? (STATEMENT_OWNER[keyword] ?? null) : null;
+/** The bodies of the syntax tree, by the block they are. */
+const BODY_BLOCK: Readonly<Record<string, Exclude<EnclosingBlock, 'top'>>> = {
+  GroupBody: 'group',
+  StepBody: 'step',
+  AnimateBody: 'animate',
+};
+
+/** The keywords that start a statement, each with the block its `{` opens. */
+const KEYWORD_BLOCK: Readonly<Record<string, EnclosingBlock>> = {
+  title: 'top',
+  group: 'group',
+  node: 'top',
+  step: 'step',
+  desc: 'top',
+  focus: 'top',
+  state: 'top',
+  animate: 'animate',
+  static: 'top',
+  code: 'top',
+};
+
+interface BlockContext {
+  block: EnclosingBlock;
+  /** Where the `{` of that block is; -1 at the top level. */
+  lastOpenBrace: number;
+  /** Whose attributes the open `[` holds. */
+  owner: AttrOwner | null;
+  /** The name a `state` with an open `[` names. */
+  target?: string;
+}
+
+/**
+ * What the innermost `{` open at the end of `text` opens, and whose attributes the open `[`
+ * holds. Which of them are open is counted in the text (`scanContext`): the syntax tree recovers
+ * from a statement written in the wrong block by closing the block there, which the braces do
+ * not. What they belong to is read from the tree, which has their statements however they are
+ * written: over lines, on one line with the block, or after a space such as U+3000, where a scan
+ * from the start of each line lost them. Where an error before them misled the tree, as a
+ * statement it read on into the next one, the keyword written last before them tells.
+ */
+function blockContext(text: string, scan: ScanContext): BlockContext {
+  const tree = parseTree(text);
+  const brace = scan.openBraces.at(-1);
+  let block: EnclosingBlock = 'top';
+  if (brace) {
+    const token = tree.resolveInner(brace.at, 1);
+    const body = token.name === '{' ? token.parent : null;
+    const kind = body && readUpTo(body) ? BODY_BLOCK[body.name] : undefined;
+    block = kind ?? KEYWORD_BLOCK[brace.keyword?.word ?? ''] ?? 'top';
+  }
+  const context: BlockContext = { block, lastOpenBrace: brace?.at ?? -1, owner: null };
+  if (scan.openBracket < 0) return context;
+  const token = tree.resolveInner(scan.openBracket, 1);
+  const attributes = token.name === '[' ? token.parent : null;
+  const statement = attributes?.name === 'Attributes' && readUpTo(attributes) && attributes.parent;
+  if (statement && Object.hasOwn(ATTRIBUTE_OWNER, statement.name)) {
+    context.owner = ATTRIBUTE_OWNER[statement.name] ?? null;
+    const target = statement.name === 'State' ? statement.getChild('Identifier') : null;
+    if (target) context.target = text.slice(target.from, target.to);
+  } else if (scan.bracketKeyword) {
+    const { word, at } = scan.bracketKeyword;
+    context.owner = KEYWORD_OWNER[word] ?? null;
+    const target = word === 'state' ? /^state\s+([A-Za-z_]\w*)/.exec(text.slice(at))?.[1] : null;
+    if (target) context.target = target;
+  }
+  return context;
+}
+
+/**
+ * Whether the tree read the statement of `part`, its body or its attributes, up to it without an
+ * error: after one, its recovery may have read on from another statement into this one.
+ */
+function readUpTo(part: SyntaxNode): boolean {
+  const clean = (node: SyntaxNode): boolean => {
+    for (let child = node.firstChild; child && child.from < part.from; child = child.nextSibling) {
+      if (child.type.isError || !clean(child)) return false;
+    }
+    return true;
+  };
+  return part.parent !== null && clean(part.parent);
+}
+
+/**
+ * `text` with each string in it made `""`, as `text.replace(/"(?:[^"\\]|\\.)*"/g, '""')` has it,
+ * or with `[^"\\\n]` when a string ends at a line break (`withinLine`). The regex tries again at
+ * every quote after one that never closes, each time to the end: 78 KB of escaped quotes took
+ * two seconds. A quote inside what such a try read is an escaped one, and a try from it reads
+ * the rest the same way and ends at the same place, so one pass goes on from there.
+ */
+export function emptyStrings(text: string, withinLine: boolean): string {
+  let out = '';
+  let copied = 0;
+  let quote = text.indexOf('"');
+  while (quote >= 0) {
+    let end = quote + 1;
+    let closed = false;
+    for (; end < text.length; end++) {
+      const ch = text[end];
+      if (ch === '"') {
+        closed = true;
+        break;
+      }
+      if (ch === '\n' && withinLine) break;
+      // A backslash escapes any character but a line break, as `.` matches one.
+      if (ch === '\\') {
+        if (end + 1 >= text.length || /[\n\r\u2028\u2029]/.test(text.charAt(end + 1))) break;
+        end++;
+      }
+    }
+    if (closed) {
+      out += `${text.slice(copied, quote)}""`;
+      copied = end + 1;
+    }
+    quote = text.indexOf('"', closed ? copied : end);
+  }
+  return out + text.slice(copied);
 }
 
 /**
@@ -271,17 +400,16 @@ export function computeCompletions(
 
   const wordLength = trailingWordLength(beforeOnLine);
   const from = pos - wordLength;
+  // Read without the word being typed, which completion replaces: a name typed as far as
+  // `step` would read as that keyword.
+  const around = blockContext(text.slice(0, from), ctx);
 
   // 1. Inside an attribute block, which may span lines.
   const open = ctx.openBracket;
   if (open >= 0) {
     // What is written in the block so far, with its strings emptied and its comments left out.
-    const inside = text
-      .slice(open + 1, pos)
-      .replace(/"(?:[^"\\\n]|\\.)*"/g, '""')
-      .replace(/\/\/[^\n]*/g, '');
-    const headBeforeBracket = text.slice(text.lastIndexOf('\n', open) + 1, open);
-    const owner = attributeOwner(headBeforeBracket);
+    const inside = emptyStrings(text.slice(open + 1, pos), true).replace(/\/\/[^\n]*/g, '');
+    const { owner } = around;
     const value = /\b(icon|color|border|mount|visible|parallel)\s*:\s*([A-Za-z0-9_]*)$/.exec(
       inside,
     );
@@ -333,16 +461,25 @@ export function computeCompletions(
     }
     if ((inside.split(',').pop() ?? '').includes(':')) return null;
     const schema = owner ? ATTRIBUTE_SCHEMA[owner] : undefined;
-    const keys = schema
+    let keys = schema
       ? ATTRIBUTE_KEYS.filter((key) => Object.hasOwn(schema, key.label))
       : ATTRIBUTE_KEYS;
+    // The checker's two rules beyond the schema: `mount` is for a node in a group, and a
+    // `state` takes what means something for the kind of its target.
+    if (owner === 'node' && around.block !== 'group') {
+      keys = keys.filter((key) => key.label !== 'mount');
+    }
+    if (owner === 'state' && around.target !== undefined) {
+      const kind = parse(text).sourceMap.elements.get(around.target)?.kind;
+      if (kind) keys = keys.filter((key) => STATE_ATTRIBUTES_BY_TARGET[kind].has(key.label));
+    }
     return { from, to: pos, items: localized(keys, locale) };
   }
 
   // 1b. Inside `animate ... { ... }`, only `code` and `desc` statements apply.
-  if (ctx.enclosingBlock === 'animate') {
-    const stmtStart = Math.max(lineStart, ctx.lastOpenBrace + 1);
-    const stmtBefore = text.slice(stmtStart, pos).replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  if (around.block === 'animate') {
+    const stmtStart = Math.max(lineStart, around.lastOpenBrace + 1);
+    const stmtBefore = emptyStrings(text.slice(stmtStart, pos), false);
     if (/^\s*(?:desc|code)(?:\s|"|`)/.test(stmtBefore)) return null;
     if (wordLength === 0 && !explicit) return null;
     return {
@@ -353,7 +490,7 @@ export function computeCompletions(
   }
 
   // 2. Outside attributes: strings are irrelevant, and `:` is always followed by a string.
-  const code = beforeOnLine.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const code = emptyStrings(beforeOnLine, false);
 
   // 2a. `group b like a`: after the identifier of a group, `like`, and then the group it names.
   const likeTarget = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\s+like\s+[A-Za-z0-9_]*$/.exec(code);
@@ -405,7 +542,7 @@ export function computeCompletions(
 
   // 4. The start of a statement: every statement starts with a keyword, and each block holds
   // statements of its own.
-  const statements = STATEMENTS_IN[ctx.enclosingBlock];
+  const statements = STATEMENTS_IN[around.block];
   return {
     from,
     to: pos,
@@ -418,24 +555,35 @@ export function computeCompletions(
 
 type EnclosingBlock = 'top' | 'group' | 'step' | 'animate';
 
+/** A keyword that starts a statement, and where it is written. */
+interface Keyword {
+  word: string;
+  at: number;
+}
+
 interface ScanContext {
   inString: boolean;
   inComment: boolean;
   inCodeFence: boolean;
   openBracket: number;
-  enclosingBlock: EnclosingBlock;
-  lastOpenBrace: number;
+  /** The keyword written last before the open `[`. */
+  bracketKeyword?: Keyword;
+  /** The `{` not closed yet, the innermost last, each with the keyword written last before it. */
+  openBraces: Array<{ at: number; keyword?: Keyword }>;
 }
 
-/** Scans lexical state (strings, comments, code fences, brackets, braces) up to `pos`. */
+/**
+ * Scans lexical state (strings, comments, code fences, brackets, braces) up to `pos`. What a
+ * brace or a bracket opens is read from the syntax tree (`blockContext`).
+ */
 function scanContext(text: string, pos: number): ScanContext {
   let inString = false;
   let inComment = false;
   let inCodeFence = false;
   let openBracket = -1;
-  const blockStack: Array<{ kind: EnclosingBlock; pos: number }> = [];
-  let stmtKeyword: 'group' | 'step' | 'animate' | 'other' | null = null;
-  let atStatementStart = true;
+  let bracketKeyword: Keyword | undefined;
+  const openBraces: ScanContext['openBraces'] = [];
+  let keyword: Keyword | undefined;
 
   for (let i = 0; i < pos; i++) {
     const ch = text[i];
@@ -449,10 +597,7 @@ function scanContext(text: string, pos: number): ScanContext {
     }
 
     if (inComment) {
-      if (ch === '\n') {
-        inComment = false;
-        if (openBracket < 0) atStatementStart = true;
-      }
+      if (ch === '\n') inComment = false;
       continue;
     }
 
@@ -461,14 +606,12 @@ function scanContext(text: string, pos: number): ScanContext {
         i++;
       } else if (ch === '"' || ch === '\n') {
         inString = false;
-        if (ch === '\n' && openBracket < 0) atStatementStart = true;
       }
       continue;
     }
 
     if (ch === '`' && text[i + 1] === '`' && text[i + 2] === '`' && i + 3 <= pos) {
       inCodeFence = true;
-      atStatementStart = false;
       i += 2;
       continue;
     }
@@ -481,70 +624,32 @@ function scanContext(text: string, pos: number): ScanContext {
 
     if (ch === '"') {
       inString = true;
-      atStatementStart = false;
-      continue;
-    }
-
-    if (ch === '[') {
+    } else if (ch === '[') {
       openBracket = i;
-      atStatementStart = false;
-      continue;
-    }
-
-    if (ch === ']') {
+      bracketKeyword = keyword;
+    } else if (ch === ']') {
       openBracket = -1;
-      continue;
-    }
-
-    if (openBracket >= 0) continue;
-
-    if (ch === '\n') {
-      atStatementStart = true;
-      continue;
-    }
-
-    if (ch === ' ' || ch === '\t' || ch === '\r') {
-      continue;
-    }
-
-    if (ch === '{') {
-      const kind: EnclosingBlock =
-        stmtKeyword === 'group' || stmtKeyword === 'step' || stmtKeyword === 'animate'
-          ? stmtKeyword
-          : 'top';
-      blockStack.push({ kind, pos: i });
-      stmtKeyword = null;
-      atStatementStart = true;
-      continue;
-    }
-
-    if (ch === '}') {
-      blockStack.pop();
-      stmtKeyword = null;
-      atStatementStart = true;
-      continue;
-    }
-
-    if (atStatementStart) {
-      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(i, pos));
-      if (m) {
-        const word = m[0];
-        stmtKeyword = word === 'group' || word === 'step' || word === 'animate' ? word : 'other';
-        i += word.length - 1;
-      } else {
-        stmtKeyword = 'other';
-      }
-      atStatementStart = false;
+    } else if (openBracket >= 0) {
+      // A brace or a word in an attribute block belongs to no statement of its own.
+    } else if (ch === '{' || ch === '}') {
+      if (ch === '{') openBraces.push({ at: i, ...(keyword ? { keyword } : {}) });
+      else openBraces.pop();
+      keyword = undefined;
+    } else if (/[A-Za-z_]/.test(text.charAt(i)) && !/\w/.test(text.charAt(i - 1))) {
+      let end = i + 1;
+      while (end < pos && /\w/.test(text.charAt(end))) end++;
+      const word = text.slice(i, end);
+      if (Object.hasOwn(KEYWORD_BLOCK, word)) keyword = { word, at: i };
+      i = end - 1;
     }
   }
 
-  const top = blockStack[blockStack.length - 1];
   return {
     inString,
     inComment,
     inCodeFence,
     openBracket,
-    enclosingBlock: top ? top.kind : 'top',
-    lastOpenBrace: top ? top.pos : -1,
+    ...(bracketKeyword ? { bracketKeyword } : {}),
+    openBraces,
   };
 }
