@@ -111,6 +111,36 @@ describe('DocumentSession', () => {
     expect(told).toEqual(['cursor b step null', 'cursor null step 1']);
   });
 
+  it('points the cursor and a double click at nothing of a diagram kept from an earlier text', () => {
+    const { session, told } = setup();
+    session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
+    const onB = SMALL.indexOf('node b') + 5;
+    session.cursorMoved(onB);
+    expect(session.sourceOf('b')).toEqual(expect.objectContaining({ id: 'b' }));
+    told.length = 0;
+
+    // Every declaration cut and an error left: the diagram of SMALL stays, and an offset into
+    // this text would land on node b of SMALL.
+    const cut = SMALL.replace('node a "A"\nnode b "B"\n', '');
+    expect(hasFatalError(parse(cut))).toBe(true);
+    session.docChanged({ dsl: cut, uri: 'file:///a.dav', version: 2 });
+    session.cursorMoved(onB);
+    expect(told).toEqual(['text fatal', 'show 2 nodes', 'cursor null step null']);
+    expect(session.sourceOf('b')).toBeUndefined();
+  });
+
+  it('drops a cursor held for a search when a text that cannot be drawn arrives', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SMALL });
+    session.docChanged({ dsl: SEARCHED });
+    session.cursorMoved(SEARCHED.indexOf('step "Reserve stock"') + 8);
+    session.docChanged({ dsl: BROKEN });
+    told.length = 0;
+
+    worker.answer();
+    expect(told).toEqual(['show 9 nodes']);
+  });
+
   it('keeps the last diagram until the search for the next is done', () => {
     const { session, worker, told } = setup();
     session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });

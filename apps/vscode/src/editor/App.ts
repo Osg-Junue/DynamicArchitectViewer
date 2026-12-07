@@ -247,7 +247,7 @@ export function mountApp(container: HTMLElement): void {
         e.target instanceof Element
           ? e.target.closest('[data-id]')?.getAttribute('data-id')
           : undefined;
-      const span = id ? session.valid.sourceMap.elements.get(id) : undefined;
+      const span = id ? session.sourceOf(id) : undefined;
       if (span) vscodeApi.postMessage({ type: 'revealRange', from: span.from, to: span.to });
     });
     return created;

@@ -1,4 +1,4 @@
-import { findAtOffset, hasFatalError, parse, type SourceMap } from '../dsl';
+import { type ElementSource, findAtOffset, hasFatalError, parse, type SourceMap } from '../dsl';
 import { computeLayout, type Layout, provisionalLayout, type Rect } from '../layout';
 import type { DavDocument } from '../model/types';
 import type { ZonePlanner } from './zonePlanner';
@@ -48,7 +48,8 @@ function emptyState(): ValidState {
  * Which document the preview is on and what of it can be drawn: everything the webview keeps
  * between two messages of the host that is not on the page itself.
  *
- * A text with fatal errors is not drawn; the last one that could be stays. A text whose layout
+ * A text with fatal errors is not drawn; the last one that could be stays, and the cursor and a
+ * double click, which point into the editor's text, mean nothing on it. A text whose layout
  * takes a search is drawn once the search is done (see `ZonePlanner`), and until then the
  * diagram before it stays too. A cursor position that arrives meanwhile is an offset into text
  * the preview does not show yet, so it waits for that diagram. But where the diagram before it
@@ -113,8 +114,23 @@ export class DocumentSession {
       this.#heldCursorOffset = offset;
       return;
     }
+    // An offset is into the editor's text: while the picture is the one of an earlier text,
+    // kept because this one cannot be drawn, the cursor is on nothing of it.
+    if (this.#dsl !== this.valid.dsl) {
+      this.#view.cursorAt(null, null);
+      return;
+    }
     const hit = findAtOffset(this.valid.sourceMap, offset);
     this.#view.cursorAt(hit.elementId, hit.stepIndex);
+  }
+
+  /**
+   * Where an element of the picture is written in the editor's text; nothing while the picture
+   * is the one of an earlier text.
+   */
+  sourceOf(elementId: string): ElementSource | undefined {
+    if (this.#dsl !== this.valid.dsl) return undefined;
+    return this.valid.sourceMap.elements.get(elementId);
   }
 
   #apply(dsl: string): void {
@@ -123,6 +139,8 @@ export class DocumentSession {
     const fatal = hasFatalError(parsed);
     this.#view.textChanged(dsl, fatal);
     if (fatal) {
+      // A held offset was into a text before this one: it means nothing here.
+      this.#heldCursorOffset = null;
       this.#view.show(this.valid);
       return;
     }
