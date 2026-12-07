@@ -60,4 +60,19 @@ describe('judgeLikes', () => {
       { reason: 'circle' },
     ]);
   });
+
+  it('takes a group whose own like is refused for no copy', () => {
+    // `a like b` closes the circle: `a` is no copy, so a like inside it, and one that names a
+    // group inside it, hold.
+    expect(
+      judgeLikes(parentOf, [like('b', 'a'), like('a', 'b'), like('a2', 'a1'), like('c', 'a1')]),
+    ).toEqual([undefined, { reason: 'circle' }, undefined, undefined]);
+    // `b like a1` names a group inside `a`, a copy: refused, so `b` is no copy, and a like inside
+    // it holds.
+    expect(judgeLikes(parentOf, [like('a', 'c'), like('b', 'a1'), like('b1', 'b2')])).toEqual([
+      undefined,
+      { reason: 'target-in-copy', copy: 'a' },
+      undefined,
+    ]);
+  });
 });

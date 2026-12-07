@@ -1,9 +1,9 @@
 /**
  * Which `like` of a document holds (`group b like a`), and why the others do not.
  *
- * A group written `like` another group is a copy, and the group it names is its original. The
- * copy is drawn with the whole inside of its original, the likes written between the original's
- * own subgroups included. So a `like` is ignored, with the warning `invalid-like`, when
+ * A group whose `like` holds is a copy, and the group it names is its original. The copy is drawn
+ * with the whole inside of its original, the likes written between the original's own subgroups
+ * included. So a `like` is ignored, with the warning `invalid-like`, when
  *
  * - `relation`: it names the group itself, a group that holds it, or a group it holds;
  * - `inside-copy`: it is written inside a copy, which takes the likes of its original;
@@ -11,7 +11,13 @@
  * - `circle`: with the likes kept before it, it would make a group rest on its own look.
  *
  * The likes are judged in the order they are written, so of the likes that turn in a circle the
- * last one is refused.
+ * last one is refused. A group whose own `like` is ignored is no copy: it takes nothing of the
+ * group it names. Which groups are copies decides the judgments, and the judgments decide which
+ * groups are copies; so the likes are judged again with the copies the last judgment made, until
+ * it makes the same ones, starting from every group with a `like` that names no group above or
+ * below it. A copy written after a `like` that names a group inside it counts too. Where the
+ * refusals turn in a circle and no judgment settles, the judgment kept is one in which no like
+ * holds inside a copy, nor names a group inside one (`judgeLikes`).
  */
 
 export type LikeRefusalReason = 'relation' | 'inside-copy' | 'target-in-copy' | 'circle';
@@ -46,8 +52,8 @@ export function judgeLikes(
   const related = (like: WrittenLike): boolean =>
     like.id === like.target || isAncestor(like.id, like.target) || isAncestor(like.target, like.id);
 
-  // A group written `like` another, neither of them holding the other, is a copy.
-  const copies = new Set(likes.filter((like) => !related(like)).map((like) => like.id));
+  /** The groups taken as copies in this judgment. */
+  let copies = new Set(likes.filter((like) => !related(like)).map((like) => like.id));
   /** The nearest copy that holds the group. */
   const copyAround = (id: string): string | undefined => {
     for (let p = parentOf.get(id); p !== undefined; p = parentOf.get(p)) {
@@ -84,14 +90,43 @@ export function judgeLikes(
     return false;
   };
 
-  return likes.map((like): LikeRefusal | undefined => {
-    if (related(like)) return { reason: 'relation' };
-    const holder = copyAround(like.id);
-    if (holder !== undefined) return { reason: 'inside-copy', copy: holder };
-    const targetHolder = copyAround(like.target);
-    if (targetHolder !== undefined) return { reason: 'target-in-copy', copy: targetHolder };
-    if (restsOn(like.target, like.id)) return { reason: 'circle' };
-    kept.set(like.id, like.target);
-    return undefined;
-  });
+  const judge = (): Array<LikeRefusal | undefined> => {
+    kept.clear();
+    return likes.map((like): LikeRefusal | undefined => {
+      if (related(like)) return { reason: 'relation' };
+      const holder = copyAround(like.id);
+      if (holder !== undefined) return { reason: 'inside-copy', copy: holder };
+      const targetHolder = copyAround(like.target);
+      if (targetHolder !== undefined) return { reason: 'target-in-copy', copy: targetHolder };
+      if (restsOn(like.target, like.id)) return { reason: 'circle' };
+      kept.set(like.id, like.target);
+      return undefined;
+    });
+  };
+  const within = (x: ReadonlySet<string>, y: ReadonlySet<string>): boolean =>
+    [...x].every((id) => y.has(id));
+  const every = copies;
+  const tried: Array<Set<string>> = [];
+  let refusals = judge();
+  for (let round = 0; ; round++) {
+    const now = new Set(kept.keys());
+    if (now.size === copies.size && within(now, copies)) return refusals;
+    tried.push(copies);
+    if (round >= likes.length) break;
+    copies = now;
+    refusals = judge();
+  }
+  // Refusals that turn in a circle settle on no judgment: likes that each make a group a copy
+  // that refuses another of them (one inside a copy, one naming a group inside a copy), so that
+  // taking one set of copies keeps the other likes and taking those refuses the first. Then the
+  // judgment is the one made with the most copies of those tried whose kept likes are all among
+  // the copies it took, so that no like holds inside a group whose like holds, nor names a group
+  // inside one; where there is none, every group with a `like` is taken for a copy.
+  for (const c of [...tried].sort((p, q) => q.size - p.size)) {
+    copies = c;
+    refusals = judge();
+    if (within(new Set(kept.keys()), copies)) return refusals;
+  }
+  copies = every;
+  return judge();
 }

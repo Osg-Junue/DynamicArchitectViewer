@@ -131,10 +131,10 @@ step "Flow" {
     expect(likeOf(regions(' like o_a'), 't_c')).toBe('t_a');
     const [warn] = inside.diagnostics;
     expect(warn && formatDiagnostic(warn, 'en')).toBe(
-      'Group "o_c" cannot use like "o_a" (it is inside "osaka", which is written like another group and takes the whole inside of that group, its likes included)',
+      'Group "o_c" cannot use like "o_a" (it is inside "osaka", which is drawn like another group and takes the whole inside of that group, its likes included)',
     );
     expect(warn && formatDiagnostic(warn, 'ja')).toContain(
-      'like を持つ "osaka" の中には書けません',
+      'like が効いている "osaka" の中には書けません',
     );
 
     // A group inside a copy cannot be named: the matching group of the original can.
@@ -145,7 +145,7 @@ step "Flow" {
     expect(likeOf(outsider, 'extra')).toBeUndefined();
     const [named] = parse(outsider).diagnostics;
     expect(named && formatDiagnostic(named, 'en')).toContain(
-      '"o_a" is inside "osaka", which is written like another group: name the matching group of the original instead',
+      '"o_a" is inside "osaka", which is drawn like another group: name the matching group of the original instead',
     );
     expect(named && formatDiagnostic(named, 'ja')).toContain('"osaka" の like 先の中の');
     const original = regions('', '\ngroup extra like t_a { node e1 }');
@@ -171,6 +171,79 @@ step "Flow" {
     expect(parse(holds).diagnostics.map((d) => d.args)).toEqual([
       { id: 'c', target: 'a', reason: 'circle' },
     ]);
+  });
+
+  it('takes a group whose own like is ignored for no copy', () => {
+    const foot = '\nstep "S" {}\n';
+    const likeOf = (src: string, id: string): string | undefined =>
+      parse(src).document.groups.find((g) => g.id === id)?.like;
+    // `a like b` closes a circle and is ignored: `a` is no copy, so the like inside it and the
+    // like that names a group inside it hold. All three were refused, as if `a` were a copy.
+    const site = (id: string, like: string, inner: string): string =>
+      `group ${id}${like} {\n  group ${id}1 { node ${id}1n }\n  group ${id}2${inner} { node ${id}2n }\n}`;
+    const circle = [
+      site('b', ' like a', ''),
+      site('a', ' like b', ' like a1'),
+      'group c like a1 { node cn }',
+    ].join('\n');
+    expect(parse(`${circle}${foot}`).diagnostics.map((d) => d.args)).toEqual([
+      { id: 'a', target: 'b', reason: 'circle' },
+    ]);
+    expect(['a', 'a2', 'b', 'c'].map((id) => likeOf(`${circle}${foot}`, id))).toEqual([
+      undefined,
+      'a1',
+      'a',
+      'a1',
+    ]);
+    // A copy counts wherever it is written: a like naming a group inside it is refused even when
+    // it is written before the copy's own like.
+    const before = ['group c like a1 { node cn }', site('a', ' like b', ''), site('b', '', '')];
+    expect(parse(`${before.join('\n')}${foot}`).diagnostics.map((d) => d.args)).toEqual([
+      { id: 'c', target: 'a1', reason: 'target-in-copy', copy: 'a' },
+    ]);
+  });
+
+  it('settles likes whose refusals turn in a circle on a judgment that keeps none inside a copy', () => {
+    // A like B makes x a like inside a copy; x like P makes D, inside x, a group inside a copy,
+    // which C like D names; and C holds B. Taking A, x and C for copies keeps none of the three,
+    // and taking none keeps all three: the judgments never settle. One more like that has
+    // nothing to do with them must not change what holds of them.
+    const flip = (more: boolean): string =>
+      [
+        'node u "User" [icon: users]',
+        'group P "P" {\n  group pd "PD" {\n    node p1 "S" [icon: server]\n  }\n}',
+        'group A like B "A" {\n  group x like P "X" {\n    group D "D" {\n      node a1 "S" [icon: server]\n    }\n  }\n}',
+        'group C like D "C" {\n  group B "B" {\n    group bx "BX" {\n      group bd "BD" {\n        node c1 "S" [icon: server]\n      }\n    }\n  }\n}',
+        ...(more
+          ? ['group E like P "E" {\n  group ed "ED" {\n    node e1 "S" [icon: server]\n  }\n}']
+          : []),
+        'step "Run" {\n  animate u --> p1\n  animate u --> a1\n  animate u --> c1\n}',
+      ].join('\n');
+    const held = (src: string): Array<[string, string | undefined]> => {
+      const { document } = parse(src);
+      const parentOf = new Map(document.groups.map((g) => [g.id, g.parentId]));
+      const inCopy = (id: string): boolean => {
+        for (let p = parentOf.get(id); p !== undefined; p = parentOf.get(p)) {
+          if (document.groups.find((g) => g.id === p)?.like !== undefined) return true;
+        }
+        return false;
+      };
+      for (const g of document.groups) {
+        if (g.like === undefined) continue;
+        // no like holds inside a copy, nor names a group inside one
+        expect(inCopy(g.id), `${g.id} inside a copy`).toBe(false);
+        expect(inCopy(g.like), `${g.id} names a group inside a copy`).toBe(false);
+      }
+      return ['A', 'x', 'C'].map((id) => [id, document.groups.find((g) => g.id === id)?.like]);
+    };
+    // no judgment of the three settles: none of them holds, as before likes were judged again
+    expect(held(flip(false))).toEqual([
+      ['A', undefined],
+      ['x', undefined],
+      ['C', undefined],
+    ]);
+    expect(held(flip(true))).toEqual(held(flip(false)));
+    expect(parse(flip(true)).document.groups.find((g) => g.id === 'E')?.like).toBe('P');
   });
 
   it('formats the like clause canonically and completes group IDs excluding self', () => {
