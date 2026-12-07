@@ -506,4 +506,33 @@ step "Three" {
       player.destroy();
     }
   });
+
+  it('ends Play all on a node click with reduced motion, and the button says so', () => {
+    (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    });
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const play = byTestId(container, 'btn-play');
+      const pressed = () => play.getAttribute('aria-pressed');
+      const paused = () => byTestId(container, 'zone-hud').classList.contains('is-paused');
+
+      // Playing: a node click shows its phase, and Play all ends there as it does with motion.
+      byTestId(container, 'play-mode-all').dispatch('click');
+      expect([player.isPlaying(), pressed()]).toEqual([true, 'true']);
+      player.selectNodeAnimation('b');
+      expect([player.isPlaying(), pressed(), paused()]).toEqual([false, 'false', false]);
+
+      // Paused: the click does not wake Play all up behind a button that says it is stopped.
+      byTestId(container, 'play-mode-all').dispatch('click');
+      play.dispatch('click');
+      expect([player.isPlaying(), pressed(), paused()]).toEqual([false, 'false', true]);
+      player.selectNodeAnimation('b');
+      expect([player.isPlaying(), pressed(), paused()]).toEqual([false, 'false', false]);
+      player.toggleLabels();
+      expect(player.isPlaying()).toBe(false);
+    } finally {
+      player.destroy();
+    }
+  });
 });
