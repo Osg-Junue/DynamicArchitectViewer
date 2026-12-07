@@ -14,6 +14,7 @@ import type {
 } from '../model/types';
 import { type ParsedAttrs, readAttributes, readStringLiteral, type ValidAttr } from './attributes';
 import type { Diagnostic, DiagnosticCode, Severity } from './diagnostics';
+import { judgeLikes, type LikeRefusal } from './likeRules';
 import { ARROW_SPECS, type AttrOwner, STATE_ATTRIBUTES_BY_TARGET } from './schema';
 import {
   type ElementKind,
@@ -634,87 +635,32 @@ class Analyzer {
     }
 
     if (this.likeChecks.length > 0) {
-      const parentById = new Map<string, string | undefined>(
-        this.doc.groups.map((g) => [g.id, g.parentId]),
+      // A name that is not a group has its own error above: such a like is not judged.
+      const checks = this.likeChecks.filter(
+        (check) => this.elements.get(check.target)?.kind === 'group',
       );
-      const isAncestor = (anc: string, desc: string): boolean => {
-        for (let p = parentById.get(desc); p !== undefined; p = parentById.get(p)) {
-          if (p === anc) return true;
-        }
-        return false;
-      };
-      const refuse = (check: PendingLikeCheck, reason: string, copy?: string): void => {
+      const refusals = judgeLikes(
+        new Map(this.doc.groups.map((g) => [g.id, g.parentId])),
+        checks.map((check) => ({ id: check.group.id, target: check.target })),
+      );
+      const refuse = (check: PendingLikeCheck, refusal: LikeRefusal): void => {
         this.report('invalid-like', 'warning', check.range, {
           id: check.group.id,
           target: check.target,
-          reason,
-          ...(copy !== undefined ? { copy } : {}),
+          reason: refusal.reason,
+          ...(refusal.copy !== undefined ? { copy: refusal.copy } : {}),
         });
       };
-      // A group written `like` another, neither of them holding the other, is a copy.
-      const sound = this.likeChecks.filter((check) => {
-        if (this.elements.get(check.target)?.kind !== 'group') return false;
-        if (
-          check.group.id === check.target ||
-          isAncestor(check.group.id, check.target) ||
-          isAncestor(check.target, check.group.id)
-        ) {
-          refuse(check, 'relation');
-          return false;
-        }
-        return true;
+      // The likes that name the group itself or a group above or below it come first.
+      checks.forEach((check, at) => {
+        const refusal = refusals[at];
+        if (refusal?.reason === 'relation') refuse(check, refusal);
       });
-      const copies = new Set(sound.map((check) => check.group.id));
-      /** The nearest copy that holds the group. */
-      const copyAround = (id: string): string | undefined => {
-        for (let p = parentById.get(id); p !== undefined; p = parentById.get(p)) {
-          if (copies.has(p)) return p;
-        }
-        return undefined;
-      };
-      const groupsIn = new Map<string, string[]>();
-      for (const [id, parent] of parentById) {
-        if (parent === undefined) continue;
-        const list = groupsIn.get(parent);
-        if (list) list.push(id);
-        else groupsIn.set(parent, [id]);
-      }
-      /** What each group is drawn like, among the likes kept so far. */
-      const kept = new Map<string, string>();
-      /**
-       * Whether the look of `from` rests on the look of `id`: a group rests on what it is written
-       * `like`, and on every group it holds.
-       */
-      const restsOn = (from: string, id: string): boolean => {
-        const seen = new Set<string>();
-        const stack = [from];
-        while (stack.length > 0) {
-          const x = stack.pop() as string;
-          if (seen.has(x)) continue;
-          seen.add(x);
-          if (x === id || isAncestor(x, id)) return true;
-          const target = kept.get(x);
-          if (target !== undefined) stack.push(target);
-          for (const inner of groupsIn.get(x) ?? []) stack.push(inner);
-        }
-        return false;
-      };
-      // In the order they are written: of the likes that turn in a circle, the last is refused.
-      for (const check of sound) {
-        const holder = copyAround(check.group.id);
-        const targetHolder = holder === undefined ? copyAround(check.target) : undefined;
-        if (holder !== undefined) {
-          // The copy takes the whole inside of its original, the original's own likes included.
-          refuse(check, 'inside-copy', holder);
-        } else if (targetHolder !== undefined) {
-          refuse(check, 'target-in-copy', targetHolder);
-        } else if (restsOn(check.target, check.group.id)) {
-          refuse(check, 'circle');
-        } else {
-          check.group.like = check.target;
-          kept.set(check.group.id, check.target);
-        }
-      }
+      checks.forEach((check, at) => {
+        const refusal = refusals[at];
+        if (refusal === undefined) check.group.like = check.target;
+        else if (refusal.reason !== 'relation') refuse(check, refusal);
+      });
     }
   }
 

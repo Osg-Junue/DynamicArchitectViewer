@@ -1,3 +1,24 @@
+/**
+ * Which groups of a document are written `like` one another (`group b like a`), and which part
+ * of one stands for which part of another.
+ *
+ * - class: the groups joined by likes, straight or by way of others. Its first member is the
+ *   anchor: the group that names no other, then the one named most often, then the one written
+ *   first.
+ * - template: the tree of slots of a class. It begins as the anchor's own tree, and each further
+ *   member is matched into it: a part that fits a slot joins it, a part that fits none gets a
+ *   new slot. So the template is the union of the members, and a member may leave a slot empty.
+ * - slot: one place of the template, for a group (`TemplateGroupSlot`) or for a node
+ *   (`TemplateNodeSlot`), with the part of each member that stands in it.
+ *
+ * Groups pair by the icons they hold and by what their lines lead to, and before all by a
+ * `like` written between them. Nodes pair only with the same icon and mount, inside groups that
+ * are paired; among several, what they are joined to decides, then the order written.
+ *
+ * Which likes hold is the checker's matter (`dsl/likeRules.ts`); here every `like` a document
+ * carries is taken, but for one that names the group itself or a group above or below it. What
+ * the layout makes of the classes is in `flow/alike.ts`.
+ */
 import type { DavDocument, DavGroup, DavNode, IconName, NodeMount } from '../model/types';
 
 /** Adds a value to the list a map holds for a key. */
@@ -61,6 +82,18 @@ interface DocLikeIndex {
   readonly descGroups: Map<string, string[]>;
   readonly outByNode: Map<string, DirectedEdgeInfo[]>;
   readonly inByNode: Map<string, DirectedEdgeInfo[]>;
+  /** For each group, the groups a `like` joins it to, whichever of the two it is written on. */
+  readonly writtenPeers: Map<string, Set<string>>;
+  /** Filled as they are asked for: see `scopeOf` and `outsideNeighbors`. */
+  readonly scopes: Map<string, GroupScope>;
+  readonly neighbors: Map<string, Set<string>>;
+}
+
+interface GroupScope {
+  /** The nodes inside the group, at any depth. */
+  readonly nodes: ReadonlySet<string>;
+  /** The nodes and the groups inside it, the group itself included. */
+  readonly all: ReadonlySet<string>;
 }
 
 const likeClassCache = new WeakMap<DavDocument, readonly LikeClass[]>();
@@ -145,6 +178,19 @@ function buildDocLikeIndex(doc: DavDocument): DocLikeIndex {
     addToMapList(inByNode, e.to, e);
   }
 
+  const writtenPeers = new Map<string, Set<string>>();
+  const join = (a: string, b: string) => {
+    const peers = writtenPeers.get(a);
+    if (peers) peers.add(b);
+    else writtenPeers.set(a, new Set([b]));
+  };
+  for (const g of doc.groups) {
+    if (g.like !== undefined && groupById.has(g.like)) {
+      join(g.id, g.like);
+      join(g.like, g.id);
+    }
+  }
+
   return {
     groupById,
     nodeById,
@@ -155,6 +201,9 @@ function buildDocLikeIndex(doc: DavDocument): DocLikeIndex {
     descGroups,
     outByNode,
     inByNode,
+    writtenPeers,
+    scopes: new Map(),
+    neighbors: new Map(),
   };
 }
 
@@ -281,464 +330,467 @@ function solveOptimalAssignment(
   return out;
 }
 
-function buildLikeClassMapping(
-  doc: DavDocument,
-  idx: DocLikeIndex,
-  members: readonly string[],
-): LikeClassMapping {
-  let nextGroupSlotNum = 0;
-  let nextNodeSlotNum = 0;
+const SLOT_PREFIX = '__like_slot';
+/** The score of two groups with a `like` written between them: above anything else. */
+const WRITTEN_LIKE_SCORE = 100_000;
 
-  const nodeSlotByActual = new Map<string, TemplateNodeSlot>();
+/** A slot of the template and the group of the member being matched that stands in it. */
+type GroupPair = readonly [TemplateGroupSlot, string];
 
-  const anchorId = members[0] as string;
-  const slotPrefix = '__like_slot';
+/** The template of a class while it grows: the anchor's tree first, then member after member. */
+interface TemplateBuild {
+  readonly idx: DocLikeIndex;
+  readonly nodeSlotByActual: Map<string, TemplateNodeSlot>;
+  groupSlotCount: number;
+  nodeSlotCount: number;
+}
 
-  const registerSubtreeAsNewSlots = (
-    memberRootId: string,
-    actualGroupId: string,
-  ): TemplateGroupSlot => {
-    const slotId = `${slotPrefix}_g_${nextGroupSlotNum++}`;
-    const slot: TemplateGroupSlot = {
-      slotId,
-      memberGroups: new Map([[memberRootId, actualGroupId]]),
-      childGroupSlots: [],
-      nodeSlots: [],
-    };
-
-    for (const n of idx.directNodes.get(actualGroupId) ?? []) {
-      const nSlotId = `${slotPrefix}_n_${nextNodeSlotNum++}`;
-      const nSlot: TemplateNodeSlot = {
-        slotId: nSlotId,
-        icon: n.icon.toLowerCase(),
-        ...(n.mount ? { mount: n.mount } : {}),
-        memberNodes: new Map([[memberRootId, n.id]]),
-      };
-      slot.nodeSlots.push(nSlot);
-      nodeSlotByActual.set(n.id, nSlot);
-    }
-
-    for (const chG of idx.childGroups.get(actualGroupId) ?? []) {
-      slot.childGroupSlots.push(registerSubtreeAsNewSlots(memberRootId, chG));
-    }
-    return slot;
-  };
-
-  const rootSlot = registerSubtreeAsNewSlots(anchorId, anchorId);
-
-  // Precompute all explicit `like` pairs across groups for locking nested explicit child `like`
-  const explicitLikeUndirected = new Map<string, Set<string>>();
-  for (const g of doc.groups) {
-    if (g.like !== undefined && idx.groupById.has(g.like)) {
-      let s1 = explicitLikeUndirected.get(g.id);
-      if (!s1) {
-        s1 = new Set();
-        explicitLikeUndirected.set(g.id, s1);
-      }
-      s1.add(g.like);
-      let s2 = explicitLikeUndirected.get(g.like);
-      if (!s2) {
-        s2 = new Set();
-        explicitLikeUndirected.set(g.like, s2);
-      }
-      s2.add(g.id);
-    }
+/** The nodes inside a group at any depth, and the nodes and groups inside it, itself included. */
+function scopeOf(idx: DocLikeIndex, gid: string): GroupScope {
+  let scope = idx.scopes.get(gid);
+  if (scope === undefined) {
+    const nodes = new Set((idx.descNodes.get(gid) ?? []).map((n) => n.id));
+    scope = { nodes, all: new Set([...nodes, ...(idx.descGroups.get(gid) ?? [])]) };
+    idx.scopes.set(gid, scope);
   }
-
-  /**
-   * What the lines of a group's subtree lead to and come from outside it. With `member`, only
-   * what stands outside that member of the class too, as for nodes: a line to a neighbour in the
-   * same member says nothing about which group of another member stands in the same place.
-   */
-  const extNeighborsOfGroupSubtree = (gid: string, member?: string): Set<string> => {
-    const inside = new Set<string>([
-      ...(idx.descNodes.get(gid) ?? []).map((n) => n.id),
-      ...(idx.descGroups.get(gid) ?? []),
-    ]);
-    const own =
-      member === undefined
-        ? inside
-        : new Set<string>([
-            ...(idx.descNodes.get(member) ?? []).map((n) => n.id),
-            ...(idx.descGroups.get(member) ?? []),
-          ]);
-    const ext = new Set<string>();
-    for (const id of inside) {
-      for (const e of idx.outByNode.get(id) ?? []) if (!own.has(e.to)) ext.add(`out:${e.to}`);
-      for (const e of idx.inByNode.get(id) ?? []) if (!own.has(e.from)) ext.add(`in:${e.from}`);
-    }
-    return ext;
-  };
-
-  const templateSlotIconHist = (gSlot: TemplateGroupSlot): Map<string, number> => {
-    const counts = new Map<string, number>();
-    const walk = (s: TemplateGroupSlot) => {
-      for (const ns of s.nodeSlots) counts.set(ns.icon, (counts.get(ns.icon) ?? 0) + 1);
-      for (const cs of s.childGroupSlots) walk(cs);
-    };
-    walk(gSlot);
-    return counts;
-  };
-
-  const histJaccard = (
-    a: ReadonlyMap<string, number>,
-    b: ReadonlyMap<string, number>,
-  ): readonly [number, number] => {
-    let inter = 0;
-    let union = 0;
-    for (const k of new Set<string>([...a.keys(), ...b.keys()])) {
-      const va = a.get(k) ?? 0;
-      const vb = b.get(k) ?? 0;
-      inter += Math.min(va, vb);
-      union += Math.max(va, vb);
-    }
-    return [union === 0 ? 0 : inter / union, inter];
-  };
-
-  // Match each subsequent member into the growing union template tree
-  for (let mIdx = 1; mIdx < members.length; mIdx++) {
-    const memberRootId = members[mIdx] as string;
-    const memberNodeSet = new Set((idx.descNodes.get(memberRootId) ?? []).map((n) => n.id));
-    const memberGroupSet = new Set(idx.descGroups.get(memberRootId) ?? []);
-    const isInsideMember = (id: string) => memberNodeSet.has(id) || memberGroupSet.has(id);
-
-    const matchedGroupPairs: Array<readonly [TemplateGroupSlot, string]> = [];
-
-    const matchChildGroupsRecursive = (tplSlot: TemplateGroupSlot, actualGroupId: string): void => {
-      tplSlot.memberGroups.set(memberRootId, actualGroupId);
-      matchedGroupPairs.push([tplSlot, actualGroupId]);
-
-      const tplChildren = tplSlot.childGroupSlots;
-      const candChildren = idx.childGroups.get(actualGroupId) ?? [];
-      if (candChildren.length === 0) return;
-
-      if (tplChildren.length === 0) {
-        for (const chG of candChildren) {
-          tplChildren.push(registerSubtreeAsNewSlots(memberRootId, chG));
-        }
-        return;
-      }
-
-      const tplHists = tplChildren.map((c) => templateSlotIconHist(c));
-      const tplExts = tplChildren.map((c) => {
-        const s = new Set<string>();
-        for (const mg of c.memberGroups.values()) {
-          for (const k of extNeighborsOfGroupSubtree(mg)) s.add(k);
-        }
-        return s;
-      });
-      const candHists = candChildren.map((cid) => iconHistogram(idx.descNodes.get(cid) ?? []));
-      const candExts = candChildren.map((cid) => extNeighborsOfGroupSubtree(cid));
-      // The same, counting only what stands outside the members: this decides between groups
-      // that could each stand in the place.
-      const tplOuter = tplChildren.map((c) => {
-        const s = new Set<string>();
-        for (const [root, mg] of c.memberGroups) {
-          for (const k of extNeighborsOfGroupSubtree(mg, root)) s.add(k);
-        }
-        return s;
-      });
-      const candOuter = candChildren.map((cid) => extNeighborsOfGroupSubtree(cid, memberRootId));
-
-      const scoreMatrix: number[][] = [];
-      for (let r = 0; r < tplChildren.length; r++) {
-        const tChild = tplChildren[r] as TemplateGroupSlot;
-        const row: number[] = [];
-        for (let c = 0; c < candChildren.length; c++) {
-          const cid = candChildren[c] as string;
-          const explicitPeers = explicitLikeUndirected.get(cid);
-          const isExplicit =
-            explicitPeers !== undefined &&
-            [...tChild.memberGroups.values()].some((mg) => explicitPeers.has(mg));
-          if (isExplicit) {
-            row.push(100_000);
-            continue;
-          }
-          const [jac, inter] = histJaccard(
-            tplHists[r] as Map<string, number>,
-            candHists[c] as Map<string, number>,
-          );
-          let extShared = 0;
-          for (const k of candExts[c] as Set<string>) {
-            if ((tplExts[r] as Set<string>).has(k)) extShared++;
-          }
-          const tEmpty = (tplHists[r] as Map<string, number>).size === 0;
-          const cEmpty = (candHists[c] as Map<string, number>).size === 0;
-          if (!tEmpty && !cEmpty && inter === 0 && extShared === 0) {
-            row.push(Number.NEGATIVE_INFINITY);
-            continue;
-          }
-          let iconBonus = 0;
-          const cIcon = idx.groupById.get(cid)?.icon;
-          const tIcons = [...tChild.memberGroups.values()]
-            .map((mg) => idx.groupById.get(mg)?.icon)
-            .filter((ic): ic is IconName => ic !== undefined);
-          if (cIcon && tIcons.length > 0) {
-            iconBonus = tIcons.includes(cIcon) ? 40 : -20;
-          }
-          let outerShared = 0;
-          for (const k of candOuter[c] as Set<string>) {
-            if ((tplOuter[r] as Set<string>).has(k)) outerShared++;
-          }
-          row.push(
-            Math.round(jac * 1000) + outerShared * 50 + iconBonus + (tEmpty && cEmpty ? 10 : 0),
-          );
-        }
-        scoreMatrix.push(row);
-      }
-
-      const pairs = solveOptimalAssignment(tplChildren.length, candChildren.length, scoreMatrix);
-      const matchedCandToTplSlot = new Map<number, TemplateGroupSlot>();
-      for (const [r, c] of pairs) {
-        matchedCandToTplSlot.set(c, tplChildren[r] as TemplateGroupSlot);
-      }
-
-      // Recurse into matched child groups
-      for (const [r, c] of pairs) {
-        matchChildGroupsRecursive(tplChildren[r] as TemplateGroupSlot, candChildren[c] as string);
-      }
-
-      // Insert unmatched candidate child groups as new union slots near their preceding sibling
-      for (let c = 0; c < candChildren.length; c++) {
-        if (matchedCandToTplSlot.has(c)) continue;
-        const chG = candChildren[c] as string;
-        const newSlot = registerSubtreeAsNewSlots(memberRootId, chG);
-        let insertAt = tplChildren.length;
-        for (let pc = c - 1; pc >= 0; pc--) {
-          const prevSlot = matchedCandToTplSlot.get(pc);
-          if (prevSlot !== undefined) {
-            const idxInTpl = tplChildren.indexOf(prevSlot);
-            if (idxInTpl >= 0) insertAt = Math.min(tplChildren.length, idxInTpl + 1);
-            break;
-          }
-        }
-        tplChildren.splice(insertAt, 0, newSlot);
-      }
-    };
-
-    matchChildGroupsRecursive(rootSlot, memberRootId);
-
-    // Step 2: Match direct nodes across all matched groups (Icon + Connectivity + Declaration Order)
-    const assignedNodeSlot = new Map<string, TemplateNodeSlot>();
-    interface PendingBucket {
-      readonly tplSlot: TemplateGroupSlot;
-      readonly tplList: TemplateNodeSlot[];
-      readonly candList: DavNode[];
-    }
-    const pendingBuckets: PendingBucket[] = [];
-
-    for (const [tplSlot, actualGroupId] of matchedGroupPairs) {
-      const candDirect = idx.directNodes.get(actualGroupId) ?? [];
-      const tplByIcon = new Map<string, TemplateNodeSlot[]>();
-      const candByIcon = new Map<string, DavNode[]>();
-      const matchKey = (icon: string, mount?: NodeMount): string =>
-        mount ? `${icon}\0${mount}` : icon;
-      for (const ns of tplSlot.nodeSlots) addToMapList(tplByIcon, matchKey(ns.icon, ns.mount), ns);
-      for (const n of candDirect)
-        addToMapList(candByIcon, matchKey(n.icon.toLowerCase(), n.mount), n);
-
-      for (const [ic, candList] of candByIcon) {
-        const tplList = tplByIcon.get(ic);
-        if (!tplList || tplList.length === 0) continue;
-        if (tplList.length === 1 && candList.length === 1) {
-          assignedNodeSlot.set((candList[0] as DavNode).id, tplList[0] as TemplateNodeSlot);
-        } else {
-          pendingBuckets.push({ tplSlot, tplList, candList });
-        }
-      }
-    }
-
-    // Precompute neighbor signatures for template slots from their already-registered member nodes
-    const tplExtSigs = (ns: TemplateNodeSlot): Map<string, boolean> => {
-      const out = new Map<string, boolean>();
-      for (const [mRoot, nid] of ns.memberNodes) {
-        const mNodes = new Set(idx.descNodes.get(mRoot)?.map((n) => n.id) ?? []);
-        const mGroups = new Set(idx.descGroups.get(mRoot) ?? []);
-        const inM = (id: string) => mNodes.has(id) || mGroups.has(id);
-        for (const e of idx.outByNode.get(nid) ?? []) {
-          if (!inM(e.to)) {
-            const k = `out:${e.to}`;
-            out.set(k, Boolean(out.get(k)) || e.animate);
-          }
-        }
-        for (const e of idx.inByNode.get(nid) ?? []) {
-          if (!inM(e.from)) {
-            const k = `in:${e.from}`;
-            out.set(k, Boolean(out.get(k)) || e.animate);
-          }
-        }
-      }
-      return out;
-    };
-
-    const tplPartnerSlots = (ns: TemplateNodeSlot): Set<string> => {
-      const out = new Set<string>();
-      for (const [mRoot, nid] of ns.memberNodes) {
-        const mNodes = new Set(idx.descNodes.get(mRoot)?.map((n) => n.id) ?? []);
-        for (const e of idx.outByNode.get(nid) ?? []) {
-          if (mNodes.has(e.to)) {
-            const pSlot = nodeSlotByActual.get(e.to);
-            if (pSlot) out.add(`out:${pSlot.slotId}`);
-          }
-        }
-        for (const e of idx.inByNode.get(nid) ?? []) {
-          if (mNodes.has(e.from)) {
-            const pSlot = nodeSlotByActual.get(e.from);
-            if (pSlot) out.add(`in:${pSlot.slotId}`);
-          }
-        }
-      }
-      return out;
-    };
-
-    const tplIconNeighBag = (ns: TemplateNodeSlot): Map<string, number> => {
-      // Use the first (anchor-most) member node mapped to this slot for clean multiset comparison
-      const firstEntry = ns.memberNodes.entries().next().value;
-      const bag = new Map<string, number>();
-      if (!firstEntry) return bag;
-      const [mRoot, nid] = firstEntry;
-      const mNodes = new Set(idx.descNodes.get(mRoot)?.map((n) => n.id) ?? []);
-      for (const e of idx.outByNode.get(nid) ?? []) {
-        if (mNodes.has(e.to)) {
-          const ic = idx.nodeById.get(e.to)?.icon.toLowerCase();
-          if (ic) bag.set(`out:${ic}`, (bag.get(`out:${ic}`) ?? 0) + 1);
-        }
-      }
-      for (const e of idx.inByNode.get(nid) ?? []) {
-        if (mNodes.has(e.from)) {
-          const ic = idx.nodeById.get(e.from)?.icon.toLowerCase();
-          if (ic) bag.set(`in:${ic}`, (bag.get(`in:${ic}`) ?? 0) + 1);
-        }
-      }
-      return bag;
-    };
-
-    const candNodeFeatures = (nid: string) => {
-      const ext = new Map<string, boolean>();
-      const iconBag = new Map<string, number>();
-      for (const e of idx.outByNode.get(nid) ?? []) {
-        if (!isInsideMember(e.to)) {
-          const k = `out:${e.to}`;
-          ext.set(k, Boolean(ext.get(k)) || e.animate);
-        } else if (memberNodeSet.has(e.to)) {
-          const ic = idx.nodeById.get(e.to)?.icon.toLowerCase();
-          if (ic) iconBag.set(`out:${ic}`, (iconBag.get(`out:${ic}`) ?? 0) + 1);
-        }
-      }
-      for (const e of idx.inByNode.get(nid) ?? []) {
-        if (!isInsideMember(e.from)) {
-          const k = `in:${e.from}`;
-          ext.set(k, Boolean(ext.get(k)) || e.animate);
-        } else if (memberNodeSet.has(e.from)) {
-          const ic = idx.nodeById.get(e.from)?.icon.toLowerCase();
-          if (ic) iconBag.set(`in:${ic}`, (iconBag.get(`in:${ic}`) ?? 0) + 1);
-        }
-      }
-      return { ext, iconBag };
-    };
-
-    // 2 iterative connectivity refinement passes
-    for (let pass = 0; pass < 2; pass++) {
-      for (const bucket of pendingBuckets) {
-        const { tplList, candList } = bucket;
-        const scoreMatrix: number[][] = [];
-        for (let r = 0; r < tplList.length; r++) {
-          const ns = tplList[r] as TemplateNodeSlot;
-          const tExt = tplExtSigs(ns);
-          const tPartners = tplPartnerSlots(ns);
-          const tIcons = tplIconNeighBag(ns);
-          const row: number[] = [];
-          for (let c = 0; c < candList.length; c++) {
-            const cn = candList[c] as DavNode;
-            const cf = candNodeFeatures(cn.id);
-            let score = 0;
-            // 1. Shared external neighbors (ID-independent equality)
-            for (const [k, cAnim] of cf.ext) {
-              const tAnim = tExt.get(k);
-              if (tAnim !== undefined) score += tAnim === cAnim ? 30 : 20;
-            }
-            // 2. Already-matched internal partner slots
-            for (const e of idx.outByNode.get(cn.id) ?? []) {
-              if (memberNodeSet.has(e.to)) {
-                const ps = assignedNodeSlot.get(e.to);
-                if (ps && tPartners.has(`out:${ps.slotId}`)) score += 30;
-              }
-            }
-            for (const e of idx.inByNode.get(cn.id) ?? []) {
-              if (memberNodeSet.has(e.from)) {
-                const ps = assignedNodeSlot.get(e.from);
-                if (ps && tPartners.has(`in:${ps.slotId}`)) score += 30;
-              }
-            }
-            // 3. Internal neighbor-icon multiset similarity (penalize unmatched extra neighbor icons)
-            for (const k of new Set<string>([...tIcons.keys(), ...cf.iconBag.keys()])) {
-              const tv = tIcons.get(k) ?? 0;
-              const cv = cf.iconBag.get(k) ?? 0;
-              const shared = Math.min(tv, cv);
-              const extra = Math.abs(tv - cv);
-              score += shared * 10 - extra * 6;
-            }
-            row.push(score);
-          }
-          scoreMatrix.push(row);
-        }
-        const pairs = solveOptimalAssignment(tplList.length, candList.length, scoreMatrix);
-        // Clear previous pass assignments for this bucket before setting updated ones
-        for (const cn of candList) assignedNodeSlot.delete(cn.id);
-        for (const [r, c] of pairs) {
-          assignedNodeSlot.set((candList[c] as DavNode).id, tplList[r] as TemplateNodeSlot);
-        }
-      }
-    }
-
-    // Commit matched nodes and insert unmatched extra nodes as new union slots
-    for (const [tplSlot, actualGroupId] of matchedGroupPairs) {
-      const candDirect = idx.directNodes.get(actualGroupId) ?? [];
-      for (let i = 0; i < candDirect.length; i++) {
-        const cn = candDirect[i] as DavNode;
-        const matchedSlot = assignedNodeSlot.get(cn.id);
-        if (matchedSlot) {
-          matchedSlot.memberNodes.set(memberRootId, cn.id);
-          nodeSlotByActual.set(cn.id, matchedSlot);
-        } else {
-          const nSlotId = `${slotPrefix}_n_${nextNodeSlotNum++}`;
-          const newSlot: TemplateNodeSlot = {
-            slotId: nSlotId,
-            icon: cn.icon.toLowerCase(),
-            ...(cn.mount ? { mount: cn.mount } : {}),
-            memberNodes: new Map([[memberRootId, cn.id]]),
-          };
-          // Insert right after the previous matched sibling's slot to preserve declaration order
-          let insertAt = tplSlot.nodeSlots.length;
-          for (let pi = i - 1; pi >= 0; pi--) {
-            const prevNode = candDirect[pi] as DavNode;
-            const prevSlot = nodeSlotByActual.get(prevNode.id);
-            if (prevSlot) {
-              const idxInTpl = tplSlot.nodeSlots.indexOf(prevSlot);
-              if (idxInTpl >= 0) insertAt = Math.min(tplSlot.nodeSlots.length, idxInTpl + 1);
-              break;
-            }
-          }
-          tplSlot.nodeSlots.splice(insertAt, 0, newSlot);
-          nodeSlotByActual.set(cn.id, newSlot);
-        }
-      }
-    }
-  }
-
-  return { rootSlot, nodeSlotByActual };
+  return scope;
 }
 
 /**
- * Resolves all valid `like` equivalence classes in `doc`, sorted bottom-up by nesting depth.
- * Cached per `DavDocument` via WeakMap; returns `[]` immediately when no group uses `like`.
+ * What the lines of a group's subtree lead to and come from outside it. With `member`, only
+ * what stands outside that member of the class too, as for nodes: a line to a neighbour in the
+ * same member says nothing about which group of another member stands in the same place.
  */
-export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
-  if (!hasLikeGroups(doc)) return [];
-  const cached = likeClassCache.get(doc);
-  if (cached !== undefined) return cached;
+function outsideNeighbors(idx: DocLikeIndex, gid: string, member?: string): ReadonlySet<string> {
+  const key = member === undefined ? gid : `${gid}\0${member}`;
+  let ext = idx.neighbors.get(key);
+  if (ext === undefined) {
+    const own = scopeOf(idx, member ?? gid).all;
+    ext = new Set<string>();
+    for (const id of scopeOf(idx, gid).all) {
+      for (const e of idx.outByNode.get(id) ?? []) if (!own.has(e.to)) ext.add(`out:${e.to}`);
+      for (const e of idx.inByNode.get(id) ?? []) if (!own.has(e.from)) ext.add(`in:${e.from}`);
+    }
+    idx.neighbors.set(key, ext);
+  }
+  return ext;
+}
 
-  const idx = buildDocLikeIndex(doc);
+/** Calls `visit` for each line of a node: those that leave it, then those that reach it. */
+function eachLine(
+  idx: DocLikeIndex,
+  nid: string,
+  visit: (dir: 'out' | 'in', other: string, animate: boolean) => void,
+): void {
+  for (const e of idx.outByNode.get(nid) ?? []) visit('out', e.to, e.animate);
+  for (const e of idx.inByNode.get(nid) ?? []) visit('in', e.from, e.animate);
+}
+
+function bump(counts: Map<string, number>, key: string): void {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
+function unionOf(sets: Iterable<ReadonlySet<string>>): Set<string> {
+  const out = new Set<string>();
+  for (const set of sets) for (const k of set) out.add(k);
+  return out;
+}
+
+/** How many of `a` are in `b` too. */
+function countShared(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  let n = 0;
+  for (const k of a) if (b.has(k)) n++;
+  return n;
+}
+
+/** Puts `item` right after `previous` in `list`; at the end where `previous` is not in it. */
+function insertAfter<T>(list: T[], item: T, previous: T | undefined): void {
+  const at = previous === undefined ? -1 : list.indexOf(previous);
+  list.splice(at >= 0 ? at + 1 : list.length, 0, item);
+}
+
+/** How many nodes of each icon a slot holds, its child slots included. */
+function slotIconHistogram(slot: TemplateGroupSlot): Map<string, number> {
+  const counts = new Map<string, number>();
+  const walk = (s: TemplateGroupSlot) => {
+    for (const ns of s.nodeSlots) bump(counts, ns.icon);
+    for (const cs of s.childGroupSlots) walk(cs);
+  };
+  walk(slot);
+  return counts;
+}
+
+/** Of two icon counts: the share of nodes they have in common, and how many nodes that is. */
+function histJaccard(
+  a: ReadonlyMap<string, number>,
+  b: ReadonlyMap<string, number>,
+): readonly [number, number] {
+  let inter = 0;
+  let union = 0;
+  for (const k of new Set<string>([...a.keys(), ...b.keys()])) {
+    const va = a.get(k) ?? 0;
+    const vb = b.get(k) ?? 0;
+    inter += Math.min(va, vb);
+    union += Math.max(va, vb);
+  }
+  return [union === 0 ? 0 : inter / union, inter];
+}
+
+/** The kind of a node: nodes stand in the same slot only with the same icon and mount. */
+function nodeKind(icon: string, mount?: NodeMount): string {
+  return mount ? `${icon}\0${mount}` : icon;
+}
+
+/** A new slot for a node of `member`. The caller puts it in the list of its group's slot. */
+function newNodeSlot(build: TemplateBuild, member: string, node: DavNode): TemplateNodeSlot {
+  const slot: TemplateNodeSlot = {
+    slotId: `${SLOT_PREFIX}_n_${build.nodeSlotCount++}`,
+    icon: node.icon.toLowerCase(),
+    ...(node.mount ? { mount: node.mount } : {}),
+    memberNodes: new Map([[member, node.id]]),
+  };
+  build.nodeSlotByActual.set(node.id, slot);
+  return slot;
+}
+
+/** New slots for a group of `member` and everything in it. */
+function newSubtreeSlots(build: TemplateBuild, member: string, groupId: string): TemplateGroupSlot {
+  const { idx } = build;
+  const slot: TemplateGroupSlot = {
+    slotId: `${SLOT_PREFIX}_g_${build.groupSlotCount++}`,
+    memberGroups: new Map([[member, groupId]]),
+    childGroupSlots: [],
+    nodeSlots: [],
+  };
+  for (const node of idx.directNodes.get(groupId) ?? []) {
+    slot.nodeSlots.push(newNodeSlot(build, member, node));
+  }
+  for (const child of idx.childGroups.get(groupId) ?? []) {
+    slot.childGroupSlots.push(newSubtreeSlots(build, member, child));
+  }
+  return slot;
+}
+
+/**
+ * How well each subgroup of a member (`candidates`, the columns) would stand in each child slot
+ * (`slots`, the rows); `-Infinity` where the two have nothing in common.
+ */
+function groupPairScores(
+  idx: DocLikeIndex,
+  slots: readonly TemplateGroupSlot[],
+  candidates: readonly string[],
+  member: string,
+): number[][] {
+  const slotHists = slots.map((s) => slotIconHistogram(s));
+  const candHists = candidates.map((cid) => iconHistogram(idx.descNodes.get(cid) ?? []));
+  // What the lines of the groups lead to outside the groups: two groups with no icon and no
+  // such neighbour in common cannot stand in the same place.
+  const slotExts = slots.map((s) =>
+    unionOf([...s.memberGroups.values()].map((mg) => outsideNeighbors(idx, mg))),
+  );
+  const candExts = candidates.map((cid) => outsideNeighbors(idx, cid));
+  // The same, counting only what stands outside the members: this decides between groups
+  // that could each stand in the place.
+  const slotOuter = slots.map((s) =>
+    unionOf([...s.memberGroups].map(([root, mg]) => outsideNeighbors(idx, mg, root))),
+  );
+  const candOuter = candidates.map((cid) => outsideNeighbors(idx, cid, member));
+
+  return slots.map((slot, r) => {
+    const inSlot = [...slot.memberGroups.values()];
+    const slotHist = slotHists[r] as Map<string, number>;
+    const slotIcons = inSlot
+      .map((mg) => idx.groupById.get(mg)?.icon)
+      .filter((ic): ic is IconName => ic !== undefined);
+    return candidates.map((cid, c) => {
+      const peers = idx.writtenPeers.get(cid);
+      if (peers !== undefined && inSlot.some((mg) => peers.has(mg))) return WRITTEN_LIKE_SCORE;
+      const candHist = candHists[c] as Map<string, number>;
+      const [jac, inter] = histJaccard(slotHist, candHist);
+      const bothEmpty = slotHist.size === 0 && candHist.size === 0;
+      const neitherEmpty = slotHist.size > 0 && candHist.size > 0;
+      if (
+        neitherEmpty &&
+        inter === 0 &&
+        countShared(candExts[c] as ReadonlySet<string>, slotExts[r] as Set<string>) === 0
+      ) {
+        return Number.NEGATIVE_INFINITY;
+      }
+      const icon = idx.groupById.get(cid)?.icon;
+      const iconBonus = icon && slotIcons.length > 0 ? (slotIcons.includes(icon) ? 40 : -20) : 0;
+      const outerShared = countShared(
+        candOuter[c] as ReadonlySet<string>,
+        slotOuter[r] as Set<string>,
+      );
+      return Math.round(jac * 1000) + outerShared * 50 + iconBonus + (bothEmpty ? 10 : 0);
+    });
+  });
+}
+
+/**
+ * Stands the group `groupId` of `member` in `slot`, and its subgroups in the child slots: each
+ * in the slot it fits best, and one that fits none in a new slot. Every pair made is added to
+ * `matched`.
+ */
+function matchGroups(
+  build: TemplateBuild,
+  member: string,
+  slot: TemplateGroupSlot,
+  groupId: string,
+  matched: GroupPair[],
+): void {
+  slot.memberGroups.set(member, groupId);
+  matched.push([slot, groupId]);
+
+  const slots = slot.childGroupSlots;
+  const candidates = build.idx.childGroups.get(groupId) ?? [];
+  if (candidates.length === 0) return;
+  if (slots.length === 0) {
+    for (const child of candidates) slots.push(newSubtreeSlots(build, member, child));
+    return;
+  }
+
+  const pairs = solveOptimalAssignment(
+    slots.length,
+    candidates.length,
+    groupPairScores(build.idx, slots, candidates, member),
+  );
+  const slotOfCandidate = new Map<number, TemplateGroupSlot>();
+  for (const [r, c] of pairs) slotOfCandidate.set(c, slots[r] as TemplateGroupSlot);
+  for (const [r, c] of pairs) {
+    matchGroups(build, member, slots[r] as TemplateGroupSlot, candidates[c] as string, matched);
+  }
+
+  // A subgroup that fits no slot gets a new one, right after the slot of the nearest subgroup
+  // written before it that has found one.
+  for (let c = 0; c < candidates.length; c++) {
+    if (slotOfCandidate.has(c)) continue;
+    const added = newSubtreeSlots(build, member, candidates[c] as string);
+    let previous: TemplateGroupSlot | undefined;
+    for (let pc = c - 1; pc >= 0 && previous === undefined; pc--) {
+      previous = slotOfCandidate.get(pc);
+    }
+    insertAfter(slots, added, previous);
+  }
+}
+
+/** What the nodes in a slot are joined to, by the members already matched. */
+interface SlotLines {
+  /** Neighbours outside the members, as `out:<id>` or `in:<id>`: whether a step animates the line. */
+  readonly outside: Map<string, boolean>;
+  /** The slots of the neighbours inside the members, as `out:<slot>` or `in:<slot>`. */
+  readonly partners: Set<string>;
+  /** The icons of the neighbours inside the member, counted for the first member of the slot. */
+  readonly icons: Map<string, number>;
+}
+
+/** What a node of the member being matched is joined to. */
+interface NodeLines {
+  readonly outside: Map<string, boolean>;
+  readonly icons: Map<string, number>;
+}
+
+/** Nodes of one kind in one group of the member, and the slots of that kind they may stand in. */
+interface NodeBucket {
+  readonly slots: readonly TemplateNodeSlot[];
+  readonly nodes: readonly DavNode[];
+  readonly slotLines: readonly SlotLines[];
+  readonly nodeLines: readonly NodeLines[];
+}
+
+function slotLines(build: TemplateBuild, slot: TemplateNodeSlot): SlotLines {
+  const { idx } = build;
+  const outside = new Map<string, boolean>();
+  const partners = new Set<string>();
+  const icons = new Map<string, number>();
+  let first = true;
+  for (const [member, nid] of slot.memberNodes) {
+    const scope = scopeOf(idx, member);
+    const countIcons = first;
+    first = false;
+    eachLine(idx, nid, (dir, other, animate) => {
+      if (!scope.all.has(other)) {
+        const k = `${dir}:${other}`;
+        outside.set(k, Boolean(outside.get(k)) || animate);
+        return;
+      }
+      if (!scope.nodes.has(other)) return;
+      const partner = build.nodeSlotByActual.get(other);
+      if (partner) partners.add(`${dir}:${partner.slotId}`);
+      if (countIcons) {
+        const icon = idx.nodeById.get(other)?.icon.toLowerCase();
+        if (icon) bump(icons, `${dir}:${icon}`);
+      }
+    });
+  }
+  return { outside, partners, icons };
+}
+
+function nodeLines(idx: DocLikeIndex, scope: GroupScope, nid: string): NodeLines {
+  const outside = new Map<string, boolean>();
+  const icons = new Map<string, number>();
+  eachLine(idx, nid, (dir, other, animate) => {
+    if (!scope.all.has(other)) {
+      const k = `${dir}:${other}`;
+      outside.set(k, Boolean(outside.get(k)) || animate);
+    } else if (scope.nodes.has(other)) {
+      const icon = idx.nodeById.get(other)?.icon.toLowerCase();
+      if (icon) bump(icons, `${dir}:${icon}`);
+    }
+  });
+  return { outside, icons };
+}
+
+/**
+ * How well a node of the member would stand in a slot, by what the two are joined to. `assigned`
+ * is where the other nodes of the member stand so far.
+ */
+function nodePairScore(
+  idx: DocLikeIndex,
+  scope: GroupScope,
+  assigned: ReadonlyMap<string, TemplateNodeSlot>,
+  slot: SlotLines,
+  nid: string,
+  node: NodeLines,
+): number {
+  let score = 0;
+  // 1. The same neighbours outside the members; more where the lines are animated alike.
+  for (const [k, animated] of node.outside) {
+    const inSlot = slot.outside.get(k);
+    if (inSlot !== undefined) score += inSlot === animated ? 30 : 20;
+  }
+  // 2. Neighbours inside the member that stand in the slots of the slot's own neighbours.
+  eachLine(idx, nid, (dir, other) => {
+    if (!scope.nodes.has(other)) return;
+    const partner = assigned.get(other);
+    if (partner && slot.partners.has(`${dir}:${partner.slotId}`)) score += 30;
+  });
+  // 3. The icons of the neighbours inside the member: each in common counts for the pair, each
+  // that only one of the two has counts against it.
+  for (const k of new Set<string>([...slot.icons.keys(), ...node.icons.keys()])) {
+    const inSlot = slot.icons.get(k) ?? 0;
+    const ofNode = node.icons.get(k) ?? 0;
+    score += Math.min(inSlot, ofNode) * 10 - Math.abs(inSlot - ofNode) * 6;
+  }
+  return score;
+}
+
+/**
+ * Which node of `member` stands in which slot. Nodes pair with slots of their kind in the group
+ * they are in. Where several nodes or slots are of one kind, what they are joined to decides,
+ * then the order written; two passes, as the place of one node helps to place its neighbours.
+ */
+function matchNodes(
+  build: TemplateBuild,
+  member: string,
+  matched: readonly GroupPair[],
+): Map<string, TemplateNodeSlot> {
+  const { idx } = build;
+  const scope = scopeOf(idx, member);
+  const assigned = new Map<string, TemplateNodeSlot>();
+  const open: NodeBucket[] = [];
+
+  for (const [slot, groupId] of matched) {
+    const slotsByKind = new Map<string, TemplateNodeSlot[]>();
+    const nodesByKind = new Map<string, DavNode[]>();
+    for (const ns of slot.nodeSlots) addToMapList(slotsByKind, nodeKind(ns.icon, ns.mount), ns);
+    for (const n of idx.directNodes.get(groupId) ?? []) {
+      addToMapList(nodesByKind, nodeKind(n.icon.toLowerCase(), n.mount), n);
+    }
+    for (const [kind, nodes] of nodesByKind) {
+      const slots = slotsByKind.get(kind);
+      if (!slots || slots.length === 0) continue;
+      if (slots.length === 1 && nodes.length === 1) {
+        assigned.set((nodes[0] as DavNode).id, slots[0] as TemplateNodeSlot);
+      } else {
+        open.push({
+          slots,
+          nodes,
+          slotLines: slots.map((s) => slotLines(build, s)),
+          nodeLines: nodes.map((n) => nodeLines(idx, scope, n.id)),
+        });
+      }
+    }
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (const bucket of open) {
+      const { slots, nodes } = bucket;
+      const scores = bucket.slotLines.map((ofSlot) =>
+        nodes.map((node, c) =>
+          nodePairScore(idx, scope, assigned, ofSlot, node.id, bucket.nodeLines[c] as NodeLines),
+        ),
+      );
+      const pairs = solveOptimalAssignment(slots.length, nodes.length, scores);
+      // What the pass before gave the nodes of the bucket is replaced.
+      for (const node of nodes) assigned.delete(node.id);
+      for (const [r, c] of pairs) {
+        assigned.set((nodes[c] as DavNode).id, slots[r] as TemplateNodeSlot);
+      }
+    }
+  }
+  return assigned;
+}
+
+/**
+ * Enters the nodes of `member` in the slots `assigned` gives them. A node with no slot gets a
+ * new one, right after the slot of the node written before it.
+ */
+function placeNodes(
+  build: TemplateBuild,
+  member: string,
+  matched: readonly GroupPair[],
+  assigned: ReadonlyMap<string, TemplateNodeSlot>,
+): void {
+  for (const [slot, groupId] of matched) {
+    const nodes = build.idx.directNodes.get(groupId) ?? [];
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i] as DavNode;
+      const found = assigned.get(node.id);
+      if (found) {
+        found.memberNodes.set(member, node.id);
+        build.nodeSlotByActual.set(node.id, found);
+        continue;
+      }
+      let previous: TemplateNodeSlot | undefined;
+      for (let pi = i - 1; pi >= 0 && previous === undefined; pi--) {
+        previous = build.nodeSlotByActual.get((nodes[pi] as DavNode).id);
+      }
+      insertAfter(slot.nodeSlots, newNodeSlot(build, member, node), previous);
+    }
+  }
+}
+
+/**
+ * The template of a class: the tree of its anchor, with every other member matched into it in
+ * turn, first its groups, then the nodes of the groups that found a slot.
+ */
+function buildLikeClassMapping(idx: DocLikeIndex, members: readonly string[]): LikeClassMapping {
+  const build: TemplateBuild = {
+    idx,
+    nodeSlotByActual: new Map(),
+    groupSlotCount: 0,
+    nodeSlotCount: 0,
+  };
+  const anchor = members[0] as string;
+  const rootSlot = newSubtreeSlots(build, anchor, anchor);
+  for (const member of members.slice(1)) {
+    const matched: GroupPair[] = [];
+    matchGroups(build, member, rootSlot, member, matched);
+    placeNodes(build, member, matched, matchNodes(build, member, matched));
+  }
+  return { rootSlot, nodeSlotByActual: build.nodeSlotByActual };
+}
+
+/** The members of a class, anchor first, and how deep its members lie: deepest and least deep. */
+interface WrittenClass {
+  members: string[];
+  maxDepth: number;
+  depth: number;
+}
+
+/** The groups the likes of `doc` join, straight or by way of others: one class for each set. */
+function writtenClasses(doc: DavDocument, idx: DocLikeIndex): WrittenClass[] {
   const uf = new Map<string, string>();
   const find = (x: string): string => {
     let r = x;
@@ -780,8 +832,9 @@ export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
   const comps = new Map<string, string[]>();
   for (const id of uf.keys()) addToMapList(comps, find(id), id);
 
-  // Order each component: anchor first (no outgoing `like` preferred, then most referenced, then most nodes, then declIdx)
-  const rawClasses: Array<{ members: string[]; maxDepth: number; depth: number }> = [];
+  // Each class with its anchor first: the member that names no other, then the one named most
+  // often, then the one written first. The other members follow in the order written.
+  const rawClasses: WrittenClass[] = [];
   for (const memberIds of comps.values()) {
     if (memberIds.length < 2) continue;
     // Ensure no member is an ancestor of another (can happen via indirect chains across levels)
@@ -811,14 +864,20 @@ export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
       depth: Math.min(...depths),
     });
   }
+  return rawClasses;
+}
 
-  // Filter out child-level classes fully subsumed by an ancestor `like` class (1 member per distinct outer member)
+/**
+ * Without the classes that lie inside the members of a class above them, one group in each
+ * member: the template of the class above pairs those groups already.
+ */
+function withoutSubsumed(idx: DocLikeIndex, rawClasses: readonly WrittenClass[]): WrittenClass[] {
   const subsumed = new Set<number>();
   for (let i = 0; i < rawClasses.length; i++) {
-    const inner = rawClasses[i] as (typeof rawClasses)[number];
+    const inner = rawClasses[i] as WrittenClass;
     for (let j = 0; j < rawClasses.length; j++) {
       if (i === j) continue;
-      const outer = rawClasses[j] as (typeof rawClasses)[number];
+      const outer = rawClasses[j] as WrittenClass;
       if (outer.depth >= inner.depth) continue;
       const outerOwners = new Set<string>();
       let allInside = true;
@@ -836,8 +895,20 @@ export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
       }
     }
   }
+  return rawClasses.filter((_, i) => !subsumed.has(i));
+}
 
-  const kept = rawClasses.filter((_, i) => !subsumed.has(i));
+/**
+ * Resolves all valid `like` equivalence classes in `doc`, sorted bottom-up by nesting depth.
+ * Cached per `DavDocument` via WeakMap; returns `[]` immediately when no group uses `like`.
+ */
+export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
+  if (!hasLikeGroups(doc)) return [];
+  const cached = likeClassCache.get(doc);
+  if (cached !== undefined) return cached;
+
+  const idx = buildDocLikeIndex(doc);
+  const kept = withoutSubsumed(idx, writtenClasses(doc, idx));
   // Bottom-up order (deepest first)
   kept.sort(
     (a, b) =>
@@ -853,7 +924,7 @@ export function resolveLikeClasses(doc: DavDocument): readonly LikeClass[] {
       (id) => (idx.groupById.get(id)?.parentId ?? null) === firstPar,
     );
     const isParallelSiblings = sameParent;
-    const mapping = buildLikeClassMapping(doc, idx, item.members);
+    const mapping = buildLikeClassMapping(idx, item.members);
     out.push({
       id: item.members[0] as string,
       members: item.members,
