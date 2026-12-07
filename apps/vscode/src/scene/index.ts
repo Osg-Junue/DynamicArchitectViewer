@@ -21,6 +21,7 @@ export {
   type AutomaticCamera,
   automaticPoses,
   calmFrame,
+  calmMove,
   clampZoom,
   type Frame,
   fitZoom,

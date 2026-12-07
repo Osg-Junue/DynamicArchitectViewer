@@ -69,11 +69,6 @@ export class Camera {
     return this.#worldSeenFrom(this.#pose);
   }
 
-  /** The part of the diagram that will be on screen once the camera has arrived. */
-  destinationWorld(): Rect | null {
-    return this.#worldSeenFrom(this.#target ?? this.#pose);
-  }
-
   #worldSeenFrom(pose: Pose): Rect | null {
     const size = this.#viewSize();
     if (size.width === 0 || size.height === 0) return null;

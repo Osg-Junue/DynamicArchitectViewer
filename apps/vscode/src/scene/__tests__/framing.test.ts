@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { parse } from '../../dsl';
+import { computeLayout, type Layout, rectContains } from '../../layout';
+import {
+  automaticPoses,
+  calmFrame,
+  calmMove,
+  framePose,
+  packetsOnScreen,
+  type ResolvedView,
+  resolveView,
+  visibleWorld,
+} from '../index';
+
+const CANVAS = { width: 960, height: 540 };
+
+function stepOf(dsl: string, index: number): { layout: Layout; view: ResolvedView } {
+  const { document } = parse(dsl);
+  const layout = computeLayout(document);
+  return { layout, view: resolveView(document, layout, index) };
+}
+
+function need<T>(value: T | null | undefined, what: string): T {
+  if (value === null || value === undefined) throw new Error(`no ${what}`);
+  return value;
+}
+
+/** Ten nodes in a row; the second step plays at one end, at both ends at once, then mid-row. */
+const ROW_OF_TEN = `title "Row"
+node a1 "One"
+node a2 "Two"
+node a3 "Three"
+node a4 "Four"
+node a5 "Five"
+node a6 "Six"
+node a7 "Seven"
+node a8 "Eight"
+node a9 "Nine"
+node a10 "Ten"
+step "Chain" {
+  static a1 --> a2
+  static a2 --> a3
+  static a3 --> a4
+  static a4 --> a5
+  static a5 --> a6
+  static a6 --> a7
+  static a7 --> a8
+  static a8 --> a9
+  static a9 --> a10
+}
+step "Ends far apart, then close" {
+  animate a1 --> a2
+  animate a1 --> a2
+  animate a9 --> a10 [parallel: true]
+  animate a5 --> a6
+}
+`;
+
+/** A node outside any zone sends into a zone wider than the room kept around it. */
+const INTO_A_ZONE = `title "Into a zone"
+node a "Outside"
+group z "Zone" {
+  node b "B"
+  node c "C"
+  node d "D"
+}
+step "In" {
+  animate a --> b
+  animate b --> c
+  animate c --> d
+}
+`;
+
+/** Six nodes in one zone; its frame can be read, though not by much. */
+const LONG_ZONE = `title "Long zone"
+group z "Zone" {
+  node n1 "One"
+  node n2 "Two"
+  node n3 "Three"
+  node n4 "Four"
+  node n5 "Five"
+  node n6 "Six"
+}
+step "Along" {
+  static n1 --> n2
+  static n2 --> n3
+  animate n3 --> n4
+  static n4 --> n5
+  static n5 --> n6
+}
+`;
+
+describe('the calm camera', () => {
+  it('closes in again on a phase it holds too small to read, once that phase can be read', () => {
+    const { layout, view } = stepOf(ROW_OF_TEN, 1);
+    const mid = need(view.phases[2], 'third phase');
+    const poses = automaticPoses(CANVAS, layout, view);
+    const wide = need(poses[1], 'second pose');
+
+    // Both ends of the row at once are only shown small, and the next phase lies within that view.
+    expect(wide.zoom).toBeLessThan(0.6);
+    expect(packetsOnScreen(layout, mid, visibleWorld(CANVAS, wide))).toBe(true);
+    const own = framePose(CANVAS, need(calmFrame(CANVAS, layout, mid), 'frame'));
+    expect(own.zoom).toBeGreaterThanOrEqual(0.6);
+    // The camera does not stay out there: it moves to that phase's own frame.
+    expect(poses[2]).toEqual(own);
+    view.phases.forEach((packets, i) => {
+      const pose = need(poses[i], 'pose');
+      expect(packetsOnScreen(layout, packets, visibleWorld(CANVAS, pose))).toBe(true);
+    });
+  });
+
+  it('closes in only where it shows the phase clearly larger', () => {
+    const { layout, view } = stepOf(LONG_ZONE, 0);
+    const packets = need(view.phases[0], 'phase');
+    const frame = need(calmFrame(CANVAS, layout, packets), 'frame');
+    const own = framePose(CANVAS, frame).zoom;
+    expect(own).toBeGreaterThanOrEqual(0.6);
+    expect(own).toBeLessThan(0.7);
+    const heldAt = (zoom: number) => framePose(CANVAS, { rect: frame.rect, maxZoom: zoom });
+
+    // From 58%, the phase's own frame would show it only a tenth larger: the camera stays.
+    expect(packetsOnScreen(layout, packets, visibleWorld(CANVAS, heldAt(0.58)))).toBe(true);
+    expect(calmMove(CANVAS, layout, packets, heldAt(0.58))).toBeNull();
+    // From a quarter smaller than that frame, it closes in.
+    expect(calmMove(CANVAS, layout, packets, heldAt(own / 1.25))).toEqual(frame);
+  });
+
+  it('stays while a phase is on screen and large enough to read', () => {
+    const { layout, view } = stepOf(INTO_A_ZONE, 0);
+    const poses = automaticPoses(CANVAS, layout, view);
+    const first = need(poses[0], 'pose');
+    expect(first.zoom).toBeGreaterThanOrEqual(0.6);
+    expect(poses[1]).toBe(first);
+    expect(poses[2]).toBe(first);
+    expect(calmMove(CANVAS, layout, need(view.phases[1], 'phase'), first)).toBeNull();
+  });
+
+  it('frames an end outside every zone along with the zone at the other end', () => {
+    const { layout, view } = stepOf(INTO_A_ZONE, 0);
+    const packets = need(view.phases[0], 'phase');
+    expect(packets.map((p) => [p.from, p.fromZone ?? null, p.toZone])).toEqual([['a', null, 'z']]);
+    const frame = need(calmFrame(CANVAS, layout, packets), 'frame');
+    const world = visibleWorld(CANVAS, framePose(CANVAS, frame));
+    expect(rectContains(world, need(layout.nodes.a, 'node a'))).toBe(true);
+    expect(packetsOnScreen(layout, packets, world)).toBe(true);
+    // From a view of the zone alone, which leaves the outside end off screen, it moves there.
+    const zone = framePose(CANVAS, { rect: need(layout.groups.z, 'zone'), maxZoom: 1.25 });
+    expect(packetsOnScreen(layout, packets, visibleWorld(CANVAS, zone))).toBe(false);
+    expect(calmMove(CANVAS, layout, packets, zone)).toEqual(frame);
+  });
+});

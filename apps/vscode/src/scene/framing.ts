@@ -35,6 +35,12 @@ export const MAX_FIT_ZOOM = 1.4;
 const CALM_FRAME_PAD = 120;
 /** Below this zoom, text stops being comfortable to read. */
 const MIN_ZONE_FRAME_ZOOM = 0.6;
+/**
+ * How much larger a phase must be shown for the calm camera to close in on it while it is on
+ * screen. A move that enlarges it less, such as from 53% to 61%, is a move whose reason the
+ * reader cannot see.
+ */
+const MIN_CLOSE_IN_GAIN = 1.2;
 const MAX_CALM_ZOOM = 1.25;
 /** How close to the screen's edge a moving packet may get before the camera follows. */
 const CALM_EDGE_MARGIN = 40;
@@ -146,8 +152,9 @@ export function packetsOnScreen(layout: Layout, packets: readonly Packet[], worl
 }
 
 /**
- * Frames the whole zones some packets move between, so that the reader keeps their bearings;
- * just the nodes when those zones would be too small to read. `null` without packets.
+ * Frames the whole zones some packets move between, so that the reader keeps their bearings,
+ * with every end outside a zone; just the nodes when those zones would be too small to read.
+ * `null` without packets.
  */
 export function calmFrame(canvas: Size, layout: Layout, packets: readonly Packet[]): Frame | null {
   const spots = spotsOf(layout, packets);
@@ -155,13 +162,37 @@ export function calmFrame(canvas: Size, layout: Layout, packets: readonly Packet
   const zoneRects = packets
     .flatMap((p) => [p.fromZone, p.toZone])
     .flatMap((id) => (id !== undefined && layout.groups[id] ? [layout.groups[id]] : []));
-  const zones = boundsOf(zoneRects.length > 0 ? zoneRects : spots, CALM_FRAME_PAD, 0);
+  const zones = boundsOf([...zoneRects, ...spots], CALM_FRAME_PAD, 0);
   const baseRect =
     fitZoom(canvas, zones) >= MIN_ZONE_FRAME_ZOOM ? zones : boundsOf(spots, CALM_FRAME_PAD, 0);
   return {
     rect: withCalloutBounds(baseRect, packets, CALLOUT_FRAME_PAD),
     maxZoom: MAX_CALM_ZOOM,
   };
+}
+
+/**
+ * The one rule of the calm camera, for the preview and the exported SVG alike: the frame it
+ * moves to for the packets of a phase from the pose it holds, or `null` while it stays. It stays
+ * while the packets are on screen, unless it holds them smaller than text reads comfortably and
+ * their own frame shows them readable and `MIN_CLOSE_IN_GAIN` times larger.
+ */
+export function calmMove(
+  canvas: Size,
+  layout: Layout,
+  packets: readonly Packet[],
+  held: Pose,
+): Frame | null {
+  if (canvas.width === 0 || canvas.height === 0) return null;
+  const frame = calmFrame(canvas, layout, packets);
+  if (!frame) return null;
+  if (!packetsOnScreen(layout, packets, visibleWorld(canvas, held))) return frame;
+  const own = framePose(canvas, frame).zoom;
+  const closesIn =
+    held.zoom < MIN_ZONE_FRAME_ZOOM &&
+    own >= MIN_ZONE_FRAME_ZOOM &&
+    own >= held.zoom * MIN_CLOSE_IN_GAIN;
+  return closesIn ? frame : null;
 }
 
 /**
@@ -191,8 +222,7 @@ export function stepFrame(
 
 /**
  * The pose the camera holds through each phase of a step when nothing else moves it: `first`
- * for the first phase, then the same pose as long as a phase's packets are on screen, and the
- * calm frame of the ones that are not.
+ * for the first phase, then wherever `calmMove` takes it from the pose before.
  */
 function phasePoses(
   canvas: Size,
@@ -202,8 +232,8 @@ function phasePoses(
 ): Pose[] {
   let pose = first;
   return phases.map((packets, i) => {
-    if (i > 0 && !packetsOnScreen(layout, packets, visibleWorld(canvas, pose))) {
-      const frame = calmFrame(canvas, layout, packets);
+    if (i > 0) {
+      const frame = calmMove(canvas, layout, packets, pose);
       if (frame) pose = framePose(canvas, frame);
     }
     return pose;
