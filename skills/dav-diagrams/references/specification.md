@@ -96,7 +96,6 @@ Each attribute has a type:
 | icon | An icon name, in any case. See [`node`](#node) |
 | border | `solid` or `dashed`, in any case |
 | mount | `border`, in any case |
-| group | An identifier naming a declared `group` (case-sensitive) |
 
 Attribute names are lowercase, as the tables give them: `Icon` is an unknown attribute. Color and icon names are written without quotes: `color: "red"` reports `invalid-attribute-value`. No attribute takes a number. An attribute that the statement does not take reports `unknown-attribute` and is ignored. One that it takes, given twice in one block, reports `duplicate-attribute`, and the last one that is not ignored is used. A value of the wrong type, or not one of the allowed names, reports `invalid-attribute-value`, `invalid-color` or `unknown-icon`, and the attribute is ignored. A color or an icon written within two letters of a name, or one letter for a name of three letters or fewer, gets that name as a suggestion; `none` is never suggested, and a hex color gets no suggestion.
 

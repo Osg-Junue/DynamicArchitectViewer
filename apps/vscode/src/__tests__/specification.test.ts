@@ -75,6 +75,15 @@ describe('docs/specification.md', () => {
     expect(inlineCode(keyword?.[1] ?? '')).toEqual([...KEYWORD_NAMES]);
   });
 
+  it('names exactly the types the attributes take', () => {
+    const [, ...types] = rows(section('Attributes')).map(([type = '']) => type);
+    // The type of a color in `state` is the color row, which names `none` for state.
+    const taken = Object.values(ATTRIBUTE_SCHEMA).flatMap((schema) =>
+      Object.values(schema).map((type) => (type === 'stateColor' ? 'color' : TYPE_NAMES[type])),
+    );
+    expect([...types].sort()).toEqual([...new Set(taken)].sort());
+  });
+
   it('names exactly the colors, and `none` for state', () => {
     const color = rows(section('Attributes')).find(([name]) => name === 'color');
     expect(inlineCode(color?.[1] ?? '')).toEqual([...COLOR_NAMES, 'state', 'none']);
