@@ -219,13 +219,16 @@ export async function runExport(args: readonly string[]): Promise<number> {
   rejectSharedTargets(files, plan);
 
   let clean = true;
+  let unread = false;
   for (const file of files) {
     try {
       if (!(await exportFile(file, plan))) clean = false;
     } catch (error) {
+      // The other diagrams are still exported, as they are after one with an error.
       console.error(`${file}: ${errorMessage(error)}`);
-      return EXIT_USAGE;
+      unread = true;
     }
   }
+  if (unread) return EXIT_USAGE;
   return clean ? EXIT_OK : EXIT_FAILED;
 }

@@ -75,13 +75,16 @@ export function runFormat(args: readonly string[]): number {
   if (files.length === 0) throw new UsageError('no .dav file was given');
 
   let clean = true;
+  let unread = false;
   for (const file of files) {
     try {
       if (!formatFile(file, values.check ?? false)) clean = false;
     } catch (error) {
+      // The other files are still formatted, as `dav export` still exports them.
       console.error(`${file}: ${errorMessage(error)}`);
-      return EXIT_USAGE;
+      unread = true;
     }
   }
+  if (unread) return EXIT_USAGE;
   return clean ? EXIT_OK : EXIT_FAILED;
 }
