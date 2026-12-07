@@ -15,6 +15,7 @@ import {
   CALLOUT_RADIUS,
   calloutOutline,
 } from '../callout';
+import { measureCalloutCard } from '../calloutMeasure';
 import { ICON_SHAPES } from '../icons';
 import {
   buildScene,
@@ -418,6 +419,22 @@ step "Three packets" {
 
     measureCalloutsWith(null);
     expect(computePacketCalloutBox(makePacket(text))).toEqual(estimated);
+  });
+
+  it('keeps the card of a packet until its text or the measure changes', () => {
+    const packet = makePacket({ label: 'Write', description: 'The order row is written' });
+    const card = measureCalloutCard(packet);
+    expect(measureCalloutCard(packet)).toBe(card);
+    packet.description = 'The order row is written to the primary';
+    const longer = measureCalloutCard(packet);
+    expect(longer).not.toBe(card);
+    expect(longer).toEqual(
+      measureCalloutCard(makePacket({ label: 'Write', description: packet.description })),
+    );
+    measureCalloutsWith((t, size) => [...t].length * 0.4 * size);
+    expect(measureCalloutCard(packet)).not.toEqual(longer);
+    measureCalloutsWith(null);
+    expect(measureCalloutCard(packet)).toEqual(longer);
   });
 
   it('measures a run of characters of no width a few times, not once for each', () => {
