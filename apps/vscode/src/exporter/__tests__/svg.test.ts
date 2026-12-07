@@ -13,6 +13,7 @@ import {
   HOLD_MS,
   h,
   measureCalloutsWith,
+  placesFrame,
   pointAt,
   resolveView,
   round,
@@ -290,6 +291,36 @@ describe('exportSvg', () => {
     expect(svg).toContain('class="dav-minimap-view"');
     const animatedAttrs = attrs(svg, 'animate').map((a) => a.attributeName);
     expect(animatedAttrs.every((name) => name === 'display')).toBe(true);
+  });
+
+  it('draws no minimap where the camera leaves out only badges and labels at the rim', () => {
+    const rim = [
+      'title "Labels and badges at the rim"',
+      'node user "User" [icon: user, badge: "EXTERNAL CALLER"]',
+      'group z_app "App" [icon: cloud, color: green] {',
+      '  node api "API" [icon: api]',
+      '  node svc "Service" [icon: container]',
+      '  node store "Store" [icon: database, badge: "PRIMARY WRITER"]',
+      '}',
+      'node sink "Audit sink" [icon: storage, badge: "WORM RETENTION 7Y"]',
+      'step "Run" {',
+      '  animate user --> api : "call"',
+      '  animate api --> svc : "dispatch"',
+      '  animate svc --> svc : "retry"',
+      '  animate svc --> store : "write"',
+      '  animate store --> sink : "audit"',
+      '  static sink --> sink : "compact nightly, keep seven years of records"',
+      '  static user --> user : "re-authenticate every fifteen minutes"',
+      '}',
+    ].join('\n');
+    const { document } = parse(rim);
+    const layout = computeLayout(document);
+    const view = resolveView(document, layout, 0);
+    // The labels of the loops reach past the room kept around the nodes and the zone.
+    expect(wholeDiagramFrame(layout, view).rect.width).toBeGreaterThan(
+      placesFrame(layout, view).rect.width,
+    );
+    expect(exportSvg(rim)).not.toContain('class="dav-minimap-view"');
   });
 
   it.each(SAMPLE_TEMPLATES.map((s) => [s.id]))(

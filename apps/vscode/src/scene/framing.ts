@@ -96,22 +96,26 @@ function withCalloutBounds(base: Rect, packets: readonly Packet[], calloutPad: n
   return callouts.length > 0 ? boundsOf([base, boundsOf(callouts, calloutPad, 0)], 0, 0) : base;
 }
 
-/** Everything a still picture draws: nodes, groups, badges, rails, and edge labels, with no callout headroom. */
+/** Everything a still picture draws: nodes, groups, badges, rails, and edge labels. */
+function drawnRects(layout: Layout, view: ResolvedView): Rect[] {
+  return [
+    ...Object.values(layout.nodes),
+    ...Object.values(layout.groups),
+    ...view.nodes.flatMap(badgeArea),
+    ...view.edges.map((e) => railBox(e.path)),
+    ...view.edges.flatMap((e) => (e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [])),
+  ];
+}
+
+/** Everything a still picture draws, with no callout headroom. */
 export function stillDiagramFrame(layout: Layout, view: ResolvedView): Frame {
+  return { rect: boundsOf(drawnRects(layout, view), undefined, 0), maxZoom: MAX_FIT_ZOOM };
+}
+
+/** Some rectangles with room above them for speech bubbles, and the callouts of a view's packets. */
+function withPacketRoom(rects: readonly Rect[], view: ResolvedView): Frame {
   return {
-    rect: boundsOf(
-      [
-        ...Object.values(layout.nodes),
-        ...Object.values(layout.groups),
-        ...view.nodes.flatMap(badgeArea),
-        ...view.edges.map((e) => railBox(e.path)),
-        ...view.edges.flatMap((e) =>
-          e.label && e.labelAt ? [edgeLabelArea(e.label, e.labelAt)] : [],
-        ),
-      ],
-      undefined,
-      0,
-    ),
+    rect: withCalloutBounds(boundsOf(rects), view.phases.flat(), CALLOUT_FRAME_PAD),
     maxZoom: MAX_FIT_ZOOM,
   };
 }
@@ -119,14 +123,18 @@ export function stillDiagramFrame(layout: Layout, view: ResolvedView): Frame {
 /** Everything the diagram draws, including packet callouts that reach past its edge. */
 export function wholeDiagramFrame(layout: Layout, view: ResolvedView): Frame {
   if (view.phases.length === 0) return stillDiagramFrame(layout, view);
-  return {
-    rect: withCalloutBounds(
-      boundsOf([...Object.values(layout.nodes), ...Object.values(layout.groups)]),
-      view.phases.flat(),
-      CALLOUT_FRAME_PAD,
-    ),
-    maxZoom: MAX_FIT_ZOOM,
-  };
+  return withPacketRoom(drawnRects(layout, view), view);
+}
+
+/**
+ * The places a reader finds their way by, the nodes, zones and packet callouts, with the room the
+ * whole frame keeps around them; a view without packets counts whole. An exported SVG draws a
+ * minimap when its camera ever shows less than this: a badge, a rail or a label at the rim is
+ * not a place to get lost in.
+ */
+export function placesFrame(layout: Layout, view: ResolvedView): Frame {
+  if (view.phases.length === 0) return stillDiagramFrame(layout, view);
+  return withPacketRoom([...Object.values(layout.nodes), ...Object.values(layout.groups)], view);
 }
 
 /** The rectangles of the nodes or groups some packets move between. */

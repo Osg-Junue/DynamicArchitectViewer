@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout, rectContains } from '../../layout';
+import { railBox } from '../geometry';
 import {
   automaticPoses,
   calmFrame,
@@ -9,8 +10,11 @@ import {
   packetsOnScreen,
   type ResolvedView,
   resolveView,
+  stillDiagramFrame,
   visibleWorld,
+  wholeDiagramFrame,
 } from '../index';
+import { edgeLabelArea } from '../rails';
 
 const CANVAS = { width: 960, height: 540 };
 
@@ -148,5 +152,38 @@ describe('the calm camera', () => {
     const zone = framePose(CANVAS, { rect: need(layout.groups.z, 'zone'), maxZoom: 1.25 });
     expect(packetsOnScreen(layout, packets, visibleWorld(CANVAS, zone))).toBe(false);
     expect(calmMove(CANVAS, layout, packets, zone)).toEqual(frame);
+  });
+});
+
+describe('the whole-diagram frame', () => {
+  it('holds the label of a self-loop at the rim of a step that plays', () => {
+    const { layout, view } = stepOf(
+      `title "frame"
+node a "Client"
+node b "Gateway"
+node c "Orders"
+node d "Queue"
+node worker "Worker"
+step "Run" {
+  animate a --> b
+  animate b --> c
+  animate c --> d
+  animate d --> worker
+  static worker --> worker : "retry with backoff, at most five times"
+}
+`,
+      0,
+    );
+    expect(view.phases.length).toBeGreaterThan(0);
+    const loop = need(
+      view.edges.find((e) => e.from === 'worker' && e.to === 'worker'),
+      'self-loop',
+    );
+    const label = edgeLabelArea(need(loop.label, 'label'), need(loop.labelAt, 'label spot'));
+    const whole = wholeDiagramFrame(layout, view).rect;
+    expect(rectContains(whole, label)).toBe(true);
+    expect(rectContains(whole, railBox(loop.path))).toBe(true);
+    // Whatever the still picture of the step frames, the whole frame holds too.
+    expect(rectContains(whole, stillDiagramFrame(layout, view).rect)).toBe(true);
   });
 });

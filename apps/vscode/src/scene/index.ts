@@ -30,6 +30,7 @@ export {
   MAX_FIT_ZOOM,
   type Pose,
   packetsOnScreen,
+  placesFrame,
   type Size,
   stepFrame,
   stillDiagramFrame,
