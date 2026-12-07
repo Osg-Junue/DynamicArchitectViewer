@@ -100,6 +100,17 @@ describe('resolveView', () => {
     expect(edge(2, 'db->client')).toBeUndefined();
   });
 
+  it('takes an empty static label for none, which leaves the animate label of its pair', () => {
+    const { document: doc } = parse(
+      'node a\nnode b\nstep "One" {\n  static a ..> b : ""\n  animate a --> b : "POST /orders"\n}\n',
+    );
+    const at = computeLayout(doc);
+    const labels = (showLabels: boolean) =>
+      resolveView(doc, at, 0, { showLabels }).edges.map((e) => e.label);
+    expect(labels(true)).toEqual(['POST /orders']);
+    expect(labels(false)).toEqual([undefined]);
+  });
+
   it('renders all overview edges in neutral color while preserving active step flow and static colors', () => {
     const colorDsl = `
 node a
@@ -621,6 +632,24 @@ step "S" {
     const stops = findAll(scene, (e) => e.attrs.class === 'dav-stop');
     expect(stops.map((s) => s.attrs['data-phase'])).toEqual([0, 0, 1]);
     expect(findAll(buildScene(view(2)), (e) => e.attrs.class === 'dav-stop')).toEqual([]);
+  });
+
+  it('numbers the packets of a phase on past z with two letters, not with signs', () => {
+    const ends = Array.from({ length: 28 }, (_, i) => `t${i + 1}`);
+    const fan = ends.map((t, i) => `  animate hub --> ${t}${i > 0 ? ' [parallel: true]' : ''}`);
+    const { document: doc } = parse(
+      [
+        'node hub',
+        ...ends.map((t) => `node ${t}`),
+        'step "Fan" {',
+        ...fan,
+        '  animate t1 --> t2',
+        '}',
+      ].join('\n'),
+    );
+    const [first = [], second = []] = resolveView(doc, computeLayout(doc), 0).phases;
+    expect(first.map((p) => p.stopLabel).slice(24)).toEqual(['1y', '1z', '1aa', '1ab']);
+    expect(second.map((p) => p.stopLabel)).toEqual(['2']);
   });
 
   it('puts a callout next to its rail, off the stations and labels at its ends', () => {

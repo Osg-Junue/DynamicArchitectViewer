@@ -2,7 +2,7 @@ import { normalizeCodeIndent } from '../model/text';
 import type { CodeBlock } from '../model/types';
 import type { PacketCalloutCodeBox } from './callout';
 import type { Packet } from './resolve';
-import { fitText, type TextMeasure, textWidth, wrapText } from './text';
+import { fitText, linesCut, type TextMeasure, textWidth, wrapText } from './text';
 
 /**
  * How the text of a callout is measured. Without a browser that is the estimate, which has to
@@ -126,14 +126,6 @@ function prepareCodeSpec(code: CodeBlock): PreparedCodeSpec | undefined {
   return { header, headerHeight, lines, minBoxW, height };
 }
 
-function countEllipses(text: string): number {
-  let count = 0;
-  for (const ch of text) {
-    if (ch === '…') count++;
-  }
-  return count;
-}
-
 /**
  * The description in as few lines as fit within `maxW`, each line then made as short as that
  * number of lines allows, down to `minW`: the lines come out evenly long, and none ends early.
@@ -142,8 +134,7 @@ function balanceCalloutLines(text: string, maxW: number, minW: number): string[]
   const lines = wrapText(text, CALLOUT_DESC_SIZE, maxW, DESC_MAX_LINES, 'normal', measure);
   const k = lines.length;
   if (text.includes('\n') || k < 2) return lines;
-  const baseEllipses = countEllipses(text);
-  if (countEllipses(lines.join('')) > baseEllipses || minW >= maxW) {
+  if (linesCut(text, lines) || minW >= maxW) {
     return lines;
   }
   let best = lines;
@@ -152,7 +143,7 @@ function balanceCalloutLines(text: string, maxW: number, minW: number): string[]
   for (let iter = 0; iter < 8; iter++) {
     const midW = (lo + hi) / 2;
     const cand = wrapText(text, CALLOUT_DESC_SIZE, midW, DESC_MAX_LINES, 'normal', measure);
-    if (cand.length <= k && countEllipses(cand.join('')) <= baseEllipses) {
+    if (cand.length <= k && !linesCut(text, cand)) {
       best = cand;
       hi = midW;
     } else {
@@ -176,10 +167,9 @@ function fillLines(text: string, width: number): string[] {
   const alone = (set: readonly string[]): boolean =>
     measure(set[set.length - 1] ?? '', CALLOUT_DESC_SIZE, 'normal') < ORPHAN * width;
   if (!alone(lines)) return lines;
-  const baseEllipses = countEllipses(text);
   for (let w = width - 6; w >= Math.max(DESC_MIN_WIDTH, width * 0.55); w -= 6) {
     const narrower = wrapText(text, CALLOUT_DESC_SIZE, w, DESC_MAX_LINES, 'normal', measure);
-    if (narrower.length !== lines.length || countEllipses(narrower.join('')) > baseEllipses) break;
+    if (narrower.length !== lines.length || linesCut(text, narrower)) break;
     if (!alone(narrower)) return narrower;
   }
   return lines;
@@ -250,8 +240,7 @@ export function calloutCuts(text: CalloutText): CalloutCuts {
   const tooMany = lines.length > CALLOUT_CODE_MAX_LINES;
   return {
     label: Boolean(text.label) && card?.label !== text.label,
-    description:
-      countEllipses((card?.descLines ?? []).join('')) > countEllipses(text.description ?? ''),
+    description: linesCut(text.description ?? '', card?.descLines ?? []),
     codeLines: tooMany ? lines.length : 0,
     wideCodeLines: lines.flatMap((line, i) =>
       i < shown.length - (tooMany ? 1 : 0) && shown[i] !== line ? [i + 1] : [],

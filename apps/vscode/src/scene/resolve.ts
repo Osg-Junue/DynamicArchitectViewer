@@ -15,6 +15,7 @@ import {
   type Direction,
   type IconName,
   type LineStyle,
+  packetNumber,
 } from '../model/types';
 import { ancestorIds, parentMap, zoneOfGroups, zoneOfNodes } from '../model/zones';
 import { placePhaseCallouts } from './calloutPlace';
@@ -333,7 +334,7 @@ function resolvePhases(
   if (phases.length > 1) {
     phases.forEach((phase, index) => {
       phase.forEach((packet, i) => {
-        packet.stopLabel = `${index + 1}${phase.length > 1 ? String.fromCharCode(97 + i) : ''}`;
+        packet.stopLabel = packetNumber(index, i, phase.length);
       });
     });
   }

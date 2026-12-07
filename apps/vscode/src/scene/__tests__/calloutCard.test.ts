@@ -26,6 +26,7 @@ import {
   textWidth,
   wrapText,
 } from '../index';
+import { textCuts } from '../textCuts';
 import { buildPacket, collectAttrs, collectText, commandsOf, findAll, makePacket } from './helpers';
 
 describe('the card of a callout: its text, its code and its size', () => {
@@ -442,6 +443,28 @@ step "Three packets" {
     );
     expect(description?.descLines.length).toBeGreaterThan(0);
     expect(calls).toBeLessThan(1000);
+  });
+
+  it('keeps a description that ends in an ellipsis whole where it fits, and tells when it is cut', () => {
+    // A cut that takes away the ellipsis a text ends with puts one back. Counted by its
+    // ellipses, such a text was never cut: the callout was narrowed until it showed 108 of
+    // 220 characters, and `dav check --detail` said nothing of a text cut at the fifth line.
+    const sentence =
+      'The gateway validates the session token, loads the tenant policy, checks the sliding rate limit in the regional cache, signs the request for the order service, forwards it and then waits up to two seconds for the answer';
+    const shown = (description: string): string[] =>
+      computePacketCalloutBox(makePacket({ label: 'Request', description }))?.descLines ?? [];
+    const characters = (text: string): string => text.replace(/\s+/g, '');
+    expect(characters(shown(`${sentence}…`).join(''))).toBe(characters(`${sentence}…`));
+    expect(shown(`${sentence}…`)).toHaveLength(shown(`${sentence}.`).length);
+
+    const cuts = (description: string): string[] => {
+      const { document } = parse(
+        `node a\nnode b\nstep "One" {\n  animate a --> b : "Request" [desc: "${description}"]\n}`,
+      );
+      return textCuts(document).map((cut) => cut.kind);
+    };
+    expect(cuts(`${sentence}…`)).toEqual([]);
+    expect(cuts(`${sentence}; ${sentence}…`)).toEqual(['packet-desc']);
   });
 
   it('breaks Japanese between phrases, not inside a word', () => {

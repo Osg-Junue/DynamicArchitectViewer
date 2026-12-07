@@ -266,9 +266,15 @@ export function textTruncated(
     return fitText(clean, fontSize, maxWidth, style, measure) !== clean;
   }
   if (!clean.includes('\n') && measure(clean, fontSize, style) <= maxWidth) return false;
-  const lines = wrapText(clean, fontSize, maxWidth, maxLines, style, measure);
-  const joined = lines.join('');
-  const cleanNoSpace = clean.replace(/\s+/g, '');
-  const joinedNoSpace = joined.replace(/\s+/g, '');
-  return joinedNoSpace !== cleanNoSpace;
+  return linesCut(clean, wrapText(clean, fontSize, maxWidth, maxLines, style, measure));
+}
+
+/**
+ * Whether `lines`, which `wrapText` made of `text`, leave some of it out. They hold every
+ * character of the text but its whitespace unless they were cut, so the two are compared.
+ * Counting ellipses cannot tell: a cut that takes away an ellipsis the text ends with puts one
+ * back.
+ */
+export function linesCut(text: string, lines: readonly string[]): boolean {
+  return lines.join('').replace(/\s+/g, '') !== text.replace(/\s+/g, '');
 }

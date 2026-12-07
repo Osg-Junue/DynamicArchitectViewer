@@ -187,7 +187,12 @@ export function buildAiPrompt(options: AiPromptOptions = {}): string {
           '## 5. サンプルコード',
         ];
 
-  const fenceOf = (dsl: string) => (dsl.includes('```') ? '````' : '```');
+  // Longer than any run of backticks in the text: a line of as many as the fence, or more, ends
+  // the block (CommonMark), and what follows it is read as the prompt's own words.
+  const fenceOf = (dsl: string) => {
+    const longest = (dsl.match(/`+/g) ?? []).reduce((most, run) => Math.max(most, run.length), 0);
+    return '`'.repeat(Math.max(3, longest + 1));
+  };
   const exampleFence = fenceOf(PROMPT_EXAMPLE_DSL);
   sections.push(`${exampleFence}dav`, PROMPT_EXAMPLE_DSL, exampleFence);
   if (current) {

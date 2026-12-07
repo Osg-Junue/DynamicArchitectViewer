@@ -167,6 +167,31 @@ describe('importContent', () => {
       ),
     ).toEqual({ ok: false, reason: 'unsupported-version' });
   });
+
+  it.each([0, -1, 0.5, '1'])('rejects %s, which is no version that was written', (version) => {
+    const payload = { format: 'dynamic-architect-viewer', version, dsl: 'node a' };
+    const html = `<html><script type="application/json" id="${EXPORT_DATA_ELEMENT_ID}">${JSON.stringify(payload)}</script>`;
+    expect(importContent(html)).toEqual({ ok: false, reason: 'unsupported-version' });
+  });
+
+  it('takes the data element the page reads, not a copy commented out before it', async () => {
+    const exported = await exportHtml('node shown "What the page shows"\n');
+    const copy = (await exportHtml('node hidden "What import took"\n')).match(
+      /<script type="application\/json"[^>]*>.*?<\/script>/s,
+    )?.[0];
+    for (const comment of [`<!-- ${copy} -->`, `<!--><!--\n${copy}\n-->`]) {
+      const html = exported.replace('<body>', `<body>\n${comment}`);
+      expect(importContent(html)).toMatchObject({
+        ok: true,
+        dsl: 'node shown "What the page shows"\n',
+      });
+    }
+    // In a comment that never ends, it is no element at all.
+    expect(importContent(exported.replace('<body>', '<body><!--'))).toEqual({
+      ok: false,
+      reason: 'unrecognized-html',
+    });
+  });
 });
 
 describe('runtime bundle', () => {

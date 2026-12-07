@@ -2,14 +2,15 @@ import { readFileSync } from 'node:fs';
 import { parse } from '../dsl';
 import { synthesizedConnections } from '../model/connections';
 import { normalizeCodeIndent } from '../model/text';
-import type {
-  Animation,
-  DavConnection,
-  DavDocument,
-  DavNode,
-  DavStep,
-  Direction,
-  LineStyle,
+import {
+  type Animation,
+  type DavConnection,
+  type DavDocument,
+  type DavNode,
+  type DavStep,
+  type Direction,
+  type LineStyle,
+  packetNumber,
 } from '../model/types';
 import { diagnosticLine, oneLine } from './lines';
 
@@ -133,7 +134,7 @@ function phasesOf(step: DavStep): Phase[] {
   return groups.flatMap((group, index) =>
     group.map((a, i) => {
       const phase: Phase = {
-        number: `${index + 1}${group.length > 1 ? String.fromCharCode(97 + i) : ''}`,
+        number: packetNumber(index, i, group.length),
         from: a.from,
         to: a.to,
         arrow: arrowOf(a),

@@ -100,6 +100,7 @@ What stops an export:
 | Case | Result |
 | :--- | :--- |
 | The diagram has an error | It is not exported. The errors are printed with their line and column, and the command exits with `1`. The other diagrams are still exported |
+| A file cannot be read or written | It is named with the reason. The other diagrams are still exported, and the command exits with `2` |
 | The diagram has only warnings | They are printed, and the diagram is exported |
 | `--step` names a step the diagram does not have | That diagram is not exported, and the command exits with `1` |
 | `--camera`, `--still` or `--step` with HTML | Exit code `2`: they apply to an SVG |

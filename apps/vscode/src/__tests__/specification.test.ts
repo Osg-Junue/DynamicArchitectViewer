@@ -75,6 +75,15 @@ describe('docs/specification.md', () => {
     expect(inlineCode(keyword?.[1] ?? '')).toEqual([...KEYWORD_NAMES]);
   });
 
+  it('names exactly the types the attributes take', () => {
+    const [, ...types] = rows(section('Attributes')).map(([type = '']) => type);
+    // The type of a color in `state` is the color row, which names `none` for state.
+    const taken = Object.values(ATTRIBUTE_SCHEMA).flatMap((schema) =>
+      Object.values(schema).map((type) => (type === 'stateColor' ? 'color' : TYPE_NAMES[type])),
+    );
+    expect([...types].sort()).toEqual([...new Set(taken)].sort());
+  });
+
   it('names exactly the colors, and `none` for state', () => {
     const color = rows(section('Attributes')).find(([name]) => name === 'color');
     expect(inlineCode(color?.[1] ?? '')).toEqual([...COLOR_NAMES, 'state', 'none']);
@@ -322,6 +331,18 @@ describe('the language as docs/specification.md describes it', () => {
     const view = resolveView(document, computeLayout(document), 0);
     const [first] = view.phases.flat();
     expect(view.edges[0]?.flowColor).toBe(first?.color);
+  });
+
+  it('takes a label of whitespace only for no label', () => {
+    const text = `node a\nnode b\nnode c\nstep "s" {\n  static a ..> b : " "\n  animate a --> b : "Read"\n  animate b --> c : "\\t"\n}\n`;
+    const { document } = parse(text);
+    const [step] = document.steps;
+    expect(step?.statics[0]?.label).toBeUndefined();
+    expect(step?.animations[1]?.label).toBeUndefined();
+    const view = resolveView(document, computeLayout(document), 0, { showLabels: true });
+    expect(view.edges.map((e) => e.label).sort()).toEqual(['Read', undefined]);
+    // So a packet with no other text has no callout, as one with no label, desc or code.
+    expect(view.phases[1]?.[0]?.label).toBeUndefined();
   });
 
   it('takes about twice as long for a round trip as for a one-way packet', () => {

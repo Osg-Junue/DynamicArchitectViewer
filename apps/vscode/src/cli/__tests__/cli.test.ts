@@ -139,6 +139,26 @@ describe('dav', () => {
     }
   });
 
+  it('goes on past a file that cannot be read, names each, and fails with 2 at the end', async () => {
+    const files = [
+      fileWith(DIAGRAM, 'a.dav'),
+      join(dir, 'missing-1.dav'),
+      fileWith(`${DIAGRAM}\n\n`, 'b.dav'),
+      join(dir, 'missing-2.dav'),
+    ];
+    expect((await dav('export', ...files)).status).toBe(2);
+    expect(existsSync(join(dir, 'a.svg'))).toBe(true);
+    expect(existsSync(join(dir, 'b.svg'))).toBe(true);
+    for (const command of [['export', '--check'], ['format'], ['check']]) {
+      const { status, stderr } = await dav(...command, ...files);
+      expect(status, command.join(' ')).toBe(2);
+      expect(stderr).toContain('missing-1.dav');
+      expect(stderr).toContain('missing-2.dav');
+    }
+    // format went on to b.dav, after the first file it could not read, and wrote it
+    expect(read('b.dav')).toBe(format(DIAGRAM));
+  });
+
   describe('given a pattern, as PowerShell and cmd.exe hand it over', () => {
     it('exports every diagram the pattern matches', async () => {
       fileWith(DIAGRAM, 'a.dav');

@@ -1,7 +1,7 @@
 import { bareLayout } from '../layout/metrics';
 import { type RoutedAhead, useRoutedAhead } from '../scene/rails';
 import { EXPORT_DATA_ELEMENT_ID } from './constants';
-import type { ViewerLocale } from './i18n';
+import { VIEWER_STRINGS, type ViewerLocale } from './i18n';
 import { Player, type PlayerData } from './player';
 import './styles.css';
 
@@ -22,7 +22,10 @@ function boot(): void {
   useRoutedAhead(payload.rails);
   const options = {
     globalKeyboard: true,
-    ...(payload.locale ? { locale: payload.locale } : {}),
+    // A file edited by hand may name a language the player has no words for: English then.
+    ...(payload.locale && Object.hasOwn(VIEWER_STRINGS, payload.locale)
+      ? { locale: payload.locale }
+      : {}),
     ...(payload.showLabels ? { showLabels: true } : {}),
   };
   const player = new Player(document.body, payload, options);

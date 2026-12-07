@@ -314,6 +314,37 @@ describe('parse: diagnostics', () => {
     expect(parse('node a\nnode b\nstep "s" {\n  static a --> b\n}\n').diagnostics).toEqual([]);
   });
 
+  it('reads a statement with its first name left out as v2, not as a line of v1', () => {
+    // Taken for a v1 line, `animate --> db` was advised as `animate animate --> db`, and its
+    // body, left without its statement, gave an error on every line.
+    const text = [
+      'node web',
+      'node db',
+      'step "Read" {',
+      '  animate --> db : "rows" {',
+      '    desc "The query"',
+      '    code sql "Orders" ```',
+      'SELECT *',
+      '```',
+      '  }',
+      '  animate db --> web : "done"',
+      '}',
+      '',
+    ].join('\n');
+    const { diagnostics } = parse(text);
+    expect(diagnostics.map((d) => [d.code, text.slice(d.from, d.to)])).toEqual([
+      ['syntax-error', '-->'],
+    ]);
+    const [arrow] = diagnostics;
+    expect(arrow && formatDiagnostic(arrow, 'en')).toBe('Syntax error: unexpected "-->"');
+    for (const keyword of ['static', 'state', 'node']) {
+      const line = `node db\nstep "s" {\n  ${keyword} --> db\n}\n`;
+      expect(parse(line).diagnostics.map((d) => formatDiagnostic(d, 'en'))).not.toContainEqual(
+        expect.stringContaining('In v2'),
+      );
+    }
+  });
+
   it('suggests the closest icon', () => {
     const [d] = parse('node a [icon: databse]\nstep "s" {}').diagnostics;
     expect(d && formatDiagnostic(d, 'en')).toBe(

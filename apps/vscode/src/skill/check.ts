@@ -71,14 +71,17 @@ export function runCheck(args: readonly string[], usage = USAGE): number {
   }
 
   let clean = true;
+  let unread = false;
   for (const file of files) {
     try {
       const given = (flag: string) => args.includes(flag);
       if (!checkFile(file, given('--write'), given('--detail'), given('--map'))) clean = false;
     } catch (error) {
+      // The other files are still checked: one that cannot be read hides nothing of theirs.
       console.error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
-      return EXIT_USAGE;
+      unread = true;
     }
   }
+  if (unread) return EXIT_USAGE;
   return clean ? EXIT_OK : EXIT_DIAGNOSTICS;
 }

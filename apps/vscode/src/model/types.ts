@@ -225,3 +225,19 @@ export interface DavConnection {
 export function implicitEdgeId(from: string, to: string): string {
   return `${from}->${to}`;
 }
+
+/**
+ * The number of the packet at `index` of a phase of `packets`, as its stop and callout show it:
+ * the phase counted from 1, with a letter when the phase has several, `2a`, `2b`. After `z` the
+ * letters go on as the columns of a spreadsheet do, `aa`, `ab`, where a character code went on
+ * to `{` and `|`.
+ */
+export function packetNumber(phase: number, index: number, packets: number): string {
+  let letters = '';
+  if (packets > 1) {
+    for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+      letters = String.fromCharCode(97 + ((n - 1) % 26)) + letters;
+    }
+  }
+  return `${phase + 1}${letters}`;
+}
