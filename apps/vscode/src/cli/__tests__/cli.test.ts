@@ -419,6 +419,18 @@ describe('dav export', () => {
       expect((await dav('export', '--check', file)).status).toBe(0);
     });
 
+    it('takes no notice of the line endings of the diagram in HTML, which carries its text', async () => {
+      const file = fileWith(DIAGRAM);
+      await dav('export', '--format', 'html', file);
+      const fromLf = read('checkout.html');
+      writeFileSync(file, DIAGRAM.replace(/\n/g, '\r\n'));
+
+      expect((await dav('export', '--check', '--format', 'html', file)).status).toBe(0);
+      await dav('export', '--format', 'html', file);
+      expect(read('checkout.html')).toBe(fromLf);
+      expect(importContent(fromLf)).toMatchObject({ ok: true, dsl: DIAGRAM });
+    });
+
     it('compares with the options it is given', async () => {
       const file = fileWith(DIAGRAM);
       await dav('export', file);

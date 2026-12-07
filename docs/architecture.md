@@ -130,7 +130,7 @@ findAtOffset(sourceMap, offset): { elementId: string | null; stepIndex: number |
 | :--- | :--- |
 | `format`, `version` | Identify the payload when importing |
 | `locale` | Language of the player UI, set from VS Code or `dav export --locale` at export time |
-| `dsl` | The original text, for extracting it back |
+| `dsl` | The original text with LF line endings, for extracting it back; a checkout's line endings do not change the file |
 | `document` | The parsed model, so that the file needs no parser |
 | `layout` | The computed layout, so that the arrangement never changes |
 | `icons` | Artwork of the icons this diagram uses; the player bundles none |

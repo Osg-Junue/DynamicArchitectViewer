@@ -55,7 +55,10 @@ export async function exportHtml(dsl: string, options: ExportOptions = {}): Prom
     format: EXPORT_FORMAT,
     version: EXPORT_FORMAT_VERSION,
     locale,
-    dsl,
+    // With LF line ends, as the document read from it has: a checkout that gives the text CR LF
+    // leaves the escaped `\r\n` in a file as it is, and `dav export --check` would call the same
+    // diagram out of date on one machine and up to date on another.
+    dsl: dsl.replace(/\r\n/g, '\n'),
     document,
     layout,
     icons: collectUsedIcons(document),
