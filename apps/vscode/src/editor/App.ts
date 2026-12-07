@@ -163,22 +163,24 @@ export function mountApp(container: HTMLElement): void {
               },
       };
     },
-    (format, step) => {
-      const exportDsl = session.valid.dsl;
-      const labels = player?.showLabels ? { labels: true } : {};
-      vscodeApi.postMessage(
-        format === 'html'
-          ? { type: 'exportHtml', dsl: exportDsl, ...labels }
-          : {
-              type: 'exportSvg',
-              dsl: exportDsl,
-              animate: format !== 'svg-still',
-              camera: format === 'svg-whole' ? 'whole' : 'follow',
-              step,
-              ...(format === 'svg-still' ? labels : {}),
-            },
-      );
-    },
+    (format, step) =>
+      // Right after a switch, the new document may not be drawn yet: its text goes once it is.
+      session.whenDrawn(() => {
+        const exportDsl = session.valid.dsl;
+        const labels = player?.showLabels ? { labels: true } : {};
+        vscodeApi.postMessage(
+          format === 'html'
+            ? { type: 'exportHtml', dsl: exportDsl, ...labels }
+            : {
+                type: 'exportSvg',
+                dsl: exportDsl,
+                animate: format !== 'svg-still',
+                camera: format === 'svg-whole' ? 'whole' : 'follow',
+                step,
+                ...(format === 'svg-still' ? labels : {}),
+              },
+        );
+      }),
   );
   const playbackSlot = html('div', {
     class: 'toolbar-group toolbar-left',
@@ -247,7 +249,7 @@ export function mountApp(container: HTMLElement): void {
         e.target instanceof Element
           ? e.target.closest('[data-id]')?.getAttribute('data-id')
           : undefined;
-      const span = id ? session.valid.sourceMap.elements.get(id) : undefined;
+      const span = id ? session.sourceOf(id) : undefined;
       if (span) vscodeApi.postMessage({ type: 'revealRange', from: span.from, to: span.to });
     });
     return created;

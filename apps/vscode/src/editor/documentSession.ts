@@ -1,4 +1,4 @@
-import { findAtOffset, hasFatalError, parse, type SourceMap } from '../dsl';
+import { type ElementSource, findAtOffset, hasFatalError, parse, type SourceMap } from '../dsl';
 import { computeLayout, type Layout, provisionalLayout, type Rect } from '../layout';
 import type { DavDocument } from '../model/types';
 import type { ZonePlanner } from './zonePlanner';
@@ -48,7 +48,8 @@ function emptyState(): ValidState {
  * Which document the preview is on and what of it can be drawn: everything the webview keeps
  * between two messages of the host that is not on the page itself.
  *
- * A text with fatal errors is not drawn; the last one that could be stays. A text whose layout
+ * A text with fatal errors is not drawn; the last one that could be stays, and the cursor and a
+ * double click, which point into the editor's text, mean nothing on it. A text whose layout
  * takes a search is drawn once the search is done (see `ZonePlanner`), and until then the
  * diagram before it stays too. A cursor position that arrives meanwhile is an offset into text
  * the preview does not show yet, so it waits for that diagram. But where the diagram before it
@@ -64,6 +65,8 @@ export class DocumentSession {
   #valid: ValidState | null = null;
   #awaitingLayout = false;
   #heldCursorOffset: number | null = null;
+  /** What waits for the first diagram of this document (`whenDrawn`). */
+  #heldUntilDrawn: (() => void) | null = null;
 
   constructor(planner: ZonePlanner, view: SessionView) {
     this.#planner = planner;
@@ -89,15 +92,19 @@ export class DocumentSession {
   }
 
   docChanged({ dsl, uri, version }: DocumentChange): void {
-    // The page may have drawn this very version already, from what the host put into it.
-    const drawn =
-      uri !== undefined && uri === this.#uri && version !== undefined && version === this.#version;
-    if (drawn) return;
+    // The page may have this very text already, from what the host put into it. The text decides,
+    // not the version: a file closed, changed on disk and opened again has the same URI and
+    // starts at version 1 again.
+    if (uri !== undefined && uri === this.#uri && dsl === this.#dsl) {
+      this.#version = version;
+      return;
+    }
     if (uri !== this.#uri) {
       this.#uri = uri;
       this.#planner.cancel();
       this.#awaitingLayout = false;
       this.#heldCursorOffset = null;
+      this.#heldUntilDrawn = null;
       this.#valid = null;
       this.#view.switched(uri);
     }
@@ -110,8 +117,34 @@ export class DocumentSession {
       this.#heldCursorOffset = offset;
       return;
     }
+    // An offset is into the editor's text: while the picture is the one of an earlier text,
+    // kept because this one cannot be drawn, the cursor is on nothing of it.
+    if (this.#dsl !== this.valid.dsl) {
+      this.#view.cursorAt(null, null);
+      return;
+    }
     const hit = findAtOffset(this.valid.sourceMap, offset);
     this.#view.cursorAt(hit.elementId, hit.stepIndex);
+  }
+
+  /**
+   * Where an element of the picture is written in the editor's text; nothing while the picture
+   * is the one of an earlier text.
+   */
+  sourceOf(elementId: string): ElementSource | undefined {
+    if (this.#dsl !== this.valid.dsl) return undefined;
+    return this.valid.sourceMap.elements.get(elementId);
+  }
+
+  /**
+   * Does `act` once a diagram of this document is drawn: at once when one is, else when the
+   * first is, as after a switch to a document whose layout is still being searched. Until then
+   * `valid` is the empty diagram, and an export would send no text at all. Only the last `act`
+   * waits; another document, or a text that cannot be drawn, drops it.
+   */
+  whenDrawn(act: () => void): void {
+    if (this.#valid) act();
+    else this.#heldUntilDrawn = act;
   }
 
   #apply(dsl: string): void {
@@ -120,6 +153,9 @@ export class DocumentSession {
     const fatal = hasFatalError(parsed);
     this.#view.textChanged(dsl, fatal);
     if (fatal) {
+      // A held offset was into a text before this one: it means nothing here.
+      this.#heldCursorOffset = null;
+      this.#heldUntilDrawn = null;
       this.#view.show(this.valid);
       return;
     }
@@ -132,6 +168,9 @@ export class DocumentSession {
         this.#heldCursorOffset = null;
         this.cursorMoved(offset);
       }
+      const held = this.#heldUntilDrawn;
+      this.#heldUntilDrawn = null;
+      held?.();
     };
     // A newer valid text supersedes any cursor offset held for an earlier pending layout.
     this.#heldCursorOffset = null;

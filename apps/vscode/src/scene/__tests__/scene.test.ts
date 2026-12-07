@@ -252,6 +252,19 @@ step "Ingress and telemetry" {
     expect(resolveView(document, layout, null).edges).toHaveLength(2);
   });
 
+  it('draws a step whose only line names something undeclared as a step with nothing in it', () => {
+    // The preview draws a text with such an error: the line is ignored, so the hidden node at
+    // its other end stays hidden and nothing else is dimmed.
+    const text = (two: string) =>
+      `node a\nnode b\nnode hid [visible: false]\nstep "One" {\n  animate a --> b\n}\nstep "Two" {\n${two}}\n`;
+    const shown = (dsl: string) => {
+      const { document } = parse(dsl);
+      const { nodes, edges } = resolveView(document, computeLayout(document), 1);
+      return { nodes: nodes.map(({ id, visible, dimmed }) => ({ id, visible, dimmed })), edges };
+    };
+    expect(shown(text('  animate hid --> ghost\n  static ghost ..> a\n'))).toEqual(shown(text('')));
+  });
+
   it('is deterministic regardless of navigation order', () => {
     const source = JSON.stringify(document);
     const direct = JSON.stringify(view(1));

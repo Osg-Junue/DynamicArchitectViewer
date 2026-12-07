@@ -275,9 +275,8 @@ export class Player {
     this.#data = data;
     this.#views.clear();
     const count = data.document.steps.length;
-    if (count === 0 && this.#playMode !== 'node') {
-      this.#playMode = 'node';
-    }
+    // Without steps nothing plays, and nothing is left frozen for when they come back.
+    if (count === 0) this.#setPlayback('node', false);
     const index =
       this.#stepIndex === null ? null : count === 0 ? null : Math.min(this.#stepIndex, count - 1);
     this.#syncZones();
@@ -352,12 +351,10 @@ export class Player {
   /** Turns animation off (a still view of the step) or back on. */
   toggleMotion(): void {
     this.#setMotionOff(!this.#motionOff);
-    this.#paused = false;
-    this.#playMode = 'node';
+    this.#setPlayback('node', false);
     this.#phase = 0;
     this.#elapsed = 0;
     this.#renderPackets();
-    this.#updatePlayButton();
     this.#updateStepProgress();
     this.#ensureLoop();
   }
@@ -382,13 +379,22 @@ export class Player {
   }
 
   /**
+   * What plays and whether it is frozen, and the button and the moves that show it: written
+   * here only, so that what is shown never parts from what plays.
+   */
+  #setPlayback(mode: 'node' | PlayMode, paused: boolean): void {
+    this.#playMode = mode;
+    this.#paused = paused;
+    this.#updatePlayButton();
+  }
+
+  /**
    * Plays a mode chosen in the menu. A playback under way carries on from where it is in the new
    * mode; a paused one resumes. The play button itself always plays the current step.
    */
   #playIn(mode: PlayMode): void {
     if (this.isPlaying()) {
-      this.#playMode = mode;
-      this.#updatePlayButton();
+      this.#setPlayback(mode, false);
       this.#ensureLoop();
     } else {
       this.#togglePlayback(mode);
@@ -403,12 +409,11 @@ export class Player {
     if (this.#data.document.steps.length === 0) return;
     this.#setMotionOff(false);
     if (this.isPlaying()) {
-      this.#paused = true;
+      this.#setPlayback(this.#playMode, true);
     } else if (this.#paused) {
-      this.#paused = false;
-      this.#playMode = mode;
+      this.#setPlayback(mode, false);
     } else {
-      this.#playMode = mode;
+      this.#setPlayback(mode, false);
       if (this.#stepIndex === null) {
         this.#showStep(0);
       } else {
@@ -417,7 +422,6 @@ export class Player {
         this.#renderPackets();
       }
     }
-    this.#updatePlayButton();
     this.#ensureLoop();
   }
 
@@ -453,16 +457,15 @@ export class Player {
   selectPhase(index: number): void {
     if (!this.#view.phases[index]) return;
     this.#phase = index;
-    this.#paused = false;
+    // A phase picked ends any playback, with motion or without.
+    this.#setPlayback('node', false);
     if (this.#isStopped()) {
       this.#pinned = true;
       this.#renderPackets();
       return;
     }
-    this.#playMode = 'node';
     this.#elapsed = 0;
     this.#renderPackets();
-    this.#updatePlayButton();
     this.#ensureLoop();
   }
 
@@ -831,11 +834,14 @@ export class Player {
     this.#updateCameraOverlays();
   }
 
-  /** Frames what the current step is about (see `stepFrame`). */
+  /**
+   * Frames what the current step is about (see `stepFrame`), or the whole diagram while the
+   * reader holds it: an edit or a new size of the canvas keeps what Fit showed.
+   */
   #frameStep(smooth: boolean): void {
     const follow = !this.#holdFrame && !this.#isStopped() && this.#view.phases.length > 0;
     const frame = stepFrame(this.#camera.viewSize, this.#data.layout, this.#view, {
-      fixed: this.#fixedFrame,
+      fixed: this.#fixedFrame || this.#holdFrame,
       ...(follow ? { follow: this.#currentPackets() } : {}),
     });
     this.#camera.frame(frame, smooth);

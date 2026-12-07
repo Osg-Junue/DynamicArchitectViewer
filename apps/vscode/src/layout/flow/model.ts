@@ -336,7 +336,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   // Groups written `like` one another, and sibling groups built the same way, are arranged the
   // same way: one leads, the others follow, and they share the room they ask for.
   const boxes = { n, ids, index, isGroup, parent, kids, phantom, mounted, iconOf, flowIdx };
-  const alike = arrangeAlike(boxes, like);
+  const alike = arrangeAlike(boxes, like, edges);
   const { followers, isFollower, inLike, twinPairs } = alike;
   shareRoom(boxes, alike, like.likeLinks.length > 0, { titleEnd, minW, loop, labelNeed });
   // Precompute per-group edge index lists for rulesX and cost in exact ascending ei order.

@@ -38,6 +38,8 @@ interface Reference {
   id: string;
   range: SourceRange;
   allowed: ReadonlyArray<ElementKind>;
+  /** The `animate` or `static` this is an end of: it is left out of its step if the end is not there. */
+  line?: Animation | StaticLink;
 }
 
 interface PendingStateCheck {
@@ -54,6 +56,8 @@ interface PendingLikeCheck {
 interface ParsedConnection<O extends 'animate' | 'static'> {
   from: string;
   to: string;
+  /** Where `from` and `to` are written. */
+  ends: [SourceRange, SourceRange];
   style: LineStyle;
   direction: Direction;
   label?: string;
@@ -439,17 +443,12 @@ class Analyzer {
       });
     }
 
-    const allowed: ReadonlyArray<ElementKind> = ['node', 'group'];
-    this.references.push(
-      { id: from, range: rangeOf(fromNode), allowed },
-      { id: to, range: rangeOf(toNode), allowed },
-    );
-
     const attrs = this.readAttributes(stmt.getChild('Attributes'), owner);
     const label = this.readChildString(stmt, 'EdgeLabel');
     const parsed: ParsedConnection<O> = {
       from,
       to,
+      ends: [rangeOf(fromNode), rangeOf(toNode)],
       style: arrow.style,
       direction: arrow.direction,
       attrs,
@@ -471,6 +470,19 @@ class Analyzer {
     const color = conn.attrs.value('color');
     if (color !== undefined) link.color = color;
     step.statics.push(link);
+    this.referToEnds(conn, link);
+  }
+
+  /** The two ends of a line name a node or a group each (`resolveReferences`). */
+  private referToEnds<O extends 'animate' | 'static'>(
+    conn: ParsedConnection<O>,
+    line: Animation | StaticLink,
+  ): void {
+    const allowed: ReadonlyArray<ElementKind> = ['node', 'group'];
+    this.references.push(
+      { id: conn.from, range: conn.ends[0], allowed, line },
+      { id: conn.to, range: conn.ends[1], allowed, line },
+    );
   }
 
   private readAnimate(stmt: SyntaxNode, step: DavStep): void {
@@ -529,6 +541,7 @@ class Analyzer {
     }
 
     step.animations.push(animation);
+    this.referToEnds(conn, animation);
   }
 
   private readCode(node: SyntaxNode): CodeBlock | undefined {
@@ -607,6 +620,7 @@ class Analyzer {
   }
 
   private resolveReferences(): void {
+    const broken = new Set<Animation | StaticLink>();
     for (const ref of this.references) {
       const target = this.elements.get(ref.id);
       if (!target) {
@@ -617,6 +631,17 @@ class Analyzer {
           actual: target.kind,
           expected: ref.allowed.join('|'),
         });
+      } else {
+        continue;
+      }
+      if (ref.line) broken.add(ref.line);
+    }
+    // An `animate` or `static` with such an end is ignored, as the specification says: kept, it
+    // would light the node at its other end, hidden or not, and dim the rest of the step.
+    if (broken.size > 0) {
+      for (const step of this.doc.steps) {
+        step.animations = step.animations.filter((a) => !broken.has(a));
+        step.statics = step.statics.filter((s) => !broken.has(s));
       }
     }
 

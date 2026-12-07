@@ -66,14 +66,20 @@ describe('DocumentSession', () => {
     expect([session.uri, session.version]).toEqual(['file:///a.dav', 1]);
   });
 
-  it('ignores the version it has already drawn, and draws the next', () => {
+  it('ignores the text it has already drawn, and draws another even at a version it has seen', () => {
     const { session, told } = setup();
     session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
     told.length = 0;
-    session.docChanged({ dsl: `${SMALL}node c "C"\n`, uri: 'file:///a.dav', version: 1 });
+    session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
     expect(told).toEqual([]);
+    // A file closed, changed on disk and opened again starts at version 1 again.
+    session.docChanged({ dsl: `${SMALL}node c "C"\n`, uri: 'file:///a.dav', version: 1 });
+    expect(told).toEqual(['text ok', 'show 3 nodes']);
+    // A later version with the text already drawn, as after an edit and its undo: nothing is
+    // drawn again, and the version is kept.
     session.docChanged({ dsl: `${SMALL}node c "C"\n`, uri: 'file:///a.dav', version: 2 });
     expect(told).toEqual(['text ok', 'show 3 nodes']);
+    expect(session.version).toBe(2);
   });
 
   it('keeps the last diagram while the text cannot be drawn', () => {
@@ -103,6 +109,65 @@ describe('DocumentSession', () => {
     session.cursorMoved(SMALL.indexOf('node b') + 5);
     session.cursorMoved(SMALL.indexOf('"second"'));
     expect(told).toEqual(['cursor b step null', 'cursor null step 1']);
+  });
+
+  it('points the cursor and a double click at nothing of a diagram kept from an earlier text', () => {
+    const { session, told } = setup();
+    session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
+    const onB = SMALL.indexOf('node b') + 5;
+    session.cursorMoved(onB);
+    expect(session.sourceOf('b')).toEqual(expect.objectContaining({ id: 'b' }));
+    told.length = 0;
+
+    // Every declaration cut and an error left: the diagram of SMALL stays, and an offset into
+    // this text would land on node b of SMALL.
+    const cut = SMALL.replace('node a "A"\nnode b "B"\n', '');
+    expect(hasFatalError(parse(cut))).toBe(true);
+    session.docChanged({ dsl: cut, uri: 'file:///a.dav', version: 2 });
+    session.cursorMoved(onB);
+    expect(told).toEqual(['text fatal', 'show 2 nodes', 'cursor null step null']);
+    expect(session.sourceOf('b')).toBeUndefined();
+  });
+
+  it('drops a cursor held for a search when a text that cannot be drawn arrives', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SMALL });
+    session.docChanged({ dsl: SEARCHED });
+    session.cursorMoved(SEARCHED.indexOf('step "Reserve stock"') + 8);
+    session.docChanged({ dsl: BROKEN });
+    told.length = 0;
+
+    worker.answer();
+    expect(told).toEqual(['show 9 nodes']);
+  });
+
+  it('holds an export until a diagram of the document is drawn, and sends no empty text', () => {
+    const { session, worker } = setup();
+    const sent: string[] = [];
+    const exportNow = () => session.whenDrawn(() => sent.push(session.valid.dsl));
+    session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
+    exportNow();
+    expect(sent).toEqual([SMALL]);
+
+    // Right after a switch to a document whose layout is searched, nothing of it is drawn.
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///b.dav', version: 1 });
+    expect(session.valid.dsl).toBe('');
+    exportNow();
+    expect(sent).toEqual([SMALL]);
+    worker.answer();
+    expect(sent).toEqual([SMALL, SEARCHED]);
+
+    // What waited is dropped with its document, and when a text that cannot be drawn follows.
+    const longer = SEARCHED.replace('dav 1', 'dav 1\nnode audit "Audit log"');
+    session.docChanged({ dsl: longer, uri: 'file:///c.dav', version: 1 });
+    exportNow();
+    session.docChanged({ dsl: SMALL, uri: 'file:///d.dav', version: 1 });
+    session.docChanged({ dsl: longer, uri: 'file:///e.dav', version: 1 });
+    exportNow();
+    session.docChanged({ dsl: BROKEN, uri: 'file:///e.dav', version: 2 });
+    worker.answer();
+    expect(session.valid.dsl).toBe(longer);
+    expect(sent).toEqual([SMALL, SEARCHED]);
   });
 
   it('keeps the last diagram until the search for the next is done', () => {
@@ -279,14 +344,15 @@ describe('DocumentSession', () => {
 
       session.docChanged({ dsl: largeDiagram(), uri: 'file:///one.dav', version: 1 });
       session.docChanged({ dsl: largeDiagram('node more'), uri: 'file:///two.dav', version: 1 });
-      // Both jobs use the single worker; the second starts after the first answers without settling.
-      expect(workers).toHaveLength(1);
-      expect(workers[0]?.busy).toBe(true);
+      // Nobody waits for the first search any more, and nothing is on screen until the second
+      // document is drawn: the first worker is ended, and the second search starts at once on a
+      // new one, without settling.
+      expect(workers.map((w) => [w.terminated, w.busy])).toEqual([
+        [true, false],
+        [false, true],
+      ]);
 
-      workers[0]?.answer();
-      expect(told).toEqual([]);
-      expect(workers[0]?.busy).toBe(true);
-      workers[0]?.answer();
+      workers[1]?.answer();
       expect(told).toEqual(['show 41 nodes']);
     } finally {
       vi.useRealTimers();

@@ -419,6 +419,31 @@ step "Three packets" {
     expect(computePacketCalloutBox(makePacket(text))).toEqual(estimated);
   });
 
+  it('measures a run of characters of no width a few times, not once for each', () => {
+    // A browser draws U+200B, U+E0061 and their like with no width, so a text can hold
+    // thousands of them and still fit. Measured once for each, 8,000 of them stopped the
+    // player and the preview for seconds.
+    let calls = 0;
+    measureCalloutsWith((t, size) => {
+      calls++;
+      return t.replace(/[​\u{e0061}]/gu, '').length * 0.5 * size;
+    });
+    const words = 'the order row is written to the primary database in the first zone';
+    const label = computePacketCalloutBox(
+      makePacket({ label: `Write ${'​'.repeat(8000)}${words}` }),
+    );
+    expect(label?.label.endsWith('…')).toBe(true);
+    expect(calls).toBeLessThan(100);
+
+    // A description breaks around each U+E0061, so each is a piece of the line of its own.
+    calls = 0;
+    const description = computePacketCalloutBox(
+      makePacket({ label: 'Write', description: `Tagged ${'\u{e0061}'.repeat(8000)} ${words}` }),
+    );
+    expect(description?.descLines.length).toBeGreaterThan(0);
+    expect(calls).toBeLessThan(1000);
+  });
+
   it('breaks Japanese between phrases, not inside a word', () => {
     // Ten characters to a line: each break falls after a particle or a comma, and neither
     // テーブル nor 一意制約 is cut.

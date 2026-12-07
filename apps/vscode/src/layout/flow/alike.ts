@@ -324,11 +324,19 @@ function completeKin(
   if (!closed) phantomSpecs.length = before;
 }
 
+/** A line as the pieces of the diagram need it: the top-level parts holding its two ends. */
+interface TopLine {
+  lca: number;
+  cu: number;
+  cv: number;
+}
+
 /**
  * Which groups lead and which follow: first the pairs written `like`, each child for child, then
- * the sibling groups found to be built alike that no `like` names.
+ * the sibling groups found to be built alike that no `like` names. A group follows one leader
+ * only, and never one that follows it.
  */
-export function arrangeAlike(boxes: Boxes, like: LikePlaces): Alike {
+export function arrangeAlike(boxes: Boxes, like: LikePlaces, edges: readonly TopLine[]): Alike {
   const alike: Alike = {
     followers: new Map(),
     isFollower: new Uint8Array(boxes.n),
@@ -336,8 +344,51 @@ export function arrangeAlike(boxes: Boxes, like: LikePlaces): Alike {
     twinPairs: [],
   };
   followWritten(boxes, like, alike);
-  followTwins(boxes, alike);
+  followTwins(boxes, alike, topPieces(boxes.n, boxes.parent, edges, alike.twinPairs));
   return alike;
+}
+
+/**
+ * The piece each top-level part stands in, as one of its parts: parts joined by lines form one
+ * piece, and so do parts that hold groups written `like` one another. `Engine` lays each piece
+ * out on its own, so twins found at the top level are twins only within one piece.
+ */
+export function topPieces(
+  n: number,
+  parent: Int32Array,
+  edges: readonly TopLine[],
+  twinPairs: readonly TwinPair[],
+): Int32Array {
+  const up = new Int32Array(n);
+  for (let i = 0; i < n; i++) up[i] = i;
+  const find = (x0: number): number => {
+    let x = x0;
+    while (up[x] !== x) x = up[x] as number;
+    return x;
+  };
+  const join = (x: number, y: number): void => {
+    const rx = find(x);
+    const ry = find(y);
+    if (rx !== ry) up[Math.max(rx, ry)] = Math.min(rx, ry);
+  };
+  for (const e of edges) {
+    if (e.lca !== 0 || e.cu === 0 || e.cv === 0) continue;
+    join(e.cu, e.cv);
+  }
+  const topOf = (b0: number): number => {
+    let x = b0;
+    while ((parent[x] as number) > 0) x = parent[x] as number;
+    return x;
+  };
+  for (const tp of twinPairs) {
+    if (!tp.written) continue;
+    const ta = topOf(tp.a);
+    const tb = topOf(tp.b);
+    if (ta !== tb) join(ta, tb);
+  }
+  const piece = new Int32Array(n);
+  for (let i = 0; i < n; i++) piece[i] = find(i);
+  return piece;
 }
 
 /** A group of the leader with the follower's group, and which child goes where. */
@@ -488,9 +539,9 @@ function followWritten(boxes: Boxes, like: LikePlaces, alike: Alike): void {
 
 /**
  * Sibling groups built the same way are arranged the same way: one leads, the others follow.
- * Groups that a `like` names are left to it.
+ * Groups that a `like` names are left to it. `piece` is the piece of each top-level part.
  */
-function followTwins(boxes: Boxes, alike: Alike): void {
+function followTwins(boxes: Boxes, alike: Alike, piece: Int32Array): void {
   const { n, isGroup, kids, phantom, mounted, iconOf, flowIdx } = boxes;
   const { followers, isFollower, inLike, twinPairs } = alike;
   // How a box is built: its icon for a node, what it holds for a group, in any order.
@@ -518,11 +569,29 @@ function followTwins(boxes: Boxes, alike: Alike): void {
       : (sig[a] as string) > (sig[b] as string)
         ? 1
         : a - b;
+  /** Whether `x` follows `lead` already, straight or by way of others. */
+  const followsNow = (x: number, lead: number): boolean => {
+    const seen = new Set<number>([x]);
+    const queue = [x];
+    for (let h = 0; h < queue.length; h++) {
+      for (const [a, list] of followers) {
+        if (seen.has(a) || !list.some((f) => f.target === queue[h])) continue;
+        if (a === lead) return true;
+        seen.add(a);
+        queue.push(a);
+      }
+    }
+    return false;
+  };
   const pair = (a: number, b: number, nodes: Array<[number, number]>): void => {
     if (!isGroup[a]) {
       nodes.push([a, b]);
       return;
     }
+    // A group follows one leader only, and never one that follows it: a group that a `like`
+    // already gives a leader keeps that one, and one that leads its counterpart keeps leading.
+    // Two leaders would ask two arrangements of one group; a circle is never arranged at all.
+    if (isFollower[b] || followsNow(a, b)) return;
     const ka = [...(kids[a] as number[])].sort(bySig);
     const kb = [...(kids[b] as number[])].sort(bySig);
     const map = new Map<number, number>();
@@ -540,9 +609,11 @@ function followTwins(boxes: Boxes, alike: Alike): void {
     );
     const buckets = new Map<string, number[]>();
     for (const c of groups) {
-      const l = buckets.get(sig[c] as string) ?? [];
+      // At the top level only groups of one piece are twins: a piece is laid out on its own.
+      const key = g === 0 ? `${piece[c]}:${sig[c]}` : (sig[c] as string);
+      const l = buckets.get(key) ?? [];
       l.push(c);
-      buckets.set(sig[c] as string, l);
+      buckets.set(key, l);
     }
     for (const members of buckets.values()) {
       if (members.length < 2) continue;

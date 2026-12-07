@@ -2327,24 +2327,15 @@ var Ze = class {
 			arrow: s,
 			suggestion: c.style === "dashed" ? "..>" : "-->"
 		});
-		let l = ["node", "group"];
-		this.references.push({
-			id: a,
-			range: Q(n),
-			allowed: l
-		}, {
-			id: o,
-			range: Q(r),
-			allowed: l
-		});
-		let u = this.readAttributes(e.getChild("Attributes"), t), d = this.readChildString(e, "EdgeLabel"), f = {
+		let l = this.readAttributes(e.getChild("Attributes"), t), u = this.readChildString(e, "EdgeLabel"), d = {
 			from: a,
 			to: o,
+			ends: [Q(n), Q(r)],
 			style: c.style,
 			direction: c.direction,
-			attrs: u
+			attrs: l
 		};
-		return d !== void 0 && (f.label = d), f;
+		return u !== void 0 && (d.label = u), d;
 	}
 	readStatic(e, t) {
 		let n = this.readConnection(e, "static");
@@ -2357,7 +2348,21 @@ var Ze = class {
 		};
 		n.label !== void 0 && (r.label = n.label);
 		let i = n.attrs.value("color");
-		i !== void 0 && (r.color = i), t.statics.push(r);
+		i !== void 0 && (r.color = i), t.statics.push(r), this.referToEnds(n, r);
+	}
+	referToEnds(e, t) {
+		let n = ["node", "group"];
+		this.references.push({
+			id: e.from,
+			range: e.ends[0],
+			allowed: n,
+			line: t
+		}, {
+			id: e.to,
+			range: e.ends[1],
+			allowed: n,
+			line: t
+		});
 	}
 	readAnimate(e, t) {
 		let n = this.readConnection(e, "animate");
@@ -2385,7 +2390,7 @@ var Ze = class {
 			let t = this.readCode(e);
 			t !== void 0 && (f = t);
 		}
-		f !== void 0 && (a.code = f), t.animations.push(a);
+		f !== void 0 && (a.code = f), t.animations.push(a), this.referToEnds(n, a);
 	}
 	readCode(e) {
 		let t = e.getChild("CodeLang"), n = e.getChild("String"), i = e.getChild("CodeFence"), a, o;
@@ -2416,14 +2421,19 @@ var Ze = class {
 		return this.elements.has(e.id) ? (this.report("duplicate-id", "error", e.idRange ?? e, { id: e.id }), !1) : (this.elements.set(e.id, e), !0);
 	}
 	resolveReferences() {
-		for (let e of this.references) {
-			let t = this.elements.get(e.id);
-			t ? e.allowed.includes(t.kind) || this.report("reference-kind-mismatch", "error", e.range, {
-				id: e.id,
-				actual: t.kind,
-				expected: e.allowed.join("|")
-			}) : this.report("undefined-reference", "error", e.range, { id: e.id });
+		let e = /* @__PURE__ */ new Set();
+		for (let t of this.references) {
+			let n = this.elements.get(t.id);
+			if (!n) this.report("undefined-reference", "error", t.range, { id: t.id });
+			else if (!t.allowed.includes(n.kind)) this.report("reference-kind-mismatch", "error", t.range, {
+				id: t.id,
+				actual: n.kind,
+				expected: t.allowed.join("|")
+			});
+			else continue;
+			t.line && e.add(t.line);
 		}
+		if (e.size > 0) for (let t of this.doc.steps) t.animations = t.animations.filter((t) => !e.has(t)), t.statics = t.statics.filter((t) => !e.has(t));
 		for (let e of this.stateChecks) {
 			let t = this.elements.get(e.target);
 			if (!t) continue;
