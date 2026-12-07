@@ -1,0 +1,231 @@
+// The rules of `like` (docs/specification.md, `like`), stated on the rectangles of a finished
+// layout and read from the document alone. Nothing of the engine is asked, neither its pairs of
+// groups nor its own tests of them: a test that borrows the engine's predicate passes with it.
+
+import type { DavDocument } from '../../model/types';
+import type { Layout, Rect } from '../metrics';
+
+/** Rectangles that differ by less than this are the same. */
+const EPS = 0.5;
+
+interface Part {
+  id: string;
+  parent: string;
+  /** A node by its icon (and `:m` on a border), a subgroup by the icons of its own nodes. */
+  kind: string;
+  group: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface LikeBroken {
+  /**
+   * Groups written `like` another (`copy~original`) that are not drawn at its size, or not with
+   * its inside: each part of the two, nested parts included, stands where a part of the other of
+   * the same kind stands, unless only one of the two has it (no part of that kind is left over in
+   * the corresponding group of the other), and then not on a node of the other.
+   */
+  notAlike: string[];
+  /**
+   * Of the groups joined by likes that stand under one parent, the pairs (`first>second`, in the
+   * order written) of which the second does not stand below the first. Pairs that are two stages
+   * of a pipeline are left out: one follows the other in the flow, and no sibling feeds both.
+   */
+  apart: string[];
+  /** The pairs that stand in order, but not in one column of one width. */
+  beside: string[];
+}
+
+export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
+  const rect = (id: string): Rect | undefined => layout.groups[id] ?? layout.nodes[id];
+  const groups = new Map(doc.groups.map((g) => [g.id, g]));
+  const content = new Map<string, string[]>(doc.groups.map((g) => [g.id, []]));
+  for (const n of doc.nodes) if (n.parentId) content.get(n.parentId)?.push(n.icon);
+  const kids = new Map<string, Array<{ id: string; group: boolean; kind: string }>>(
+    doc.groups.map((g) => [g.id, []]),
+  );
+  for (const g of doc.groups) {
+    if (!g.parentId) continue;
+    const kind = `g:${[...(content.get(g.id) ?? [])].sort().join(',')}`;
+    kids.get(g.parentId)?.push({ id: g.id, group: true, kind });
+  }
+  for (const n of doc.nodes) {
+    if (!n.parentId) continue;
+    const kind = `n:${n.icon}${n.mount === 'border' ? ':m' : ''}`;
+    kids.get(n.parentId)?.push({ id: n.id, group: false, kind });
+  }
+  const partsOf = (gid: string, g: Rect): Part[] => {
+    const out: Part[] = [];
+    const walk = (id: string): void => {
+      for (const k of kids.get(id) ?? []) {
+        const r = rect(k.id);
+        if (r) {
+          out.push({
+            id: k.id,
+            parent: id,
+            kind: k.kind,
+            group: k.group,
+            x: r.x - g.x,
+            y: r.y - g.y,
+            w: r.width,
+            h: r.height,
+          });
+        }
+        if (k.group) walk(k.id);
+      }
+    };
+    walk(gid);
+    return out;
+  };
+  const same = (p: Part, q: Part): boolean =>
+    p.kind === q.kind &&
+    Math.abs(p.x - q.x) < EPS &&
+    Math.abs(p.y - q.y) < EPS &&
+    Math.abs(p.w - q.w) < EPS &&
+    Math.abs(p.h - q.h) < EPS;
+  const overlaps = (p: Part, q: Part): boolean =>
+    p.x < q.x + q.w - EPS &&
+    q.x < p.x + p.w - EPS &&
+    p.y < q.y + q.h - EPS &&
+    q.y < p.y + p.h - EPS;
+
+  const notAlike: string[] = [];
+  for (const g of doc.groups) {
+    if (g.like === undefined || !groups.has(g.like)) continue;
+    const a = rect(g.like);
+    const b = rect(g.id);
+    if (!a || !b) continue;
+    const why: string[] = [];
+    if (Math.abs(a.width - b.width) >= EPS || Math.abs(a.height - b.height) >= EPS) {
+      why.push(`size ${a.width}x${a.height} against ${b.width}x${b.height}`);
+    }
+    const A = partsOf(g.like, a);
+    const B = partsOf(g.id, b);
+    const used = new Set<number>();
+    const leftB: Part[] = [];
+    const corr = new Map<string, string>([[g.id, g.like]]);
+    for (const q of B) {
+      const i = A.findIndex((p, k) => !used.has(k) && same(p, q));
+      if (i < 0) {
+        leftB.push(q);
+        continue;
+      }
+      used.add(i);
+      if (q.group) corr.set(q.id, (A[i] as Part).id);
+    }
+    const leftA = A.filter((_, k) => !used.has(k));
+    for (const q of leftB) {
+      const pa = corr.get(q.parent);
+      if (pa !== undefined && leftA.some((p) => p.kind === q.kind && p.parent === pa)) {
+        why.push(`${q.id} not where its match stands`);
+        break;
+      }
+      if (!q.group && A.some((p) => !p.group && overlaps(p, q))) {
+        why.push(`${q.id} on a node of the original`);
+        break;
+      }
+    }
+    if (why.length === 0) {
+      for (const p of leftA) {
+        if (!p.group && B.some((q) => !q.group && overlaps(p, q))) {
+          why.push(`${p.id} of the original on another node of the copy`);
+          break;
+        }
+      }
+    }
+    if (why.length > 0) notAlike.push(`${g.id}~${g.like}: ${why.join('; ')}`);
+  }
+
+  // the groups joined by likes, by parent
+  const up = new Map<string, string>(doc.groups.map((g) => [g.id, g.id]));
+  const find = (x0: string): string => {
+    let x = x0;
+    while (up.get(x) !== x) x = up.get(x) as string;
+    return x;
+  };
+  const inLike = new Set<string>();
+  for (const g of doc.groups) {
+    if (g.like === undefined || !groups.has(g.like)) continue;
+    up.set(find(g.id), find(g.like));
+    inLike.add(g.id);
+    inLike.add(g.like);
+  }
+  const sets = new Map<string, string[]>();
+  for (const g of doc.groups) {
+    if (!inLike.has(g.id)) continue;
+    const key = `${find(g.id)}\u0000${g.parentId ?? ''}`;
+    sets.set(key, [...(sets.get(key) ?? []), g.id]);
+  }
+  const parentOf = new Map<string, string>([
+    ...doc.groups.map((g): [string, string] => [g.id, g.parentId ?? '']),
+    ...doc.nodes.map((n): [string, string] => [n.id, n.parentId ?? '']),
+  ]);
+  const childOf = (id: string, p: string): string | undefined => {
+    for (let x: string | undefined = id; x !== undefined && x !== ''; x = parentOf.get(x)) {
+      if (parentOf.get(x) === p) return x;
+    }
+    return undefined;
+  };
+  const apart: string[] = [];
+  const beside: string[] = [];
+  for (const members of sets.values()) {
+    if (members.length < 2) continue;
+    const p = parentOf.get(members[0] as string) as string;
+    const flow = new Map<string, Set<string>>();
+    const into = new Map<string, Set<string>>();
+    const add = (map: Map<string, Set<string>>, k: string, v: string): void => {
+      map.set(k, (map.get(k) ?? new Set<string>()).add(v));
+    };
+    for (const st of doc.steps) {
+      const lines = [
+        ...st.animations.map((l) => ({ l, isFlow: true })),
+        ...st.statics.map((l) => ({ l, isFlow: false })),
+      ];
+      for (const { l, isFlow } of lines) {
+        const ends =
+          l.direction === 'bidirectional' ? [l.from, l.to, l.to, l.from] : [l.from, l.to];
+        for (let i = 0; i < ends.length; i += 2) {
+          const cu = childOf(ends[i] as string, p);
+          const cv = childOf(ends[i + 1] as string, p);
+          if (cu === undefined || cv === undefined || cu === cv) continue;
+          if (isFlow) add(flow, cu, cv);
+          add(into, cv, cu);
+        }
+      }
+    }
+    const reach = (a: string, b: string): boolean => {
+      const seen = new Set([a]);
+      const queue = [a];
+      for (let i = 0; i < queue.length; i++) {
+        for (const y of flow.get(queue[i] as string) ?? []) {
+          if (y === b) return true;
+          if (!seen.has(y)) {
+            seen.add(y);
+            queue.push(y);
+          }
+        }
+      }
+      return false;
+    };
+    const pipeline = (a: string, b: string): boolean => {
+      const ib = into.get(b) ?? new Set<string>();
+      for (const c of into.get(a) ?? []) if (c !== b && ib.has(c)) return false;
+      return reach(a, b) || reach(b, a);
+    };
+    for (let i = 0; i < members.length; i++) {
+      for (let j = i + 1; j < members.length; j++) {
+        const x = members[i] as string;
+        const y = members[j] as string;
+        const rx = rect(x);
+        const ry = rect(y);
+        if (!rx || !ry || pipeline(x, y)) continue;
+        if (!(rx.y + rx.height <= ry.y + EPS)) apart.push(`${x}>${y}`);
+        else if (Math.abs(rx.x - ry.x) >= EPS || Math.abs(rx.width - ry.width) >= EPS)
+          beside.push(`${x}>${y}`);
+      }
+    }
+  }
+  return { notAlike, apart, beside };
+}

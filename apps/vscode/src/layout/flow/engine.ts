@@ -287,6 +287,11 @@ export class Engine {
   nodeStamp = 0;
   /** True while a solution is only searched for: rules are then written without what `finish` reads. */
   lean = false;
+  /**
+   * While `finish` runs: for each pair of groups written `like` that it will make the same, the
+   * box of the original that each box of the copy takes the place of (`shareRules`).
+   */
+  private copyMaps: Array<Map<number, number>> | undefined;
   evals = 0;
 
   constructor(m: Model, prm: FlowParams, options?: EngineOptions) {
@@ -1568,6 +1573,88 @@ export class Engine {
     return list;
   }
 
+  /**
+   * A copy takes the places of its original (`finish`), so the original must keep every rule of
+   * its copies: each hard rule between two boxes of a copy is asked of the original's boxes too,
+   * whatever it comes from (a gap for a line, a loop, a label, a name to clear, a width). A rule
+   * so added is passed on in turn, as where an original is itself inside a copy. Where the added
+   * rules cannot hold together with the others, none is added.
+   */
+  private shareRules(c: Cons): void {
+    const maps = this.copyMaps;
+    if (!maps || maps.length === 0 || this.lean) return;
+    const nv = 2 * this.m.n;
+    const before = c.tail.length;
+    const most = new Map<number, number>();
+    for (let e = 0; e < before; e++) {
+      if (c.soft[e]) continue;
+      const key = (c.tail[e] as number) * nv + (c.head[e] as number);
+      const l = c.len[e] as number;
+      if (l > (most.get(key) ?? Number.NEGATIVE_INFINITY)) most.set(key, l);
+    }
+    for (let e = 0; e < c.tail.length; e++) {
+      if (c.soft[e]) continue;
+      const t = c.tail[e] as number;
+      const h = c.head[e] as number;
+      const l = c.len[e] as number;
+      for (const map of maps) {
+        const bt = map.get(t >> 1);
+        const bh = map.get(h >> 1);
+        if (bt === undefined || bh === undefined) continue;
+        const t2 = 2 * bt + (t & 1);
+        const h2 = 2 * bh + (h & 1);
+        const key = t2 * nv + h2;
+        if ((most.get(key) ?? Number.NEGATIVE_INFINITY) >= l) continue;
+        most.set(key, l);
+        c.tail.push(t2);
+        c.head.push(h2);
+        c.len.push(l);
+        c.nearBorder.push(0);
+        c.extent.push(0);
+        c.soft.push(0);
+      }
+    }
+    if (c.tail.length === before) return;
+    // the hard rules must still not turn in a circle
+    const indeg = new Int32Array(nv);
+    const outs: number[][] = [];
+    let used = 0;
+    const seen = new Uint8Array(nv);
+    for (let e = 0; e < c.tail.length; e++) {
+      if (c.soft[e]) continue;
+      const t = c.tail[e] as number;
+      const h = c.head[e] as number;
+      if (t === h) continue;
+      indeg[h] = (indeg[h] as number) + 1;
+      const o = outs[t];
+      if (o) o.push(h);
+      else outs[t] = [h];
+      if (!seen[t]) {
+        seen[t] = 1;
+        used++;
+      }
+      if (!seen[h]) {
+        seen[h] = 1;
+        used++;
+      }
+    }
+    const q: number[] = [];
+    for (let v = 0; v < nv; v++) if (seen[v] && indeg[v] === 0) q.push(v);
+    for (let hq = 0; hq < q.length; hq++) {
+      for (const y of outs[q[hq] as number] ?? []) {
+        indeg[y] = (indeg[y] as number) - 1;
+        if (indeg[y] === 0) q.push(y);
+      }
+    }
+    if (q.length === used) return;
+    c.tail.length = before;
+    c.head.length = before;
+    c.len.length = before;
+    c.nearBorder.length = before;
+    c.extent.length = before;
+    c.soft.length = before;
+  }
+
   consX(list: number[], repairGroups?: ReadonlySet<number>): Cons {
     const m = this.m;
     const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
@@ -1714,6 +1801,7 @@ export class Engine {
         }
       }
     }
+    if (this.withLabels) this.shareRules(c);
     return c;
   }
 
@@ -1797,6 +1885,7 @@ export class Engine {
     }
     this.curHasSweepTurn = hasTurn;
     for (const ei of still) flow.push(ei);
+    if (this.withLabels) this.shareRules(c);
     // Pack to the left, then add the flow rules one by one, keeping the packing up to date.
     const nv = 2 * m.n;
     const nBase = c.tail.length;
@@ -4134,6 +4223,25 @@ export class Engine {
       return { left, right, top, bottom };
     };
 
+    // Each copy's boxes against its original's, as the pairs are made the same below.
+    this.setMembers(list);
+    this.copyMaps = [];
+    for (const tp of m.twinPairs) {
+      if (!tp.written || !this.has(tp.a) || !this.has(tp.b)) continue;
+      const map = new Map<number, number>([[tp.b, tp.a]]);
+      const walk = (ga: number, gb: number): void => {
+        const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
+        if (!entry) return;
+        for (const ka of m.kids[ga] as number[]) {
+          const kb = entry.map.get(ka);
+          if (kb === undefined) continue;
+          map.set(kb, ka);
+          if (m.isGroup[ka]) walk(ka, kb);
+        }
+      };
+      walk(tp.a, tp.b);
+      this.copyMaps.push(map);
+    }
     let solved = solveOnce();
     if (repairPins) {
       const repairGroups = new Set<number>();
@@ -4166,6 +4274,7 @@ export class Engine {
         solved = solveOnce(repairGroups);
       }
     }
+    this.copyMaps = undefined;
     const { left, right, top, bottom } = solved;
     const nodes = rectRecord();
     const groups = rectRecord();

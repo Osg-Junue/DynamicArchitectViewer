@@ -51,7 +51,11 @@ export interface Model {
   labelNeed: Map<number, number>;
   /** 1 for a node written `mount: border` inside a group. */
   mounted: Uint8Array;
-  /** Pairs of nodes joined by a line, and pairs of sibling boxes joined by a line that ends at a box. */
+  /**
+   * Pairs of nodes joined by a line, and pairs of sibling boxes joined by a line that ends at a box:
+   * they keep the gap of a line between them. A leader written `like` keeps the gaps of its
+   * followers too (`shareRoom`).
+   */
   linked: Set<number>;
   boxLinked: Set<number>;
   /**
@@ -338,7 +342,14 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const boxes = { n, ids, index, isGroup, parent, kids, phantom, mounted, iconOf, flowIdx };
   const alike = arrangeAlike(boxes, like, edges);
   const { followers, isFollower, inLike, twinPairs } = alike;
-  shareRoom(boxes, alike, like.likeLinks.length > 0, { titleEnd, minW, loop, labelNeed });
+  shareRoom(boxes, alike, like.likeLinks.length > 0, {
+    titleEnd,
+    minW,
+    loop,
+    labelNeed,
+    linked,
+    boxLinked,
+  });
   // Precompute per-group edge index lists for rulesX and cost in exact ascending ei order.
   const rulesBuckets: number[][] = Array.from({ length: n }, () => []);
   const subEdgeBuckets: number[][] = Array.from({ length: n }, () => []);
