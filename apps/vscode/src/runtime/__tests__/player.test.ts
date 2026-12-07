@@ -134,8 +134,16 @@ class FakeElement {
     return false;
   }
 
-  addEventListener(): void {}
+  readonly #listeners = new Map<string, Array<(event: unknown) => void>>();
+
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
+  }
   removeEventListener(): void {}
+  /** Calls what listens here for `type`, as a click would. */
+  dispatch(type: string): void {
+    for (const listener of this.#listeners.get(type) ?? []) listener({ target: this });
+  }
   focus(): void {}
   scrollIntoView(): void {}
   getContext(): null {
@@ -192,9 +200,70 @@ function serializeElement(el: FakeElement): string {
   return `<${el.tagName}${attrs ? ` ${attrs}` : ''}>${inner}</${el.tagName}>`;
 }
 
+function byTestId(root: FakeElement, id: string): FakeElement {
+  const walk = (el: FakeElement): FakeElement | null => {
+    for (const child of el.children) {
+      if (child.getAttribute('data-testid') === id) return child;
+      const inner = walk(child);
+      if (inner) return inner;
+    }
+    return null;
+  };
+  const found = walk(root);
+  if (!found) throw new Error(`no element ${id}`);
+  return found;
+}
+
 function makeData(dsl: string): PlayerData {
   const { document: doc } = parse(dsl);
   return { document: doc, layout: computeLayout(doc), icons: ICON_SHAPES };
+}
+
+/**
+ * The globals a `Player` reads, put in place before each test of a block and taken out after
+ * it. A test may replace one of them again; it is put back all the same.
+ */
+function useFakeDom(): void {
+  const savedGlobals = new Map<string, unknown>();
+
+  beforeEach(() => {
+    const rootDocEl = new FakeElement('html');
+    const fakeDoc = {
+      documentElement: rootDocEl,
+      createElement: (tag: string) => new FakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
+      createTextNode: (text: string) => new FakeNode(text),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      querySelector: () => null,
+    };
+    const stubs: Record<string, unknown> = {
+      document: fakeDoc,
+      window: { addEventListener: () => {}, removeEventListener: () => {} },
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      matchMedia: () => ({ matches: false }),
+      ResizeObserver: undefined,
+    };
+    for (const [k, v] of Object.entries(stubs)) {
+      savedGlobals.set(k, (globalThis as Record<string, unknown>)[k]);
+      (globalThis as Record<string, unknown>)[k] = v;
+    }
+  });
+
+  afterEach(() => {
+    for (const [k, v] of savedGlobals) {
+      if (v === undefined) delete (globalThis as Record<string, unknown>)[k];
+      else (globalThis as Record<string, unknown>)[k] = v;
+    }
+    savedGlobals.clear();
+  });
+}
+
+function mountPlayer(dsl = SAMPLE_DSL) {
+  const container = new FakeElement('div');
+  const player = new Player(container as unknown as HTMLElement, makeData(dsl));
+  return { player, container };
 }
 
 const SAMPLE_DSL = `title "Cache Test"
@@ -228,46 +297,10 @@ step "Second" {
 `;
 
 describe('Player step view cache', () => {
-  const savedGlobals = new Map<string, unknown>();
-
+  useFakeDom();
   beforeEach(() => {
     vi.mocked(scene.resolveView).mockClear();
-    const rootDocEl = new FakeElement('html');
-    const fakeDoc = {
-      documentElement: rootDocEl,
-      createElement: (tag: string) => new FakeElement(tag),
-      createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
-      createTextNode: (text: string) => new FakeNode(text),
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      querySelector: () => null,
-    };
-    const stubs: Record<string, unknown> = {
-      document: fakeDoc,
-      window: { addEventListener: () => {}, removeEventListener: () => {} },
-      requestAnimationFrame: () => 1,
-      cancelAnimationFrame: () => {},
-      matchMedia: () => ({ matches: false }),
-    };
-    for (const [k, v] of Object.entries(stubs)) {
-      savedGlobals.set(k, (globalThis as Record<string, unknown>)[k]);
-      (globalThis as Record<string, unknown>)[k] = v;
-    }
   });
-
-  afterEach(() => {
-    for (const [k, v] of savedGlobals) {
-      if (v === undefined) delete (globalThis as Record<string, unknown>)[k];
-      else (globalThis as Record<string, unknown>)[k] = v;
-    }
-    savedGlobals.clear();
-  });
-
-  function mountPlayer(dsl = SAMPLE_DSL) {
-    const container = new FakeElement('div');
-    const player = new Player(container as unknown as HTMLElement, makeData(dsl));
-    return { player, container };
-  }
 
   function sceneSnapshot(player: Player): string {
     const world = player.getWorldElement() as unknown as FakeElement;
@@ -415,6 +448,60 @@ describe('Player step view cache', () => {
       player.goTo(0);
       expect(resolveSpy).toHaveBeenCalledTimes(4);
       expect(player.getView().stepTitle).toBe('First Updated');
+    } finally {
+      player.destroy();
+    }
+  });
+});
+
+describe('Player camera and playback', () => {
+  useFakeDom();
+
+  /** A row of nodes, of which each step shows two: a step's frame is not the whole diagram. */
+  const ROW = `title "Row"
+node a "A" [icon: api]
+node b "B" [icon: server]
+node c "C" [icon: server]
+node d "D" [icon: server]
+node e "E" [icon: database]
+step "One" {
+  animate a --> b : "first"
+}
+step "Two" {
+  animate d --> e : "second"
+}
+step "Three" {
+  animate b --> c : "third"
+}
+`;
+
+  it('keeps the whole diagram after Fit when the diagram is edited or the canvas resized', () => {
+    let resized = (): void => {};
+    (globalThis as Record<string, unknown>).ResizeObserver = class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe(): void {}
+      disconnect(): void {}
+    };
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const world = player.getWorldElement() as unknown as FakeElement;
+      const fit = byTestId(container, 'btn-zoom-fit');
+      const stepPose = world.getAttribute('transform');
+      fit.dispatch('click');
+      const whole = world.getAttribute('transform');
+      expect(whole).not.toBe(stepPose);
+
+      player.update(makeData(ROW.replace('"first"', '"first call"')));
+      expect(world.getAttribute('transform')).toBe(whole);
+      resized();
+      expect(world.getAttribute('transform')).toBe(whole);
+
+      // Fit holds until the next step, which is framed as before.
+      player.next();
+      player.update(makeData(ROW));
+      expect(world.getAttribute('transform')).not.toBe(whole);
     } finally {
       player.destroy();
     }

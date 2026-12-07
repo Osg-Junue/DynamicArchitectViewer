@@ -831,11 +831,14 @@ export class Player {
     this.#updateCameraOverlays();
   }
 
-  /** Frames what the current step is about (see `stepFrame`). */
+  /**
+   * Frames what the current step is about (see `stepFrame`), or the whole diagram while the
+   * reader holds it: an edit or a new size of the canvas keeps what Fit showed.
+   */
   #frameStep(smooth: boolean): void {
     const follow = !this.#holdFrame && !this.#isStopped() && this.#view.phases.length > 0;
     const frame = stepFrame(this.#camera.viewSize, this.#data.layout, this.#view, {
-      fixed: this.#fixedFrame,
+      fixed: this.#fixedFrame || this.#holdFrame,
       ...(follow ? { follow: this.#currentPackets() } : {}),
     });
     this.#camera.frame(frame, smooth);
