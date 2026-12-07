@@ -50,6 +50,7 @@ import {
   rectRecord,
   zoneNeededWidth,
 } from '../metrics';
+import { topPieces } from './alike';
 import type { Edge, Model } from './model';
 import { networkSimplex } from './networkSimplex';
 import {
@@ -565,41 +566,17 @@ export class Engine {
     this.pDy = new Float64Array(maxE);
     this.pC = new Float64Array(maxE);
     this.lastHit = new Int32Array(maxE);
-    // Top-level parts joined by lines form one piece; each piece is laid out on its own.
+    // Top-level parts joined by lines form one piece; each piece is laid out on its own. Parts
+    // that hold groups written alike stay together, so that the groups can be made the same. The
+    // rule is the one twins are found by (`topPieces`): twins at the top level share a piece.
     this.rootIso = new Uint8Array(n);
     this.piece = new Int32Array(n).fill(-1);
     {
       const root = m.kids[0] as number[];
-      const up = new Map<number, number>(root.map((c) => [c, c]));
-      const find = (x0: number): number => {
-        let x = x0;
-        while ((up.get(x) as number) !== x) x = up.get(x) as number;
-        return x;
-      };
-      const join = (x: number, y: number): void => {
-        const rx = find(x);
-        const ry = find(y);
-        if (rx !== ry) up.set(Math.max(rx, ry), Math.min(rx, ry));
-      };
-      for (const e of m.edges) {
-        if (e.lca !== 0 || e.cu === 0 || e.cv === 0) continue;
-        join(e.cu, e.cv);
-      }
-      // Parts that hold groups written alike stay together, so that the groups can be made the same.
-      const topOf = (b0: number): number => {
-        let x = b0;
-        while ((m.parent[x] as number) > 0) x = m.parent[x] as number;
-        return x;
-      };
-      for (const tp of m.twinPairs) {
-        if (!tp.written) continue;
-        const ta = topOf(tp.a);
-        const tb = topOf(tp.b);
-        if (ta !== tb) join(ta, tb);
-      }
+      const top = topPieces(n, m.parent, m.edges, m.twinPairs);
       const byLead = new Map<number, number[]>();
       for (const c of root) {
-        const r = find(c);
+        const r = top[c] as number;
         const l = byLead.get(r) ?? [];
         l.push(c);
         byLead.set(r, l);
