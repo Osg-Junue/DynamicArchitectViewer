@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { expect, test } from '@playwright/test';
@@ -80,6 +80,21 @@ test.describe('exported HTML', () => {
     await page.goto(pathToFileURL(file).href);
     await expect(page.getByTestId('btn-play')).toHaveAttribute('aria-label', 'このステップを再生');
     await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+  });
+
+  test('shows its UI in English for a language edited in that it has no words for', async ({
+    page,
+  }, info) => {
+    const file = info.outputPath('fr.html');
+    await writeExport(file);
+    const html = await readFile(file, 'utf8');
+    expect(html).toContain('"locale":"en"');
+    await writeFile(file, html.replace('"locale":"en"', '"locale":"fr"'));
+    const errors = watchErrors(page);
+    await page.goto(pathToFileURL(file).href);
+    await expect(page.getByTestId('btn-play')).toHaveAttribute('aria-label', 'Play this step');
+    await expect(page.locator('.dav-node')).not.toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 
   test('honors prefers-reduced-motion', async ({ browser }, info) => {
