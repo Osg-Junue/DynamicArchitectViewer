@@ -246,6 +246,7 @@ test.describe('the playground', () => {
     expect(html.name).toBe('diagram.html');
     expect(html.content.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html.content).toContain('<title>Hello</title>');
+    expect(html.content).not.toContain('"showLabels"');
 
     const svg = await saved('export-svg-animated');
     expect(svg.name).toBe('diagram.svg');
@@ -255,6 +256,27 @@ test.describe('the playground', () => {
     const still = await saved('export-svg-still');
     expect(still.name).toBe('diagram.svg');
     expect(still.content).not.toContain('<animate');
+    expect(still.content).not.toContain('class="dav-edge-label"');
+
+    // Turning Show edge labels on carries labels to HTML and still SVG, not animated SVG
+    await page.getByTestId('btn-labels').click();
+    await expect(page.getByTestId('btn-labels')).toHaveAttribute('aria-pressed', 'true');
+
+    const labeledHtml = await saved('export-html');
+    expect(labeledHtml.content).toContain('"showLabels":true');
+
+    const labeledStill = await saved('export-svg-still');
+    expect(labeledStill.content).toContain('class="dav-edge-label"');
+    expect(labeledStill.content).toContain('>ping<');
+
+    const animatedWithToggle = await saved('export-svg-animated');
+    expect(animatedWithToggle.content).toBe(svg.content);
+
+    // Turning Show edge labels back off restores byte-identical HTML and still SVG output
+    await page.getByTestId('btn-labels').click();
+    await expect(page.getByTestId('btn-labels')).toHaveAttribute('aria-pressed', 'false');
+    expect((await saved('export-html')).content).toBe(html.content);
+    expect((await saved('export-svg-still')).content).toBe(still.content);
     expect(errors).toEqual([]);
   });
 

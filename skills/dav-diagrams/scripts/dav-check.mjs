@@ -9722,11 +9722,11 @@ var Pc = class {
 	}
 	attachLabels(e, t, n = []) {
 		if (!e.some((e) => e.label)) return;
-		let r = new Map(t.map((e) => [e.id, e])), i = [], a = e.map((e) => {
+		let r = new Map(t.map((e) => [e.id, e])), i = [], a = [], o = e.map((e) => {
 			if (e.from === e.to) {
 				if (e.label) {
 					let t = r.get(e.from), n = t ? sn(t.rect, t.icon) : this.#e.groupRects.get(e.from);
-					n && (e.labelAt = Vs(n));
+					n && (e.labelAt = Vs(n), a.push(ic(e.label, e.labelAt)));
 				}
 				return;
 			}
@@ -9779,9 +9779,8 @@ var Pc = class {
 				];
 			}), delete this.#e.le;
 		}
-		let o;
-		for (let e of t) e.visible && e.badge && (o ||= [], o.push(...nc(e)));
-		let s = this.#e.sw ?? [], c = vc(a, o ? [...s, ...o] : s, i, this.#e.gb ?? [], n);
+		for (let e of t) e.visible && e.badge && a.push(...nc(e));
+		let s = this.#e.sw ?? [], c = vc(o, a.length > 0 ? [...s, ...a] : s, i, this.#e.gb ?? [], n);
 		e.forEach((e, t) => {
 			let n = c[t];
 			n && (e.labelAt = n);

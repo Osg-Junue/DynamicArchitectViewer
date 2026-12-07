@@ -59,7 +59,10 @@ export function installHost(options: HostOptions): Host {
       case 'exportHtml': {
         if (hasFatalError(parse(message.dsl))) return;
         const { exportHtml } = await import('../exporter');
-        const html = await exportHtml(message.dsl, { locale: options.locale });
+        const html = await exportHtml(message.dsl, {
+          locale: options.locale,
+          ...(message.labels ? { labels: true } : {}),
+        });
         download('diagram.html', 'text/html', html);
         break;
       }
@@ -74,6 +77,7 @@ export function installHost(options: HostOptions): Host {
           animate: message.animate,
           camera: message.camera,
           ...(step === null ? {} : { step }),
+          ...(!message.animate && message.labels ? { labels: true } : {}),
         });
         download(
           step === null ? 'diagram.svg' : `diagram-step${step + 1}.svg`,

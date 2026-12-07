@@ -334,6 +334,7 @@ describe('Player step view cache', () => {
     const { player } = mountPlayer();
     try {
       expect(resolveSpy).toHaveBeenCalledTimes(1);
+      expect(player.showLabels).toBe(false);
       const labelsOffView = player.getView();
       const labelsOffDom = sceneSnapshot(player);
       expect(
@@ -342,6 +343,7 @@ describe('Player step view cache', () => {
 
       // Turning labels on resolves fresh with showLabels: true.
       player.toggleLabels();
+      expect(player.showLabels).toBe(true);
       expect(resolveSpy).toHaveBeenCalledTimes(2);
       const labelsOnView = player.getView();
       const labelsOnDom = sceneSnapshot(player);
@@ -353,16 +355,29 @@ describe('Player step view cache', () => {
 
       // Toggling back off and on again hits both cached entries without extra resolveView calls.
       player.toggleLabels();
+      expect(player.showLabels).toBe(false);
       expect(resolveSpy).toHaveBeenCalledTimes(2);
       expect(player.getView()).toBe(labelsOffView);
       expect(sceneSnapshot(player)).toBe(labelsOffDom);
 
       player.toggleLabels();
+      expect(player.showLabels).toBe(true);
       expect(resolveSpy).toHaveBeenCalledTimes(2);
       expect(player.getView()).toBe(labelsOnView);
       expect(sceneSnapshot(player)).toBe(labelsOnDom);
     } finally {
       player.destroy();
+    }
+
+    const preEnabled = new Player(
+      new FakeElement('div') as unknown as HTMLElement,
+      makeData(SAMPLE_DSL),
+      { showLabels: true },
+    );
+    try {
+      expect(preEnabled.showLabels).toBe(true);
+    } finally {
+      preEnabled.destroy();
     }
   });
 

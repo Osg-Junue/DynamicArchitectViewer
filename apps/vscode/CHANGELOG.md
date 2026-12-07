@@ -75,6 +75,8 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Single-step still SVGs (`dav export --still --step`) are now framed tightly on what they draw—nodes, zones, badges, lines, and edge labels—removing empty top space reserved for undrawn callouts and keeping outer edge labels inside the image.
 - Opening a step for the first time and editing a diagram while viewing a step are faster on dense diagrams because blocked callout positions are skipped upfront, with every callout staying in the exact same place.
 - When nested zones are drawn alike, polishing node order inside a zone now swaps matching nodes across every nested copy together instead of leaving deeper copies out of sync.
+- Edge labels shown with the edge-labels toggle or `dav export --labels` now avoid labels on animated self-loops, so neighboring edge labels no longer overlap a self-loop's label.
+- Exporting a standalone HTML file or a still SVG from the preview's Export menu now carries the preview's "Show edge labels" toggle (animated SVG exports remain without edge labels).
 
 **Documentation**
 

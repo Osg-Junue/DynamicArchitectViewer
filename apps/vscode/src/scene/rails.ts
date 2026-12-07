@@ -1160,6 +1160,7 @@ export class RailRouter {
     if (!edges.some((e) => e.label)) return;
     const nodeById = new Map(nodes.map((n) => [n.id, n]));
     const stepRails: Route[] = [];
+    const extra: Rect[] = [];
     const labelInputs: Array<
       { label: string; rail: Route; shared: readonly boolean[] } | undefined
     > = edges.map((e) => {
@@ -1169,7 +1170,10 @@ export class RailRouter {
           const station = node
             ? stationRect(node.rect, node.icon)
             : this.#routed.groupRects.get(e.from);
-          if (station) e.labelAt = loopLabelSpot(station);
+          if (station) {
+            e.labelAt = loopLabelSpot(station);
+            extra.push(edgeLabelArea(e.label, e.labelAt));
+          }
         }
         return undefined;
       }
@@ -1204,16 +1208,13 @@ export class RailRouter {
       });
       delete this.#routed.le;
     }
-    let badges: Rect[] | undefined;
     for (const n of nodes) {
-      if (!n.visible || !n.badge) continue;
-      if (!badges) badges = [];
-      badges.push(...badgeArea(n));
+      if (n.visible && n.badge) extra.push(...badgeArea(n));
     }
     const baseSolid = this.#routed.sw ?? [];
     const spots = placeLabels(
       labelInputs,
-      badges ? [...baseSolid, ...badges] : baseSolid,
+      extra.length > 0 ? [...baseSolid, ...extra] : baseSolid,
       stepRails,
       this.#routed.gb ?? [],
       stopPoints,

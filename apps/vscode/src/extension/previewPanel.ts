@@ -317,7 +317,7 @@ export class CanvasPanelManager {
       }
 
       case 'exportHtml':
-        await exportDocumentToHtml(doc, msg.dsl);
+        await exportDocumentToHtml(doc, msg.dsl, msg.labels);
         break;
 
       case 'exportSvg':
@@ -326,6 +326,7 @@ export class CanvasPanelManager {
           animate: msg.animate,
           camera: msg.camera,
           step: msg.step,
+          ...(!msg.animate && msg.labels ? { labels: true } : {}),
         });
         break;
     }

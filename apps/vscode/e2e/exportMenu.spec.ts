@@ -282,4 +282,68 @@ test.describe('the export menu', () => {
 
     expect(errors).toEqual([]);
   });
+
+  test('carries Show edge labels toggle to HTML and still SVG exports only', async ({ page }) => {
+    const errors = watchErrors(page);
+    const dsl = [
+      'title "Labels Export"',
+      'node api "API"',
+      'node db "DB"',
+      'step "Query" {',
+      '  animate api --> db : "SELECT 1"',
+      '}',
+      '',
+    ].join('\n');
+
+    await openWebview(page, dsl);
+    const exportBtn = page.getByTestId('btn-export');
+    const labelsBtn = page.getByTestId('btn-labels');
+    await expect(labelsBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Toggle OFF: HTML and still SVG omit `labels` (identical to existing behavior)
+    await exportBtn.click();
+    await page.getByTestId('export-html').click();
+    await exportBtn.click();
+    await page.getByTestId('export-svg-still').click();
+
+    // Toggle ON: HTML and still SVG (overview + this step) carry `labels: true`; animated SVG omits it
+    await labelsBtn.click();
+    await expect(labelsBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await exportBtn.click();
+    await page.getByTestId('export-html').click();
+    await exportBtn.click();
+    await page.getByTestId('export-svg-still').click();
+    await exportBtn.click();
+    await page.getByTestId('export-scope-step').click();
+    await page.getByTestId('export-svg-still').click();
+    await exportBtn.click();
+    await page.getByTestId('export-scope-all').click();
+    await page.getByTestId('export-svg-animated').click();
+    await exportBtn.click();
+    await page.getByTestId('export-svg-whole').click();
+
+    // Toggle back OFF: HTML and still SVG omit `labels` again
+    await labelsBtn.click();
+    await expect(labelsBtn).toHaveAttribute('aria-pressed', 'false');
+    await exportBtn.click();
+    await page.getByTestId('export-html').click();
+    await exportBtn.click();
+    await page.getByTestId('export-svg-still').click();
+
+    const exports = (await postedMessages(page)).filter((m) => m.type.startsWith('export'));
+    expect(exports).toEqual([
+      { type: 'exportHtml', dsl },
+      { type: 'exportSvg', animate: false, camera: 'follow', step: null, dsl },
+      { type: 'exportHtml', dsl, labels: true },
+      { type: 'exportSvg', animate: false, camera: 'follow', step: null, dsl, labels: true },
+      { type: 'exportSvg', animate: false, camera: 'follow', step: 0, dsl, labels: true },
+      { type: 'exportSvg', animate: true, camera: 'follow', step: null, dsl },
+      { type: 'exportSvg', animate: true, camera: 'whole', step: null, dsl },
+      { type: 'exportHtml', dsl },
+      { type: 'exportSvg', animate: false, camera: 'follow', step: null, dsl },
+    ]);
+
+    expect(errors).toEqual([]);
+  });
 });
