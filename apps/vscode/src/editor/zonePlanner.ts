@@ -15,6 +15,13 @@ export interface SearchWorker {
 const SETTLE_FROM_LINKS = 50;
 /** How long the text has to stay as it is before a large non-urgent search starts, while a diagram is shown. */
 export const SETTLE_MS = 200;
+/**
+ * How long, from its start, a search nobody waits for any more may keep the next one waiting.
+ * A new worker starts cold and takes about a quarter longer (on 65 nodes about 1.1 s against
+ * 0.8 to 0.9 s), so a short search is let finish and its worker takes the next one warm; a search
+ * that has run this long is likely to run on for longer than a cold start costs, and is ended.
+ */
+export const END_UNWAITED_AFTER_MS = 400;
 
 interface Job {
   search: LayoutJob;
@@ -30,6 +37,12 @@ interface Job {
  * it out. Only the latest diagram matters: an earlier one that is still waiting is dropped,
  * and never called back. Without a worker the search runs here, as it did before.
  *
+ * A search cannot be interrupted, only ended with its worker. The next search waits for one that
+ * nobody waits for any more as long as a short search takes (`END_UNWAITED_AFTER_MS`), so that
+ * typing keeps a warm worker; after that, or at once when nothing is on screen until the next one
+ * is drawn, that worker is ended and the next starts on a new one: behind a dense diagram,
+ * another document was drawn seconds late.
+ *
  * For large diagrams (`links >= 50`), non-urgent edits wait `SETTLE_MS` so typing does not
  * queue unnecessary searches, while urgent initial opens start immediately.
  */
@@ -37,9 +50,14 @@ export class ZonePlanner {
   readonly #createWorker: () => SearchWorker;
   /** `null` once a worker could not be made or failed: the search then stays on this thread. */
   #worker: SearchWorker | null | undefined;
-  /** What the worker is currently searching. It cannot be interrupted, only ignored. */
+  /** What the worker is currently searching. It cannot be interrupted, only ended with its worker. */
   #running: Job | null = null;
+  /** When `#running` was handed to the worker, by `performance.now()`. */
+  #startedAt = 0;
+  /** The search that waits for the worker to finish `#running`, which nobody waits for. */
   #next: Job | null = null;
+  /** Ends the worker of `#running` when it has run `END_UNWAITED_AFTER_MS`. */
+  #ending: ReturnType<typeof setTimeout> | null = null;
   /** A large non-urgent search waiting for the text to settle. */
   #settling: { job: Job; timer: ReturnType<typeof setTimeout> } | null = null;
 
@@ -62,7 +80,7 @@ export class ZonePlanner {
       if (urgent && this.#settling?.job === same) {
         clearTimeout(this.#settling.timer);
         this.#settling = null;
-        this.#enqueue(same);
+        this.#enqueue(same, true);
       }
       return;
     }
@@ -70,12 +88,12 @@ export class ZonePlanner {
     if (!urgent && search.links >= SETTLE_FROM_LINKS && this.#worker !== null) {
       const timer = setTimeout(() => {
         this.#settling = null;
-        this.#enqueue(job);
+        this.#enqueue(job, false);
       }, SETTLE_MS);
       this.#settling = { job, timer };
       return;
     }
-    this.#enqueue(job);
+    this.#enqueue(job, urgent);
   }
 
   /** Drops what has not been answered yet; `ready` is not called for it. */
@@ -93,7 +111,7 @@ export class ZonePlanner {
   }
 
   #underWay(key: string): Job | null {
-    for (const job of [this.#running, this.#settling?.job]) {
+    for (const job of [this.#running, this.#next, this.#settling?.job]) {
       if (job?.search.key === key) return job;
     }
     return null;
@@ -101,19 +119,52 @@ export class ZonePlanner {
 
   /** Gives up everything not answered yet, but for the search `keep` if it is among it. */
   #drop(keep: Job | null): void {
-    this.#next = null;
+    if (this.#next !== keep) this.#next = null;
     if (this.#running && this.#running !== keep) this.#running.ready = null;
     if (this.#settling && this.#settling.job !== keep) {
       clearTimeout(this.#settling.timer);
       this.#settling = null;
     }
+    if (!this.#next) this.#stopEnding();
   }
 
-  #enqueue(job: Job): void {
+  #enqueue(job: Job, urgent: boolean): void {
     const worker = this.#workerOrNull();
-    if (!worker) this.#searchHere(job);
-    else if (this.#running) this.#next = job;
-    else this.#start(worker, job);
+    if (!worker) {
+      this.#searchHere(job);
+      return;
+    }
+    if (!this.#running) {
+      this.#start(worker, job);
+      return;
+    }
+    // A search still under way is one nobody waits for: `#drop` gave it up before any other
+    // search gets here. With nothing on screen until this one is drawn, its worker is ended at
+    // once; otherwise this one waits for it until it has run `END_UNWAITED_AFTER_MS`.
+    this.#next = job;
+    this.#stopEnding();
+    const left = urgent ? 0 : END_UNWAITED_AFTER_MS - (performance.now() - this.#startedAt);
+    if (left <= 0) this.#replaceWorker();
+    else this.#ending = setTimeout(() => this.#replaceWorker(), left);
+  }
+
+  #stopEnding(): void {
+    if (this.#ending) clearTimeout(this.#ending);
+    this.#ending = null;
+  }
+
+  /** Ends the worker of a search nobody waits for, and starts the next one on a new worker. */
+  #replaceWorker(): void {
+    this.#ending = null;
+    const next = this.#next;
+    if (!next || !this.#running || this.#running.ready) return;
+    if (this.#worker) this.#end(this.#worker);
+    this.#worker = undefined;
+    this.#running = null;
+    this.#next = null;
+    const worker = this.#workerOrNull();
+    if (worker) this.#start(worker, next);
+    else this.#searchHere(next);
   }
 
   #make(): SearchWorker {
@@ -143,6 +194,7 @@ export class ZonePlanner {
 
   #start(worker: SearchWorker, job: Job): void {
     this.#running = job;
+    this.#startedAt = performance.now();
     worker.postMessage(job.search);
   }
 
@@ -151,6 +203,7 @@ export class ZonePlanner {
     const next = this.#next;
     this.#running = null;
     this.#next = null;
+    this.#stopEnding();
     if (next && this.#worker) this.#start(this.#worker, next);
     // The layout remembers one plan: one that nobody waits for would push out the one in use.
     if (!job?.ready || job.search.key !== result.key) return;
@@ -162,6 +215,7 @@ export class ZonePlanner {
   #giveUpOnWorkers(): void {
     if (this.#worker) this.#end(this.#worker);
     this.#worker = null;
+    this.#stopEnding();
     // A search that waits for the text to settle finds no worker when its time comes.
     const job = [this.#next, this.#running].find((j) => j?.ready);
     this.#running = null;

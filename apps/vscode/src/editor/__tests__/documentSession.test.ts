@@ -315,14 +315,15 @@ describe('DocumentSession', () => {
 
       session.docChanged({ dsl: largeDiagram(), uri: 'file:///one.dav', version: 1 });
       session.docChanged({ dsl: largeDiagram('node more'), uri: 'file:///two.dav', version: 1 });
-      // Both jobs use the single worker; the second starts after the first answers without settling.
-      expect(workers).toHaveLength(1);
-      expect(workers[0]?.busy).toBe(true);
+      // Nobody waits for the first search any more, and nothing is on screen until the second
+      // document is drawn: the first worker is ended, and the second search starts at once on a
+      // new one, without settling.
+      expect(workers.map((w) => [w.terminated, w.busy])).toEqual([
+        [true, false],
+        [false, true],
+      ]);
 
-      workers[0]?.answer();
-      expect(told).toEqual([]);
-      expect(workers[0]?.busy).toBe(true);
-      workers[0]?.answer();
+      workers[1]?.answer();
       expect(told).toEqual(['show 41 nodes']);
     } finally {
       vi.useRealTimers();

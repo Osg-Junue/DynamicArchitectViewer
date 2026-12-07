@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from '../../dsl';
 import { adoptLayout, computeLayout, type Layout, pendingLayout } from '../../layout';
 import type { DavDocument } from '../../model/types';
-import { SETTLE_MS, ZonePlanner } from '../zonePlanner';
+import { END_UNWAITED_AFTER_MS, SETTLE_MS, ZonePlanner } from '../zonePlanner';
 import { FakeWorker } from './fakeWorker';
 import { largeDiagram } from './largeDiagram';
 
@@ -65,12 +65,13 @@ describe('ZonePlanner', () => {
     const first = searched('node extra_a "A"');
     const second = searched('node extra_b "B"');
     const third = searched('node extra_c "C"');
-    const { planner, worker } = setup();
+    const { planner, worker, made } = setup();
     const called: string[] = [];
     planner.whenPlanned(first, () => called.push('first'));
     planner.whenPlanned(second, () => called.push('second'));
     planner.whenPlanned(third, () => called.push('third'));
-    // The worker cannot be interrupted, so the latest waits for it; the one between is gone.
+    // A short search nobody waits for is let finish, so that the latest is searched by a warm
+    // worker; the one between is gone.
     expect(worker.posted).toHaveLength(1);
 
     worker.answer();
@@ -81,6 +82,71 @@ describe('ZonePlanner', () => {
     worker.answer();
     expect(called).toEqual(['third']);
     expect(pendingLayout(third)).toBeUndefined();
+    expect([worker.terminated, made()]).toEqual([false, 1]);
+  });
+
+  describe('a search nobody waits for any more', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+    const setupMany = () => {
+      const workers: FakeWorker[] = [];
+      const planner = new ZonePlanner(() => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      });
+      return { planner, workers };
+    };
+
+    it('ends its worker once it has run END_UNWAITED_AFTER_MS, counted from its start', () => {
+      const third = searched('node extra_m3 "C"');
+      const { planner, workers } = setupMany();
+      const called: string[] = [];
+      planner.whenPlanned(searched('node extra_m1 "A"'), () => called.push('first'));
+      vi.advanceTimersByTime(END_UNWAITED_AFTER_MS - 100);
+      planner.whenPlanned(searched('node extra_m2 "B"'), () => called.push('second'));
+      vi.advanceTimersByTime(99);
+      planner.whenPlanned(third, () => called.push('third'));
+      expect(workers.map((w) => w.terminated)).toEqual([false]);
+
+      // The latest starts on a new worker, without waiting for an answer nobody reads.
+      vi.advanceTimersByTime(1);
+      expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+      expect(workers[1]?.posted.map((r) => r.key)).toEqual([pendingLayout(third)?.key]);
+      workers[0]?.answer();
+      expect(called).toEqual([]);
+      workers[1]?.answer();
+      expect(called).toEqual(['third']);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('ends its worker at once when nothing is on screen until the next is drawn', () => {
+      const { planner, workers } = setupMany();
+      const called: string[] = [];
+      planner.whenPlanned(searched('node extra_u1 "A"'), () => called.push('first'));
+      planner.cancel();
+      planner.whenPlanned(searched('node extra_u2 "B"'), () => called.push('other'), true);
+      expect(workers.map((w) => [w.terminated, w.busy])).toEqual([
+        [true, false],
+        [false, true],
+      ]);
+      workers[1]?.answer();
+      expect(called).toEqual(['other']);
+    });
+  });
+
+  it('keeps the worker while it is at the diagram that is waited for', () => {
+    const { planner, worker, made } = setup();
+    const called: string[] = [];
+    planner.whenPlanned(searched('node extra_z "Z"'), () => called.push('first'));
+    planner.whenPlanned(plain, () => called.push('plain'));
+    // Nothing else needs it: the search nobody waits for runs on, and its worker stays.
+    expect(worker.terminated).toBe(false);
+    worker.answer();
+    planner.whenPlanned(searched('node extra_y "Y"'), () => called.push('second'));
+    expect([worker.terminated, made()]).toEqual([false, 1]);
+    worker.answer();
+    expect(called).toEqual(['plain', 'second']);
   });
 
   it('does not let an answer nobody waits for replace the plan in use', () => {
@@ -256,16 +322,52 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
     expect(called).toEqual(['second']);
   });
 
-  it('queues the latest large search behind a busy worker and drops intermediate results', () => {
+  it('ends a large search nobody waits for at once when the next one is urgent', () => {
     const { planner, workers } = setupLarge();
     const called: string[] = [];
     planner.whenPlanned(large('node extra_c'), () => called.push('first'), true);
     planner.whenPlanned(large('node extra_d'), () => called.push('second'), true);
-    expect(workers).toHaveLength(1);
-    expect(workers[0]?.terminated).toBe(false);
+    expect(workers.map((w) => [w.terminated, w.busy])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
 
     answerAll(workers);
     expect(called).toEqual(['second']);
+  });
+
+  it('ends the search a settled edit replaces once that search has run long enough', () => {
+    const { planner, workers } = setupLarge();
+    const called: string[] = [];
+    planner.whenPlanned(large('node extra_s1'), () => called.push('first'), true);
+    planner.whenPlanned(large('node extra_s2'), () => called.push('second'));
+    // While the text settles the first search runs on, and the second then waits for it until
+    // it has run END_UNWAITED_AFTER_MS from its start.
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(workers.map((w) => w.terminated)).toEqual([false]);
+    vi.advanceTimersByTime(END_UNWAITED_AFTER_MS - SETTLE_MS - 1);
+    expect(workers.map((w) => w.terminated)).toEqual([false]);
+    vi.advanceTimersByTime(1);
+    expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+    answerAll(workers);
+    expect(called).toEqual(['second']);
+  });
+
+  it('answers an edit of a search waiting behind another with that search, on no new timer', () => {
+    const { planner, workers } = setupLarge();
+    const called: string[] = [];
+    planner.whenPlanned(large('node extra_w1'), () => called.push('first'), true);
+    planner.whenPlanned(large('node extra_w2 "W"'), () => called.push('old'));
+    vi.advanceTimersByTime(SETTLE_MS);
+    // The second waits for the worker; an edit the layout does not depend on finds it there.
+    planner.whenPlanned(large('node extra_w2 "W" [color: red]'), () => called.push('new'));
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(END_UNWAITED_AFTER_MS - SETTLE_MS);
+    expect(workers[1]?.posted.map((r) => r.key)).toEqual([
+      pendingLayout(large('node extra_w2 "W"'))?.key,
+    ]);
+    answerAll(workers);
+    expect(called).toEqual(['new']);
   });
 
   it('answers an edit the layout does not depend on with the search already under way', () => {
@@ -369,7 +471,8 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
       planner.whenPlanned(first, () => ready++, true);
       planner.cancel();
       planner.whenPlanned(second, () => ready++, true);
-      // First answer is for the cancelled first job; second is for the queued second job.
+      // The worker of the cancelled first job was ended when the second started on a new one:
+      // an answer it still sends is read by nobody.
       workers[0]?.answer();
       expect(ready).toBe(0);
       expect(pendingLayout(second)).toBeDefined();
