@@ -35,7 +35,8 @@ export interface FlowLayoutStats {
    */
   judged?: {
     first: Counted;
-    tried: Array<{ what: Tried['what']; box: string; counted: Counted; taken: boolean }>;
+    /** `counted` is left out for a picture that could not be taken and so was not drawn. */
+    tried: Array<{ what: Tried['what']; box: string; counted?: Counted; taken: boolean }>;
   };
   /** The side of its group that each node standing on a border was given. */
   mountSides?: Map<string, 'left' | 'right' | 'top' | 'bottom'>;
@@ -48,6 +49,14 @@ export interface Drawn {
   lines: RailMeasure;
   /** How many times too large for the screen the picture is: 1 when it fits. */
   over: number;
+}
+
+/**
+ * Whether a picture is so much larger against the screen than another (`than`) that it is not
+ * taken over it, whatever its lines: known before any line is drawn.
+ */
+export function tooLarge(over: number, than: number, slack: number): boolean {
+  return over > than * (1 + Math.max(0.05, slack));
 }
 
 /**
@@ -82,7 +91,7 @@ export function drawnBetter(
   const against = la.flowAgainst ?? 0;
   const pitch = NW + DEFAULT_FLOW_PARAMS.gapFlowX;
   if ((lb.flowAgainst ?? 0) > against + Math.max(pitch, slack * against)) return false;
-  if (b.over > a.over * (1 + Math.max(0.05, slack))) return false;
+  if (tooLarge(b.over, a.over, slack)) return false;
   return (
     lb.crossings < la.crossings || lb.railBends < la.railBends || lb.railLen < la.railLen * 0.99
   );
