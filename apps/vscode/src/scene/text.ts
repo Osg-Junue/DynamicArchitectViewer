@@ -117,11 +117,18 @@ export function fitText(
   measure: TextMeasure = textWidth,
 ): string {
   if (measure(text, fontSize, style) <= maxWidth) return text;
-  let out = '';
-  for (const ch of text) {
-    if (measure(`${out + ch}…`, fontSize, style) > maxWidth) break;
-    out += ch;
+  // The longest start that fits with the ellipsis, found by halving. A character at a time
+  // measures the text once per character, and characters of no width (U+200B) let a text that
+  // fits run to thousands of them: the page stopped for seconds.
+  const chars = [...text];
+  let lo = 0;
+  let hi = chars.length;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (measure(`${chars.slice(0, mid).join('')}…`, fontSize, style) > maxWidth) hi = mid;
+    else lo = mid;
   }
+  const out = chars.slice(0, lo).join('');
   return `${style === 'mono' ? out : out.trimEnd()}…`;
 }
 
@@ -193,6 +200,35 @@ export function wrapText(
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i] ?? '';
     if (!current && tok === ' ') continue;
+    if (current && tok !== '\n') {
+      // As many of the tokens before the next break as still fit on the line, found by doubling
+      // and then halving. A token at a time measures the line once per token, and tokens of no
+      // width (U+E0061 breaks around itself) let one line hold thousands of them.
+      let limit = 0;
+      while (i + limit < tokens.length && tokens[i + limit] !== '\n') limit++;
+      const fits = (k: number): boolean =>
+        measure(current + tokens.slice(i, i + k).join(''), fontSize, style) <= maxWidth;
+      let lo = 0;
+      let hi = limit + 1;
+      for (let stride = 1; lo < limit; stride *= 2) {
+        const k = Math.min(limit, lo + stride);
+        if (!fits(k)) {
+          hi = k;
+          break;
+        }
+        lo = k;
+      }
+      while (hi - lo > 1 && hi <= limit) {
+        const mid = (lo + hi) >> 1;
+        if (fits(mid)) lo = mid;
+        else hi = mid;
+      }
+      if (lo > 0) {
+        current += tokens.slice(i, i + lo).join('');
+        i += lo - 1;
+        continue;
+      }
+    }
     const candidate = current + tok;
     if (tok === '\n' || (current && measure(candidate, fontSize, style) > maxWidth)) {
       if (lines.length + 1 >= maxLines) {
