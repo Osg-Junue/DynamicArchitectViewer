@@ -227,6 +227,19 @@ describe('parse: diagnostics', () => {
     expect(codes(text)).toEqual(expected);
   });
 
+  it('ignores an animate or static with an end that is not declared, and keeps the rest', () => {
+    const { document, diagnostics } = parse(
+      'node a\nnode b\nstep "s" {\n  animate a --> ghost\n  static ghost ..> b\n  animate a --> b\n  static b --> a\n}\n',
+    );
+    expect(diagnostics.map((d) => [d.code, d.args.id])).toEqual([
+      ['undefined-reference', 'ghost'],
+      ['undefined-reference', 'ghost'],
+    ]);
+    const [step] = document.steps;
+    expect(step?.animations.map((x) => `${x.from} ${x.to}`)).toEqual(['a b']);
+    expect(step?.statics.map((x) => `${x.from} ${x.to}`)).toEqual(['b a']);
+  });
+
   it('says that a one-line code takes no title', () => {
     for (const lang of ['json ', 'text ', '']) {
       const text = `node a\nnode b\nstep "s" {\n  animate a --> b : "x" {\n    code ${lang}"Schedule" "0 2 * * *"\n  }\n}\n`;
