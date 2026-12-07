@@ -899,6 +899,51 @@ step "Flow" {
 }
 `,
       ],
+      [
+        // The zone with the defect is in a separate part, laid out below the main piece, which has
+        // none: only that part is repaired.
+        'parts3',
+        `title "parts 3: a defect only in a part, the main piece without one"
+
+node a3 "A3" [icon: users]
+group m0 "Main" {
+  node a1 "A1" [icon: server]
+  node a2 "A2" [icon: database]
+}
+node e0 "Ext 0" [icon: cache]
+node e1 "Ext 1" [icon: server]
+group g "A service zone with a rather long name for its header" {
+  node p0 "Pin 0" [icon: gateway, mount: border]
+  node p1 "Pin 1" [icon: gateway, mount: border]
+  node p2 "Pin 2" [icon: gateway, mount: border]
+  node p3 "Pin 3" [icon: gateway, mount: border]
+  node c0 "Core 0" [icon: database]
+  node c1 "Core 1" [icon: queue]
+  node c2 "Core 2" [icon: api]
+  node c3 "Core 3" [icon: database]
+  node c4 "Core 4" [icon: storage]
+}
+step "Flow" {
+  animate a3 --> a1
+  animate a1 --> a2
+  animate p0 --> e1
+  animate p0 --> c0
+  animate e0 --> p0
+  animate p1 --> e0
+  animate p1 --> c1
+  animate p2 --> e1
+  animate c2 --> p2
+  animate p2 --> c4
+  animate e0 --> p2
+  animate p3 --> e0
+  animate c3 --> p3
+  animate c4 --> p3
+  animate p3 --> c2
+  animate c2 --> c3
+  animate c3 --> c4
+}
+`,
+      ],
     ];
 
     for (const [name, dsl] of repros) {
