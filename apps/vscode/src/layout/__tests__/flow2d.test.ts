@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeFlowLayout, type FlowParams } from '../flow2d';
+import { ABOVE } from '../flow/params';
+import {
+  buildModel,
+  computeFlowLayout,
+  DEFAULT_FLOW_PARAMS,
+  Engine,
+  type FlowLayoutStats,
+  type FlowParams,
+} from '../flow2d';
 
 const layoutOf = (dsl: string, params: Partial<FlowParams> = {}) => {
   const { document, diagnostics } = parse(dsl);
@@ -278,5 +286,116 @@ step "Train" {
       expect(a.y + a.height).toBeLessThanOrEqual(c.y);
       expect(c.x).toBe(a.x);
     }
+  });
+
+  // Stores built the same way, each sending its sales to the head office. The search looks at a
+  // limited number of places: with twelve or thirteen stores it ended with a store beside the
+  // others or with two the wrong way round, and the pictures that did had the shorter lines.
+  const stores = (count: number): string => {
+    const lines = ['node buyer "Buyer" [icon: user]'];
+    for (let i = 1; i <= count; i++) {
+      lines.push(
+        `group store${i}${i > 1 ? ' like store1' : ''} "Store ${i}" {`,
+        `  node pos${i} "POS" [icon: payment]`,
+        `  node srv${i} "Store server" [icon: container]`,
+        `  node db${i} "Stock DB" [icon: database]`,
+        '}',
+      );
+    }
+    lines.push(
+      'group hq "Head office" {',
+      '  node api "Sales API" [icon: api]',
+      '  node dwh "Sales DWH" [icon: database]',
+      '  node bi "Dashboard" [icon: monitor]',
+      '}',
+      'step "Each store sends its sales" {',
+    );
+    for (let i = 1; i <= count; i++) {
+      lines.push(
+        `  animate pos${i} --> srv${i}`,
+        `  animate srv${i} --> db${i}`,
+        `  animate srv${i} --> api`,
+      );
+    }
+    lines.push(
+      '}',
+      'step "The head office adds them up" {',
+      '  animate api --> dwh',
+      '  animate dwh --> bi',
+      '  animate bi --> buyer',
+      '}',
+    );
+    return lines.join('\n');
+  };
+
+  it.each([12, 13])('stand so when there are %i of them', (count) => {
+    const { document, diagnostics } = parse(stores(count));
+    expect(diagnostics).toEqual([]);
+    const stats: FlowLayoutStats = {};
+    const layout = computeFlowLayout(document, {}, stats);
+    expect(stats.alike).toBe((count * (count - 1)) / 2);
+    expect(stats.unstacked).toBe(0);
+    for (let i = 1; i < count; i++) {
+      const upper = layout.groups[`store${i}`];
+      const lower = layout.groups[`store${i + 1}`];
+      expect(upper && lower).toBeTruthy();
+      if (!upper || !lower) return;
+      expect(upper.y + upper.height, `store${i} above store${i + 1}`).toBeLessThanOrEqual(lower.y);
+      expect(lower.x, `store${i + 1} in line`).toBe(upper.x);
+    }
+  });
+
+  // Three groups written alike, of which the second only follows the first in the flow: those two
+  // stay in a line, and the third is to stand below both.
+  const pipelineAndTwin = `
+node user "User" [icon: users]
+group a "A" {
+  node a1 "App" [icon: server]
+  node a2 "DB" [icon: database]
+}
+group b like a "B" {
+  node b1 "App" [icon: server]
+  node b2 "DB" [icon: database]
+}
+group c like a "C" {
+  node c1 "App" [icon: server]
+  node c2 "DB" [icon: database]
+}
+step "Flow" {
+  animate user --> a1
+  animate a1 --> a2
+  animate a2 --> b1
+  animate b1 --> b2
+  animate user --> c1
+  animate c1 --> c2
+}
+`;
+
+  it('are stood below every group they are to stand below, where the search left one beside them', () => {
+    const { document } = parse(pipelineAndTwin);
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
+    eng.arrangeAll();
+    const a = model.ids.indexOf('a');
+    const b = model.ids.indexOf('b');
+    const c = model.ids.indexOf('c');
+    expect(eng.alike).toEqual([
+      [a, c],
+      [b, c],
+    ]);
+    expect(eng.unstacked()).toBe(0);
+    expect(eng.stackLike()).toBe(false);
+    // by hand: the third to the right of everything
+    for (const order of [eng.P[0], eng.M[0]] as number[][]) {
+      order.splice(order.indexOf(c), 1);
+      order.push(c);
+    }
+    eng.reindex(0);
+    expect(eng.unstacked()).toBe(2);
+    expect(eng.stackLike()).toBe(true);
+    expect(eng.rel(a, c)).toBe(ABOVE);
+    expect(eng.rel(b, c)).toBe(ABOVE);
+    expect(eng.unstacked()).toBe(0);
+    expect(eng.stackLike()).toBe(false);
   });
 });

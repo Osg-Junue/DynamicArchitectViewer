@@ -66,6 +66,10 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
  * following (`Engine.reachLines`). The lines of each picture are drawn, and another picture is
  * taken only if its lines are no worse in any respect and better in one (`drawnBetter`; a bend
  * more passes for each crossing fewer).
+ *
+ * That groups written `like` stand one above the other is a rule, and comes before the lines: a
+ * picture in which more of them do not stand so is never taken, and one in which fewer do not
+ * always is.
  */
 export function computeFlowLayout(
   doc: DavDocument,
@@ -165,7 +169,11 @@ export function computeFlowLayout(
     judged = { first: count(firstDrawn), tried: [] };
     for (const t of others) {
       const d = drawn(t.layout);
-      const taken = drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen, prm.bendPerCross);
+      const apart = (t.stats.unstacked ?? 0) - (best.stats.unstacked ?? 0);
+      const taken =
+        apart !== 0
+          ? apart < 0
+          : drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen, prm.bendPerCross);
       judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
       if (taken)
         best = {
@@ -246,7 +254,7 @@ function layoutOnce(
           what: 'late',
           box: '',
           layout: late.layout,
-          stats: sides ? { mountSides: sides } : {},
+          stats: { ...(sides ? { mountSides: sides } : {}), unstacked: lateStats.unstacked ?? 0 },
           repair: late.repair,
         });
         into.push(...more);
@@ -271,11 +279,23 @@ function layoutWith(
   const eng = new Engine(model, { ...prm }, options);
   const names = ['left', 'right', 'top', 'bottom'] as const;
   const late = lineFirst && eng.alike.length > 0;
-  /** Arranges with `first`, then, where groups are written `like`, applies that rule to the arrangement. */
+  /**
+   * Arranges with `first`, then, where groups are written `like`, applies that rule to the
+   * arrangement.
+   *
+   * The passes look at a limited number of places and can leave such a group beside the others.
+   * In the picture laid out with the rule from the start, the one every other is compared with,
+   * it is then stood below them and the passes run once more. The arrangement found for the lines
+   * alone stays as the passes leave it: stood right by hand it is no longer that arrangement, and
+   * where it does not keep the rule it is not taken (`computeFlowLayout`).
+   */
   const settle = (first: () => void): void => {
     if (late) eng.prm.likeOff = 1;
     first();
-    if (!late) return;
+    if (!late) {
+      if (eng.stackLike()) eng.improveAll();
+      return;
+    }
     eng.prm.likeOff = 0;
     eng.improveAll();
   };
@@ -287,6 +307,9 @@ function layoutWith(
   const mainFirst = eng.pieceLined[0] === true;
   let main: Layout = { nodes: rectRecord(), groups: rectRecord() };
   let mainSides = eng.pinSide.slice();
+  /** Pairs of groups written `like` that do not stand one above the other: in the diagram, in the other pieces. */
+  let mainApart = 0;
+  let partsApart = 0;
   let mainRepairSnap: (() => void) | undefined;
   let back: (() => void) | undefined;
   let stack = false;
@@ -295,6 +318,7 @@ function layoutWith(
   if (mainFirst) {
     settle(() => eng.improveAll());
     main = eng.finish();
+    mainApart = eng.unstacked();
     mainSides = eng.pinSide.slice();
     if (eng.hasPinDefect(main)) mainRepairSnap = eng.keep();
     stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
@@ -313,6 +337,7 @@ function layoutWith(
       eng.improveAll();
     });
     const part = eng.finish();
+    partsApart += eng.unstacked();
     if (eng.hasPinDefect(part)) {
       partRepairSnaps.push({ idx: parts.length, piece: i, snap: eng.keep() });
     }
@@ -411,8 +436,14 @@ function layoutWith(
   stats.copies = eng.copies.length;
   stats.shared = eng.sharedBoxes.length;
   stats.alike = eng.alike.length;
+  stats.unstacked = mainApart + partsApart;
   stats.mountSides = sides(mainSides);
 
+  /** What is noted of a picture laid out another way: the other pieces stay as they are. */
+  const noted = (): FlowLayoutStats => ({
+    mountSides: sides(eng.pinSide.slice()),
+    unstacked: eng.unstacked() + partsApart,
+  });
   const collectOthers = (into: Tried[]): void => {
     if (!back) return;
     if (parts.length > 0) {
@@ -435,7 +466,7 @@ function layoutWith(
         what,
         box,
         layout: whole(candMain),
-        stats: { mountSides: sides(eng.pinSide.slice()) },
+        stats: noted(),
         repair: makeRepair(candMain, candSnap, shared),
       });
       eng.prm.usePeers = 0;
@@ -454,7 +485,7 @@ function layoutWith(
           what: 'reached',
           box: '',
           layout: whole(candMain),
-          stats: { mountSides: sides(eng.pinSide.slice()) },
+          stats: noted(),
           repair: makeRepair(candMain, candSnap, 0),
         });
       }

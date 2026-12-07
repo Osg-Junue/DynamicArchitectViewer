@@ -24,6 +24,11 @@ export interface FlowLayoutStats {
   /** How many pairs of sibling groups are written `like` one another and stand one above the other. */
   alike?: number;
   /**
+   * How many of those pairs do not stand so in the picture. The search can end with one (it looks
+   * at a limited number of places), and a box laid in stages cannot be put right afterwards.
+   */
+  unstacked?: number;
+  /**
    * What was counted on the pictures, where the diagram was also laid out another way: with copies
    * one above the other (`stacked`), or with a shared box between the groups that share it
    * (`shared`, once for each such box). Each is compared with the best picture before it.

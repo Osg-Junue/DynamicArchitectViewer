@@ -6,6 +6,7 @@
  *   shared boxes, peers, nodes on borders, and the switches of the fast packing).
  * - The arrangement: `reindex` (the one way a box's two orders become places `pp`/`pm`),
  *   `setLayered`, `setVariant`, `flatten`, `keep` (note and bring back), `usePiece`, `rel`,
+ *   `unstacked`, `stackLike` (groups written `like` that the search left beside one another),
  *   `inside`, `alikePairs`, `hasPin`, `kidsOf`, `coreKids`, `boxesOf`, `setMembers`, `has`.
  * - Packing the fast way, from caches kept per box: `fillBoxes`, `updateX`, `rulesXFast`,
  *   `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for: `gapX`, `gapY`, `consX`,
@@ -1306,6 +1307,67 @@ export class Engine {
       return (this.pm[a] as number) < (this.pm[b] as number) ? LEFT : ABOVE;
     }
     return (this.pm[b] as number) < (this.pm[a] as number) ? RIGHT : BELOW;
+  }
+
+  /**
+   * How many pairs of groups written `like` one another, among the boxes being laid out, do not
+   * stand one above the other. Breaking that rule costs more than any diagram's lines
+   * (`likeStack`), but the search looks at a limited number of places: it can end with such a pair.
+   */
+  unstacked(): number {
+    if (this.alike.length === 0) return 0;
+    const placed = new Set(this.boxesOf(0));
+    let apart = 0;
+    for (const [a, b] of this.alike) {
+      if (placed.has(a) && placed.has(b) && this.rel(a, b) !== ABOVE) apart++;
+    }
+    return apart;
+  }
+
+  /**
+   * Stands each group written `like` below those written before it that it is to stand below,
+   * where it does not stand so: directly below the lowest of them. They are taken in the order
+   * they are written, so each has only groups that already stand right to go below, and one pass
+   * leaves no pair apart. A box laid in stages keeps its stages, and a copy takes its arrangement
+   * from its original: nothing is moved in those. Returns whether a group was moved.
+   */
+  stackLike(): boolean {
+    if (this.alike.length === 0) return false;
+    const m = this.m;
+    const placed = new Set(this.boxesOf(0));
+    const before = new Map<number, number[]>();
+    for (const [a, b] of this.alike) {
+      if (!placed.has(a) || !placed.has(b)) continue;
+      const list = before.get(b);
+      if (list) list.push(a);
+      else before.set(b, [a]);
+    }
+    let moved = false;
+    for (const b of [...before.keys()].sort((x, y) => x - y)) {
+      const above = before.get(b) as number[];
+      if (above.every((a) => this.rel(a, b) === ABOVE)) continue;
+      const g = m.parent[b] as number;
+      if (this.layered[g] || m.isFollower[g]) continue;
+      const P = this.P[g] as number[];
+      const M = this.M[g] as number[];
+      const oi = P.indexOf(b);
+      const oj = M.indexOf(b);
+      if (oi < 0 || oj < 0) continue;
+      P.splice(oi, 1);
+      M.splice(oj, 1);
+      // below every one of them: after the last in the one order, before the first in the other
+      let after = 0;
+      let ahead = M.length;
+      for (const a of above) {
+        after = Math.max(after, P.indexOf(a) + 1);
+        ahead = Math.min(ahead, M.indexOf(a));
+      }
+      P.splice(after, 0, b);
+      M.splice(ahead, 0, b);
+      this.reindex(g);
+      moved = true;
+    }
+    return moved;
   }
 
   /**
