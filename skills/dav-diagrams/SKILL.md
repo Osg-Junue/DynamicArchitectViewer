@@ -336,7 +336,7 @@ A step emphasizes the nodes and groups named in its `focus`, the targets of its 
 | `desc` | string | none | Text of the packet's callout |
 | `code` | string | none | A code snippet in the callout. See [`code`](#code) |
 
-- **The label** after `:` names what the packet carries, and is shown with it.
+- **The label** after `:` names what the packet carries, and is shown with it. A label of whitespace only, `""` included, is no label.
 - **The rail** follows the layout's routed path between the two endpoints; in the step, its line takes the arrow style (`-->`/`<->` solid, `..>`/`<.>` dashed) of the `animate`.
 - **On a self-loop,** `animate a --> a` and `animate a ..> a` go round the loop at the upper right of the endpoint once. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
 - **Phases.** The `animate` statements of a step play one after another, each in a phase of its own. `parallel: true` puts an `animate` in the phase of the one before it, so that they leave together; on the first `animate` of a step it has no effect. A packet takes longer the longer its way on screen is and the more packets share its phase, and a phase lasts until its last packet arrives, with a short pause after it. A packet, its callout and the color it gives its line last for its phase; when packets of one phase run on the same pair, the line takes the color of the first. When a step has more than one phase, each packet is numbered by its phase, with a letter for each of several in one phase: `1`, `2a`, `2b`. The number shows on its callout and at a stop halfway along its way.
@@ -358,7 +358,7 @@ A step emphasizes the nodes and groups named in its `focus`, the targets of its 
 | :--- | :--- | :--- | :--- |
 | `color` | color | default edge color | Color of the line during this step |
 
-- **The label** after `:` is drawn on the line during this step only. It is not shown in the overview.
+- **The label** after `:` is drawn on the line during this step only. It is not shown in the overview. A label of whitespace only, `""` included, is no label.
 - **On a self-loop,** `static a --> a` and `static a ..> a` draw a static loop at the upper right of the endpoint. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
 - **Both endpoints** are visible and emphasized during this step, just as for `animate`.
 

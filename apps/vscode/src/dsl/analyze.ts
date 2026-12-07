@@ -456,7 +456,10 @@ class Analyzer {
       direction: arrow.direction,
       attrs,
     };
-    if (label !== undefined) parsed.label = label;
+    // A label of whitespace only is none. Kept, it drew an empty label box on its line, gave a
+    // packet a callout with a blank heading, and as a `static` label hid the `animate` label of
+    // its pair.
+    if (label !== undefined && !isBlank(label)) parsed.label = label;
     return parsed;
   }
 

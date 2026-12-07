@@ -100,6 +100,17 @@ describe('resolveView', () => {
     expect(edge(2, 'db->client')).toBeUndefined();
   });
 
+  it('takes an empty static label for none, which leaves the animate label of its pair', () => {
+    const { document: doc } = parse(
+      'node a\nnode b\nstep "One" {\n  static a ..> b : ""\n  animate a --> b : "POST /orders"\n}\n',
+    );
+    const at = computeLayout(doc);
+    const labels = (showLabels: boolean) =>
+      resolveView(doc, at, 0, { showLabels }).edges.map((e) => e.label);
+    expect(labels(true)).toEqual(['POST /orders']);
+    expect(labels(false)).toEqual([undefined]);
+  });
+
   it('renders all overview edges in neutral color while preserving active step flow and static colors', () => {
     const colorDsl = `
 node a

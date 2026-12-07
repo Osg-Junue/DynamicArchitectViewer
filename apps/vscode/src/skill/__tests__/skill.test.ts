@@ -933,6 +933,14 @@ step "Fail over" {
     expect(stdout).toContain('3. User (user) → DB (db) : "Direct"');
   });
 
+  it('leaves out a label of whitespace only, which is no label', () => {
+    const text = 'node a\nnode b\nstep "S" {\n  static a ..> b : " "\n  animate b --> a : " "\n}\n';
+    const { stdout } = outline(fileWith(text));
+    expect(stdout).toContain('Static link: a (a) ..> b (b)\n');
+    expect(stdout).toContain('1. b (b) → a (a)\n');
+    expect(stdout).not.toContain('" "');
+  });
+
   it('says what each step sets in its own state without carry-over', () => {
     const { stdout } = outline(fileWith(dsl));
     expect(stdout).toContain('State in this step: db: badge "BUSY", color orange');
