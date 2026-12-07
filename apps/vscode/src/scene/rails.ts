@@ -143,7 +143,11 @@ interface Routed {
 
 const nodeLabelWidthCache = new Map<string, number>();
 
-function wrapNodeLabelMetrics(node: ResolvedNode): {
+function wrapNodeLabelMetrics(node: {
+  label: string;
+  sub?: string | undefined;
+  rect: { width: number };
+}): {
   labelW: number;
   subW: number;
   wrapped: boolean;
@@ -162,6 +166,24 @@ function wrapNodeLabelMetrics(node: ResolvedNode): {
 }
 
 /**
+ * How wide the box of a node's label and `sub` is under its station, in a cell `width` wide: no
+ * narrower than the room every station keeps, no wider than the cell. It is all a rail reads of
+ * the two texts, and so all the layout does (`RailTextReader`, which reads it at `NODE_SIZE.width`,
+ * the width of every node of a layout, where a rail reads it at the node's own width).
+ */
+export function nodeLabelBoxWidth(label: string, sub: string | undefined, width: number): number {
+  const cacheKey = `${label}\0${sub ?? ''}\0${width}`;
+  let box = nodeLabelWidthCache.get(cacheKey);
+  if (box === undefined) {
+    const { labelW, subW } = wrapNodeLabelMetrics({ label, sub, rect: { width } });
+    box = Math.min(width, Math.max(LABEL_AREA_WIDTH, labelW + 8, subW > 0 ? subW + 8 : 0));
+    if (nodeLabelWidthCache.size > 4096) nodeLabelWidthCache.clear();
+    nodeLabelWidthCache.set(cacheKey, box);
+  }
+  return box;
+}
+
+/**
  * The rectangle occupied by a node's label and sub-label below its station.
  */
 function nodeLabelRect(
@@ -170,15 +192,10 @@ function nodeLabelRect(
   station = stationRect(node.rect, node.icon),
 ): Rect {
   const bottom = station.y + station.height;
-  const cacheKey = `${node.label}\0${node.sub ?? ''}\0${node.rect.width}`;
-  let measured = nodeLabelWidthCache.get(cacheKey);
-  if (measured === undefined) {
-    const { labelW, subW } = wrapNodeLabelMetrics(node);
-    measured = Math.max(labelW + 8, subW > 0 ? subW + 8 : 0);
-    if (nodeLabelWidthCache.size > 4096) nodeLabelWidthCache.clear();
-    nodeLabelWidthCache.set(cacheKey, measured);
-  }
-  const text = Math.min(node.rect.width, Math.max(area.width, measured));
+  const text = Math.min(
+    node.rect.width,
+    Math.max(area.width, nodeLabelBoxWidth(node.label, node.sub, node.rect.width)),
+  );
   return {
     x: station.x + station.width / 2 - text / 2,
     y: bottom,

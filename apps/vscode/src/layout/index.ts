@@ -2,6 +2,7 @@ import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
 import { computeFlowLayout, type FlowParams } from './flow2d';
 import { bareLayout, type Layout } from './metrics';
+import { getRailTextReader } from './routerHook';
 
 export { countCrossings } from './links';
 export {
@@ -53,13 +54,17 @@ function shapeKey(doc: DavDocument): string {
 
 /**
  * Everything of a diagram that its layout depends on: its shape, and what changes the rails the
- * layout draws to compare arrangements: the names and `sub` under the nodes, which the rails keep
- * clear of, and the style and direction of each line. Typing a description, a caption, a badge
- * or a color changes none of it. The shape comes first, up to a line feed, which JSON never holds.
+ * layout draws to compare arrangements: the width of the box under each node that its name and
+ * `sub` take, which the rails keep clear of (a rename within that box changes nothing), and the
+ * style and direction of each line. Typing a description, a caption, a badge or a color changes
+ * none of it. The shape comes first, up to a line feed, which JSON never holds.
  */
 function drawnKey(doc: DavDocument): string {
+  // The rails read one width of a node's two texts (`RailTextReader`): most keystrokes in a
+  // label leave it as it was, and then the layout the diagram has is still its layout.
+  const read = getRailTextReader();
   return JSON.stringify([
-    doc.nodes.map((n) => [n.label, n.sub]),
+    doc.nodes.map((n) => (read ? read(n.label, n.sub) : [n.label, n.sub])),
     doc.steps.map((step) => [
       step.animations.map((a) => a.style),
       step.statics.map((s) => [s.style, s.direction]),

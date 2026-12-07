@@ -1032,6 +1032,12 @@ describe('toXml', () => {
     expect(escapeHtml('A & "B" <C>')).toBe('A &amp; &quot;B&quot; &lt;C&gt;');
   });
 
+  it('writes numbers and text with nothing to escape as they are', () => {
+    expect(toXml(h('rect', { x: 1.5, y: -2e-7, class: 'a b', d: 'M0 0L1 1' }, 'plain text'))).toBe(
+      '<rect x="1.5" y="-2e-7" class="a b" d="M0 0L1 1">plain text</rect>',
+    );
+  });
+
   it('drops characters XML does not allow', () => {
     expect(toXml(h('text', {}, 'a\u0000b\u0008c'))).toBe('<text>abc</text>');
   });

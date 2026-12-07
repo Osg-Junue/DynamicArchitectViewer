@@ -1,11 +1,12 @@
 import '../registerLayoutEvaluator';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import {
   adoptLayout,
   computeLayout,
+  NODE_SIZE,
   pendingLayout,
   planLayout,
   provisionalLayout,
@@ -41,12 +42,14 @@ describe('what a layout is remembered by', () => {
   it('works the layout out again for a new name, a second line, or a line of another style or direction', () => {
     const doc = parse(MESH).document;
     const layout = computeLayout(doc);
+    // The rails keep clear of the box under a node's station, as wide as its label and `sub`:
+    // these two edits widen it.
     const edits: Record<string, DavDocument> = {
       'a node renamed': edited(doc, (d) => {
-        firstNode(d).label += ' 2';
+        firstNode(d).label += ' with a longer name';
       }),
       'a second line under a node': edited(doc, (d) => {
-        firstNode(d).sub = `${firstNode(d).sub ?? ''} 2`;
+        firstNode(d).sub = `${firstNode(d).sub ?? ''} and a longer line`;
       }),
       'an animate line of the other style': edited(doc, (d) => {
         const a = firstAnimation(d);
@@ -88,6 +91,13 @@ describe('what a layout is remembered by', () => {
       'a badge': edited(doc, (d) => {
         firstNode(d).badge = 'NEW';
       }),
+      // The box under the station stays as wide: the rails read nothing else of the two texts.
+      'a node renamed within its box': edited(doc, (d) => {
+        firstNode(d).label = 'Webb';
+      }),
+      'a second line under a node within its box': edited(doc, (d) => {
+        firstNode(d).sub = 'Nuxt';
+      }),
       'the label of a packet': edited(doc, (d) => {
         firstAnimation(d).label = 'Renamed';
       }),
@@ -113,5 +123,16 @@ describe('what a layout is remembered by', () => {
 
     computeLayout(doc);
     expect(computeLayout(turnedAnimations)).toEqual(own);
+  });
+
+  it('lays every node out as wide as the layout key reads its texts', () => {
+    // The key holds the box of a node's label and `sub` at NODE_SIZE.width; the rails read it at
+    // the width of the node's rectangle. The two are one only while every node has that width.
+    const dir = resolve(__dirname, 'fixtures');
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.dav'))) {
+      const layout = planLayout(parse(readFileSync(resolve(dir, file), 'utf8')).document);
+      const widths = new Set(Object.values(layout.nodes).map((r) => r.width));
+      expect([...widths], file).toEqual([NODE_SIZE.width]);
+    }
   });
 });

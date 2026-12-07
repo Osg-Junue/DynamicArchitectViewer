@@ -480,9 +480,6 @@
   font-size: 11px;
   white-space: nowrap;
 }
-.doc-scope.is-carry {
-  background: color-mix(in srgb, var(--dav-accent) 22%, transparent);
-}
 .doc-matrix td {
   font-family: var(--dav-mono);
   white-space: nowrap;

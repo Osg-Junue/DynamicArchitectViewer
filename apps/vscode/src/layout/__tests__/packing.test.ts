@@ -84,4 +84,42 @@ describe('the fast packing of the search', () => {
       expect(full.candidates).toEqual(fast.candidates);
     },
   );
+
+  // `fillBoxes` keeps the boxes of the last fast solve while no box was set aside or taken back
+  // (`setActive`), and `cost` adds the unused room up from them. With `verifyCaches` both are worked
+  // out again each time and the engine throws where they differ: a write of `active` that the
+  // count of changes missed shows here.
+  it.each(files)(
+    'keeps the boxes of %s only while none was set aside or taken back',
+    (_name, file) => {
+      const doc = parse(readFileSync(file, 'utf8')).document;
+      const fast = runFullSearch(doc);
+      const verified = runFullSearch(doc, { verifyCaches: true });
+      expect(verified.layout).toEqual(fast.layout);
+      expect(verified.candidates).toEqual(fast.candidates);
+    },
+  );
+
+  it('lists the boxes again when the children of a box are all taken back after its search', () => {
+    // A copy with nothing written in it: the search of a box ends by taking its children back,
+    // and the next solve of that box must not keep the boxes it listed before.
+    const doc = parse(`node user "User" [icon: users]
+group g0 "Region 1" {
+  group g1 "Zone" {
+    node n0 "n0" [icon: queue]
+    node n1 "n1" [icon: server]
+    node n2 "n2" [icon: monitor]
+  }
+}
+group g2 like g0 "Region 2" {
+}
+step "Flow" {
+  animate user --> n0
+  animate n0 --> n1
+  animate n1 --> n2
+}`).document;
+    const fast = runFullSearch(doc);
+    const verified = runFullSearch(doc, { verifyCaches: true });
+    expect(verified.layout).toEqual(fast.layout);
+  });
 });

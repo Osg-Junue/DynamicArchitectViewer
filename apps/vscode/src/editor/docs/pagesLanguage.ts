@@ -308,7 +308,7 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
             [
               '`desc`',
               '`desc "…"`',
-              scopeChip(t, 'local'),
+              scopeChip(t),
               t(
                 '説明欄の文章。複数行は改行で連結。',
                 'Narrative text. Multiple lines join with newlines.',
@@ -317,25 +317,25 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
             [
               '`focus`',
               '`focus a, b`',
-              scopeChip(t, 'local'),
+              scopeChip(t),
               pageLink(ctx, 'focus', t('対象以外を減光', 'Dims everything else')),
             ],
             [
               '`state`',
               '`state a [...]`',
-              scopeChip(t, 'local'),
+              scopeChip(t),
               pageLink(ctx, 'state', t('見た目を変更', 'Changes appearance')),
             ],
             [
               '`animate`',
               '`animate a --> b`',
-              scopeChip(t, 'local'),
+              scopeChip(t),
               pageLink(ctx, 'animate', t('パケットを走らせる', 'Runs packets')),
             ],
             [
               '`static`',
               '`static a ..> b`',
-              scopeChip(t, 'local'),
+              scopeChip(t),
               pageLink(ctx, 'edges', t('パケットの通らない接続', 'A connection no packet travels')),
             ],
           ],
