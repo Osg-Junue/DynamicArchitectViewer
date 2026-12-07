@@ -193,6 +193,8 @@ export class Engine {
   /** For a shared box, and for each line between it and one of its groups: its number, from 1. */
   readonly isShared: Int32Array;
   readonly sharedLine: Int32Array;
+  /** The group each follower follows (`Model.followers`); -1 for a box that follows none. */
+  readonly leadOf: Int32Array;
   /** For a group drawn alike with others: each of the others, and which child stands for which. */
   readonly peers = new Map<
     number,
@@ -334,6 +336,8 @@ export class Engine {
       if (e.kind === 0 && e.cu === e.u && e.cv === e.v && !m.isGroup[e.u] && !m.isGroup[e.v])
         this.hasInnerFlow[e.lca] = 1;
     }
+    this.leadOf = new Int32Array(n).fill(-1);
+    for (const [a, list] of m.followers) for (const f of list) this.leadOf[f.target] = a;
     for (const [a, list] of m.followers) {
       const members = [
         { box: a, fromLead: new Map((m.kids[a] as number[]).map((k) => [k, k])), written: true },
@@ -1273,7 +1277,27 @@ export class Engine {
     return { l, r, lefts, rights };
   }
 
+  /**
+   * Whether the passes arrange the inside of box g: a follower is never arranged, it takes the
+   * arrangement of its leader (`reindex`).
+   */
+  arranges(g: number): boolean {
+    return this.leadOf[g] === -1;
+  }
+
+  /**
+   * Writes the places `pp`/`pm` of the children of g from its two orders, and hands them to the
+   * groups that follow g. A follower takes its arrangement from its leader whatever a pass wrote
+   * into its own orders: it is indexed from the leader of its leader, so no pass can draw a copy
+   * otherwise than its original.
+   */
   reindex(g: number): void {
+    let lead = g;
+    while ((this.leadOf[lead] as number) >= 0) lead = this.leadOf[lead] as number;
+    this.index(lead);
+  }
+
+  private index(g: number): void {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
     const pins = this.pinsOf[g];
@@ -1328,7 +1352,7 @@ export class Engine {
       this.ranks[f.target] = (this.ranks[g] as number[][]).map((r) => r.map(to));
       this.P[f.target] = P.map(to);
       this.M[f.target] = M.map(to);
-      this.reindex(f.target);
+      this.index(f.target);
     }
   }
 
@@ -1470,7 +1494,7 @@ export class Engine {
       const above = before.get(b) as number[];
       if (above.every((a) => this.rel(a, b) === ABOVE)) continue;
       const g = m.parent[b] as number;
-      if (this.layered[g] || m.isFollower[g]) continue;
+      if (this.layered[g] || !this.arranges(g)) continue;
       const P = this.P[g] as number[];
       const M = this.M[g] as number[];
       const oi = P.indexOf(b);
@@ -3051,8 +3075,7 @@ export class Engine {
 
   /** The two directions of a layered child are tried where it is placed. A folded box keeps its rows. */
   variants(c: number): number[] {
-    if (this.m.isFollower[c] || this.rowsOfGroups[c] || (this.orient[c] as number) >= 2)
-      return [-1];
+    if (!this.arranges(c) || this.rowsOfGroups[c] || (this.orient[c] as number) >= 2) return [-1];
     return this.layered[c] && this.mayTurn(c) ? [0, 1] : [-1];
   }
 
@@ -3508,7 +3531,7 @@ export class Engine {
     walk(0);
     for (const g of order) {
       const ks = this.coreKids(g);
-      if (m.isFollower[g]) continue;
+      if (!this.arranges(g)) continue;
       if (ks.length === 0) {
         this.reindex(g);
         continue;
@@ -3693,7 +3716,7 @@ export class Engine {
     const q = [0];
     for (let h = 0; h < q.length; h++) {
       const g = q[h] as number;
-      if (this.kidsOf(g).length > 0 && !m.isFollower[g] && (!only || only.has(g))) order.push(g);
+      if (this.kidsOf(g).length > 0 && this.arranges(g) && (!only || only.has(g))) order.push(g);
       for (const c of this.kidsOf(g)) if (m.isGroup[c]) q.push(c);
     }
     for (let round = 0; round < most; round++) {
@@ -3726,7 +3749,7 @@ export class Engine {
     way.reverse();
     let box = b;
     for (const c of way) {
-      if (m.isFollower[box]) break;
+      if (!this.arranges(box)) break;
       if (!this.layered[box]) {
         const P = this.P[box] as number[];
         const M = this.M[box] as number[];
@@ -3824,8 +3847,10 @@ export class Engine {
     const lines: Array<{ a: number; b: number; u: number; v: number; g: number; len: number }> = [];
     for (const e of m.edges) {
       const g = e.lca;
-      if (e.kind === 1 || e.cu === e.cv || this.layered[g]) continue;
+      if (e.kind === 1 || e.cu === e.cv || this.layered[g] || !this.arranges(g)) continue;
       if (m.isGroup[e.u] || m.isGroup[e.v] || m.phantom[e.u] || m.phantom[e.v]) continue;
+      // the places of another piece are those of its last layout, not of this one
+      if (!this.has(e.u) || !this.has(e.v)) continue;
       const dx = (this.gx[e.v] as number) - (this.gx[e.u] as number);
       const dy = (this.gy[e.v] as number) - (this.gy[e.u] as number);
       const len = e.w * (Math.abs(dx) / px + (prm.mu * Math.abs(dy)) / py);

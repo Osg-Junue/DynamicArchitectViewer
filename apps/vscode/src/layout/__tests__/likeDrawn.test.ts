@@ -316,3 +316,75 @@ step "Flow" {
     expect(likeBroken(document, computeLayout(document))).toEqual(NONE);
   });
 });
+
+describe('no pass arranges a copy otherwise than its original', () => {
+  // The copy has one long line of its own, from its first subgroup to its last.
+  const dsl = `
+group lead "Site A" {
+  group l_edge "Edge" {
+    node l_cdn "CDN" [icon: cdn]
+    node l_waf "WAF" [icon: firewall]
+  }
+  group l_app "App" {
+    node l_api "API" [icon: api]
+  }
+  group l_data "Data" {
+    node l_db "DB" [icon: database]
+  }
+  group l_store "Storage" {
+    node l_s3 "Bucket" [icon: storage]
+    node l_log "Logs" [icon: storage]
+  }
+}
+group fol like lead "Site B" {
+  group f_edge "Edge" {
+    node f_cdn "CDN" [icon: cdn]
+    node f_waf "WAF" [icon: firewall]
+  }
+  group f_app "App" {
+    node f_api "API" [icon: api]
+  }
+  group f_data "Data" {
+    node f_db "DB" [icon: database]
+  }
+  group f_store "Storage" {
+    node f_s3 "Bucket" [icon: storage]
+  }
+}
+step "Static files in site B" {
+  animate f_cdn --> f_s3
+}
+`;
+
+  it('keeps the arrangement of the leader in a follower, whatever is written into its own orders', () => {
+    const { document } = parse(dsl);
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
+    eng.arrangeAll();
+    const lead = model.ids.indexOf('lead');
+    const fol = model.ids.indexOf('fol');
+    expect(eng.arranges(lead)).toBe(true);
+    expect(eng.arranges(fol)).toBe(false);
+    const theirs = (): string[] => (eng.P[fol] as number[]).map((k) => model.ids[k] as string);
+    const asLead = theirs();
+    // a pass that forgets the follower: its last subgroup put first
+    const P = eng.P[fol] as number[];
+    const M = eng.M[fol] as number[];
+    P.unshift(P.pop() as number);
+    M.unshift(M.pop() as number);
+    eng.reindex(fol);
+    expect(theirs()).toEqual(asLead);
+  });
+
+  it('tries no line inside a copy shorter: the copy keeps the inside of its original', () => {
+    // The trial moved the copy's storage next to its edge, and the copy was no longer alike.
+    const { document } = parse(dsl);
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
+    eng.arrangeAll();
+    eng.improveAll();
+    eng.reachLines(DEFAULT_FLOW_PARAMS.reach, DEFAULT_FLOW_PARAMS.reachRounds);
+    expect(likeBroken(document, eng.finish())).toEqual(NONE);
+    expect(eng.misdrawn).toBe(0);
+  });
+});

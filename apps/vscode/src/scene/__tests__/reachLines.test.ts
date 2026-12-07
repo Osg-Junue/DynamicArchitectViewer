@@ -28,6 +28,34 @@ describe('the longest line tried shorter', () => {
     expect(measureRoutedRails(document, layout).crossings).toBe(0);
   });
 
+  it('moves nothing of the diagram when a part that nothing joins to it is added', () => {
+    // The trial measured lines by the places of the last piece laid out: with an unrelated
+    // system added, the longest line it tried was one of that system, and the data zone moved.
+    const extra = [
+      'group zz_far "Unrelated system" {',
+      ...['a', 'm', 'b'].flatMap((part, i) => [
+        `  group zz_${part} "Part ${i + 1}" {`,
+        ...[1, 2, 3, 4].map((k) => `    node zz_${part}${k} "N${k}" [icon: server]`),
+        '  }',
+      ]),
+      '}',
+      'step "Unrelated flow" {',
+      ...['a1', 'a2', 'a3', 'a4', 'm1', 'm2', 'm3', 'm4', 'b1', 'b2', 'b3'].map(
+        (id, i, all) => `  animate zz_${id} --> zz_${all[i + 1] ?? 'b4'}`,
+      ),
+      '  animate zz_a1 --> zz_b4',
+      '}',
+    ].join('\n');
+    const plus = parse(`${text}\n${extra}\n`);
+    expect(plus.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const alone = computeLayout(document);
+    const withPart = computeLayout(plus.document);
+    for (const id of Object.keys(alone.nodes))
+      expect(withPart.nodes[id], id).toEqual(alone.nodes[id]);
+    for (const id of Object.keys(alone.groups))
+      expect(withPart.groups[id], id).toEqual(alone.groups[id]);
+  });
+
   it('is what puts it there: without the trial the storage stands elsewhere', () => {
     const layout = computeFlowLayout(document, { reach: 0 });
     const cdn = layout.nodes.cdn;
