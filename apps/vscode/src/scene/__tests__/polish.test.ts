@@ -458,6 +458,77 @@ step "S" {
     expect(res.layout.nodes.d1).toMatchObject({ x: d0StartX, y: d0StartY });
   });
 
+  it('keeps like zones alike when their regions are found twins, which reach a twin twice', () => {
+    // The zones of Region 2 are written like those of Region 1, and the two regions are found
+    // twins, so a zone reaches its twin both directly and through the regions. Listed twice, the
+    // twin was swapped twice and stayed where it was, while its leader moved.
+    const dup376 = `title "dup 376"
+
+node u0 "Ext 0" [icon: users]
+node u1 "Ext 1" [icon: users]
+node u2 "Ext 2" [icon: users]
+node u3 "Ext 3" [icon: users]
+group r1 "Region 1" {
+  group a10 "AZ 0" {
+    node n100 "Node 100" [icon: queue]
+    node n101 "Node 101" [icon: queue]
+    node n102 "Node 102" [icon: server]
+  }
+  group a11 "AZ 1" {
+    node n110 "Node 110" [icon: queue]
+    node n111 "Node 111" [icon: queue]
+    node n112 "Node 112" [icon: server]
+  }
+}
+group r2 "Region 2" {
+  group a20 "AZ 0" [like: a10] {
+    node n200 "Node 200" [icon: queue]
+    node n201 "Node 201" [icon: queue]
+    node n202 "Node 202" [icon: server]
+  }
+  group a21 "AZ 1" [like: a11] {
+    node n210 "Node 210" [icon: queue]
+    node n211 "Node 211" [icon: queue]
+    node n212 "Node 212" [icon: server]
+  }
+}
+step "Flow" {
+  animate u1 --> n100
+  animate u0 --> n102
+  animate u2 --> n110
+  animate u0 --> n111
+  animate u3 --> n111
+  animate n110 --> n112
+  animate n111 --> n110
+  animate u1 --> n200
+  animate u3 --> n200
+  animate u3 --> n201
+  animate n202 --> u2
+  animate u3 --> n212
+  animate u3 --> n211
+}
+`;
+    const layout = computeLayout(parse(dup376).document);
+    // Where each kind of node stands in its zone: alike zones give the same list.
+    const cells = (zone: string, icons: Record<string, string>) => {
+      const g = layout.groups[zone];
+      expect(g, zone).toBeDefined();
+      return Object.entries(icons)
+        .map(([id, icon]) => {
+          const n = layout.nodes[id];
+          expect(n, id).toBeDefined();
+          return `${icon} ${(n?.x ?? 0) - (g?.x ?? 0)},${(n?.y ?? 0) - (g?.y ?? 0)}`;
+        })
+        .sort();
+    };
+    expect(cells('a20', { n200: 'queue', n201: 'queue', n202: 'server' })).toEqual(
+      cells('a10', { n100: 'queue', n101: 'queue', n102: 'server' }),
+    );
+    expect(cells('a21', { n210: 'queue', n211: 'queue', n212: 'server' })).toEqual(
+      cells('a11', { n110: 'queue', n111: 'queue', n112: 'server' }),
+    );
+  });
+
   it('propagates polish swaps transitively across nested 2x2 twin hierarchies (written like and auto-detected)', () => {
     const rng = (seed: number): (() => number) => {
       let a = seed >>> 0;
