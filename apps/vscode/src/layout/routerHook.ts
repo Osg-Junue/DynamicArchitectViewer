@@ -22,6 +22,23 @@ export interface RailMeasure {
   pin?: () => void;
 }
 
+/**
+ * What the router reads of a node's label and `sub`: one number, the same for any two texts it
+ * keeps its rails as clear of. The layout sees those texts through the router alone, so the
+ * layout key holds this number in their place (`drawnKey` in `layout/index.ts`).
+ */
+export type RailTextReader = (label: string, sub: string | undefined) => number;
+
+let railTextReader: RailTextReader | undefined;
+
+export function registerRailTextReader(reader: RailTextReader | undefined): void {
+  railTextReader = reader;
+}
+
+export function getRailTextReader(): RailTextReader | undefined {
+  return railTextReader;
+}
+
 /** `flow`: lines of the flow as [from, to], to measure how far they lead against their natural way. */
 export type RailEvaluator = (
   doc: DavDocument,

@@ -8,11 +8,12 @@
  *   `setLayered`, `setVariant`, `flatten`, `keep` (note and bring back), `usePiece`, `rel`,
  *   `unstacked`, `stackLike` (groups written `like` that the search left beside one another),
  *   `inside`, `alikePairs`, `hasPin`, `kidsOf`, `coreKids`, `boxesOf`, `setMembers`, `has`.
- * - Packing the fast way, from caches kept per box: `fillBoxes`, `updateX`, `rulesXFast`,
- *   `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for: `gapX`, `gapY`, `consX`,
- *   `consY`, `rulesX`, `longest` (`packing.test.ts` holds the two to the same places).
- * - Solving and judging a subtree: `solve`, `rebuildNodeIndex`; `cost`, `blockedFast`, `blocked`,
- *   `hitH`, `hitV`; `evaluate` (both), `over`.
+ * - Packing the fast way, from caches kept per box: `fillBoxes`, `setActive`, `verifyBoxes`,
+ *   `updateX`, `rulesXFast`, `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for:
+ *   `gapX`, `gapY`, `consX`, `consY`, `rulesX`, `longest` (`packing.test.ts` holds the two to the
+ *   same places).
+ * - Solving and judging a subtree: `solve`, `rebuildNodeIndex`, `indexByY`, `indexByX`; `cost`,
+ *   `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`; `evaluate` (both), `over`.
  * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
  *   `candidates`, `fitOrder`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`;
  *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the longest
@@ -31,6 +32,13 @@
  *   subtree (`lastSolveS`, `lastSolveLen`, `listBuf`). With the same boxes and no node moved,
  *   `solve` returns early and the node index (`byY*`, `byX*`, `node*Lo/Hi`) stays as it is; with the
  *   same boxes, the index is sorted again where nodes moved; otherwise it is rebuilt.
+ * - `active` is written by `setActive` alone, which counts the changes (`activeStamp`). While the
+ *   count is the one `fillBoxes` last listed the boxes of the same subtree at (`filledStamp`), it
+ *   answers "the same boxes" without walking them, and `cost` takes the unused room from what it
+ *   noted of them (`listNodes`, `emptyBuf`, `nEmpty`), exact after a fast `solve` only, where every
+ *   side is a whole number. A write of `active` past `setActive` leaves a stale list in use: the
+ *   option `verifyCaches` (tests) walks the boxes again and adds the room up box by box, and throws
+ *   where either differs.
  * - `cost` reuses what it worked out per line (`lastHit`) and the crossings (`lastCrossings`) only
  *   when it last ran on the same subtree after a fast `solve`, and no node has moved since
  *   (`lastCostValid`, `lastCostS`): `solve` clears that whenever a node moves or the boxes differ,
@@ -101,6 +109,11 @@ export interface EngineOptions {
   fastX?: boolean;
   /** Set `false` to disable the integer-gap Y packing (`updateY`, exact integer crossing checks). */
   intGapY?: boolean;
+  /**
+   * Set `true` to work out again what the caches of the fast packing answer with (the boxes of a
+   * subtree, the unused room) and throw where the two differ. Slow; for tests only.
+   */
+  verifyCaches?: boolean;
 }
 
 /**
@@ -123,7 +136,8 @@ export class Engine {
   readonly layered: Uint8Array;
   readonly orient: Uint8Array;
   readonly ranks: number[][][];
-  readonly active: Uint8Array;
+  /** Which boxes take part in the packing: written by `setActive` alone. */
+  private readonly active: Uint8Array;
   readonly gx: Float64Array;
   readonly gr: Float64Array;
   readonly gy: Float64Array;
@@ -176,11 +190,11 @@ export class Engine {
    * Whether the search may pack boxes the fast way (`updateX`, `updateY`, `rulesXFast`,
    * `blockedFast`) instead of by the full rules (`consX`, `consY`, `rulesX`, `blocked`), which
    * must give the same places: the gaps are whole numbers, and for X none is so large that the
-   * per-group cache would miss a rule; no line ends at a phantom. True with the default gaps.
+   * per-group cache would miss a rule. True with the default gaps. (No line ends at a phantom: the
+   * ids of the empty places kept for groups drawn alike cannot be written in a line.)
    */
   private readonly intGapY: boolean;
   private readonly fastX: boolean;
-  private readonly noPhantomEdges: boolean;
   /** Pre-allocated scratch buffers for hierarchical Y/X solves and zero-alloc rulesX. */
   private readonly yDirty: Uint8Array;
   private readonly yH: Float64Array;
@@ -250,6 +264,19 @@ export class Engine {
   private lastSolveS = -1;
   private lastSolveLen = -1;
   private lastSolveFast = false;
+  /** Counts the changes to `active` (`setActive`); `fillBoxes` notes the count it last listed the boxes at. */
+  private activeStamp = 0;
+  private filledStamp = -1;
+  /**
+   * Of the boxes last listed by `fillBoxes`: how many are nodes, and the groups other than the
+   * subtree's own with no active child (`emptyBuf`, `nEmpty`).
+   */
+  private listNodes = 0;
+  private readonly emptyBuf: Int32Array;
+  private nEmpty = 0;
+  /** Every box of the subtree was listed by the last `fillBoxes`: both ends of a line inside it are in `memb`. */
+  private allListed = false;
+  private readonly verifyCaches: boolean;
   private curHasSweepTurn = false;
   private lastCostValid = false;
   private lastCostS = -1;
@@ -275,6 +302,7 @@ export class Engine {
     this.orient = new Uint8Array(n);
     this.ranks = Array.from({ length: n }, () => []);
     this.active = new Uint8Array(n).fill(1);
+    this.emptyBuf = new Int32Array(n);
     this.gx = new Float64Array(n);
     this.gr = new Float64Array(n);
     this.gy = new Float64Array(n);
@@ -481,6 +509,7 @@ export class Engine {
     this.hasAnyPin = anyPin;
     this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
     this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
+    this.verifyCaches = options?.verifyCaches === true;
     this.intGapY =
       options?.intGapY !== false &&
       Number.isInteger(prm.gapLinked) &&
@@ -497,14 +526,6 @@ export class Engine {
       Number.isInteger(prm.gapPeerX) &&
       minGapX >= 0 &&
       NW + minGapX >= maxGapX;
-    let noPh = true;
-    for (let ei = 0; ei < m.edges.length; ei++) {
-      if (m.phantom[m.eU[ei] as number] || m.phantom[m.eV[ei] as number]) {
-        noPh = false;
-        break;
-      }
-    }
-    this.noPhantomEdges = noPh;
     this.yDirty = new Uint8Array(n).fill(1);
     this.yH = new Float64Array(n);
     this.yRel = new Float64Array(n);
@@ -747,9 +768,19 @@ export class Engine {
     const list = this.listBuf;
     const st = this.boxSt;
     const memb = this.memb;
+    // No box was set aside or taken back since the last fast solve of this subtree: its list,
+    // `memb` and `membId` stand as they are (only `rulesX` writes them otherwise, and it clears
+    // `lastSolveFast`).
+    if (this.lastSolveFast && s === this.lastSolveS && this.filledStamp === this.activeStamp) {
+      if (this.verifyCaches) this.verifyBoxes(s);
+      return true;
+    }
     const id = ++this.membId;
     let sameList = this.lastSolveFast && s === this.lastSolveS;
     const prevLen = this.lastSolveLen;
+    const empty = this.emptyBuf;
+    let nEmpty = 0;
+    let nodes = 0;
     let top = 0;
     let len = 0;
     st[top++] = s;
@@ -760,15 +791,52 @@ export class Engine {
       memb[g] = id;
       if (isGroup[g]) {
         const kg = kids[g] as number[];
+        const before = top;
         for (let i = 0; i < kg.length; i++) {
           const c = kg[i] as number;
           if (active[c]) st[top++] = c;
         }
+        if (top === before && g !== s) empty[nEmpty++] = g;
+      } else {
+        nodes++;
       }
     }
     if (len !== prevLen) sameList = false;
     this.listLen = len;
+    this.listNodes = nodes;
+    this.nEmpty = nEmpty;
+    this.allListed = len === ((m.tout[s] as number) - (m.tin[s] as number) + 1) >> 1;
+    this.filledStamp = this.activeStamp;
     return sameList;
+  }
+
+  /** Sets a box aside (`0`) or takes it back (`1`): the one place `active` is written. */
+  private setActive(b: number, on: 0 | 1): void {
+    if (this.active[b] === on) return;
+    this.active[b] = on;
+    this.activeStamp++;
+  }
+
+  /** `verifyCaches`: the boxes of `s` listed again, against what `fillBoxes` kept of the last list. */
+  private verifyBoxes(s: number): void {
+    const m = this.m;
+    const list = this.boxesOf(s);
+    const nodes = list.filter((b) => !m.isGroup[b]).length;
+    const empty = list.filter(
+      (b) => b !== s && m.isGroup[b] && !(m.kids[b] as number[]).some((c) => this.active[c]),
+    );
+    const kept = Array.from(this.listBuf.subarray(0, this.listLen));
+    const keptEmpty = Array.from(this.emptyBuf.subarray(0, this.nEmpty));
+    if (
+      kept.length !== list.length ||
+      kept.some((b, i) => b !== list[i] || this.memb[b] !== this.membId) ||
+      nodes !== this.listNodes ||
+      this.allListed !==
+        (list.length === ((m.tout[s] as number) - (m.tin[s] as number) + 1) >> 1) ||
+      keptEmpty.length !== empty.length ||
+      keptEmpty.some((b, i) => b !== empty[i])
+    )
+      throw new Error(`fillBoxes kept the boxes of ${m.ids[s] || 'the root'} after they changed`);
   }
 
   /**
@@ -821,11 +889,10 @@ export class Engine {
     let nFlow = 0;
     let nStill = 0;
     let needRaise = false;
+    // The lines of `rules` lie inside `s`: with every box of it listed, all of them count.
+    const allListed = this.allListed;
     for (let ri = 0; ri < rules.length; ri++) {
       const ei = rules[ri] as number;
-      const u = eU[ei] as number;
-      const v = eV[ei] as number;
-      if (memb[u] !== mId || memb[v] !== mId) continue;
       const cu = eCu[ei] as number;
       const cv = eCv[ei] as number;
       if (
@@ -834,6 +901,9 @@ export class Engine {
           : (pm[cv] as number) < (pm[cu] as number)
       )
         continue;
+      const u = eU[ei] as number;
+      const v = eV[ei] as number;
+      if (!allListed && (memb[u] !== mId || memb[v] !== mId)) continue;
       const box = eLca[ei] as number;
       if (
         layered[box] &&
@@ -1405,21 +1475,15 @@ export class Engine {
     for (const c of this.m.kids[0] as number[]) {
       const on = this.piece[c] === i;
       this.rootIso[c] = on ? 0 : 1;
-      this.active[c] = on ? 1 : 0;
+      this.setActive(c, on ? 1 : 0);
     }
     this.dirtyYGroup(0);
   }
 
   /** Arranges the top-level parts of the piece in use. */
   arrangeRoot(): void {
+    // A piece holds one top-level part at least, and the root has no border to stand on.
     const ks = this.coreKids(0);
-    if (ks.length === 0) {
-      this.P[0] = [];
-      this.M[0] = [];
-      this.layered[0] = 0;
-      this.reindex(0);
-      return;
-    }
     if (ks.every((c) => !this.m.isGroup[c])) this.arrangeLayered(0);
     else this.arrangeFree(0);
   }
@@ -1463,6 +1527,7 @@ export class Engine {
   }
 
   setMembers(list: number[]): void {
+    this.allListed = false;
     this.membId++;
     for (const b of list) this.memb[b] = this.membId;
   }
@@ -1956,68 +2021,22 @@ export class Engine {
           return;
         }
         this.lastCostValid = false;
-        const byYId = this.byYId;
-        const byYTop = this.byYTop;
-        const byYLeft = this.byYLeft;
-        const byXId = this.byXId;
-        const byXLeft = this.byXLeft;
-        const byXTop = this.byXTop;
+        // The same nodes: an order of the index is sorted again where a node moved along it, and
+        // otherwise only takes the other coordinate.
         if (nodeYChanged) {
-          insertionSortIdx(byYId, nn, gy);
-          const nodeYLo = this.nodeYLo;
-          const nodeYHi = this.nodeYHi;
-          for (let i = 0; i < nn; i++) {
-            const idY = byYId[i] as number;
-            byYTop[i] = gy[idY] as number;
-            byYLeft[i] = gx[idY] as number;
-          }
-          let loY = 0;
-          let hiY = 0;
-          let prevTop = Number.NaN;
-          for (let i = 0; i < nn; i++) {
-            const idY = byYId[i] as number;
-            const top = byYTop[i] as number;
-            if (top !== prevTop) {
-              prevTop = top;
-              const yCenter = top + CY;
-              const yFrom = yCenter - NH + 8;
-              const yTo = yCenter - 8;
-              while (loY < nn && (byYTop[loY] as number) <= yFrom) loY++;
-              while (hiY < nn && (byYTop[hiY] as number) < yTo) hiY++;
-            }
-            nodeYLo[idY] = loY;
-            nodeYHi[idY] = hiY;
-          }
+          insertionSortIdx(this.byYId, nn, gy);
+          this.indexByY(nn);
         } else {
+          const byYId = this.byYId;
+          const byYLeft = this.byYLeft;
           for (let i = 0; i < nn; i++) byYLeft[i] = gx[byYId[i] as number] as number;
         }
         if (nodeXChanged) {
-          insertionSortIdx(byXId, nn, gx);
-          const nodeXLo = this.nodeXLo;
-          const nodeXHi = this.nodeXHi;
-          for (let i = 0; i < nn; i++) {
-            const idX = byXId[i] as number;
-            byXLeft[i] = gx[idX] as number;
-            byXTop[i] = gy[idX] as number;
-          }
-          let loX = 0;
-          let hiX = 0;
-          let prevLeft = Number.NaN;
-          for (let i = 0; i < nn; i++) {
-            const idX = byXId[i] as number;
-            const left = byXLeft[i] as number;
-            if (left !== prevLeft) {
-              prevLeft = left;
-              const xCenter = left + NW / 2;
-              const xFrom = xCenter - NW + 40;
-              const xTo = xCenter - 40;
-              while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
-              while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
-            }
-            nodeXLo[idX] = loX;
-            nodeXHi[idX] = hiX;
-          }
+          insertionSortIdx(this.byXId, nn, gx);
+          this.indexByX(nn);
         } else {
+          const byXId = this.byXId;
+          const byXTop = this.byXTop;
           for (let i = 0; i < nn; i++) byXTop[i] = gy[byXId[i] as number] as number;
         }
         this.evals++;
@@ -2136,28 +2155,30 @@ export class Engine {
       sortIdxByKey(byYId, nn, gy);
       sortIdxByKey(byXId, nn, gx);
     }
+    this.indexByY(nn);
+    this.indexByX(nn);
+  }
+
+  /**
+   * From the nodes in order of their tops (`byYId`): their tops and lefts in that order, and for each
+   * node the stretch of the order whose tops lie in its band across (`nodeYLo`, `nodeYHi`).
+   */
+  private indexByY(nn: number): void {
+    const gx = this.gx;
+    const gy = this.gy;
+    const byYId = this.byYId;
     const byYTop = this.byYTop;
     const byYLeft = this.byYLeft;
-    const byXLeft = this.byXLeft;
-    const byXTop = this.byXTop;
+    const nodeYLo = this.nodeYLo;
+    const nodeYHi = this.nodeYHi;
     for (let i = 0; i < nn; i++) {
       const idY = byYId[i] as number;
       byYTop[i] = gy[idY] as number;
       byYLeft[i] = gx[idY] as number;
-      const idX = byXId[i] as number;
-      byXLeft[i] = gx[idX] as number;
-      byXTop[i] = gy[idX] as number;
     }
-    const nodeYLo = this.nodeYLo;
-    const nodeYHi = this.nodeYHi;
-    const nodeXLo = this.nodeXLo;
-    const nodeXHi = this.nodeXHi;
     let loY = 0;
     let hiY = 0;
-    let loX = 0;
-    let hiX = 0;
     let prevTop = Number.NaN;
-    let prevLeft = Number.NaN;
     for (let i = 0; i < nn; i++) {
       const idY = byYId[i] as number;
       const top = byYTop[i] as number;
@@ -2171,7 +2192,27 @@ export class Engine {
       }
       nodeYLo[idY] = loY;
       nodeYHi[idY] = hiY;
+    }
+  }
 
+  /** As `indexByY`, down: the nodes in order of their lefts (`byXId`), and their bands down. */
+  private indexByX(nn: number): void {
+    const gx = this.gx;
+    const gy = this.gy;
+    const byXId = this.byXId;
+    const byXLeft = this.byXLeft;
+    const byXTop = this.byXTop;
+    const nodeXLo = this.nodeXLo;
+    const nodeXHi = this.nodeXHi;
+    for (let i = 0; i < nn; i++) {
+      const idX = byXId[i] as number;
+      byXLeft[i] = gx[idX] as number;
+      byXTop[i] = gy[idX] as number;
+    }
+    let loX = 0;
+    let hiX = 0;
+    let prevLeft = Number.NaN;
+    for (let i = 0; i < nn; i++) {
       const idX = byXId[i] as number;
       const left = byXLeft[i] as number;
       if (left !== prevLeft) {
@@ -2215,7 +2256,8 @@ export class Engine {
     const eW = m.eW;
     const subEdges = m.subtreeEdges[s] as Int32Array;
     const subMask = m.subtreeEdgeMask[s] as Uint8Array;
-    const isGroup = m.isGroup;
+    // An end inside `s` is in `memb` when every box of `s` was listed (`fillBoxes`).
+    const allListed = this.allListed;
     const gx = this.gx;
     const gr = this.gr;
     const gy = this.gy;
@@ -2231,7 +2273,7 @@ export class Engine {
     const swStamp = this.sweepStamp;
     const hasTurn = this.curHasSweepTurn;
     const reuseGeom = this.lastCostValid && this.lastCostS === s && !hasTurn;
-    const useBlockedFast = this.fastX && this.intGapY && this.noPhantomEdges;
+    const useBlockedFast = this.fastX && this.intGapY;
     const lastHit = this.lastHit;
     const useShared = prm.useShared;
     const sharedLine = this.sharedLine;
@@ -2251,7 +2293,7 @@ export class Engine {
       const v = eV[ei] as number;
       if (mask === 19) {
         // Common fast path: both endpoints active nodes strictly inside s (inU && inV && !uGrp && !vGrp && cu!=lca && cv!=lca).
-        if (memb[u] !== mId || memb[v] !== mId) continue;
+        if (!allListed && (memb[u] !== mId || memb[v] !== mId)) continue;
         const kind = eKind[ei] as number;
         const cu = eCu[ei] as number;
         const cv = eCv[ei] as number;
@@ -2349,7 +2391,7 @@ export class Engine {
       }
       const inU = (mask & 1) !== 0;
       const inV = (mask & 2) !== 0;
-      if ((inU && memb[u] !== mId) || (inV && memb[v] !== mId)) continue;
+      if (!allListed && ((inU && memb[u] !== mId) || (inV && memb[v] !== mId))) continue;
       const kind = eKind[ei] as number;
       let ux: number;
       let uy: number;
@@ -2586,28 +2628,28 @@ export class Engine {
       }
     }
     // Unused room inside the boxes.
-    {
-      const area = this.areaBuf;
-      const list = this.listBuf;
-      const listLen = this.listLen;
-      for (let i = 0; i < listLen; i++) area[list[i] as number] = 0;
-      for (let i = 0; i < listLen; i++) {
-        const b = list[i] as number;
-        if (b === s) continue;
-        const p = m.parent[b] as number;
-        area[p] =
-          (area[p] as number) +
-          ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
-      }
+    if (this.lastSolveFast) {
+      // After a fast solve every side is a whole number, so the sums below are exact in any order:
+      // the room of each box less that of its children adds up to the subtree's own room less its
+      // nodes and its empty groups (`deadRoom` adds it up box by box).
       let dead = 0;
-      for (let i = 0; i < listLen; i++) {
-        const b = list[i] as number;
-        if (!isGroup[b] || (area[b] as number) === 0) continue;
-        dead +=
-          ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number)) -
-          (area[b] as number);
+      if (this.listLen > 1) {
+        dead =
+          ((gr[s] as number) - (gx[s] as number)) * ((gb[s] as number) - (gy[s] as number)) -
+          this.listNodes * (NW * NH);
+        const empty = this.emptyBuf;
+        for (let i = 0; i < this.nEmpty; i++) {
+          const b = empty[i] as number;
+          dead -= ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
+        }
       }
+      if (this.verifyCaches && dead !== this.deadRoom(s))
+        throw new Error(
+          `the unused room of ${m.ids[s]} is ${dead}, box by box ${this.deadRoom(s)}`,
+        );
       total += (prm.dead * dead) / (px * py);
+    } else {
+      total += (prm.dead * this.deadRoom(s)) / (px * py);
     }
     total +=
       prm.area *
@@ -2800,6 +2842,37 @@ export class Engine {
     return Math.min(a, b);
   }
 
+  /** The room inside the boxes of the last list of `s` that none of their children takes. */
+  private deadRoom(s: number): number {
+    const isGroup = this.m.isGroup;
+    const parent = this.m.parent;
+    const gx = this.gx;
+    const gr = this.gr;
+    const gy = this.gy;
+    const gb = this.gb;
+    const area = this.areaBuf;
+    const list = this.listBuf;
+    const listLen = this.listLen;
+    for (let i = 0; i < listLen; i++) area[list[i] as number] = 0;
+    for (let i = 0; i < listLen; i++) {
+      const b = list[i] as number;
+      if (b === s) continue;
+      const p = parent[b] as number;
+      area[p] =
+        (area[p] as number) +
+        ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
+    }
+    let dead = 0;
+    for (let i = 0; i < listLen; i++) {
+      const b = list[i] as number;
+      if (!isGroup[b] || (area[b] as number) === 0) continue;
+      dead +=
+        ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number)) -
+        (area[b] as number);
+    }
+    return dead;
+  }
+
   evaluate(s: number): number {
     this.solve(s);
     return this.cost(s);
@@ -2945,7 +3018,7 @@ export class Engine {
     const full = P.length < this.prm.fullSearchKids;
     const ci = this.candidates(g, c, P, full);
     const cj = this.candidates(g, c, M, full);
-    this.active[c] = 1;
+    this.setActive(c, 1);
     for (const v of this.variants(c)) {
       this.setVariant(c, v);
       const sameV = skipI >= 0 && (v < 0 || v === skipV);
@@ -3071,7 +3144,7 @@ export class Engine {
       all.filter((c) => m.connected[c]),
     );
     const iso = all.filter((c) => !m.connected[c]);
-    for (const c of all) this.active[c] = 0;
+    for (const c of all) this.setActive(c, 0);
     this.dirtyYGroup(g);
     interface State {
       P: number[];
@@ -3124,19 +3197,6 @@ export class Engine {
           beam.push(st);
           if (beam.length >= this.prm.beam) break;
         }
-      }
-      const trace = (globalThis as { __davTrace?: (t: string) => void }).__davTrace;
-      if (trace) {
-        const nm = (b: number): string => m.ids[b] as string;
-        trace(
-          `box ${nm(g) || '(root)'} + ${nm(c)}: ${next
-            .slice(0, 8)
-            .map(
-              (st) =>
-                `${st.cost.toFixed(2)} P[${st.P.map(nm).join(',')}] M[${st.M.map(nm).join(',')}]`,
-            )
-            .join('  ||  ')}`,
-        );
       }
     }
     const best = beam[0] as State;
@@ -3193,7 +3253,7 @@ export class Engine {
         }
       }
     }
-    for (const c of all) this.active[c] = 1;
+    for (const c of all) this.setActive(c, 1);
     if (folded) {
       for (const [k, o] of acrossKids) this.setVariant(k, o);
       this.layered[g] = 1;
@@ -3708,29 +3768,15 @@ export class Engine {
       const gt = top[g] as number;
       const gb = bottom[g] as number;
       const nameEnd = zoneNeededWidth(m.labels[g] as string, m.hasIcon[g] === 1) - 12;
-      let hit = false;
       for (const k of pins) {
         if (!this.active[k] || m.phantom[k]) continue;
-        const side = this.pinSide[k] as number;
         const cx = (left[k] as number) + NW / 2;
         const cy = (top[k] as number) + CY;
-        if (side === 2 || side === 3) {
-          if (
-            cx - gl < PIN_CORNER - 0.5 ||
-            gr - cx < PIN_CORNER - 0.5 ||
-            (side === 2 && cx - gl < nameEnd + PIN_CLEAR - 0.5)
-          ) {
-            hit = true;
-            break;
-          }
-        } else if (side === 0 || side === 1) {
-          if (cy < gt - 0.5 || cy > gb + 0.5) {
-            hit = true;
-            break;
-          }
+        if (this.pinAmiss(this.pinSide[k] as number, cx, cy, gl, gr, gt, gb, nameEnd)) {
+          bad.push(g);
+          break;
         }
       }
-      if (hit) bad.push(g);
     }
     return bad;
   }
@@ -3744,25 +3790,43 @@ export class Engine {
       const gr = layout.groups[m.ids[g] as string];
       if (!gr) continue;
       const nameEnd = zoneNeededWidth(m.labels[g] as string, m.hasIcon[g] === 1) - 12;
+      const right = gr.x + gr.width;
+      const bottom = gr.y + gr.height;
       for (const k of pins) {
         if (!this.active[k] || m.phantom[k]) continue;
         const rr = layout.nodes[m.ids[k] as string];
         if (!rr) continue;
         const side = this.pinSide[k] as number;
-        const cx = rr.x + NW / 2;
-        const cy = rr.y + CY;
-        if (side === 2 || side === 3) {
-          if (
-            cx - gr.x < PIN_CORNER - 0.5 ||
-            gr.x + gr.width - cx < PIN_CORNER - 0.5 ||
-            (side === 2 && cx - gr.x < nameEnd + PIN_CLEAR - 0.5)
-          )
-            return true;
-        } else if (side === 0 || side === 1) {
-          if (cy < gr.y - 0.5 || cy > gr.y + gr.height + 0.5) return true;
-        }
+        if (this.pinAmiss(side, rr.x + NW / 2, rr.y + CY, gr.x, right, gr.y, bottom, nameEnd))
+          return true;
       }
     }
+    return false;
+  }
+
+  /**
+   * Whether a node on a border of its box stands amiss (`defectivePinGroups`, `hasPinDefect`):
+   * on the top or bottom, within `PIN_CORNER` of a corner or past it, or on the top under the box's
+   * name (which ends at `nameEnd`); on the left or right, above or below the frame. `cx`, `cy` are
+   * the middle of its station; the frame spans `l` to `r` across and `t` to `b` down.
+   */
+  private pinAmiss(
+    side: number,
+    cx: number,
+    cy: number,
+    l: number,
+    r: number,
+    t: number,
+    b: number,
+    nameEnd: number,
+  ): boolean {
+    if (side === 2 || side === 3)
+      return (
+        cx - l < PIN_CORNER - 0.5 ||
+        r - cx < PIN_CORNER - 0.5 ||
+        (side === 2 && cx - l < nameEnd + PIN_CLEAR - 0.5)
+      );
+    if (side === 0 || side === 1) return cy < t - 0.5 || cy > b + 0.5;
     return false;
   }
 
@@ -4028,10 +4092,9 @@ export class Engine {
             give(0);
             if (!attempt(false)) {
               give(1);
-              if (given.length === 0 || !attempt(false)) {
-                give(0);
-                solveBoth(ancX, offX, ancY, offY);
-              }
+              // Given up: a failed attempt writes nothing, so `left`, `right`, `top` and `bottom`
+              // still hold the last solve that held, of the anchors and rules in force again.
+              if (given.length === 0 || !attempt(false)) give(0);
             }
           }
         }
@@ -4117,6 +4180,8 @@ export class Engine {
           height: (bottom[b] as number) - (top[b] as number),
         };
       } else {
+        // Every node is as wide: the layout key reads a node's texts at this width
+        // (`RailTextReader`), the rails at the width of the rectangle.
         nodes[id] = {
           x: ORIGIN.x + (left[b] as number),
           y: ORIGIN.y + (top[b] as number),

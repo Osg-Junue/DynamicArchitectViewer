@@ -304,13 +304,15 @@ describe('worker-carried rails', () => {
       const plannerMod = await import('../zonePlanner');
 
       const docA = loadFixture('09-dense-mesh');
-      // Same character set in a node label: changes layoutKey without changing shape or labelArea width,
-      // so the initial layout's route key matches docA's seeded lastFound.
+      // Same characters in a group's name: changes layoutKey without changing a rectangle the rails
+      // are routed by, so the initial layout's route key matches docA's seeded lastFound. (A node's
+      // name is read only through the box the rails keep clear of: renamed within it, the layout
+      // stays; renamed beyond it, the route key differs too.)
       const docB: DavDocument = structuredClone(docA);
-      const firstNode = docB.nodes.find((n) => n.label.length >= 2);
-      expect(firstNode).toBeDefined();
-      if (!firstNode) return;
-      firstNode.label = [...firstNode.label].reverse().join('');
+      const firstGroup = docB.groups.find((g) => g.label.length >= 2);
+      expect(firstGroup).toBeDefined();
+      if (!firstGroup) return;
+      firstGroup.label = [...firstGroup.label].reverse().join('');
 
       // Cold baseline for docB.
       layoutMod.adoptLayout('', undefined);
@@ -353,9 +355,8 @@ describe('worker-carried rails', () => {
       expect(railsMod.snapshotRouteCaches().found).toBe(seededCache);
       expect(railsMod.snapshotRouteCaches().found?.fromSeed).toBe(true);
 
-      // Same-shape edit changes layoutKey; worker crashes and falls back to #searchHere on main thread.
+      // The edit changes layoutKey; worker crashes and falls back to #searchHere on main thread.
       expect(layoutMod.pendingLayout(docB)).toBeDefined();
-      expect(layoutMod.provisionalLayout(docB)).toBeDefined();
       keepSizes.length = 0;
       let readyB = 0;
       planner.whenPlanned(docB, () => readyB++, true);

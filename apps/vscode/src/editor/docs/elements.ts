@@ -148,12 +148,9 @@ export function pageLink(ctx: DocContext, pageId: string, label: string): HTMLEl
   return link;
 }
 
-export function scopeChip(t: Translate, kind: 'carry' | 'local'): HTMLElement {
-  return html(
-    'span',
-    { class: kind === 'carry' ? 'doc-scope is-carry' : 'doc-scope' },
-    kind === 'carry' ? t('以降へ累積', 'Carries over') : t('そのステップのみ', 'This step only'),
-  );
+/** The chip that says a change holds in its step only. */
+export function scopeChip(t: Translate): HTMLElement {
+  return html('span', { class: 'doc-scope' }, t('そのステップのみ', 'This step only'));
 }
 
 export function timingBar(t: Translate): HTMLElement {

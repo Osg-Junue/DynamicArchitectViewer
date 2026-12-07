@@ -16,6 +16,7 @@ import {
   drawnBetter,
   type FlowLayoutStats,
   type Tried,
+  tooLarge,
 } from './flow/judge';
 import { buildModel, type Model } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
@@ -168,8 +169,15 @@ export function computeFlowLayout(
     best = { layout: first, stats: firstStats, drawn: firstDrawn, repair: firstRes.repair };
     judged = { first: count(firstDrawn), tried: [] };
     for (const t of others) {
-      const d = drawn(t.layout);
       const apart = (t.stats.unstacked ?? 0) - (best.stats.unstacked ?? 0);
+      // A picture that cannot be taken is not drawn: one in which more groups written `like`
+      // stand apart, or one too large against the screen, whatever its lines (`drawnBetter`).
+      const size = over(t.layout);
+      if (apart > 0 || (apart === 0 && tooLarge(size, (best.drawn as Drawn).over, prm.unseen))) {
+        judged.tried.push({ what: t.what, box: t.box, taken: false });
+        continue;
+      }
+      const d: Drawn = { lines: draw(doc, t.layout, flow), over: size };
       const taken =
         apart !== 0
           ? apart < 0

@@ -16,12 +16,28 @@ export function escapeHtml(s: string): string {
   return escapeEntities(s).replace(/"/g, '&quot;');
 }
 
+/**
+ * Anything `escapeText` or `escapeAttr` changes. Nearly every string of a scene holds none of it
+ * (a class, a path, a color), and is then written as it is, after one look instead of five.
+ */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters to look for.
+const TO_ESCAPE = /[&<>"\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u;
+
 function escapeText(s: string): string {
-  return escapeEntities(s.replace(INVALID_XML, ''));
+  return TO_ESCAPE.test(s) ? escapeEntities(s.replace(INVALID_XML, '')) : s;
 }
 
 function escapeAttr(s: string): string {
-  return escapeHtml(s.replace(INVALID_XML, ''));
+  return TO_ESCAPE.test(s) ? escapeHtml(s.replace(INVALID_XML, '')) : s;
+}
+
+/** The names found well-formed so far: a scene uses a few dozen of them, thousands of times. */
+const checkedNames = new Set<string>();
+
+function checkName(name: string, what: string): void {
+  if (checkedNames.has(name)) return;
+  if (!NAME.test(name)) throw new Error(`Invalid ${what} name: ${name}`);
+  checkedNames.add(name);
 }
 
 /**
@@ -30,12 +46,17 @@ function escapeAttr(s: string): string {
  */
 export function toXml(node: VNode): string {
   if (typeof node === 'string') return escapeText(node);
-  if (!NAME.test(node.tag)) throw new Error(`Invalid element name: ${node.tag}`);
+  checkName(node.tag, 'element');
   let out = `<${node.tag}`;
-  for (const [name, value] of Object.entries(node.attrs)) {
-    if (!NAME.test(name)) throw new Error(`Invalid attribute name: ${name}`);
-    out += ` ${name}="${escapeAttr(String(value))}"`;
+  const { attrs, children } = node;
+  for (const name of Object.keys(attrs)) {
+    checkName(name, 'attribute');
+    const value = attrs[name];
+    // A number is written in digits, a point, a sign and an exponent: nothing to escape.
+    out += ` ${name}="${typeof value === 'number' ? value : escapeAttr(String(value))}"`;
   }
-  if (node.children.length === 0) return `${out}/>`;
-  return `${out}>${node.children.map(toXml).join('')}</${node.tag}>`;
+  if (children.length === 0) return `${out}/>`;
+  out += '>';
+  for (let i = 0; i < children.length; i++) out += toXml(children[i] as VNode);
+  return `${out}</${node.tag}>`;
 }

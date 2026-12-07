@@ -117,25 +117,3 @@ export function crossingsOf(segments: readonly Segment[]): number {
 export function countCrossings(doc: DavDocument, layout: Layout): number {
   return crossingsOf(segmentsOf(linksOf(doc), layout));
 }
-
-const primaryLinksCache = new WeakMap<
-  ReadonlyArray<{ from: string; to: string; role: string }>,
-  Link[]
->();
-
-/** Crossings between straight segments of `'primary'` connections. */
-export function primaryCrossingsOf(
-  connections: ReadonlyArray<{ from: string; to: string; role: string }>,
-  layout: Pick<Layout, 'nodes'>,
-): number {
-  let primaryLinks = primaryLinksCache.get(connections);
-  if (!primaryLinks) {
-    primaryLinks = [];
-    for (let i = 0; i < connections.length; i++) {
-      const c = connections[i];
-      if (c && c.role === 'primary') primaryLinks.push([c.from, c.to]);
-    }
-    primaryLinksCache.set(connections, primaryLinks);
-  }
-  return crossingsOf(segmentsOf(primaryLinks, layout));
-}

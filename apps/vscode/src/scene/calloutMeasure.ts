@@ -257,6 +257,45 @@ export function calloutCuts(text: CalloutText): CalloutCuts {
  * it whole.
  */
 export function measureCalloutCard(packet: CalloutText): MeasuredCalloutCard | null {
+  // A step asks for the card of each of its packets many times over: to place it, to frame every
+  // phase, to time the phases and to draw it. The answer is kept with what it was worked out from.
+  const numbered = packet.stopLabel !== undefined;
+  const kept = measuredCards.get(packet);
+  if (
+    kept &&
+    kept.by === measure &&
+    kept.label === packet.label &&
+    kept.description === packet.description &&
+    kept.code === packet.code &&
+    kept.numbered === numbered
+  ) {
+    return kept.card;
+  }
+  const card = measureCard(packet);
+  measuredCards.set(packet, {
+    by: measure,
+    label: packet.label,
+    description: packet.description,
+    code: packet.code,
+    numbered,
+    card,
+  });
+  return card;
+}
+
+const measuredCards = new WeakMap<
+  CalloutText,
+  {
+    by: TextMeasure;
+    label: string | undefined;
+    description: string | undefined;
+    code: CodeBlock | undefined;
+    numbered: boolean;
+    card: MeasuredCalloutCard | null;
+  }
+>();
+
+function measureCard(packet: CalloutText): MeasuredCalloutCard | null {
   const codeSpec = packet.code ? prepareCodeSpec(packet.code) : undefined;
   const label = packet.label
     ? fitText(packet.label, CALLOUT_LABEL_SIZE, CALLOUT_MAX_TEXT_WIDTH, 'bold', measure)
