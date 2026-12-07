@@ -950,4 +950,174 @@ step "Sync" {
       withoutBadge.edges.find((e) => e.id === 'a->b')?.labelAt,
     );
   });
+
+  it('keeps other edge labels clear of animate self-loop labels in examples/07 overview', () => {
+    const ex07 = readFileSync(
+      resolve(__dirname, '../../../../../examples/07-dynamic-architect-viewer.dav'),
+      'utf8',
+    );
+    const doc = parse(ex07).document;
+    const layout = computeLayout(doc);
+    const overview = resolveView(doc, layout, null, { showLabels: true });
+    const loop = overview.edges.find((e) => e.id === 'player->player');
+    const exporter = overview.edges.find((e) => e.id === 'player->exporter');
+    expect(loop?.label && loop.labelAt).toBeTruthy();
+    expect(exporter?.label && exporter.labelAt).toBeTruthy();
+    if (loop?.label && loop.labelAt && exporter?.label && exporter.labelAt) {
+      expect(
+        rectOverlaps(
+          edgeLabelArea(loop.label, loop.labelAt),
+          edgeLabelArea(exporter.label, exporter.labelAt),
+        ),
+      ).toBe(false);
+    }
+    const loopBoxes = overview.edges
+      .filter((e) => e.from === e.to && e.label && e.labelAt)
+      .map((e) => edgeLabelArea(e.label as string, e.labelAt as NonNullable<typeof e.labelAt>));
+    expect(loopBoxes.length).toBeGreaterThan(0);
+    for (const e of overview.edges) {
+      if (e.from === e.to || !e.label || !e.labelAt) continue;
+      const box = edgeLabelArea(e.label, e.labelAt);
+      for (const loopBox of loopBoxes) {
+        expect(rectOverlaps(box, loopBox), `${e.id} "${e.label}" overlaps self-loop label`).toBe(
+          false,
+        );
+      }
+    }
+  });
+
+  it('avoids animate self-loop labels without leaking obstacles across steps', () => {
+    const dsl = [
+      'group g "Zone" {',
+      '  node a "Worker"',
+      '  node m "Middle"',
+      '  node b "Target"',
+      '}',
+      'step "With animate self-loop" {',
+      '  animate a --> m',
+      '  animate a --> a : "Phase / Parallel"',
+      '  animate a --> b : "Competing label"',
+      '}',
+      'step "Without self-loop" {',
+      '  animate a --> m',
+      '  animate a --> b : "Competing label"',
+      '}',
+    ].join('\n');
+    const doc = parse(dsl).document;
+    const layout = {
+      nodes: {
+        a: { x: 40, y: 120, width: 176, height: 112 },
+        m: { x: 250, y: 120, width: 176, height: 112 },
+        b: { x: 460, y: 120, width: 176, height: 112 },
+      },
+      groups: {
+        g: { x: 20, y: 40, width: 636, height: 212 },
+      },
+    };
+    const withLoop = resolveView(doc, layout, 0, { showLabels: true });
+    const withoutLoop = resolveView(doc, layout, 1, { showLabels: true });
+    const freshWithoutLoop = resolveView(doc, { ...layout }, 1, { showLabels: true });
+
+    const loop = withLoop.edges.find((e) => e.id === 'a->a');
+    const otherWith = withLoop.edges.find((e) => e.id === 'a->b');
+    const otherWithout = withoutLoop.edges.find((e) => e.id === 'a->b');
+    expect(loop?.label && loop.labelAt).toBeTruthy();
+    expect(otherWith?.label && otherWith.labelAt).toBeTruthy();
+    expect(otherWithout?.label && otherWithout.labelAt).toBeTruthy();
+    if (
+      loop?.label &&
+      loop.labelAt &&
+      otherWith?.label &&
+      otherWith.labelAt &&
+      otherWithout?.label &&
+      otherWithout.labelAt
+    ) {
+      const loopBox = edgeLabelArea(loop.label, loop.labelAt);
+      // Without the self-loop label, `a->b`'s label competes for the same spot above `a`'s loop.
+      expect(rectOverlaps(edgeLabelArea(otherWithout.label, otherWithout.labelAt), loopBox)).toBe(
+        true,
+      );
+      // With the animate self-loop label present, `a->b`'s label moves clear of it.
+      expect(rectOverlaps(edgeLabelArea(otherWith.label, otherWith.labelAt), loopBox)).toBe(false);
+      // Shared layout resolution for step 1 is unaffected by step 0's animate self-loop label.
+      expect(otherWithout.labelAt).toEqual(
+        freshWithoutLoop.edges.find((e) => e.id === 'a->b')?.labelAt,
+      );
+    }
+  });
+
+  it('keeps identical label coordinates for labels-off views and diagrams without self-loops', () => {
+    const withAnimateLoop = [
+      'group g "Zone" {',
+      '  node a "Worker"',
+      '  node m "Middle"',
+      '  node b "Target"',
+      '}',
+      'step "Run" {',
+      '  animate a --> m',
+      '  animate a --> a : "Phase / Parallel"',
+      '  static a --> b : "Competing label"',
+      '  animate a --> b',
+      '}',
+    ].join('\n');
+    const withoutAnimateLoopLabel = [
+      'group g "Zone" {',
+      '  node a "Worker"',
+      '  node m "Middle"',
+      '  node b "Target"',
+      '}',
+      'step "Run" {',
+      '  animate a --> m',
+      '  animate a --> a',
+      '  static a --> b : "Competing label"',
+      '  animate a --> b',
+      '}',
+    ].join('\n');
+    const layout = {
+      nodes: {
+        a: { x: 40, y: 120, width: 176, height: 112 },
+        m: { x: 250, y: 120, width: 176, height: 112 },
+        b: { x: 460, y: 120, width: 176, height: 112 },
+      },
+      groups: {
+        g: { x: 20, y: 40, width: 636, height: 212 },
+      },
+    };
+    const docA = parse(withAnimateLoop).document;
+    const docB = parse(withoutAnimateLoopLabel).document;
+    // Resolve with showLabels: true first (which moves `a->b` clear of `a->a`'s animate label),
+    // then verify labels-off still places `a->b` identically to having no animate self-loop label.
+    const labelsOnA = resolveView(docA, layout, 0, { showLabels: true });
+    const labelsOffA = resolveView(docA, layout, 0);
+    const labelsOffB = resolveView(docB, layout, 0);
+    expect(labelsOffA.edges.find((e) => e.id === 'a->b')?.labelAt).not.toEqual(
+      labelsOnA.edges.find((e) => e.id === 'a->b')?.labelAt,
+    );
+    expect(labelsOffA.edges.find((e) => e.id === 'a->b')?.labelAt).toEqual(
+      labelsOffB.edges.find((e) => e.id === 'a->b')?.labelAt,
+    );
+
+    // Diagrams without self-loops place labels at the exact same coordinates.
+    const noLoops = parse(
+      [
+        'node a "Client"',
+        'node b "Server"',
+        'step "Call" {',
+        '  static a --> b : "HTTPS"',
+        '}',
+      ].join('\n'),
+    ).document;
+    const twoNodeLayout = {
+      nodes: {
+        a: { x: 40, y: 100, width: 176, height: 112 },
+        b: { x: 360, y: 100, width: 176, height: 112 },
+      },
+      groups: {},
+    };
+    const offView = resolveView(noLoops, twoNodeLayout, 0);
+    const onView = resolveView(noLoops, twoNodeLayout, 0, { showLabels: true });
+    const labelAt = offView.edges.find((e) => e.id === 'a->b')?.labelAt;
+    expect(labelAt).toEqual({ x: 288, y: 143, anchor: 'middle' });
+    expect(onView.edges.find((e) => e.id === 'a->b')?.labelAt).toEqual(labelAt);
+  });
 });

@@ -41,7 +41,7 @@ step "The payment provider fails" {
 2. Press `Ctrl+Shift+V` (`⌘⇧V` on macOS) to open the preview beside the editor.
 3. Play the steps from the toolbar, or move between them with `←` and `→`.
 
-The Export menu in the preview toolbar saves the whole diagram as a standalone HTML file, or exports an animated SVG (with the camera following the flow, or on the whole diagram) or a still SVG — either of every step or of the step the preview shows. The documentation button next to it opens a guide to the language, with live examples.
+The Export menu in the preview toolbar saves the whole diagram as a standalone HTML file, or exports an animated SVG (with the camera following the flow, or on the whole diagram) or a still SVG — either of every step or of the step the preview shows. When **Show edge labels** is turned on in the preview, standalone HTML and still SVG exports keep edge labels enabled (animated SVG does not). The documentation button next to it opens a guide to the language, with live examples.
 
 ## Features
 

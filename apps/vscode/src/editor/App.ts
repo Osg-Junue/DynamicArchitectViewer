@@ -165,15 +165,17 @@ export function mountApp(container: HTMLElement): void {
     },
     (format, step) => {
       const exportDsl = session.valid.dsl;
+      const labels = player?.showLabels ? { labels: true } : {};
       vscodeApi.postMessage(
         format === 'html'
-          ? { type: 'exportHtml', dsl: exportDsl }
+          ? { type: 'exportHtml', dsl: exportDsl, ...labels }
           : {
               type: 'exportSvg',
               dsl: exportDsl,
               animate: format !== 'svg-still',
               camera: format === 'svg-whole' ? 'whole' : 'follow',
               step,
+              ...(format === 'svg-still' ? labels : {}),
             },
       );
     },

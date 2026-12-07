@@ -5,8 +5,17 @@ import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectContains, rectOverlaps } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { CALLOUT_GAP, measureCalloutsWith } from '../callout';
-import { placePhaseCallouts } from '../calloutPlace';
-import { pointAt, type Route } from '../geometry';
+import {
+  buildBlockedMask,
+  CALLOUT_CLEARANCE,
+  CELL,
+  cellKey,
+  lattice,
+  placePhaseCallouts,
+  RAIL_CLEARANCE,
+  sampleInRect,
+} from '../calloutPlace';
+import { expandRect, type Point, pointAt, type Route } from '../geometry';
 import {
   calloutRect,
   calmFrame,
@@ -19,6 +28,7 @@ import {
   visibleWorld,
   wholeDiagramFrame,
 } from '../index';
+import { boundsOfPoints } from '../railSamples';
 import { edgeLabelArea } from '../rails';
 import {
   buildPacket,
@@ -1012,5 +1022,336 @@ describe('exactness and determinism of accelerated callout placement', () => {
     const secondBox = computePacketCalloutBox(second);
     if (!second.calloutAt || !secondBox) throw new Error('expected placed callout');
     expect(rectOverlaps(calloutRect(secondBox), firstRect)).toBe(false);
+  });
+
+  it('marks the exact same lattice points as closed, taken, and rail-sample checks across boundaries and seeded random inputs', () => {
+    const makeSampleGrid = (
+      rails: readonly { points: readonly Point[] }[],
+    ): Map<number, Point[]> => {
+      const grid = new Map<number, Point[]>();
+      for (const s of rails) {
+        for (const p of s.points) {
+          const k = cellKey(Math.floor(p.x / CELL), Math.floor(p.y / CELL));
+          const list = grid.get(k);
+          if (list) list.push(p);
+          else grid.set(k, [p]);
+        }
+      }
+      return grid;
+    };
+
+    const referenceBlocked = (
+      rect: Rect,
+      closed: readonly Rect[],
+      taken: readonly Rect[],
+      sampleGrid: Map<number, Point[]>,
+    ): boolean => {
+      if (closed.some((area) => rectOverlaps(rect, area))) return true;
+      const spaced = expandRect(rect, CALLOUT_CLEARANCE);
+      if (taken.some((other) => rectOverlaps(spaced, other))) return true;
+      if (sampleInRect(sampleGrid, expandRect(rect, RAIL_CLEARANCE))) return true;
+      return false;
+    };
+
+    const checkMask = (
+      xs: readonly number[],
+      ys: readonly number[],
+      size: { width: number; height: number },
+      closed: readonly Rect[],
+      taken: readonly Rect[],
+      rawRails: readonly (readonly Point[])[],
+      label: string,
+    ): { blocked: number; free: number } => {
+      const rails = rawRails.map((points) => ({ points, bounds: boundsOfPoints(points) }));
+      const mask = buildBlockedMask(xs, ys, size, closed, taken, rails);
+      const stride = xs.length + 1;
+      expect(mask.length, label).toBe((ys.length + 1) * stride);
+      const sampleGrid = makeSampleGrid(rails);
+      let blocked = 0;
+      let free = 0;
+      for (let r = 0; r < ys.length; r++) {
+        const y = ys[r] as number;
+        for (let c = 0; c < xs.length; c++) {
+          const x = xs[c] as number;
+          const count = mask[r * stride + c] as number;
+          expect(count, `${label} non-negative at (${c},${r})`).toBeGreaterThanOrEqual(0);
+          const rect: Rect = { x, y, width: size.width, height: size.height };
+          const expected = referenceBlocked(rect, closed, taken, sampleGrid);
+          expect(count > 0, `${label} mismatch at (${c},${r})=(${x},${y})`).toBe(expected);
+          if (expected) blocked++;
+          else free++;
+        }
+      }
+      return { blocked, free };
+    };
+
+    // 1. lattice() matches the exact floating-point accumulation of `for (v = from; v <= to; v += 10)`.
+    for (const [from, to] of [
+      [-137.3, 84.9],
+      [-64, 64],
+      [0.1 + 0.2, 100.3],
+      [50, 40],
+    ] as const) {
+      const expected: number[] = [];
+      for (let v = from; v <= to; v += 10) expected.push(v);
+      expect(lattice(from, to)).toEqual(expected);
+    }
+
+    // 2. Empty sets, empty lattice axes, and empty-point rails.
+    const emptyXs = lattice(10, 0);
+    const emptyYs = lattice(10, 0);
+    const smallXs = lattice(-120, 40);
+    const smallYs = lattice(-80, 30);
+    const sz = { width: 83.4, height: 47.6 };
+    checkMask(
+      emptyXs,
+      smallYs,
+      sz,
+      [{ x: -200, y: -200, width: 500, height: 500 }],
+      [],
+      [],
+      'empty-x',
+    );
+    checkMask(
+      smallXs,
+      emptyYs,
+      sz,
+      [{ x: -200, y: -200, width: 500, height: 500 }],
+      [],
+      [],
+      'empty-y',
+    );
+    const emptyRes = checkMask(smallXs, smallYs, sz, [], [], [[]], 'empty-obstacles');
+    expect(emptyRes.blocked).toBe(0);
+    expect(emptyRes.free).toBe(smallXs.length * smallYs.length);
+
+    // 3. Exact-touching boundaries (===) and ±1e-9 perturbations on negative & fractional coords,
+    //    for closed (pad 0), taken (pad CALLOUT_CLEARANCE), and rail samples (pad RAIL_CLEARANCE),
+    //    including full-grid and rail-prefilter boundary points.
+    const bXs = lattice(-137.3, 12.7);
+    const bYs = lattice(-89.7, 30.3);
+    const xFirst = bXs[0] as number;
+    const xMid = bXs[Math.floor(bXs.length / 2)] as number;
+    const xLast = bXs[bXs.length - 1] as number;
+    const yFirst = bYs[0] as number;
+    const yMid = bYs[Math.floor(bYs.length / 2)] as number;
+    const yLast = bYs[bYs.length - 1] as number;
+    const eps = 1e-9;
+
+    const deltas = [-eps, 0, eps];
+    for (const d of deltas) {
+      // Closed touching left/right/top/bottom of target cell, plus zero-width/zero-height rects.
+      checkMask(
+        bXs,
+        bYs,
+        sz,
+        [
+          { x: xMid - 40, y: yMid, width: 40 + d, height: sz.height },
+          { x: xMid + sz.width + d, y: yMid, width: 40, height: sz.height },
+          { x: xMid, y: yMid - 30, width: sz.width, height: 30 + d },
+          { x: xMid, y: yMid + sz.height + d, width: sz.width, height: 30 },
+          { x: xFirst + d, y: yFirst + d, width: 0, height: sz.height },
+          { x: xLast + sz.width + d, y: yLast + sz.height + d, width: 10, height: 0 },
+        ],
+        [],
+        [],
+        `closed-boundary(${d})`,
+      );
+
+      // Taken touching expanded CALLOUT_CLEARANCE edges (and exact arithmetic t - pad + span).
+      const takenNearX = xMid - CALLOUT_CLEARANCE;
+      const takenFarX = takenNearX + (sz.width + CALLOUT_CLEARANCE * 2);
+      const takenNearY = yMid - CALLOUT_CLEARANCE;
+      const takenFarY = takenNearY + (sz.height + CALLOUT_CLEARANCE * 2);
+      checkMask(
+        bXs,
+        bYs,
+        sz,
+        [],
+        [
+          { x: takenNearX - 25, y: yMid, width: 25 + d, height: 20 },
+          { x: takenFarX + d, y: yMid, width: 25, height: 20 },
+          { x: xMid, y: takenNearY - 25, width: 20, height: 25 + d },
+          { x: xMid, y: takenFarY + d, width: 20, height: 25 },
+        ],
+        [],
+        `taken-boundary(${d})`,
+      );
+
+      // Rail samples touching RAIL_CLEARANCE edges, lattice outer prefilter bounds, and 64px CELL lines.
+      const leftBound = xFirst - RAIL_CLEARANCE;
+      const rightBound = xLast - RAIL_CLEARANCE + (sz.width + RAIL_CLEARANCE * 2);
+      const topBound = yFirst - RAIL_CLEARANCE;
+      const bottomBound = yLast - RAIL_CLEARANCE + (sz.height + RAIL_CLEARANCE * 2);
+      const railNearX = xMid - RAIL_CLEARANCE;
+      const railFarX = railNearX + (sz.width + RAIL_CLEARANCE * 2);
+      const railNearY = yMid - RAIL_CLEARANCE;
+      const railFarY = railNearY + (sz.height + RAIL_CLEARANCE * 2);
+      checkMask(
+        bXs,
+        bYs,
+        sz,
+        [],
+        [],
+        [
+          [
+            { x: leftBound + d, y: yMid + 10 },
+            { x: rightBound + d, y: yMid + 10 },
+            { x: xMid + 10, y: topBound + d },
+            { x: xMid + 10, y: bottomBound + d },
+          ],
+          [
+            { x: railNearX + d, y: yMid + 5 },
+            { x: railFarX + d, y: yMid + 5 },
+            { x: xMid + 5, y: railNearY + d },
+            { x: xMid + 5, y: railFarY + d },
+          ],
+          [
+            { x: -128 + d, y: -64 + d },
+            { x: -64 + d, y: 0 + d },
+            { x: 0 + d, y: 64 + d },
+          ],
+        ],
+        `rail-boundary(${d})`,
+      );
+    }
+
+    // 4. Overlapping obstacles covering shared cells and all 4 corners/sentinel borders.
+    const overlapRes = checkMask(
+      bXs,
+      bYs,
+      sz,
+      [
+        { x: xFirst - 50, y: yFirst - 50, width: 500, height: 500 },
+        { x: xFirst - 50, y: yFirst - 50, width: 500, height: 500 },
+        { x: xMid, y: yMid, width: 30, height: 30 },
+      ],
+      [
+        { x: xMid - 5, y: yMid - 5, width: 40, height: 40 },
+        { x: xMid, y: yMid, width: 40, height: 40 },
+      ],
+      [
+        [
+          { x: xFirst, y: yFirst },
+          { x: xMid, y: yMid },
+          { x: xLast + sz.width, y: yLast + sz.height },
+        ],
+      ],
+      'overlapping-all',
+    );
+    expect(overlapRes.blocked).toBe(bXs.length * bYs.length);
+
+    // 5. Deterministic seeded randomized equivalence across 60 trials.
+    let state = 0x5eeda11c;
+    const rand = (): number => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const range = (lo: number, hi: number): number => lo + rand() * (hi - lo);
+    const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)] as T;
+
+    let totalBlocked = 0;
+    let totalFree = 0;
+    for (let trial = 0; trial < 60; trial++) {
+      const fractional = trial % 2 === 1;
+      const snap = (v: number) => (fractional ? v : Math.round(v));
+      const fromX = snap(range(-350, 150));
+      const fromY = snap(range(-350, 150));
+      const cols = 1 + Math.floor(rand() * 28);
+      const rows = 1 + Math.floor(rand() * 28);
+      const xs = lattice(fromX, fromX + (cols - 1) * 10 + (fractional ? range(0, 9.9) : 0));
+      const ys = lattice(fromY, fromY + (rows - 1) * 10 + (fractional ? range(0, 9.9) : 0));
+      const size = { width: snap(range(20, 220)), height: snap(range(16, 150)) };
+      const minX = (xs[0] as number) - 80;
+      const maxX = (xs[xs.length - 1] as number) + size.width + 80;
+      const minY = (ys[0] as number) - 80;
+      const maxY = (ys[ys.length - 1] as number) + size.height + 80;
+
+      const closed: Rect[] = [];
+      const closedCount = Math.floor(rand() * 10);
+      for (let i = 0; i < closedCount; i++) {
+        if (rand() < 0.35) {
+          // Snap one edge onto a lattice boundary ±{−1e−9, 0, +1e−9}.
+          const tx = pick(xs);
+          const ty = pick(ys);
+          const d = pick(deltas);
+          const w = snap(range(0, 90));
+          const h = snap(range(0, 90));
+          closed.push({
+            x: rand() < 0.5 ? tx - w + d : tx + size.width + d,
+            y: rand() < 0.5 ? ty - h + d : ty + d,
+            width: w,
+            height: h,
+          });
+        } else {
+          closed.push({
+            x: snap(range(minX, maxX)),
+            y: snap(range(minY, maxY)),
+            width: snap(range(0, 140)),
+            height: snap(range(0, 120)),
+          });
+        }
+      }
+
+      const taken: Rect[] = [];
+      const takenCount = Math.floor(rand() * 6);
+      for (let i = 0; i < takenCount; i++) {
+        if (rand() < 0.35) {
+          const tx = pick(xs);
+          const ty = pick(ys);
+          const d = pick(deltas);
+          const w = snap(range(10, 110));
+          const h = snap(range(10, 80));
+          const nearX = tx - CALLOUT_CLEARANCE;
+          const farX = nearX + (size.width + CALLOUT_CLEARANCE * 2);
+          taken.push({
+            x: rand() < 0.5 ? nearX - w + d : farX + d,
+            y: ty - CALLOUT_CLEARANCE + d,
+            width: w,
+            height: h,
+          });
+        } else {
+          taken.push({
+            x: snap(range(minX, maxX)),
+            y: snap(range(minY, maxY)),
+            width: snap(range(10, 140)),
+            height: snap(range(10, 100)),
+          });
+        }
+      }
+
+      const rawRails: Point[][] = [];
+      const railCount = Math.floor(rand() * 6);
+      for (let i = 0; i < railCount; i++) {
+        const ptCount = Math.floor(rand() * 18);
+        const pts: Point[] = [];
+        for (let j = 0; j < ptCount; j++) {
+          if (rand() < 0.3) {
+            const tx = pick(xs);
+            const ty = pick(ys);
+            const d = pick(deltas);
+            const nearX = tx - RAIL_CLEARANCE;
+            const farX = nearX + (size.width + RAIL_CLEARANCE * 2);
+            const nearY = ty - RAIL_CLEARANCE;
+            const farY = nearY + (size.height + RAIL_CLEARANCE * 2);
+            pts.push({
+              x: rand() < 0.5 ? nearX + d : farX + d,
+              y: rand() < 0.5 ? nearY + d : farY + d,
+            });
+          } else {
+            pts.push({ x: snap(range(minX, maxX)), y: snap(range(minY, maxY)) });
+          }
+        }
+        rawRails.push(pts);
+      }
+
+      const res = checkMask(xs, ys, size, closed, taken, rawRails, `random-trial-${trial}`);
+      totalBlocked += res.blocked;
+      totalFree += res.free;
+    }
+    expect(totalBlocked).toBeGreaterThan(1000);
+    expect(totalFree).toBeGreaterThan(1000);
   });
 });

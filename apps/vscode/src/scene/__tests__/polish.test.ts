@@ -302,6 +302,355 @@ step "Twin view" {
     }
     expect(turned).toEqual([]);
   });
+
+  it('keeps all four nested zones aligned after polish on pol-1128', () => {
+    const pol1128 = `title "polish fuzz 1128 mode 2"
+
+node u0 "Ext 0" [icon: users]
+node u1 "Ext 1" [icon: users]
+node u2 "Ext 2" [icon: users]
+node u3 "Ext 3" [icon: users]
+group r1 "Region 1" {
+  group z1a "Zone 1a" {
+    node n1a0 "Node 1a0" [icon: queue]
+    node n1a1 "Node 1a1" [icon: cache]
+    node n1a2 "Node 1a2" [icon: server]
+    node n1a3 "Node 1a3" [icon: queue]
+  }
+  group z1b "Zone 1b" [like: z1a] {
+    node n1b0 "Node 1b0" [icon: queue]
+    node n1b1 "Node 1b1" [icon: cache]
+    node n1b2 "Node 1b2" [icon: server]
+    node n1b3 "Node 1b3" [icon: queue]
+  }
+}
+group r2 "Region 2" [like: r1] {
+  group z2a "Zone 2a" {
+    node n2a0 "Node 2a0" [icon: queue]
+    node n2a1 "Node 2a1" [icon: cache]
+    node n2a2 "Node 2a2" [icon: server]
+    node n2a3 "Node 2a3" [icon: queue]
+  }
+  group z2b "Zone 2b" {
+    node n2b0 "Node 2b0" [icon: queue]
+    node n2b1 "Node 2b1" [icon: cache]
+    node n2b2 "Node 2b2" [icon: server]
+    node n2b3 "Node 2b3" [icon: queue]
+  }
+}
+step "Flow" {
+  animate u0 --> n1a3
+  animate u3 --> n1a2
+  animate u2 --> n1a1
+  animate u3 --> n1b0
+  animate u0 --> n1b3
+  animate n1b1 --> n1b2
+  animate u1 --> n2a2
+  animate u2 --> n2a1
+  animate u1 --> n2a0
+  animate n2a0 --> n2a2
+  animate n2a0 --> n2a1
+  animate n2a0 --> n2a3
+  animate n2a3 --> u0
+  animate u2 --> n2b3
+  animate u1 --> n2b3
+  animate u0 --> n2b1
+  animate n2b2 --> n2b1
+  animate n2b3 --> n2b1
+  animate n2b0 --> n2b2
+  animate n2b0 --> u0
+}
+`;
+    const doc = parse(pol1128).document;
+    const layout = computeLayout(doc);
+
+    const relOf = (zone: string, prefix: string) => {
+      const g = layout.groups[zone];
+      expect(g, zone).toBeDefined();
+      return [0, 1, 2, 3].map((i) => {
+        const n = layout.nodes[`${prefix}${i}`];
+        expect(n, `${prefix}${i}`).toBeDefined();
+        return { x: (n?.x ?? 0) - (g?.x ?? 0), y: (n?.y ?? 0) - (g?.y ?? 0) };
+      });
+    };
+    const base = relOf('z1a', 'n1a');
+    expect(relOf('z1b', 'n1b')).toEqual(base);
+    expect(relOf('z2a', 'n2a')).toEqual(base);
+    expect(relOf('z2b', 'n2b')).toEqual(base);
+
+    // Direct check that a beneficial swap on a 2x2 nested twin hierarchy moves all 4 zones,
+    // including the 2-hop transitive follower z2b.
+    const nestedDsl = `
+group r1 "Region 1" {
+  group z1a "Zone 1a" {
+    node a0 "A0" [icon: server]
+    node a1 "A1" [icon: server]
+  }
+  group z1b "Zone 1b" [like: z1a] {
+    node b0 "B0" [icon: server]
+    node b1 "B1" [icon: server]
+  }
+}
+group r2 "Region 2" [like: r1] {
+  group z2a "Zone 2a" {
+    node c0 "C0" [icon: server]
+    node c1 "C1" [icon: server]
+  }
+  group z2b "Zone 2b" {
+    node d0 "D0" [icon: server]
+    node d1 "D1" [icon: server]
+  }
+}
+step "S" {
+  focus a0, a1, b0, b1, c0, c1, d0, d1
+}
+`;
+    const nestedDoc = parse(nestedDsl).document;
+    const nestedModel = buildModel(nestedDoc, DEFAULT_FLOW_PARAMS);
+    const startLayout = computeFlowLayout(nestedDoc, { polish: 0 });
+    const a0StartY = startLayout.nodes.a0?.y as number;
+    const a1StartY = startLayout.nodes.a1?.y as number;
+    const d0StartY = startLayout.nodes.d0?.y as number;
+    const d1StartY = startLayout.nodes.d1?.y as number;
+    const a0StartX = startLayout.nodes.a0?.x as number;
+    const a1StartX = startLayout.nodes.a1?.x as number;
+    const d0StartX = startLayout.nodes.d0?.x as number;
+    const d1StartX = startLayout.nodes.d1?.x as number;
+    const res = polishOrder(
+      nestedDoc,
+      DEFAULT_FLOW_PARAMS,
+      startLayout,
+      (lay) => ({
+        over: 1,
+        lines: {
+          crossings: lay.nodes.a0?.x === a1StartX && lay.nodes.a0?.y === a1StartY ? 0 : 2,
+          sharedCrossings: 0,
+          railBends: 0,
+          railLen: 100,
+          railLeft: 0,
+          y1: 0,
+          tangled: new Map([['a0|a1', 2]]),
+        },
+      }),
+      undefined,
+      nestedModel,
+    );
+    expect(res.taken).toBe(1);
+    expect(res.layout.nodes.a0).toMatchObject({ x: a1StartX, y: a1StartY });
+    expect(res.layout.nodes.a1).toMatchObject({ x: a0StartX, y: a0StartY });
+    expect(res.layout.nodes.b0).toMatchObject({
+      x: startLayout.nodes.b1?.x,
+      y: startLayout.nodes.b1?.y,
+    });
+    expect(res.layout.nodes.b1).toMatchObject({
+      x: startLayout.nodes.b0?.x,
+      y: startLayout.nodes.b0?.y,
+    });
+    expect(res.layout.nodes.c0).toMatchObject({
+      x: startLayout.nodes.c1?.x,
+      y: startLayout.nodes.c1?.y,
+    });
+    expect(res.layout.nodes.c1).toMatchObject({
+      x: startLayout.nodes.c0?.x,
+      y: startLayout.nodes.c0?.y,
+    });
+    expect(res.layout.nodes.d0).toMatchObject({ x: d1StartX, y: d1StartY });
+    expect(res.layout.nodes.d1).toMatchObject({ x: d0StartX, y: d0StartY });
+  });
+
+  it('keeps like zones alike when their regions are found twins, which reach a twin twice', () => {
+    // The zones of Region 2 are written like those of Region 1, and the two regions are found
+    // twins, so a zone reaches its twin both directly and through the regions. Listed twice, the
+    // twin was swapped twice and stayed where it was, while its leader moved.
+    const dup376 = `title "dup 376"
+
+node u0 "Ext 0" [icon: users]
+node u1 "Ext 1" [icon: users]
+node u2 "Ext 2" [icon: users]
+node u3 "Ext 3" [icon: users]
+group r1 "Region 1" {
+  group a10 "AZ 0" {
+    node n100 "Node 100" [icon: queue]
+    node n101 "Node 101" [icon: queue]
+    node n102 "Node 102" [icon: server]
+  }
+  group a11 "AZ 1" {
+    node n110 "Node 110" [icon: queue]
+    node n111 "Node 111" [icon: queue]
+    node n112 "Node 112" [icon: server]
+  }
+}
+group r2 "Region 2" {
+  group a20 "AZ 0" [like: a10] {
+    node n200 "Node 200" [icon: queue]
+    node n201 "Node 201" [icon: queue]
+    node n202 "Node 202" [icon: server]
+  }
+  group a21 "AZ 1" [like: a11] {
+    node n210 "Node 210" [icon: queue]
+    node n211 "Node 211" [icon: queue]
+    node n212 "Node 212" [icon: server]
+  }
+}
+step "Flow" {
+  animate u1 --> n100
+  animate u0 --> n102
+  animate u2 --> n110
+  animate u0 --> n111
+  animate u3 --> n111
+  animate n110 --> n112
+  animate n111 --> n110
+  animate u1 --> n200
+  animate u3 --> n200
+  animate u3 --> n201
+  animate n202 --> u2
+  animate u3 --> n212
+  animate u3 --> n211
+}
+`;
+    const layout = computeLayout(parse(dup376).document);
+    // Where each kind of node stands in its zone: alike zones give the same list.
+    const cells = (zone: string, icons: Record<string, string>) => {
+      const g = layout.groups[zone];
+      expect(g, zone).toBeDefined();
+      return Object.entries(icons)
+        .map(([id, icon]) => {
+          const n = layout.nodes[id];
+          expect(n, id).toBeDefined();
+          return `${icon} ${(n?.x ?? 0) - (g?.x ?? 0)},${(n?.y ?? 0) - (g?.y ?? 0)}`;
+        })
+        .sort();
+    };
+    expect(cells('a20', { n200: 'queue', n201: 'queue', n202: 'server' })).toEqual(
+      cells('a10', { n100: 'queue', n101: 'queue', n102: 'server' }),
+    );
+    expect(cells('a21', { n210: 'queue', n211: 'queue', n212: 'server' })).toEqual(
+      cells('a11', { n110: 'queue', n111: 'queue', n112: 'server' }),
+    );
+  });
+
+  it('propagates polish swaps transitively across nested 2x2 twin hierarchies (written like and auto-detected)', () => {
+    const rng = (seed: number): (() => number) => {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+    const icons = ['server', 'database', 'cache', 'queue'];
+    const makeNestedTwins = (seed: number): string => {
+      const r = rng(seed);
+      const mode = Math.floor(r() * 3);
+      const k = 2 + Math.floor(r() * 3);
+      const nExt = 2 + Math.floor(r() * 3);
+      const ic = Array.from({ length: k }, () => icons[Math.floor(r() * icons.length)] as string);
+      const out = [`title "polish fuzz ${seed} mode ${mode}"`, ''];
+      for (let i = 0; i < nExt; i++) out.push(`node u${i} "Ext ${i}" [icon: users]`);
+      const zones: string[][] = [];
+      for (const reg of [1, 2]) {
+        const like = reg === 2 && mode > 0 ? ' [like: r1]' : '';
+        out.push(`group r${reg} "Region ${reg}"${like} {`);
+        for (const z of ['a', 'b']) {
+          const inner =
+            z === 'b' && (mode === 1 || (mode === 2 && reg === 1)) ? ` [like: z${reg}a]` : '';
+          out.push(`  group z${reg}${z} "Zone ${reg}${z}"${inner} {`);
+          const ids: string[] = [];
+          for (let i = 0; i < k; i++) {
+            const id = `n${reg}${z}${i}`;
+            ids.push(id);
+            out.push(`    node ${id} "Node ${reg}${z}${i}" [icon: ${ic[i]}]`);
+          }
+          zones.push(ids);
+          out.push('  }');
+        }
+        out.push('}');
+      }
+      out.push('step "Flow" {');
+      const seen = new Set<string>();
+      const edge = (a: string, b: string) => {
+        if (a === b || seen.has(`${a}>${b}`) || seen.has(`${b}>${a}`)) return;
+        seen.add(`${a}>${b}`);
+        out.push(`  animate ${a} --> ${b}`);
+      };
+      for (const ids of zones) {
+        const m = 1 + Math.floor(r() * 3);
+        for (let j = 0; j < m; j++)
+          edge(`u${Math.floor(r() * nExt)}`, ids[Math.floor(r() * k)] as string);
+        for (let j = 0; j < k; j++)
+          if (r() < 0.5)
+            edge(ids[Math.floor(r() * k)] as string, ids[Math.floor(r() * k)] as string);
+        if (r() < 0.3) edge(ids[Math.floor(r() * k)] as string, `u${Math.floor(r() * nExt)}`);
+      }
+      out.push('}', '');
+      return out.join('\n');
+    };
+
+    const unlike = (m: ReturnType<typeof buildModel>, layout: Layout): Map<number, string[]> => {
+      const res = new Map<number, string[]>();
+      m.twinPairs.forEach((tp, i) => {
+        const ga = layout.groups[m.ids[tp.a] as string];
+        const gb = layout.groups[m.ids[tp.b] as string];
+        if (!ga || !gb) return;
+        const bad: string[] = [];
+        for (const [na, nb] of tp.nodes) {
+          const ra = layout.nodes[m.ids[na] as string];
+          const rb = layout.nodes[m.ids[nb] as string];
+          if (!ra || !rb) continue;
+          if (ra.x - ga.x !== rb.x - gb.x || ra.y - ga.y !== rb.y - gb.y)
+            bad.push(`${m.ids[na]}/${m.ids[nb]}`);
+        }
+        if (bad.length > 0) res.set(i, bad);
+      });
+      return res;
+    };
+
+    // Regression seeds across all 3 modes (0: auto-detected twins, 1: written like at both levels,
+    // 2: outer written like + inner written like in r1) plus a deterministic sweep of seeds 1..40.
+    // Seeds 92, 98, 112 exercise mode-1 swaps when outer and inner written `like` both stack.
+    const seeds = [
+      92,
+      98,
+      112,
+      1041,
+      1128,
+      2191,
+      2784,
+      3468,
+      4028,
+      5350,
+      5847,
+      ...Array.from({ length: 40 }, (_, i) => i + 1),
+    ];
+    const broken: string[] = [];
+    const modesWithSwaps = new Set<number>();
+    for (const seed of seeds) {
+      const text = makeNestedTwins(seed);
+      const doc = parse(text).document;
+      const m = buildModel(doc, DEFAULT_FLOW_PARAMS);
+      const stats: { polished?: { taken: number; swaps: string[] } } = {};
+      const after = computeFlowLayout(doc, {}, stats as never);
+      const before = computeFlowLayout(doc, { polish: 0 });
+      if ((stats.polished?.taken ?? 0) > 0) {
+        const mode = Number(/mode (\d)/.exec(text)?.[1]);
+        modesWithSwaps.add(mode);
+      }
+      const ub = unlike(m, before);
+      const ua = unlike(m, after);
+      for (const [i, bad] of ua) {
+        if (ub.has(i)) continue;
+        const tp = m.twinPairs[i] as (typeof m.twinPairs)[number];
+        broken.push(`seed ${seed} ${m.ids[tp.a]}~${m.ids[tp.b]}: ${bad.join(' ')}`);
+      }
+    }
+    expect(broken).toEqual([]);
+    // Confirm we exercised polish swaps in both auto-detected (0) and written-like (1, 2) modes.
+    expect(modesWithSwaps.has(0)).toBe(true);
+    expect(modesWithSwaps.has(1)).toBe(true);
+    expect(modesWithSwaps.has(2)).toBe(true);
+  });
 });
 
 describe('routing again only some links', () => {

@@ -662,6 +662,94 @@ describe('extension commands', () => {
       expect(host.warnings).toEqual([]);
       expect(host.written[0]).toContain('<title>Valid After Malformed</title>');
     });
+
+    it('carries labels from webview exportHtml and still exportSvg, while keeping animated SVG without labels', async () => {
+      const labeledDsl = [
+        'title "Edge Labels Export"',
+        'node api "API"',
+        'node db "DB"',
+        'step "Query" {',
+        '  animate api --> db : "SELECT 1"',
+        '}',
+      ].join('\n');
+      const labeledDoc = fakeDocument(labeledDsl, 'labels.dav');
+      host.activeTextEditor = { document: labeledDoc };
+      await run('dav.openPreview');
+
+      // HTML without labels vs with labels: true
+      host.receive({ type: 'exportHtml', dsl: labeledDsl });
+      await vi.waitFor(() => expect(host.written).toHaveLength(1));
+      host.receive({ type: 'exportHtml', dsl: labeledDsl, labels: false });
+      await vi.waitFor(() => expect(host.written).toHaveLength(2));
+      host.receive({ type: 'exportHtml', dsl: labeledDsl, labels: true });
+      await vi.waitFor(() => expect(host.written).toHaveLength(3));
+      expect(host.written[0]).not.toContain('"showLabels"');
+      expect(host.written[1]).toBe(host.written[0]);
+      expect(host.written[2]).toContain('"showLabels":true');
+
+      // Still SVG (overview and single-step) without labels vs with labels: true
+      host.receive({
+        type: 'exportSvg',
+        dsl: labeledDsl,
+        animate: false,
+        camera: 'follow',
+        step: null,
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(4));
+      host.receive({
+        type: 'exportSvg',
+        dsl: labeledDsl,
+        animate: false,
+        camera: 'follow',
+        step: null,
+        labels: false,
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(5));
+      host.receive({
+        type: 'exportSvg',
+        dsl: labeledDsl,
+        animate: false,
+        camera: 'follow',
+        step: null,
+        labels: true,
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(6));
+      host.receive({
+        type: 'exportSvg',
+        dsl: labeledDsl,
+        animate: false,
+        camera: 'follow',
+        step: 0,
+        labels: true,
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(7));
+      expect(host.written[3]).not.toContain('SELECT 1');
+      expect(host.written[4]).toBe(host.written[3]);
+      expect(host.written[5]).toContain('SELECT 1');
+      expect(host.written[6]).toContain('SELECT 1');
+      expect(host.written[6]).toContain('Step 1 / 1');
+
+      // Animated SVG ignores labels even if passed, staying byte-identical to labels omitted
+      host.receive({
+        type: 'exportSvg',
+        dsl: labeledDsl,
+        animate: true,
+        camera: 'follow',
+        step: null,
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(8));
+      host.receive({
+        type: 'exportSvg',
+        dsl: labeledDsl,
+        animate: true,
+        camera: 'follow',
+        step: null,
+        labels: true,
+      });
+      await vi.waitFor(() => expect(host.written).toHaveLength(9));
+      expect(host.written[8]).toBe(host.written[7]);
+      expect(host.written[8]).not.toContain('class="dav-edge-label"');
+    });
   });
 
   it('leaves a closed preview document out of the AI prompt', async () => {
@@ -972,6 +1060,8 @@ describe('protocol message guards', () => {
     );
     expect(isWebviewToHostMessage({ type: 'revealRange', from: 0, to: 10 })).toBe(true);
     expect(isWebviewToHostMessage({ type: 'exportHtml', dsl: 'dav 1' })).toBe(true);
+    expect(isWebviewToHostMessage({ type: 'exportHtml', dsl: 'dav 1', labels: true })).toBe(true);
+    expect(isWebviewToHostMessage({ type: 'exportHtml', dsl: 'dav 1', labels: false })).toBe(true);
     expect(
       isWebviewToHostMessage({
         type: 'exportSvg',
@@ -988,10 +1078,24 @@ describe('protocol message guards', () => {
         animate: false,
         camera: 'follow',
         step: null,
+        labels: true,
       }),
     ).toBe(true);
 
     expect(isWebviewToHostMessage(null)).toBe(false);
+    expect(isWebviewToHostMessage({ type: 'exportHtml', dsl: 'dav 1', labels: 'true' })).toBe(
+      false,
+    );
+    expect(
+      isWebviewToHostMessage({
+        type: 'exportSvg',
+        dsl: 'dav 1',
+        animate: false,
+        camera: 'follow',
+        step: null,
+        labels: 1,
+      }),
+    ).toBe(false);
     expect(isWebviewToHostMessage({ type: 'formatDocument' })).toBe(false);
     expect(isWebviewToHostMessage({ type: 'exportSvg', step: 0.5 })).toBe(false);
     expect(
