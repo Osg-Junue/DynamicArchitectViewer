@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { format, parse, refusesToFormat } from '../dsl';
-import { diagnosticLine } from '../skill/check';
+import { diagnosticLine } from '../skill/lines';
 import {
   EXIT_FAILED,
   EXIT_OK,

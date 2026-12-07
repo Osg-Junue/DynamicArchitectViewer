@@ -203,9 +203,9 @@ docs/checkout.dav: 4 nodes, 1 zones, 3 edges, 2 steps
 
 `-->` one way, `<->` both ways, `..>` and `<.>` the same drawn dashed.
 
-- Browser (browser) --> API (api) : "HTTPS"
-- API (api) --> Orders DB (db) : "SQL"
-- API (api) --> Payment provider (psp) : "Charge"
+- Browser (browser) --> API (api)
+- API (api) --> Orders DB (db)
+- API (api) --> Payment provider (psp)
 
 Entry points (nothing points at them): Browser (browser)
 End points (they point at nothing): Orders DB (db), Payment provider (psp)
@@ -221,7 +221,8 @@ Packets are listed in the order they travel. Packets with the same number and a 
 
 ### Step 2: The payment provider fails
 
-Changes from this step on: psp: badge "503", color red
+State in this step: psp: badge "503", color red
+Static link: API (api) ..> Orders DB (db) : "Pending order"
 
 1. API (api) → Payment provider (psp) : "Charge" [carries payment; red]
 ```
@@ -229,16 +230,16 @@ Changes from this step on: psp: badge "503", color red
 | Part | Says |
 | :--- | :--- |
 | Zones and nodes | Every node under its zone, with its label, ID, icon, and badge or color. A hidden node is given with the step that shows it |
-| Connections | Every edge with the labels of both ends, and the nodes that nothing points at or that point at nothing |
-| Steps | The packets of each step in the order they travel. Packets with one number and a letter, `2a` and `2b`, travel at the same time. A step also says what it changes, and which badges and colors of earlier steps still show |
-| Not part of any step | Nodes that no step touches, and edges that no packet travels along |
+| Connections | Every edge with the labels of both ends, and the nodes that nothing points at or that point at nothing. An edge that no packet travels is marked `[static only]` |
+| Steps | The packets of each step in the order they travel. Packets with one number and a letter, `2a` and `2b`, travel at the same time. A step also gives its focus, the state it sets, which holds in that step only, and its static links |
+| Not part of any step | Nodes that no step touches |
 
 | Option | Does |
 | :--- | :--- |
 | `--json` | Prints the same outline as JSON, for a script |
 | `-h`, `--help` | Shows the help |
 
-It takes one file. For a file with an error, the outline says what could be read, the errors are printed after it, and the command exits with `1`.
+It takes one file. For a file with an error, the outline says what could be read, the errors are printed after it with their line and column, and the command exits with `1`.
 
 ## Exit codes
 

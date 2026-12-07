@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { parse } from '../dsl';
 import { exportHtml, exportSvg } from '../exporter';
 import type { DavDocument, DavLocale } from '../model/types';
-import { diagnosticLine } from '../skill/check';
+import { diagnosticLine } from '../skill/lines';
 import {
   EXIT_FAILED,
   EXIT_OK,

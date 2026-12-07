@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { formatDiagnostic, parse } from '../dsl';
+import { parse } from '../dsl';
 import { synthesizedConnections } from '../model/connections';
 import { normalizeCodeIndent } from '../model/text';
 import type {
@@ -11,7 +11,7 @@ import type {
   Direction,
   LineStyle,
 } from '../model/types';
-import { oneLine } from './lines';
+import { diagnosticLine, oneLine } from './lines';
 
 /**
  * The outline bundled with the reading skill: what a `.dav` file says, worked out by the
@@ -73,8 +73,6 @@ interface Outline {
   steps: StepOutline[];
   /** Nodes that no step sends a packet to or from, links statically, focuses on or changes. */
   neverInAStep: string[];
-  /** Synthesized connections that only appear in `static` statements (no packet rides them). */
-  edgesWithoutPackets: string[];
 }
 
 interface NodeOutline {
@@ -256,10 +254,6 @@ function outlineOf(doc: DavDocument): Outline {
     unconnected: doc.nodes.filter((n) => !comesIn(n.id) && !goesOut(n.id)).map((n) => n.id),
     steps,
     neverInAStep: doc.steps.length > 0 ? doc.nodes.filter((n) => !touched(n)).map((n) => n.id) : [],
-    edgesWithoutPackets:
-      doc.steps.length > 0
-        ? connections.filter((e) => !e.animated).map((e) => `${e.from} ${arrowOf(e)} ${e.to}`)
-        : [],
   };
 }
 
@@ -309,8 +303,8 @@ function render(file: string, doc: DavDocument, outline: Outline): string {
   for (const e of outline.edges) {
     lines.push(`- ${named(e.from)} ${e.arrow} ${named(e.to)}${e.animated ? '' : ' [static only]'}`);
   }
-  const list = (title: string, ids: readonly string[], name = named) => {
-    if (ids.length > 0) lines.push(`${title}: ${ids.map(name).join(', ')}`);
+  const list = (title: string, ids: readonly string[]) => {
+    if (ids.length > 0) lines.push(`${title}: ${ids.map(named).join(', ')}`);
   };
   lines.push('');
   list('Entry points (nothing points at them)', outline.entryPoints);
@@ -353,10 +347,11 @@ function render(file: string, doc: DavDocument, outline: Outline): string {
     }
   }
 
-  if (outline.neverInAStep.length > 0 || outline.edgesWithoutPackets.length > 0) {
+  // A connection is there because a step writes it, as a packet or as a static link: only a
+  // node can be part of no step.
+  if (outline.neverInAStep.length > 0) {
     lines.push('', '## Not part of any step', '');
     list('Nodes no step touches', outline.neverInAStep);
-    list('Edges no packet rides', outline.edgesWithoutPackets, (edge) => edge);
   }
   // Each entry is one line of the outline: a label with a line break in it stays on its line,
   // and cannot pass for a heading or a line of its own.
@@ -392,8 +387,6 @@ export function runOutline(args: readonly string[], usage = USAGE): number {
   );
   // The outline still describes what could be read; the reader should know it may be partial.
   const errors = diagnostics.filter((d) => d.severity === 'error');
-  for (const d of errors) {
-    console.error(oneLine(`${file}: error ${d.code}: ${formatDiagnostic(d)}`));
-  }
+  for (const d of errors) console.error(diagnosticLine(file, text, d));
   return errors.length > 0 ? EXIT_ERRORS : EXIT_OK;
 }
