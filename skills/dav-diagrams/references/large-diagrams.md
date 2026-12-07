@@ -13,7 +13,7 @@ A diagram of about 50 nodes or more, or one of 4 zones or more with connections 
 | An arrow that points back | A reply or a way back may point left. That is expected: it reads as going back | Leave it |
 | Two zones next to each other | Zones nested in one zone stand together inside its frame, laid out there by the same rules | Nest zones that share a real boundary, such as subnets in a VPC |
 | A gateway on the edge of its zone | `[mount: border]` puts a node of a zone on the zone's border, on the side its connections leave by | Mount the node that a zone is entered or left through |
-| A label of any length | A label is one line of a fixed width: the label of a node takes about 20 Latin letters or 12 Japanese characters | Keep labels short. Put the technology in `sub`, and what a message does in `desc` |
+| A label of any length | A label has a fixed width: the label of a node takes two lines of about 20 Latin letters or 12 Japanese characters each | Keep labels short. Put the technology in `sub`, and what a message does in `desc` |
 | To see the diagram | The checker does not draw. Its lines describe the layout that the preview draws, in numbers and words | Read `--detail` and `--map`. The user sees the diagram in VS Code, and `dav export` writes an SVG of it |
 | A whole system on one canvas | A canvas reads best with up to about 100 nodes. Past that, a reader loses the thread | Split a larger system into several diagrams, by area or by scenario |
 

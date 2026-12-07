@@ -49,8 +49,8 @@ export const START_PAGES: readonly DocPage[] = [
             '2',
             t('経路をつなぐ', 'Connect them'),
             t(
-              '`a --> b` で線を引きます。矢印の形で線種が決まります。',
-              '`a --> b` draws a rail. The arrow chooses its style.',
+              '`step` の中の `animate a --> b` と `static a --> b` が線を引きます。矢印の形で線種が決まります。',
+              'Inside a `step`, `animate a --> b` and `static a --> b` draw a rail. The arrow chooses its style.',
             ),
             'edges',
             t('接続の書き方', 'Connections'),
@@ -59,8 +59,8 @@ export const START_PAGES: readonly DocPage[] = [
             '3',
             t('シナリオを書く', 'Script the steps'),
             t(
-              '`step` の中に `focus` / `state` / `animate` を並べます。',
-              'List `focus`, `state` and `animate` inside each `step`.',
+              '`step` の中に `focus` / `state` / `animate` / `static` を並べます。',
+              'List `focus`, `state`, `animate` and `static` inside each `step`.',
             ),
             'animate',
             t('アニメーション', 'Animation'),

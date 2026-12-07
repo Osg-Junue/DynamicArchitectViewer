@@ -15,7 +15,7 @@ const RESERVED_WORDS = KEYWORD_NAMES.map((w) => `\`${w}\``).join(', ');
  * Japanese. The same numbers as the table in the dav-diagrams skill; a test keeps them equal.
  */
 export const TEXT_BUDGET: ReadonlyArray<readonly [text: string, latin: string, wide: string]> = [
-  ['node label', '20', '12'],
+  ['node label, on each of its two lines', '20', '12'],
   ['node `sub`', '26', '15'],
   ['`badge`', '16', '10'],
   ['`static` label', '28', '16'],
@@ -125,7 +125,7 @@ export function buildAiPrompt(options: AiPromptOptions = {}): string {
           '- `code`: on the packets whose content matters (the request, the query, the event, the response). At least one in the diagram; one or two per step is typical. Keep example values the same across steps.',
           '- Show a status that changes with `state` and a `badge` plus `color` in the steps where it applies.',
           '- Do not invent components that the source material does not have.',
-          `- Only \`desc\` wraps. Any other text that is too long is cut off with \`…\`. What fits, in Latin letters (and in Japanese characters): ${TEXT_BUDGET.map(([name, latin, wide]) => `${name} ${latin} (${wide})`).join(', ')}.`,
+          `- Only \`desc\`, the label of a node and the name of a group wrap, the last two to two lines. Any other text that is too long is cut off with \`…\`. What fits, in Latin letters (and in Japanese characters): ${TEXT_BUDGET.map(([name, latin, wide]) => `${name} ${latin} (${wide})`).join(', ')}.`,
           '',
           '## 5. Reference Example',
         ]
@@ -182,7 +182,7 @@ export function buildAiPrompt(options: AiPromptOptions = {}): string {
           '- `code`: 中身が重要なパケット（リクエスト、クエリ、イベント、レスポンス）に付ける。図全体で最低1つ、1ステップに1〜2個が目安。例に使う値はステップをまたいで揃える。',
           '- 変化する状態は、それが当てはまるステップに `state` の `badge` と `color` で示す。',
           '- 元の資料にない構成要素を作らない。',
-          `- 折り返されるのは \`desc\` だけで、ほかの文字列は長すぎると \`…\` で切られる。収まる目安（半角英数字の文字数、括弧内は日本語の文字数）: ${TEXT_BUDGET.map(([name, latin, wide]) => `${name} ${latin}（${wide}）`).join('、')}。`,
+          `- 折り返されるのは \`desc\` と、ノードの表示名とグループ名（どちらも2行まで）だけで、ほかの文字列は長すぎると \`…\` で切られる。収まる目安（半角英数字の文字数、括弧内は日本語の文字数）: ${TEXT_BUDGET.map(([name, latin, wide]) => `${name} ${latin}（${wide}）`).join('、')}。`,
           '',
           '## 5. サンプルコード',
         ];

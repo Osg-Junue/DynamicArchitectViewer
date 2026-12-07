@@ -48,7 +48,7 @@ The Export menu in the preview toolbar saves the whole diagram as a standalone H
 - **Automatic layout.** No coordinates to maintain. [What to write to get the arrangement you want](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md).
 - **Live preview** that follows the editor. Move the cursor to highlight an element, and double-click an element to jump to its source.
 - **Playback** with step selection, play all, adjustable speed, and a still view of each step.
-- **Language support:** highlighting, diagnostics with Quick Fixes, completions for names, attributes and the 42 built-in icons, a formatter that keeps comments, and an outline.
+- **Language support:** highlighting, diagnostics with Quick Fixes, completions for names, attributes and the 60 built-in icons, a formatter that keeps comments, and an outline.
 - **Standalone HTML export.** One file that works offline, with a strict Content Security Policy. The source can be extracted from it again.
 - **SVG export for READMEs.** An animated SVG plays every step — or just the step in the preview — with the camera following the flow or kept on the whole diagram, and needs no script, so it plays as an image on GitHub and GitLab. A still SVG shows the whole diagram, either as an overview or at a single step.
 - **Command line.** The [`dav` command](https://github.com/Osg-Junue/DynamicArchitectViewer#command-line), in the npm package [`dynamic-architect-viewer-cli`](https://www.npmjs.com/package/dynamic-architect-viewer-cli), exports, checks and formats diagrams in a terminal, and keeps the SVG in a README up to date from CI.

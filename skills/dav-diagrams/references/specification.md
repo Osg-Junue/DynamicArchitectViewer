@@ -22,7 +22,7 @@ A file is UTF-8 text. Lines end with `\n` or `\r\n`. A `\r` on its own does not 
 | Keyword | `title`, `group`, `node`, `step`, `desc`, `focus`, `state`, `animate`, `static`, `true`, `false`. Keywords are lowercase and reserved: none of them can be an identifier |
 | Identifier | `[A-Za-z_][A-Za-z0-9_]*`, other than a keyword. Identifiers are case-sensitive: `Api` and `api` are two identifiers, and `Node` is an identifier, not a keyword. `code` is a keyword only at the start of a statement in an `animate` body, so `node code` declares a node named `code`; `like` is one only after the identifier of a `group`, so `node like` declares a node named `like` |
 | Number | An optional `-`, digits, and optionally `.` and more digits. Read in attribute values only so that a number where another type is expected reports `invalid-attribute-value` |
-| String | Text between double quotes, which cannot hold a line feed: one in it is a `syntax-error`, though in a file with `\n` line endings one right after a `\` is an `invalid-escape` instead. The escapes are `\"`, `\\`, `\n` (a line break) and `\t` (a tab). A description and the text of code show a line break as one; a text drawn on one line, such as a label, a `sub`, a badge or the title of code, does not break at it, and how it shows there is not defined: leave it out of such texts. Any other sequence that starts with `\` reports `invalid-escape` and is kept as written. A string that is not read, such as the value of an attribute that is ignored, is not checked |
+| String | Text between double quotes, which cannot hold a line feed: one in it is a `syntax-error`, though in a file with `\n` line endings one right after a `\` is an `invalid-escape` instead. The escapes are `\"`, `\\`, `\n` (a line break) and `\t` (a tab). A description and the text of code show a line break as one; in any other text, such as a label, a `sub`, a badge or the title of code, how it shows is not defined: leave it out of such texts. Any other sequence that starts with `\` reports `invalid-escape` and is kept as written. A string that is not read, such as the value of an attribute that is ignored, is not checked |
 | Code fence | Text between two runs of three backticks, ```` ``` ... ``` ````, on one line or over several. Its text is taken as written, without escapes, from just after the opening backticks: in ```` ```json ````, `json` is the first line of the code, not its language. The text cannot contain three backticks in a row, nor end with a backtick |
 | Arrow | `-->`, `..>`, `<->`, `<.>` |
 | Hex color | `#` followed by letters and digits, such as `#ff0000`. It is read only so that it can be reported: no attribute takes it |
@@ -330,7 +330,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `invalid-attribute-value` | Error | The value has the wrong type. The attribute is ignored |
 | `attribute-not-applicable` | Warning | A `state` attribute does not apply to its kind of target, or `mount: border` is used on a top-level node. It changes nothing on the target, though `visible: false` on `state` still keeps the `state` from emphasizing it |
 | `empty-state` | Warning | A `state` has an empty attribute block |
-| `unknown-icon` | Error | The icon is not one of the 51. A name within reach is suggested, as [Attributes](#attributes) says |
+| `unknown-icon` | Error | The icon is not one of the 60. A name within reach is suggested, as [Attributes](#attributes) says |
 | `invalid-color` | Error | The color is not one of the nine names, or `none` outside `state`, or a hex color. A name within reach is suggested, as [Attributes](#attributes) says |
 | `invalid-self-arrow` | Error | An `animate` or `static` from an endpoint to itself uses `<->` or `<.>` |
 | `invalid-escape` | Error | A string contains an escape other than `\"`, `\\`, `\n` and `\t` |
@@ -343,7 +343,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 
 - The top-of-file `dav <version>` header is removed; files begin directly with statements or comments.
 - Top-level edge statements (`a --> b`), edge `id`/`visible` attributes, and edge targets in `state` are removed.
-- `static` is added as a reserved keyword inside `step`.
+- `static` is added: a reserved keyword, and a statement inside `step`.
 - `animate` permits dashed arrows (`..>`, `<.>`).
 - `state` no longer accumulates across steps.
 - Documents without a `step` are rejected with `missing-step`.

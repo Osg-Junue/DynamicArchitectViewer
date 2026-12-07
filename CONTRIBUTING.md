@@ -60,13 +60,14 @@ The type checker catches a missing step 2 or 3, and tests catch steps 4 and 6. C
 1. Add it to `ATTRIBUTE_SCHEMA` in `src/dsl/schema.ts`, which drives validation.
 2. For a new attribute name, add it to `ATTRIBUTE_KEYS` in `src/dsl/complete.ts` and to the attribute pattern in `syntaxes/dav.tmLanguage.json`.
 3. Read it in `src/dsl/analyze.ts`, and add it to the model.
-4. Update `docs/specification.md`, the in-app docs in `src/editor/docs/`, the prompt in `src/prompt/index.ts`, and `skills/dav-diagrams/SKILL.md`.
+4. If the layout reads it, add it to `shapeKey` in `src/layout/index.ts`, or to `drawnKey` if it only changes the rails the layout draws to compare arrangements. A layout is kept under these keys, and an attribute they lack leaves an old layout in place after an edit.
+5. Update `docs/specification.md`, the in-app docs in `src/editor/docs/`, the prompt in `src/prompt/index.ts`, and `skills/dav-diagrams/SKILL.md`.
 
 Within a major version, only make [compatible changes](docs/specification.md#compatibility) to the language: every `2.x` release reads `.dav` v2 as it is.
 
 **Change the language, specification or layout guide**
 
-`npm test` and `npm run build` regenerate the files in `skills/dav-diagrams/` that come from the parser, `docs/` and `examples/`. Commit them with your change, or CI fails.
+`npm test` and `npm run build` regenerate the files in `skills/dav-diagrams/` and `skills/dav-reading/` that come from the parser, `docs/` and `examples/`. Commit them with your change, or CI fails.
 
 **Change the command line**
 
