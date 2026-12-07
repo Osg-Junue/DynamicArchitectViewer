@@ -77,6 +77,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - When nested zones are drawn alike, polishing node order inside a zone now swaps matching nodes across every nested copy together instead of leaving deeper copies out of sync.
 - Edge labels shown with the edge-labels toggle or `dav export --labels` now avoid labels on animated self-loops, so neighboring edge labels no longer overlap a self-loop's label.
 - Exporting a standalone HTML file or a still SVG from the preview's Export menu now carries the preview's "Show edge labels" toggle (animated SVG exports remain without edge labels).
+- When a zone has border-mounted nodes on its left or right edge alongside nodes on its top or bottom edge, any top or bottom node that would sit outside the frame, too close to a corner, or over the zone's name is now repaired onto the edge without altering diagrams that already have no border-pin overlap.
 
 **Documentation**
 

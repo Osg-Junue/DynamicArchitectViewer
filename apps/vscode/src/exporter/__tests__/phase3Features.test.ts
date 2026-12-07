@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
 import { computeLayout, type Layout, type Rect, rectOverlaps, stationRect } from '../../layout';
-import { zoneMinWidth } from '../../layout/metrics';
+import { CY, NW, PIN_CLEAR, PIN_CORNER } from '../../layout/flow/params';
+import { buildModel, DEFAULT_FLOW_PARAMS, Engine } from '../../layout/flow2d';
+import { zoneMinWidth, zoneNeededWidth } from '../../layout/metrics';
 import { ICON_META } from '../../model/icons';
 import { ZONE_ICON_OFFSET, ZONE_LABEL_INSET } from '../../model/text';
 import { type DavDocument, ICON_NAMES } from '../../model/types';
@@ -721,5 +723,514 @@ step "s" {
         expect(rectOverlaps(rightHeader, badge)).toBe(false);
       }
     }
+  });
+
+  it('repairs top and bottom border pins onto the rendered edge, clear of corners and header names', () => {
+    const assertAllBorderPinsValid = (dsl: string, label: string): Map<string, Set<string>> => {
+      const doc = parse(dsl).document;
+      const layout = computeLayout(doc);
+      const sidesByGroup = new Map<string, Set<string>>();
+      for (const gDecl of doc.groups) {
+        const pins = doc.nodes.filter((n) => n.mount === 'border' && n.parentId === gDecl.id);
+        if (pins.length === 0) continue;
+        const g = must(layout.groups[gDecl.id], `${label} group ${gDecl.id}`);
+        const nameEnd = zoneNeededWidth(gDecl.label, gDecl.icon !== undefined) - 12;
+        const sides = new Set<string>();
+        for (const n of pins) {
+          const rr = must(layout.nodes[n.id], `${label} ${n.id}`);
+          const cx = rr.x + NW / 2;
+          const cy = rr.y + CY;
+          const onL = Math.abs(cx - g.x) <= 0.5;
+          const onR = Math.abs(cx - (g.x + g.width)) <= 0.5;
+          const onT = Math.abs(cy - g.y) <= 0.5;
+          const onB = Math.abs(cy - (g.y + g.height)) <= 0.5;
+          const corner = (onL || onR) && (onT || onB);
+          expect(corner, `${label} ${n.id} must not sit on a corner`).toBe(false);
+          const side = onL ? 'L' : onR ? 'R' : onT ? 'T' : onB ? 'B' : '?';
+          expect(side, `${label} ${n.id} must sit on a group border`).not.toBe('?');
+          sides.add(side);
+          if (side === 'T' || side === 'B') {
+            expect(cx, `${label} ${n.id}@${side} >= left`).toBeGreaterThanOrEqual(g.x);
+            expect(cx, `${label} ${n.id}@${side} <= right`).toBeLessThanOrEqual(g.x + g.width);
+            expect(cx - g.x, `${label} ${n.id}@${side} left corner`).toBeGreaterThanOrEqual(
+              PIN_CORNER - 0.5,
+            );
+            expect(
+              g.x + g.width - cx,
+              `${label} ${n.id}@${side} right corner`,
+            ).toBeGreaterThanOrEqual(PIN_CORNER - 0.5);
+            if (side === 'T') {
+              expect(cx - g.x, `${label} ${n.id}@T clears header name`).toBeGreaterThanOrEqual(
+                nameEnd + PIN_CLEAR - 0.5,
+              );
+            }
+          } else {
+            expect(cy, `${label} ${n.id}@${side} >= top`).toBeGreaterThanOrEqual(g.y);
+            expect(cy, `${label} ${n.id}@${side} <= bottom`).toBeLessThanOrEqual(g.y + g.height);
+          }
+        }
+        sidesByGroup.set(gDecl.id, sides);
+      }
+      return sidesByGroup;
+    };
+
+    const repros: ReadonlyArray<readonly [string, string]> = [
+      [
+        'pf-209',
+        `title "pins fuzz 209"
+
+node e0 "Ext 0" [icon: cache]
+node e1 "Ext 1" [icon: server]
+group g "A service zone with a rather long name for its header" {
+  node p0 "Pin 0" [icon: gateway, mount: border]
+  node p1 "Pin 1" [icon: gateway, mount: border]
+  node p2 "Pin 2" [icon: gateway, mount: border]
+  node p3 "Pin 3" [icon: gateway, mount: border]
+  node c0 "Core 0" [icon: database]
+  node c1 "Core 1" [icon: queue]
+  node c2 "Core 2" [icon: api]
+  node c3 "Core 3" [icon: database]
+  node c4 "Core 4" [icon: storage]
+}
+step "Flow" {
+  animate p0 --> e1
+  animate p0 --> c0
+  animate e0 --> p0
+  animate p1 --> e0
+  animate p1 --> c1
+  animate p2 --> e1
+  animate c2 --> p2
+  animate p2 --> c4
+  animate e0 --> p2
+  animate p3 --> e0
+  animate c3 --> p3
+  animate c4 --> p3
+  animate p3 --> c2
+  animate c2 --> c3
+  animate c3 --> c4
+}
+`,
+      ],
+      [
+        'pf-272',
+        `title "pins fuzz 272"
+
+node e0 "Ext 0" [icon: queue]
+node e1 "Ext 1" [icon: database]
+group g "Service" {
+  node p0 "Pin 0" [icon: gateway, mount: border]
+  node p1 "Pin 1" [icon: gateway, mount: border]
+  node p2 "Pin 2" [icon: gateway, mount: border]
+  node p3 "Pin 3" [icon: gateway, mount: border]
+  node c0 "Core 0" [icon: database]
+  node c1 "Core 1" [icon: storage]
+  node c2 "Core 2" [icon: database]
+}
+step "Flow" {
+  animate p0 --> e0
+  animate p0 --> c0
+  animate p0 --> c2
+  animate p1 --> e1
+  animate p1 --> c1
+  animate p2 --> e1
+  animate p2 --> c1
+  animate p3 --> e1
+  animate p3 --> c1
+  animate e0 --> p3
+  animate e0 --> c2
+}
+`,
+      ],
+      [
+        'pf-13',
+        `title "pins fuzz 13"
+
+node e0 "Ext 0" [icon: server]
+node e1 "Ext 1" [icon: server]
+node e2 "Ext 2" [icon: server]
+group g "A service zone with a rather long name for its header" {
+  node p0 "Pin 0" [icon: gateway, mount: border]
+  node p1 "Pin 1" [icon: gateway, mount: border]
+  node p2 "Pin 2" [icon: gateway, mount: border]
+  node c0 "Core 0" [icon: cache]
+  node c1 "Core 1" [icon: function]
+}
+step "Flow" {
+  animate p0 --> e2
+  animate p0 --> c0
+  animate p0 --> c1
+  animate e1 --> p0
+  animate p1 --> e1
+  animate c0 --> p1
+  animate e0 --> p2
+  animate p2 --> c1
+  animate c0 --> c1
+  animate e1 --> c1
+  animate e2 --> c1
+  animate e0 --> e1
+  animate e1 --> e2
+}
+`,
+      ],
+      [
+        'pf-51',
+        `title "pins fuzz 51"
+
+node e0 "Ext 0" [icon: cache]
+node e1 "Ext 1" [icon: cache]
+group g "A service zone with a rather long name for its header" {
+  node p0 "Pin 0" [icon: gateway, mount: border]
+  node p1 "Pin 1" [icon: gateway, mount: border]
+  node c0 "Core 0" [icon: queue]
+  node c1 "Core 1" [icon: cache]
+  node c2 "Core 2" [icon: storage]
+}
+step "Flow" {
+  animate e1 --> p0
+  animate p0 --> c1
+  animate p0 --> c0
+  animate p0 --> c2
+  animate p1 --> e1
+  animate c0 --> p1
+  animate p1 --> c1
+  animate c0 --> c1
+  animate c1 --> c2
+  animate e0 --> e1
+}
+`,
+      ],
+    ];
+
+    for (const [name, dsl] of repros) {
+      const sides = must(assertAllBorderPinsValid(dsl, name).get('g'), `${name} sides`);
+      expect(
+        (sides.has('T') || sides.has('B')) && (sides.has('L') || sides.has('R')),
+        `${name} exercises both horizontal and vertical border pins`,
+      ).toBe(true);
+    }
+
+    // Regression guards: defect-free diagrams must remain byte-for-byte identical to base c0c30c2
+    // (no over-constraining multi-pin sides as in p-180, no candidate flip as in p-58 and p-2575).
+    const p180 = `title "r1-4 pins 180"
+
+node e0 "Ext 0" [icon: function]
+node e1 "Ext 1" [icon: server]
+node e2 "Ext 2" [icon: database]
+group g "A service zone with a rather long name for its header" {
+  node gp0 "Pin g0" [icon: gateway, mount: border]
+  node gp1 "Pin g1" [icon: gateway, mount: border]
+  node gp2 "Pin g2" [icon: gateway, mount: border]
+  node gc0 "Core g0" [icon: server]
+  node gc1 "Core g1" [icon: cache]
+  node gc2 "Core g2" [icon: function]
+  node gc3 "Core g3" [icon: function]
+}
+step "Flow" {
+  animate e1 --> gp0
+  animate gp0 --> gc0
+  animate gp1 --> e0
+  animate gc3 --> gp1
+  animate gp1 --> gc1
+  animate gp1 --> gc0
+  animate e1 --> gp2
+  animate gp2 --> gc2
+  animate gp2 --> gc3
+  animate gc0 --> gc1
+  animate gc1 --> gc2
+  animate gc2 --> gc3
+  animate e0 --> gc3
+  animate e2 --> gc0
+  animate e1 --> e2
+}
+`;
+    expect(computeLayout(parse(p180).document)).toEqual({
+      nodes: {
+        e2: { x: 40, y: 326, width: 176, height: 118 },
+        e1: { x: 40, y: 488, width: 176, height: 118 },
+        e0: { x: 731, y: 40, width: 176, height: 118 },
+        gc3: { x: 709, y: 356, width: 176, height: 118 },
+        gc2: { x: 1345, y: 356, width: 176, height: 118 },
+        gc1: { x: 1133, y: 356, width: 176, height: 118 },
+        gc0: { x: 921, y: 356, width: 176, height: 118 },
+        gp2: { x: 264, y: 488, width: 176, height: 118 },
+        gp1: { x: 731, y: 224, width: 176, height: 118 },
+        gp0: { x: 264, y: 356, width: 176, height: 118 },
+      },
+      groups: { g: { x: 352, y: 274, width: 1185, height: 348 } },
+    });
+
+    const p58 = `title "r1-4 pins 58"
+
+node e0 "Ext 0" [icon: storage]
+node e1 "Ext 1" [icon: queue]
+node e2 "Ext 2" [icon: monitor]
+node e3 "Ext 3" [icon: monitor]
+group g "Service" {
+  node gp0 "Pin g0" [icon: gateway, mount: border]
+  node gp1 "Pin g1" [icon: gateway, mount: border]
+  node gp2 "Pin g2" [icon: gateway, mount: border]
+  node gp3 "Pin g3" [icon: gateway, mount: border]
+  node gc0 "Core g0" [icon: storage]
+  node gc1 "Core g1" [icon: database]
+}
+group h "Service" [like: g] {
+  node hp0 "Pin h0" [icon: gateway, mount: border]
+  node hp1 "Pin h1" [icon: gateway, mount: border]
+  node hp2 "Pin h2" [icon: gateway, mount: border]
+  node hp3 "Pin h3" [icon: gateway, mount: border]
+  node hc0 "Core h0" [icon: storage]
+  node hc1 "Core h1" [icon: database]
+}
+step "Flow" {
+  animate gp0 --> e2
+  animate gp0 --> gc1
+  animate gp0 --> gc0
+  animate e3 --> gp0
+  animate gp1 --> e3
+  animate gc1 --> gp1
+  animate gc0 --> gp1
+  animate e1 --> gp1
+  animate gp2 --> e0
+  animate gp2 --> gc1
+  animate e3 --> gp2
+  animate gp3 --> e3
+  animate gp3 --> gc0
+  animate gp3 --> gc1
+  animate hp0 --> e2
+  animate hp0 --> hc1
+  animate hp0 --> hc0
+  animate e3 --> hp0
+  animate hp1 --> e3
+  animate hc1 --> hp1
+  animate hc0 --> hp1
+  animate e1 --> hp1
+  animate hp2 --> e0
+  animate hp2 --> hc1
+  animate e3 --> hp2
+  animate hp3 --> e3
+  animate hp3 --> hc0
+  animate hp3 --> hc1
+  animate e0 --> gc1
+  animate e1 --> gc1
+  animate e2 --> gc0
+  animate e3 --> gc1
+  animate e0 --> e1
+  animate e1 --> e2
+}
+`;
+    expect(computeLayout(parse(p58).document)).toEqual({
+      nodes: {
+        e3: { x: 345, y: 786, width: 176, height: 118 },
+        e2: { x: 345, y: 40, width: 176, height: 118 },
+        e1: { x: 40, y: 356, width: 176, height: 118 },
+        e0: { x: 557, y: 786, width: 176, height: 118 },
+        hc1: { x: 557, y: 1366, width: 176, height: 118 },
+        hc0: { x: 557, y: 970, width: 176, height: 118 },
+        hp3: { x: 345, y: 1366, width: 176, height: 118 },
+        hp2: { x: 345, y: 1234, width: 176, height: 118 },
+        hp1: { x: 345, y: 1102, width: 176, height: 118 },
+        hp0: { x: 345, y: 970, width: 176, height: 118 },
+        gc1: { x: 557, y: 620, width: 176, height: 118 },
+        gc0: { x: 557, y: 224, width: 176, height: 118 },
+        gp3: { x: 345, y: 620, width: 176, height: 118 },
+        gp2: { x: 345, y: 488, width: 176, height: 118 },
+        gp1: { x: 345, y: 356, width: 176, height: 118 },
+        gp0: { x: 345, y: 224, width: 176, height: 118 },
+      },
+      groups: {
+        h: { x: 433, y: 936, width: 316, height: 564 },
+        g: { x: 433, y: 190, width: 316, height: 564 },
+      },
+    });
+
+    const p2575 = `title "r1-4 pins 2575"
+
+node e0 "Ext 0" [icon: storage]
+node e1 "Ext 1" [icon: queue]
+node e2 "Ext 2" [icon: cache]
+node e3 "Ext 3" [icon: server]
+group g "A service zone with a rather long name for its header" [icon: cloud] {
+  node gp0 "Pin g0" [icon: gateway, mount: border]
+  node gp1 "Pin g1" [icon: gateway, mount: border]
+  node gp2 "Pin g2" [icon: gateway, mount: border]
+  node gp3 "Pin g3" [icon: gateway, mount: border]
+  node gp4 "Pin g4" [icon: gateway, mount: border]
+  node gc0 "Core g0" [icon: function]
+}
+step "Flow" {
+  animate gp0 --> e1
+  animate gp0 --> gc0
+  animate e0 --> gp0
+  animate gp1 --> e3
+  animate gp1 --> gc0
+  animate e0 --> gp2
+  animate gp2 --> gc0
+  animate gp3 --> e0
+  animate gc0 --> gp3
+  animate gp4 --> e2
+  animate gp4 --> gc0
+}
+`;
+    expect(computeLayout(parse(p2575).document)).toEqual({
+      nodes: {
+        e3: { x: 753, y: 504, width: 176, height: 118 },
+        e2: { x: 965, y: 504, width: 176, height: 118 },
+        e1: { x: 1189, y: 74, width: 176, height: 118 },
+        e0: { x: 40, y: 74, width: 176, height: 118 },
+        gc0: { x: 965, y: 206, width: 176, height: 118 },
+        gp4: { x: 965, y: 338, width: 176, height: 118 },
+        gp3: { x: 264, y: 206, width: 176, height: 118 },
+        gp2: { x: 965, y: 74, width: 176, height: 118 },
+        gp1: { x: 753, y: 338, width: 176, height: 118 },
+        gp0: { x: 753, y: 74, width: 176, height: 118 },
+      },
+      groups: { g: { x: 352, y: 124, width: 805, height: 264 } },
+    });
+
+    // Deterministic multi-kind fuzz (single, nested, two groups, like twins, subgroup) confirming
+    // 0 defects remaining and 0 drift on defect-free solves.
+    const rng = (seed: number): (() => number) => {
+      let a = seed >>> 0;
+      return () => {
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+    const icons = ['server', 'database', 'cache', 'queue', 'function', 'api', 'monitor', 'storage'];
+    const longHeader = 'A service zone with a rather long name for its header';
+    const makeMultiKind = (seed: number): string => {
+      const r = rng(seed * 7919 + 13);
+      const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T;
+      const kind = seed % 5;
+      const nExt = 2 + Math.floor(r() * 3);
+      const out: string[] = [`title "pins fuzz ${seed}"`, ''];
+      for (let i = 0; i < nExt; i++) out.push(`node e${i} "Ext ${i}" [icon: ${pick(icons)}]`);
+      const edges: Array<[string, string]> = [];
+      const seen = new Set<string>();
+      const edge = (a: string, b: string) => {
+        if (a === b || seen.has(`${a}>${b}`) || seen.has(`${b}>${a}`)) return;
+        seen.add(`${a}>${b}`);
+        edges.push([a, b]);
+      };
+      const header = (id: string): string => {
+        const lk = Math.floor(r() * 4);
+        const label = lk === 0 ? 'Service' : lk === 1 ? longHeader : lk === 2 ? '' : longHeader;
+        return `group ${id} "${label}"${lk === 3 ? ' [icon: cloud]' : ''} {`;
+      };
+      const body = (g: string, nPin: number, nCore: number, indent: string, sub: boolean): void => {
+        for (let i = 0; i < nPin; i++)
+          out.push(`${indent}node ${g}p${i} "Pin ${g}${i}" [icon: gateway, mount: border]`);
+        for (let i = 0; i < nCore; i++)
+          out.push(`${indent}node ${g}c${i} "Core ${g}${i}" [icon: ${pick(icons)}]`);
+        if (sub) {
+          out.push(`${indent}group ${g}s "Inner" {`);
+          out.push(`${indent}  node ${g}s0 "Inner 0" [icon: database]`);
+          out.push(`${indent}  node ${g}s1 "Inner 1" [icon: cache]`);
+          out.push(`${indent}}`);
+        }
+        for (let i = 0; i < nPin; i++) {
+          const p = `${g}p${i}`;
+          const e = `e${Math.floor(r() * nExt)}`;
+          if (r() < 0.5) edge(e, p);
+          else edge(p, e);
+          const k = 1 + Math.floor(r() * 3);
+          for (let j = 0; j < k; j++) {
+            const c =
+              sub && r() < 0.3 ? `${g}s${Math.floor(r() * 2)}` : `${g}c${Math.floor(r() * nCore)}`;
+            if (r() < 0.6) edge(p, c);
+            else edge(c, p);
+          }
+          if (r() < 0.3) edge(`e${Math.floor(r() * nExt)}`, p);
+          if (r() < 0.2) edge(p, `${g}p${Math.floor(r() * nPin)}`);
+        }
+        for (let i = 0; i + 1 < nCore; i++) if (r() < 0.6) edge(`${g}c${i}`, `${g}c${i + 1}`);
+      };
+      const nPin = 2 + Math.floor(r() * 5);
+      const nCore = 1 + Math.floor(r() * 5);
+      if (kind === 0 || kind === 4) {
+        out.push(header('g'));
+        body('g', nPin, nCore, '  ', kind === 4);
+        out.push('}');
+      } else if (kind === 1) {
+        out.push('group o "Outer" {');
+        out.push('  node oc0 "Outer 0" [icon: server]');
+        out.push(`  ${header('g')}`);
+        body('g', nPin, nCore, '    ', false);
+        out.push('  }');
+        out.push('}');
+        edge('oc0', 'gc0');
+        edge('e0', 'oc0');
+      } else if (kind === 2) {
+        out.push(header('g'));
+        body('g', nPin, nCore, '  ', false);
+        out.push('}');
+        out.push(header('h'));
+        body('h', 2 + Math.floor(r() * 4), 1 + Math.floor(r() * 3), '  ', false);
+        out.push('}');
+        edge('gc0', 'hc0');
+        if (r() < 0.5) edge('gp0', 'hp0');
+      } else {
+        out.push(header('g'));
+        body('g', nPin, nCore, '  ', false);
+        out.push('}');
+        const start = out.findIndex((l) => l.startsWith('group g '));
+        const twin = out
+          .slice(start + 1)
+          .map((l) => l.replace(/\bg(p|c)(\d)/g, 'h$1$2').replace(/"(Pin|Core) g/g, '"$1 h'));
+        const head = (out[start] as string)
+          .replace('group g ', 'group h ')
+          .replace(/ \[(.*)\] \{$/, ' [$1, like: g] {')
+          .replace(/" \{$/, '" [like: g] {');
+        out.push(head, ...twin.slice(0, -1), '}');
+        const extra: Array<[string, string]> = [];
+        for (const [a, b] of edges) {
+          const ha = a.replace(/^g(p|c)/, 'h$1');
+          const hb = b.replace(/^g(p|c)/, 'h$1');
+          if (ha !== a || hb !== b) extra.push([ha, hb]);
+        }
+        for (const [a, b] of extra) edge(a, b);
+      }
+      for (let i = 0; i < nExt; i++) if (r() < 0.3) edge(`e${i}`, `gc${Math.floor(r() * nCore)}`);
+      for (let i = 0; i + 1 < nExt; i++) if (r() < 0.3) edge(`e${i}`, `e${i + 1}`);
+      out.push('step "Flow" {');
+      for (const [a, b] of edges) out.push(`  animate ${a} --> ${b}`);
+      out.push('}', '');
+      return out.join('\n');
+    };
+
+    let mixedCount = 0;
+    let defectFreeChecked = 0;
+    let repairedCount = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const dsl = makeMultiKind(seed);
+      const sidesMap = assertAllBorderPinsValid(dsl, `r1-seed-${seed}`);
+      for (const sides of sidesMap.values()) {
+        if ((sides.has('T') || sides.has('B')) && (sides.has('L') || sides.has('R'))) {
+          mixedCount++;
+          break;
+        }
+      }
+      // Verify finish(true) is a strict no-op on every defect-free arrangement.
+      const doc = parse(dsl).document;
+      const prm = { ...DEFAULT_FLOW_PARAMS };
+      const eng = new Engine(buildModel(doc, prm), prm);
+      eng.arrangeAll();
+      eng.improveAll();
+      const raw = eng.finish(false);
+      const repaired = eng.finish(true);
+      if (!eng.hasPinDefect(raw)) {
+        defectFreeChecked++;
+        expect(repaired, `seed-${seed} defect-free drift`).toEqual(raw);
+      } else {
+        repairedCount++;
+        expect(eng.hasPinDefect(repaired), `seed-${seed} repaired defect`).toBe(false);
+      }
+    }
+    expect(mixedCount).toBeGreaterThan(0);
+    expect(defectFreeChecked).toBeGreaterThan(0);
+    expect(repairedCount).toBeGreaterThan(0);
   });
 });
