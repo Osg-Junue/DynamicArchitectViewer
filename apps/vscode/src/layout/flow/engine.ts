@@ -4139,10 +4139,9 @@ export class Engine {
             give(0);
             if (!attempt(false)) {
               give(1);
-              if (given.length === 0 || !attempt(false)) {
-                give(0);
-                solveBoth(ancX, offX, ancY, offY);
-              }
+              // Given up: a failed attempt writes nothing, so `left`, `right`, `top` and `bottom`
+              // still hold the last solve that held, of the anchors and rules in force again.
+              if (given.length === 0 || !attempt(false)) give(0);
             }
           }
         }
