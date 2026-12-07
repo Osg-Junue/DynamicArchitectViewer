@@ -4100,6 +4100,17 @@ export class Engine {
     const WROOT = 5;
     const WNEAR = 1;
     const WTWIN = 60;
+    /**
+     * A box folded into rows was folded to fit the screen: across, it keeps the width it was
+     * folded to, whatever its lines would gain by drawing the rows apart.
+     */
+    const WFOLD = 1e7;
+    const foldedBox = new Uint8Array(n);
+    for (const b of list) {
+      if (b === 0 || (this.bandOf[b] as number) === 0) continue;
+      const g = m.parent[b] as number;
+      if (this.layered[g] && (this.orient[g] as number) >= 2) foldedBox[g] = 1;
+    }
     /** The lines inside copies, as lines between the boxes of their originals: [u, v, weight]. */
     const copyLines: Array<[number, number, number]> = [];
     let extra = m.edges.length + m.twinPairs.reduce((sum, tp) => sum + tp.nodes.length, 0);
@@ -4157,6 +4168,8 @@ export class Engine {
       const bottom = new Float64Array(n);
       this.withLabels = true;
       const cx = this.rulesX(0, list, repairGroups, pinRep).cons;
+      /** rulesX has marked the lines that turn from the end of a row to the start of the next. */
+      const turnStamp = this.sweepStamp;
       /** The soft rules of cx that were given up for groups drawn alike. */
       const dropped = new Uint8Array(cx.tail.length);
       /** anchor[v], off[v]: variable v stands at a fixed distance from another variable. */
@@ -4190,13 +4203,26 @@ export class Engine {
         };
         for (let e = 0; e < c.tail.length; e++) {
           if (c.soft[e] && dropped[e]) continue;
-          const w = c.extent[e] ? (c.tail[e] === 0 ? WROOT : WBOX) : c.nearBorder[e] ? WNEAR : 0;
+          const w = c.extent[e]
+            ? !vertical && foldedBox[(c.tail[e] as number) >> 1]
+              ? WFOLD
+              : c.tail[e] === 0
+                ? WROOT
+                : WBOX
+            : c.nearBorder[e]
+              ? WNEAR
+              : 0;
           push(c.tail[e] as number, c.head[e] as number, c.len[e] as number, w);
         }
         let aux = 2 * n;
-        for (const e of m.edges) {
+        for (let ei = 0; ei < m.edges.length; ei++) {
+          const e = m.edges[ei] as Edge;
           aux++;
           if (!this.has(e.u) || !this.has(e.v)) continue;
+          // In a folded line of nodes the turn leads back to the start of the next row (the eye
+          // jumps there): across, it does not draw that row towards the end of this one.
+          if (!vertical && this.sweepTurnMark[ei] === turnStamp && !this.rowsOfGroups[e.lca])
+            continue;
           const w = e.kind === 0 ? (e.main ? WMAIN : WF) : WO;
           push(aux - 1, 2 * e.u, 0, w);
           push(aux - 1, 2 * e.v, 0, w);

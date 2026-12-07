@@ -399,3 +399,28 @@ step "Flow" {
     expect(eng.stackLike()).toBe(false);
   });
 });
+
+describe('a line folded into rows', () => {
+  it('is drawn at the width it was folded to, its rows starting together', () => {
+    // Sixteen nodes in one line are folded into two rows. The rows were drawn apart, the second
+    // starting under the end of the first (3144 wide for a fold of two rows of eight), as the
+    // line turning from one row to the next pulled them together.
+    const ids = Array.from({ length: 16 }, (_, i) => `n${i}`);
+    const dsl = [
+      ...ids.map((id) => `node ${id} "${id.toUpperCase()}" [icon: server]`),
+      'step "Flow" {',
+      ...ids.slice(1).map((id, i) => `  animate ${ids[i]} --> ${id}`),
+      '}',
+    ].join('\n');
+    const layout = layoutOf(dsl);
+    const rects = ids.map((id) => layout.nodes[id] as { x: number; y: number; width: number });
+    const rows = [...new Set(rects.map((r) => r.y))].sort((a, b) => a - b);
+    expect(rows.length).toBe(2);
+    const startOf = (y: number): number =>
+      Math.min(...rects.filter((r) => r.y === y).map((r) => r.x));
+    expect(startOf(rows[1] as number)).toBe(startOf(rows[0] as number));
+    const width = Math.max(...rects.map((r) => r.x + r.width)) - Math.min(...rects.map((r) => r.x));
+    // eight nodes and seven gaps a row
+    expect(width).toBeLessThanOrEqual(8 * 176 + 7 * 36 + 1);
+  });
+});
