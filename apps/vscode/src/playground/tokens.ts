@@ -17,7 +17,6 @@ const NAMED_VALUE_TYPE: Record<AttrType, boolean> = {
   icon: true,
   border: true,
   mount: true,
-  group: false,
 };
 
 /** The attributes of every statement; `named` keeps those whose value is a name of the language. */
@@ -56,6 +55,11 @@ export const DAV_TOKENS: languages.IMonarchLanguage = {
         ['@brackets', '', 'keyword', '', 'type'],
       ],
       [new RegExp(`(\\{)(\\s*)(code)${CODE_TEXT}`), ['@brackets', '', 'keyword']],
+      // `like` is a word of the language only after the identifier of a group.
+      [
+        new RegExp(`\\b(group)(\\s+)(${IDENT})(\\s+)(like)\\b`),
+        ['keyword', '', 'identifier', '', 'keyword'],
+      ],
       [/\b(?:true|false)\b/, 'constant.language'],
       [new RegExp(ARROWS), 'operator'],
       [/-?\b\d+(?:\.\d+)?\b/, 'number'],

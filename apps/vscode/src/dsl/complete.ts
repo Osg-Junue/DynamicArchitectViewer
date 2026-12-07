@@ -81,6 +81,17 @@ const STATEMENTS_IN: Readonly<Record<Exclude<EnclosingBlock, 'animate'>, Readonl
   step: new Set(['desc', 'focus', 'state', 'animate', 'static']),
 };
 
+/** `like`, a word of the language only after the identifier of a group. */
+const LIKE_KEYWORD: LocalizedItem = {
+  label: 'like',
+  kind: 'keyword',
+  insertText: 'like ',
+  detail: [
+    '別のグループと同じ並びで描く (group b like a "Label" { ... })',
+    'Drawn as another group is (group b like a "Label" { ... })',
+  ],
+};
+
 const ANIMATE_BODY_KEYWORDS: readonly LocalizedItem[] = [
   {
     label: 'code',
@@ -118,12 +129,6 @@ const ATTRIBUTE_KEYS: readonly LocalizedItem[] = [
     kind: 'property',
     insertText: 'mount: border',
     detail: ['親グループ枠線上に配置', 'Mount node on parent group border'],
-  },
-  {
-    label: 'like',
-    kind: 'property',
-    insertText: 'like: ',
-    detail: ['同じ組み方で並べる相手グループ', 'Group whose layout arrangement to match'],
   },
   {
     label: 'visible',
@@ -227,7 +232,7 @@ export function computeCompletions(
       .replace(/\/\/[^\n]*/g, '');
     const headBeforeBracket = text.slice(text.lastIndexOf('\n', open) + 1, open);
     const owner = attributeOwner(headBeforeBracket);
-    const value = /\b(icon|color|border|mount|like|visible|parallel)\s*:\s*([A-Za-z0-9_]*)$/.exec(
+    const value = /\b(icon|color|border|mount|visible|parallel)\s*:\s*([A-Za-z0-9_]*)$/.exec(
       inside,
     );
     if (value) {
@@ -274,34 +279,6 @@ export function computeCompletions(
           items: MOUNT_MODES.map((mode) => ({ label: mode, kind: 'constant' })),
         };
       }
-      if (key === 'like') {
-        const selfId = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(headBeforeBracket)?.[1];
-        const { document } = parse(text);
-        const parentById = new Map(document.groups.map((g) => [g.id, g.parentId]));
-        const isAncestorOf = (ancestor: string, target: string): boolean => {
-          let cur = parentById.get(target);
-          while (cur !== undefined) {
-            if (cur === ancestor) return true;
-            cur = parentById.get(cur);
-          }
-          return false;
-        };
-        return {
-          from: valFrom,
-          to: pos,
-          items: document.groups
-            .filter(
-              (g) =>
-                g.id !== selfId &&
-                (!selfId || (!isAncestorOf(g.id, selfId) && !isAncestorOf(selfId, g.id))),
-            )
-            .map((g) => ({
-              label: g.id,
-              kind: 'class',
-              detail: `group "${g.label}"`,
-            })),
-        };
-      }
       return { from: valFrom, to: pos, items: [...BOOL_COMPLETIONS] };
     }
     if ((inside.split(',').pop() ?? '').includes(':')) return null;
@@ -327,6 +304,39 @@ export function computeCompletions(
 
   // 2. Outside attributes: strings are irrelevant, and `:` is always followed by a string.
   const code = beforeOnLine.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+
+  // 2a. `group b like a`: after the identifier of a group, `like`, and then the group it names.
+  const likeTarget = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\s+like\s+[A-Za-z0-9_]*$/.exec(code);
+  if (likeTarget) {
+    const selfId = likeTarget[1] ?? '';
+    // The clause being typed is left out: the line reads as a group without it.
+    const clauseFrom = lineStart + code.search(/\s+like\s+[A-Za-z0-9_]*$/);
+    const { document } = parse(
+      text.slice(0, clauseFrom) + ' '.repeat(pos - clauseFrom) + text.slice(pos),
+    );
+    const parentById = new Map(document.groups.map((g) => [g.id, g.parentId]));
+    const isAncestorOf = (ancestor: string, target: string): boolean => {
+      let cur = parentById.get(target);
+      while (cur !== undefined) {
+        if (cur === ancestor) return true;
+        cur = parentById.get(cur);
+      }
+      return false;
+    };
+    return {
+      from,
+      to: pos,
+      items: document.groups
+        .filter(
+          (g) => g.id !== selfId && !isAncestorOf(g.id, selfId) && !isAncestorOf(selfId, g.id),
+        )
+        .map((g) => ({ label: g.id, kind: 'class', detail: `group "${g.label}"` })),
+    };
+  }
+  if (/^\s*group\s+[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_]*$/.test(code)) {
+    if (wordLength === 0 && !explicit) return null;
+    return { from, to: pos, items: localized([LIKE_KEYWORD], locale) };
+  }
   if (code.includes(':') || /^\s*(?:node|group|title|step|desc)\b/.test(code)) return null;
 
   const ids = (): DslCompletionItem[] => {

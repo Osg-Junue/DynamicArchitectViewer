@@ -293,7 +293,7 @@ export const GRAMMAR_EBNF = `Document      ::= Statement*
 Statement     ::= TitleStmt | GroupDecl | NodeDecl | StepDecl
 TitleStmt     ::= "title" String
 
-GroupDecl     ::= "group" Identifier String? AttrBlock? "{" GroupChild* "}"
+GroupDecl     ::= "group" Identifier ("like" Identifier)? String? AttrBlock? "{" GroupChild* "}"
 GroupChild    ::= GroupDecl | NodeDecl
 
 NodeDecl      ::= "node" Identifier String? AttrBlock?
@@ -323,7 +323,7 @@ export const DIAGNOSTIC_EXAMPLES: Record<DiagnosticCode, string> = {
   'duplicate-title': 'title "A"\ntitle "B"\nstep "S" {}',
   'duplicate-id': 'node a\nnode a\nstep "S" {}',
   'undefined-reference': 'node a\nstep "S" {\n  animate a --> b\n}',
-  'reference-kind-mismatch': 'node n\ngroup g [like: n] { node a }\nstep "S" {}',
+  'reference-kind-mismatch': 'node n\ngroup g like n { node a }\nstep "S" {}',
   'unknown-attribute': 'node a [size: "L"]\nstep "S" {}',
   'duplicate-attribute': 'node a [sub: "x", sub: "y"]\nstep "S" {}',
   'invalid-attribute-value': 'node a [visible: "yes"]\nstep "S" {}',
@@ -335,7 +335,7 @@ export const DIAGNOSTIC_EXAMPLES: Record<DiagnosticCode, string> = {
   'empty-state': 'node a\nstep "S" {\n  state a []\n}',
   'duplicate-code':
     'node a\nnode b\nstep "S" {\n  animate a --> b [code: "x"] {\n    code "y"\n  }\n}',
-  'invalid-like': 'group g [like: g] {\n  node a\n}\nstep "S" {}',
+  'invalid-like': 'group g like g {\n  node a\n}\nstep "S" {}',
 };
 
 /** All documents animated or rendered by the documentation, for validation. */

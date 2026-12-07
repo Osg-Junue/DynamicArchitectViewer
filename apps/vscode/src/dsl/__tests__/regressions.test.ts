@@ -222,7 +222,7 @@ describe('computeCompletions context', () => {
   });
 
   it('limits attribute keys to the statement kind', () => {
-    expect(labels('group g [')).toEqual(['icon', 'color', 'border', 'like']);
+    expect(labels('group g [')).toEqual(['icon', 'color', 'border']);
     expect(labels('step "s" {\n  static a ..> b [')).toEqual(['color']);
     expect(labels('step "s" {\n  animate a --> b [')?.sort()).toEqual([
       'code',
@@ -265,5 +265,11 @@ describe('computeCompletions context', () => {
     const attrPatterns = grammar.repository.attributes?.patterns ?? [];
     const attrRe = new RegExp(attrPatterns[attrPatterns.length - 1]?.match ?? '');
     expect(attrRe.test('code: "{}"')).toBe(true);
+    // `like` is no attribute: it is a word of the language after the identifier of a group.
+    expect(attrRe.test('like: tokyo')).toBe(false);
+    const likeRe = new RegExp(grammar.repository['group-like']?.patterns?.[0]?.match ?? '^$');
+    expect(likeRe.exec('group osaka like tokyo "Osaka" {')?.[3]).toBe('like');
+    expect(likeRe.test('node like "Like"')).toBe(false);
+    expect(likeRe.test('group like "Like" {')).toBe(false);
   });
 });

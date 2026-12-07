@@ -20,7 +20,7 @@ group vpc "VPC" {
     node db_a "DB" [icon: database]
     node cache_a "Cache" [icon: cache]
   }
-  group az_b "Zone B" [like: az_a] {
+  group az_b like az_a "Zone B" {
     node app_b "App" [icon: container]
     node db_b "DB" [icon: database]
   }
@@ -62,7 +62,7 @@ group vpc "Production VPC (10.0.0.0/16)" {
     }
   }
 
-  group az2 "Availability Zone C" [like: az1] {
+  group az2 like az1 "Availability Zone C" {
     group pub2 "Public Subnet C (10.0.2.0/24)" {
       node nat2 "NAT Gateway C" [icon: router]
     }
@@ -160,14 +160,14 @@ group vpc "Production VPC" [icon: network, color: blue] {
     node az1_db "DB 1" [icon: database]
   }
 
-  group az2 "AZ 2" [color: green, like: az1] {
+  group az2 like az1 "AZ 2" [color: green] {
     node az2_lb "AZ2 ALB" [icon: lb, mount: border]
     node az2_api "App 2" [icon: api]
     node az2_cache "Cache 2" [icon: cache]
     node az2_db "DB 2" [icon: database]
   }
 
-  group az3 "AZ 3" [color: purple, like: az1] {
+  group az3 like az1 "AZ 3" [color: purple] {
     node az3_lb "AZ3 ALB" [icon: lb, mount: border]
     node az3_api "App 3" [icon: api]
     node az3_db "DB 3" [icon: database]
@@ -249,7 +249,7 @@ group vpc "VPC" {
     node db_a "Features" [icon: database]
     node cache_a "Cache" [icon: cache]
   }
-  group az_c "Zone C" [like: az_a] {
+  group az_c like az_a "Zone C" {
     node train_c "Evaluation" [icon: container]
     node db_c "Replica" [icon: database]
     node cache_c "Cache" [icon: cache]

@@ -282,13 +282,11 @@ class Analyzer {
     if (color !== undefined) group.color = color;
     const border = attrs.value('border');
     if (border !== undefined) group.border = border;
-    const likeAttr = attrs.get('like');
-    if (likeAttr !== undefined) {
-      this.references.push({
-        id: likeAttr.value,
-        range: rangeOf(likeAttr.node),
-        allowed: ['group'],
-      });
+    // `group b like a`: the group this one is drawn like.
+    const likeNode = node.getChild('Like')?.getChild('Identifier') ?? undefined;
+    const likeTarget = likeNode ? sliceOf(this.text, likeNode) : undefined;
+    if (likeNode && likeTarget !== undefined) {
+      this.references.push({ id: likeTarget, range: rangeOf(likeNode), allowed: ['group'] });
     }
 
     const declared = this.declare({
@@ -300,8 +298,8 @@ class Analyzer {
     });
     if (declared) {
       this.doc.groups.push(group);
-      if (likeAttr !== undefined) {
-        this.likeChecks.push({ group, target: likeAttr.value, range: rangeOf(likeAttr.node) });
+      if (likeNode && likeTarget !== undefined) {
+        this.likeChecks.push({ group, target: likeTarget, range: rangeOf(likeNode) });
       }
     }
 

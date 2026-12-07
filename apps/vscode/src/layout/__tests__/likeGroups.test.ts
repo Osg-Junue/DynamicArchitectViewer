@@ -45,7 +45,7 @@ function expectSameRelPos(
 describe('group like attribute: DSL, diagnostics, completion, formatting', () => {
   it('parses forward and backward group like references cleanly', () => {
     const dsl = `
-group osaka "Osaka" [color: green, like: tokyo] {
+group osaka like tokyo "Osaka" [color: green] {
   node o_api "API" [icon: api]
 }
 group tokyo "Tokyo" [color: blue] {
@@ -64,28 +64,40 @@ step "Flow" {
   it('reports diagnostics for invalid like targets and ignores them', () => {
     const foot = '\nstep "S" {}\n';
 
-    const undef = parse(`group a [like: ghost] { node x }${foot}`);
+    const undef = parse(`group a like ghost { node x }${foot}`);
     expect(undef.diagnostics.map((d) => d.code)).toEqual(['undefined-reference']);
     expect(undef.document.groups[0]?.like).toBeUndefined();
 
-    const kindErr = parse(`node n\ngroup a [like: n] { node x }${foot}`);
+    const kindErr = parse(`node n\ngroup a like n { node x }${foot}`);
     expect(kindErr.diagnostics.map((d) => d.code)).toEqual(['reference-kind-mismatch']);
     expect(kindErr.document.groups[0]?.like).toBeUndefined();
 
-    const badVal = parse(`group a [like: "b"] { node x }\ngroup b { node y }${foot}`);
-    expect(badVal.diagnostics.map((d) => d.code)).toEqual(['invalid-attribute-value']);
-    expect(badVal.document.groups[0]?.like).toBeUndefined();
+    // `like` takes an identifier, and is no attribute.
+    const badVal = parse(`group a like "b" { node x }\ngroup b { node y }${foot}`);
+    expect(badVal.diagnostics.map((d) => d.code)).toContain('syntax-error');
+    const asAttr = parse(`group a [like: b] { node x }\ngroup b { node y }${foot}`);
+    expect(asAttr.diagnostics.map((d) => [d.code, d.severity])).toEqual([
+      ['unknown-attribute', 'warning'],
+    ]);
+    expect(asAttr.document.groups[0]?.like).toBeUndefined();
+    // `like` is a word of the language only after the identifier of a group.
+    const named = parse(`group like { node x }\ngroup b like like { node y }\nnode a${foot}`);
+    expect(named.diagnostics).toEqual([]);
+    expect(named.document.groups.map((g) => [g.id, g.like])).toEqual([
+      ['like', undefined],
+      ['b', 'like'],
+    ]);
 
-    const selfRef = parse(`group a [like: a] { node x }${foot}`);
+    const selfRef = parse(`group a like a { node x }${foot}`);
     expect(selfRef.diagnostics.map((d) => d.code)).toEqual(['invalid-like']);
     expect(selfRef.diagnostics[0]?.severity).toBe('warning');
     expect(selfRef.document.groups[0]?.like).toBeUndefined();
 
-    const ancRef = parse(`group p {\n  group c [like: p] { node x }\n}${foot}`);
+    const ancRef = parse(`group p {\n  group c like p { node x }\n}${foot}`);
     expect(ancRef.diagnostics.map((d) => d.code)).toEqual(['invalid-like']);
     expect(ancRef.document.groups.find((g) => g.id === 'c')?.like).toBeUndefined();
 
-    const descRef = parse(`group p [like: c] {\n  group c { node x }\n}${foot}`);
+    const descRef = parse(`group p like c {\n  group c { node x }\n}${foot}`);
     expect(descRef.diagnostics.map((d) => d.code)).toEqual(['invalid-like']);
     expect(descRef.document.groups.find((g) => g.id === 'p')?.like).toBeUndefined();
     expect(descRef.diagnostics[0]?.args).toEqual({ id: 'p', target: 'c', reason: 'relation' });
@@ -96,8 +108,8 @@ step "Flow" {
     const likeOf = (src: string, id: string): string | undefined =>
       parse(src).document.groups.find((g) => g.id === id)?.like;
     const regions = (inCopy: string, after = ''): string =>
-      `group tokyo {\n  group t_a { node t1 }\n  group t_c [like: t_a] { node t2 }\n}\n` +
-      `group osaka [like: tokyo] {\n  group vpc {\n    group o_a { node o1 }\n    group o_c${inCopy} { node o2 }\n  }\n}${after}${foot}`;
+      `group tokyo {\n  group t_a { node t1 }\n  group t_c like t_a { node t2 }\n}\n` +
+      `group osaka like tokyo {\n  group vpc {\n    group o_a { node o1 }\n    group o_c${inCopy} { node o2 }\n  }\n}${after}${foot}`;
 
     // The copy needs no like inside: the original's own stays, and so does the copy's.
     const plain = regions('');
@@ -106,7 +118,7 @@ step "Flow" {
     expect(likeOf(plain, 'osaka')).toBe('tokyo');
 
     // Inside a copy, at any depth: ignored, and the message names the copy.
-    const inside = parse(regions(' [like: o_a]'));
+    const inside = parse(regions(' like o_a'));
     expect(inside.diagnostics.map((d) => [d.code, d.severity, d.args])).toEqual([
       [
         'invalid-like',
@@ -114,9 +126,9 @@ step "Flow" {
         { id: 'o_c', target: 'o_a', reason: 'inside-copy', copy: 'osaka' },
       ],
     ]);
-    expect(likeOf(regions(' [like: o_a]'), 'o_c')).toBeUndefined();
-    expect(likeOf(regions(' [like: o_a]'), 'osaka')).toBe('tokyo');
-    expect(likeOf(regions(' [like: o_a]'), 't_c')).toBe('t_a');
+    expect(likeOf(regions(' like o_a'), 'o_c')).toBeUndefined();
+    expect(likeOf(regions(' like o_a'), 'osaka')).toBe('tokyo');
+    expect(likeOf(regions(' like o_a'), 't_c')).toBe('t_a');
     const [warn] = inside.diagnostics;
     expect(warn && formatDiagnostic(warn, 'en')).toBe(
       'Group "o_c" cannot use like "o_a" (it is inside "osaka", which is written like another group and takes the whole inside of that group, its likes included)',
@@ -126,7 +138,7 @@ step "Flow" {
     );
 
     // A group inside a copy cannot be named: the matching group of the original can.
-    const outsider = regions('', '\ngroup extra [like: o_a] { node e1 }');
+    const outsider = regions('', '\ngroup extra like o_a { node e1 }');
     expect(parse(outsider).diagnostics.map((d) => d.args)).toEqual([
       { id: 'extra', target: 'o_a', reason: 'target-in-copy', copy: 'osaka' },
     ]);
@@ -136,12 +148,12 @@ step "Flow" {
       '"o_a" is inside "osaka", which is written like another group: name the matching group of the original instead',
     );
     expect(named && formatDiagnostic(named, 'ja')).toContain('"osaka" の like 先の中の');
-    const original = regions('', '\ngroup extra [like: t_a] { node e1 }');
+    const original = regions('', '\ngroup extra like t_a { node e1 }');
     expect(parse(original).diagnostics).toEqual([]);
     expect(likeOf(original, 'extra')).toBe('t_a');
 
     // Of likes that turn in a circle, the one written last is ignored; the others stay.
-    const ring = `group a [like: b] { node x }\ngroup b [like: c] { node y }\ngroup c [like: a] { node z }${foot}`;
+    const ring = `group a like b { node x }\ngroup b like c { node y }\ngroup c like a { node z }${foot}`;
     expect(parse(ring).diagnostics.map((d) => d.args)).toEqual([
       { id: 'c', target: 'a', reason: 'circle' },
     ]);
@@ -155,21 +167,21 @@ step "Flow" {
       'Group "c" cannot use like "a" (the likes would turn in a circle)',
     );
     // A circle through a group that holds one of them: `a` would hold a copy of itself.
-    const holds = `group a [like: b] { node x }\ngroup b {\n  group c [like: a] { node y }\n}${foot}`;
+    const holds = `group a like b { node x }\ngroup b {\n  group c like a { node y }\n}${foot}`;
     expect(parse(holds).diagnostics.map((d) => d.args)).toEqual([
       { id: 'c', target: 'a', reason: 'circle' },
     ]);
   });
 
-  it('formats like attribute canonically and completes group IDs excluding self', () => {
+  it('formats the like clause canonically and completes group IDs excluding self', () => {
     const raw =
-      'group tokyo "Tokyo" {}\ngroup osaka "Osaka" [ color: green , like: tokyo ] {}\nstep "S" {}\n';
+      'group tokyo "Tokyo" {}\ngroup osaka   like\ttokyo"Osaka"[ color:green ]{}\nstep "S" {}\n';
     expect(format(raw)).toBe(
-      'group tokyo "Tokyo" {}\ngroup osaka "Osaka" [color: green, like: tokyo] {}\nstep "S" {}\n',
+      'group tokyo "Tokyo" {}\ngroup osaka like tokyo "Osaka" [color: green] {}\nstep "S" {}\n',
     );
 
-    const text = 'group tokyo "Tokyo" {}\ngroup osaka "Osaka" [like: \nstep "S" {}\n';
-    const pos = text.indexOf('[like: ') + '[like: '.length;
+    const text = 'group tokyo "Tokyo" {}\ngroup osaka like \nstep "S" {}\n';
+    const pos = text.indexOf('osaka like ') + 'osaka like '.length;
     const comp = computeCompletions(text, pos, true, 'en');
     expect(comp?.items.map((i) => i.label)).toEqual(['tokyo']);
   });
@@ -189,7 +201,7 @@ group tokyo "Tokyo" [color: blue] {
   node t_cache "Cache" [icon: cache]
   node t_db "DB" [icon: database]
 }
-group osaka "Osaka" [color: green, like: tokyo] {
+group osaka like tokyo "Osaka" [color: green] {
   node o_alb "ALB" [icon: lb]
   node o_app2 "App B" [icon: container]
   node o_cache "Cache" [icon: cache]
@@ -240,7 +252,7 @@ group ${p}a "A" {
   node ${p}a_w2 "Worker 2" [icon: container]
   node ${p}a_db "DB" [icon: database]
 }
-group ${p}b "B" [like: ${p}a] {
+group ${p}b like ${p}a "B" {
   node ${p}b_lb "LB" [icon: lb]
   node ${p}b_w1 "Worker 1" [icon: container]
   node ${p}b_w2 "Worker 2" [icon: container]
@@ -279,13 +291,13 @@ group tokyo "Tokyo" {
   node t_db "DB" [icon: database]
   node t_batch "Batch" [icon: schedule]
 }
-group osaka "Osaka" [like: tokyo] {
+group osaka like tokyo "Osaka" {
   node o_lb "LB" [icon: lb]
   node o_api "API" [icon: api]
   node o_db "DB" [icon: database]
   node o_archive "Archive" [icon: storage]
 }
-group dr "Cold DR" [like: tokyo] {
+group dr like tokyo "Cold DR" {
   node d_db "DB" [icon: database]
 }
 step "Flow" {
@@ -329,7 +341,7 @@ group primary "Primary" [color: blue] {
   node p_cache "Cache" [icon: cache]
   node p_db "DB" [icon: database]
 }
-group secondary "Secondary" [color: green, like: primary] {
+group secondary like primary "Secondary" [color: green] {
   node s_api "API" [icon: api]
   node s_db "DB" [icon: database]
 }
@@ -368,7 +380,7 @@ group cloud "Cloud" {
       node t_db "SQL" [icon: database]
     }
   }
-  group osaka "Osaka" [color: green, like: tokyo] {
+  group osaka like tokyo "Osaka" [color: green] {
     group gke_o "GKE" {
       node o_web "Web" [icon: screen]
       node o_api "API" [icon: api]
@@ -415,7 +427,7 @@ group reg_a "Region A" {
 }
 group reg_b "Region B" {
   node b_gw "GW" [icon: gateway]
-  group svc_b "Service B" [like: svc_a] {
+  group svc_b like svc_a "Service B" {
     node b_api "API" [icon: api]
     node b_db "DB" [icon: database]
   }
@@ -437,7 +449,7 @@ step "Flow" {
     expectSameRelPos(layout, 'svc_a', 'a_db', 'svc_b', 'b_db');
   });
 
-  it('keeps serial intermediate group intact while matching internals of staging -> mid -> prod [like: staging]', () => {
+  it('keeps serial intermediate group intact while matching internals of staging -> mid -> prod like staging', () => {
     const dsl = `
 group staging "Staging" {
   node s_api "API" [icon: api]
@@ -447,7 +459,7 @@ group staging "Staging" {
 group gate "Approval Gate" {
   node approver "Approver" [icon: user]
 }
-group prod "Production" [like: staging] {
+group prod like staging "Production" {
   node p_api "API" [icon: api]
   node p_db "DB" [icon: database]
 }
@@ -480,7 +492,7 @@ group vpc "VPC" {
     node a_cache "Cache" [icon: cache]
     node a_db "DB" [icon: database]
   }
-  group az_b "AZ-B" [like: az_a] {
+  group az_b like az_a "AZ-B" {
     node b_api "API" [icon: api]
     node b_db "DB" [icon: database]
   }
@@ -521,7 +533,7 @@ group cloud "Cloud" {
       node t_db "DB" [icon: database]
     }
   }
-  group osaka "Osaka" [color: green, like: tokyo] {
+  group osaka like tokyo "Osaka" [color: green] {
     group web_o "Web" {
       node o_web "Web" [icon: screen]
       node o_api "API" [icon: api]
@@ -558,18 +570,18 @@ step "Flow" {
 
   it('handles chained and mutual like declarations and border mounts inside like groups', () => {
     const dsl = `
-group az1 "AZ 1" [like: az2] {
+group az1 like az2 "AZ 1" {
   node gw1 "GW" [icon: gateway, mount: border]
   node api1 "API" [icon: api]
   node cache1 "Cache" [icon: cache]
   node db1 "DB" [icon: database]
 }
-group az2 "AZ 2" [like: az1] {
+group az2 like az1 "AZ 2" {
   node gw2 "GW" [icon: gateway, mount: border]
   node api2 "API" [icon: api]
   node db2 "DB" [icon: database]
 }
-group az3 "AZ 3" [like: az2] {
+group az3 like az2 "AZ 3" {
   node gw3 "GW" [icon: gateway, mount: border]
   node api3 "API" [icon: api]
   node db3 "DB" [icon: database]
@@ -615,7 +627,7 @@ group g1 "G1" {
   node c1 "C" [icon: cache]
   node d1 "D" [icon: database]
 }
-group g2 "G2"__LIKE__ {
+group g2__LIKE__ "G2" {
   node d2 "D" [icon: database]
 }
 step "S" {
@@ -625,7 +637,7 @@ step "S" {
 }
 `;
     const withoutLike = computeLayout(parse(base.replace('__LIKE__', '')).document);
-    const withLike = computeLayout(parse(base.replace('__LIKE__', ' [like: g1]')).document);
+    const withLike = computeLayout(parse(base.replace('__LIKE__', ' like g1')).document);
     const withoutAgain = computeLayout(parse(base.replace('__LIKE__', '')).document);
 
     expect(withLike.groups.g2?.width).toBe(withLike.groups.g1?.width);
@@ -633,16 +645,16 @@ step "S" {
     expect(withoutAgain).toEqual(withoutLike);
   });
 
-  it('fixes the previously unaligned 05-multi-region 1-node deletion cases (ab02/ab04/ab05/-o_app1) with like: tokyo', () => {
+  it('fixes the previously unaligned 05-multi-region 1-node deletion cases (ab02/ab04/ab05/-o_app1) with like tokyo', () => {
     const baseDsl = readFileSync(
       join(ROOT, 'apps/vscode/src/scene/__tests__/fixtures/05-multi-region.dav'),
       'utf8',
     );
     const withLike = baseDsl.replace(
       /group osaka ("[^"]*") \[([^\]]*)\]/,
-      'group osaka $1 [$2, like: tokyo]',
+      'group osaka like tokyo $1 [$2]',
     );
-    expect(withLike).toContain('like: tokyo');
+    expect(withLike).toContain('group osaka like tokyo ');
 
     const removeNode = (src: string, nid: string): string =>
       src
@@ -679,7 +691,7 @@ step "S" {
     );
     const withLike = baseDsl.replace(
       /group osaka ("[^"]*") \[([^\]]*)\]/,
-      'group osaka $1 [$2, like: tokyo]',
+      'group osaka like tokyo $1 [$2]',
     );
     const { document, diagnostics } = parse(withLike);
     expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
@@ -727,7 +739,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
 }
@@ -755,7 +767,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_gw "Gateway" [icon: gateway]
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
@@ -791,7 +803,7 @@ group a "Zone A" {
   node a_db "DB" [icon: database]
   node a_cache "Cache" [icon: cache]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_gw "Gateway" [icon: gateway, mount: border]
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
@@ -822,7 +834,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_gw "Gateway" [icon: gateway, mount: border]
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
@@ -861,7 +873,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
 }
@@ -882,7 +894,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
 }
@@ -902,7 +914,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B: the disaster recovery standby zone in the second region, kept warm" [like: a] {
+group b like a "Zone B: the disaster recovery standby zone in the second region, kept warm" {
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
 }
@@ -992,7 +1004,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
 }
@@ -1022,7 +1034,7 @@ group a "Zone A" {
   node a_app "App" [icon: server]
   node a_db "DB" [icon: database]
 }
-group b "Zone B" [like: a] {
+group b like a "Zone B" {
   node b_app "App" [icon: server]
   node b_db "DB" [icon: database]
 }
@@ -1061,7 +1073,7 @@ group outer1 "Region 1" {
     node a1 "App" [icon: server]
     node d1 "DB" [icon: database]
   }
-  group s1b "Zone 1B" [like: s1a] {
+  group s1b like s1a "Zone 1B" {
     node a2 "App" [icon: server]
     node d2 "DB" [icon: database]
   }
@@ -1071,7 +1083,7 @@ group outer2 "Region 2" {
     node a3 "App" [icon: server]
     node d3 "DB" [icon: database]
   }
-  group s2b "Zone 2B: the disaster recovery standby zone in the second region, kept warm" [like: s2a] {
+  group s2b like s2a "Zone 2B: the disaster recovery standby zone in the second region, kept warm" {
     node a4 "App" [icon: server]
     node d4 "DB" [icon: database]
   }
@@ -1153,12 +1165,12 @@ group tokyo "Tokyo" {
     node t_app_a "App" [icon: server]
     node t_db_a "DB" [icon: database]
   }
-  group t_c "AZ-c" [like: t_a] {
+  group t_c like t_a "AZ-c" {
     node t_app_c "App" [icon: server]
     node t_db_c "DB" [icon: database]
   }
 }
-group osaka "Osaka" [like: tokyo] {
+group osaka like tokyo "Osaka" {
   group o_a "AZ-a" {
     node o_app_a "App" [icon: server]
     EXTRA
@@ -1233,7 +1245,7 @@ group tokyo "Tokyo" {
     node t_replica "Replica" [icon: database]
   }
 }
-group osaka "Osaka" [like: tokyo] {
+group osaka like tokyo "Osaka" {
   group o_a "AZ-a" {
     node o_app_a "App" [icon: server]
     node o_db_a "Secondary" [icon: database]
@@ -1268,18 +1280,18 @@ step "Flow" {
 
   it('keeps the likes of three levels: zones in a region, regions in a cloud, two clouds', () => {
     const cloud = (p: string, likes: boolean, like = ''): string => `
-group ${p} "Cloud ${p}"${like} {
+group ${p}${like} "Cloud ${p}" {
   group ${p}_r1 "Region 1" {
     group ${p}_r1a "AZ-a" {
       node ${p}_r1a_app "App" [icon: server]
       node ${p}_r1a_db "DB" [icon: database]
     }
-    group ${p}_r1c "AZ-c"${likes ? ` [like: ${p}_r1a]` : ''} {
+    group ${p}_r1c${likes ? ` like ${p}_r1a` : ''} "AZ-c" {
       node ${p}_r1c_app "App" [icon: server]
       node ${p}_r1c_db "DB" [icon: database]
     }
   }
-  group ${p}_r2 "Region 2"${likes ? ` [like: ${p}_r1]` : ''} {
+  group ${p}_r2${likes ? ` like ${p}_r1` : ''} "Region 2" {
     group ${p}_r2a "AZ-a" {
       node ${p}_r2a_app "App" [icon: server]
       node ${p}_r2a_db "DB" [icon: database]
@@ -1297,7 +1309,7 @@ group ${p} "Cloud ${p}"${like} {
             `  animate user --> ${p}_${z}_app${z === 'r2c' ? '' : `\n  animate ${p}_${z}_app --> ${p}_${z}_db`}`,
         )
         .join('\n');
-    const dsl = `node user "User" [icon: users]${cloud('x', true)}${cloud('y', false, ' [like: x]')}
+    const dsl = `node user "User" [icon: users]${cloud('x', true)}${cloud('y', false, ' like x')}
 step "Requests" {
 ${flow('x')}
 ${flow('y')}
@@ -1325,7 +1337,7 @@ ${flow('y')}
     const dsl = `
 node user "User" [icon: users]
 group r1 "Region 1" {
-  group tier1 "Data tier" [like: zone1] {
+  group tier1 like zone1 "Data tier" {
     node db1 "DB" [icon: database]
   }
   group zone1 "Zone" {
@@ -1333,13 +1345,13 @@ group r1 "Region 1" {
     group cell1a "Cell A" {
       node app1a "App" [icon: server]
     }
-    group cell1b "Cell B" [like: cell1a] {
+    group cell1b like cell1a "Cell B" {
       node app1b "App" [icon: server]
       node mon1b "Monitor" [icon: monitor]
     }
   }
 }
-group r2 "Region 2" [like: r1] {
+group r2 like r1 "Region 2" {
   group tier2 "Data tier" {
     node db2 "DB" [icon: database]
   }
@@ -1373,7 +1385,7 @@ group g1 "Standby zone" {
   node n1 "n1" [icon: monitor]
   node n2 "n2" [icon: monitor, mount: border]
 }
-group g4 "Standby zone" [like: g1] {
+group g4 like g1 "Standby zone" {
   node n5 "n5" [icon: database, mount: border]
   node n6 "n6" [icon: monitor]
   node n7 "n7" [icon: monitor, mount: border]
@@ -1406,7 +1418,7 @@ step "Flow" {
     const nested = `
 node user "User" [icon: users]
 group g0 "Region 1" {
-  group g1 "Standby zone with a longer name" [like: g2] {
+  group g1 like g2 "Standby zone with a longer name" {
     node n0 "n0" [icon: database, mount: border]
     node n1 "n1" [icon: monitor]
     node n2 "n2" [icon: monitor, mount: border]
@@ -1415,7 +1427,7 @@ group g0 "Region 1" {
     node n3 "n3" [icon: storage]
   }
 }
-group g3 "Region 2" [like: g0] {
+group g3 like g0 "Region 2" {
   node n4 "n4" [icon: function]
   group g4 "Standby zone with a longer name" {
     node n5 "n5" [icon: database, mount: border]

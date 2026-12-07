@@ -10,15 +10,7 @@ import {
 
 /** Attribute schema: which attributes each statement accepts, and their value types. */
 
-export type AttrType =
-  | 'string'
-  | 'bool'
-  | 'color'
-  | 'stateColor'
-  | 'icon'
-  | 'border'
-  | 'mount'
-  | 'group';
+export type AttrType = 'string' | 'bool' | 'color' | 'stateColor' | 'icon' | 'border' | 'mount';
 export type AttrOwner = 'node' | 'group' | 'state' | 'animate' | 'static';
 
 export interface AttrValueByType {
@@ -29,7 +21,6 @@ export interface AttrValueByType {
   icon: IconName;
   border: LineStyle;
   mount: NodeMount;
-  group: string;
 }
 
 const SCHEMA = {
@@ -45,7 +36,6 @@ const SCHEMA = {
     icon: 'icon',
     color: 'color',
     border: 'border',
-    like: 'group',
   },
   state: {
     badge: 'string',

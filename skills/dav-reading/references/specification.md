@@ -20,7 +20,7 @@ A file is UTF-8 text. Lines end with `\n` or `\r\n`. A `\r` on its own does not 
 | Whitespace | Spaces, tabs and line breaks, and the other characters that Unicode counts as whitespace, such as the no-break space and the ideographic space U+3000. The zero-width space U+200B and U+FEFF are not whitespace: between tokens they are a `syntax-error`. A byte order mark at the very start of a file is dropped when the file is read. Whitespace separates tokens and is otherwise ignored, so a statement may run over several lines. The formatter writes one statement to a line |
 | Comment | `//` to the end of the line. A comment may stand wherever whitespace may |
 | Keyword | `title`, `group`, `node`, `step`, `desc`, `focus`, `state`, `animate`, `static`, `true`, `false`. Keywords are lowercase and reserved: none of them can be an identifier |
-| Identifier | `[A-Za-z_][A-Za-z0-9_]*`, other than a keyword. Identifiers are case-sensitive: `Api` and `api` are two identifiers, and `Node` is an identifier, not a keyword. `code` is a keyword only at the start of a statement in an `animate` body, so `node code` declares a node named `code` |
+| Identifier | `[A-Za-z_][A-Za-z0-9_]*`, other than a keyword. Identifiers are case-sensitive: `Api` and `api` are two identifiers, and `Node` is an identifier, not a keyword. `code` is a keyword only at the start of a statement in an `animate` body, so `node code` declares a node named `code`; `like` is one only after the identifier of a `group`, so `node like` declares a node named `like` |
 | Number | An optional `-`, digits, and optionally `.` and more digits. Read in attribute values only so that a number where another type is expected reports `invalid-attribute-value` |
 | String | Text between double quotes, which cannot hold a line feed: one in it is a `syntax-error`, though in a file with `\n` line endings one right after a `\` is an `invalid-escape` instead. The escapes are `\"`, `\\`, `\n` (a line break) and `\t` (a tab). A description and the text of code show a line break as one; a text drawn on one line, such as a label, a `sub`, a badge or the title of code, does not break at it, and how it shows there is not defined: leave it out of such texts. Any other sequence that starts with `\` reports `invalid-escape` and is kept as written. A string that is not read, such as the value of an attribute that is ignored, is not checked |
 | Code fence | Text between two runs of three backticks, ```` ``` ... ``` ````, on one line or over several. Its text is taken as written, without escapes, from just after the opening backticks: in ```` ```json ````, `json` is the first line of the code, not its language. The text cannot contain three backticks in a row, nor end with a backtick |
@@ -35,7 +35,7 @@ Document     ::= Statement*
 Statement    ::= Title | Group | Node | Step
 
 Title        ::= "title" String
-Group        ::= "group" Identifier String? Attributes? "{" (Group | Node)* "}"
+Group        ::= "group" Identifier ("like" Identifier)? String? Attributes? "{" (Group | Node)* "}"
 Node         ::= "node" Identifier String? Attributes?
 
 Step         ::= "step" String "{" (Desc | Focus | State | Animate | Static)* "}"
@@ -80,7 +80,7 @@ Nodes and groups share one namespace, and each identifier can be declared once. 
 | Each end of a `static` | A node or a group |
 | Each name in `focus` | A node or a group |
 | The target of `state` | A node or a group |
-| `like` on a `group` | A group |
+| The name after `like` in a `group` | A group |
 
 A name that is declared as nothing reports `undefined-reference`, and one of another kind reports `reference-kind-mismatch`. An `animate` or `static` with such an end is ignored.
 
@@ -119,7 +119,29 @@ A group is a zone: a frame drawn round its members. It contains only groups and 
 | `icon` | icon | none | Optional header icon drawn beside the zone label (e.g. `cloud`, `region`, `account`, `network`, `building`) |
 | `color` | color | none | Color of the zone |
 | `border` | border | `solid` | Border stroke style (`solid` or `dashed`, e.g. for Availability Zones) |
-| `like` | group | none | Arranges the group (the copy) with the same internal layout as the named group (its original), nested subgroups included: the copy takes the whole inside of the original, together with any `like` written between the original's own subgroups. Parts are paired by what they are, then by their connections, then by the order they are written (nodes by icon, a `mount: border` node only with another `mount: border` node; subgroups by their contents), and a part that only one of the two has leaves an empty place in the other; sibling groups under the same parent also stand one above the other in the order they are written, with the same outer size, unless one only follows the other in the flow as the stages of a pipeline do. `invalid-like` warning and ignored: a `like` naming the group itself, an ancestor, or a descendant; a `like` written inside a copy; a `like` naming a group inside a copy (name the matching group of the original instead); a `like` that would close a circle of likes |
+
+**`like`.** A group can be drawn as another group is drawn. The word `like` and the identifier of that group follow the identifier of the group, before its label:
+
+```dav
+group tokyo "Tokyo" {
+  group t_a "AZ a" [border: dashed] {
+    node t_api "API" [icon: api]
+  }
+  group t_c like t_a "AZ c" [border: dashed] {
+    node t_api2 "API" [icon: api]
+  }
+}
+group osaka like tokyo "Osaka" {
+  group o_a "AZ a" [border: dashed] {
+    node o_api "API" [icon: api]
+  }
+  group o_c "AZ c" [border: dashed] {
+    node o_api2 "API" [icon: api]
+  }
+}
+```
+
+`like` arranges the group (the copy) with the same internal layout as the named group (its original), nested subgroups included: the copy takes the whole inside of the original, together with any `like` written between the original's own subgroups. Parts are paired by what they are, then by their connections, then by the order they are written (nodes by icon, a `mount: border` node only with another `mount: border` node; subgroups by their contents), and a part that only one of the two has leaves an empty place in the other; sibling groups under the same parent also stand one above the other in the order they are written, with the same outer size, unless one only follows the other in the flow as the stages of a pipeline do. `invalid-like` warning and ignored: a `like` naming the group itself, an ancestor, or a descendant; a `like` written inside a copy; a `like` naming a group inside a copy (name the matching group of the original instead); a `like` that would close a circle of likes.
 
 ### `node`
 
@@ -299,7 +321,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `missing-step` | Error | The file declares no `step` |
 | `duplicate-title` | Warning | `title` appears more than once. The last one is used |
 | `duplicate-id` | Error | An identifier (`node` or `group`) is declared more than once. A node or a group declared later is left out |
-| `undefined-reference` | Error | `focus`, `state`, `animate`, `static`, or `group [like: ...]` names an identifier that is not declared |
+| `undefined-reference` | Error | `focus`, `state`, `animate`, `static`, or the `like` of a `group` names an identifier that is not declared |
 | `reference-kind-mismatch` | Error | A name is of the wrong kind, such as a node as a group's `like` target |
 | `unknown-attribute` | Warning | The statement does not take the attribute. It is ignored |
 | `duplicate-attribute` | Warning | An attribute that the statement takes appears twice in one block. The last one that is not ignored is used |
