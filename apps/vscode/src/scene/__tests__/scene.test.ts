@@ -634,6 +634,24 @@ step "S" {
     expect(findAll(buildScene(view(2)), (e) => e.attrs.class === 'dav-stop')).toEqual([]);
   });
 
+  it('numbers the packets of a phase on past z with two letters, not with signs', () => {
+    const ends = Array.from({ length: 28 }, (_, i) => `t${i + 1}`);
+    const fan = ends.map((t, i) => `  animate hub --> ${t}${i > 0 ? ' [parallel: true]' : ''}`);
+    const { document: doc } = parse(
+      [
+        'node hub',
+        ...ends.map((t) => `node ${t}`),
+        'step "Fan" {',
+        ...fan,
+        '  animate t1 --> t2',
+        '}',
+      ].join('\n'),
+    );
+    const [first = [], second = []] = resolveView(doc, computeLayout(doc), 0).phases;
+    expect(first.map((p) => p.stopLabel).slice(24)).toEqual(['1y', '1z', '1aa', '1ab']);
+    expect(second.map((p) => p.stopLabel)).toEqual(['2']);
+  });
+
   it('puts a callout next to its rail, off the stations and labels at its ends', () => {
     const doc = parse(
       'node a "A"\nnode b [icon: modal]\nstep "S" {\n  animate a --> b : "x" [desc: "long description"]\n}\n',

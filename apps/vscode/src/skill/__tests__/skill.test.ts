@@ -941,6 +941,16 @@ step "Fail over" {
     expect(stdout).not.toContain('" "');
   });
 
+  it('numbers the packets of a phase on past z as the viewer does', () => {
+    const ends = Array.from({ length: 28 }, (_, i) => `t${i + 1}`);
+    const fan = ends.map((t, i) => `  animate hub --> ${t}${i > 0 ? ' [parallel: true]' : ''}`);
+    const text = ['node hub', ...ends.map((t) => `node ${t}`), 'step "Fan" {', ...fan, '}', ''];
+    const { stdout } = outline(fileWith(text.join('\n')));
+    expect(stdout).toContain('1z. hub (hub) → t26 (t26)');
+    expect(stdout).toContain('1aa. hub (hub) → t27 (t27)');
+    expect(stdout).toContain('1ab. hub (hub) → t28 (t28)');
+  });
+
   it('says what each step sets in its own state without carry-over', () => {
     const { stdout } = outline(fileWith(dsl));
     expect(stdout).toContain('State in this step: db: badge "BUSY", color orange');
