@@ -4117,6 +4117,8 @@ export class Engine {
           height: (bottom[b] as number) - (top[b] as number),
         };
       } else {
+        // Every node is as wide: the layout key reads a node's texts at this width
+        // (`RailTextReader`), the rails at the width of the rectangle.
         nodes[id] = {
           x: ORIGIN.x + (left[b] as number),
           y: ORIGIN.y + (top[b] as number),

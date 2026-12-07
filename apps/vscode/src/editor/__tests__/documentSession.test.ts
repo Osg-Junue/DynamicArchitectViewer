@@ -27,6 +27,9 @@ const BROKEN = 'dav 1\nnode\n';
 /** The text with something added to the name of its first node. */
 const renameFirst = (text: string, more: string): string =>
   text.replace(/(node \w+ ")([^"]*)(")/, `$1$2${more}$3`);
+/** Words that widen the box under the first node's station, which the rails keep clear of. */
+const WIDER = ' and a longer name';
+const WIDEST = ' and a much longer name';
 
 /** Everything the session told the page, in order. */
 function setup() {
@@ -211,7 +214,7 @@ describe('DocumentSession', () => {
     worker.answer();
     told.length = 0;
 
-    const renamed = renameFirst(SEARCHED, ' 2');
+    const renamed = renameFirst(SEARCHED, WIDER);
     session.docChanged({ dsl: renamed });
     expect(told).toEqual(['text ok', 'show 9 nodes']);
     expect(session.valid.dsl).toBe(renamed);
@@ -220,7 +223,7 @@ describe('DocumentSession', () => {
     worker.answer();
     expect(told).toEqual(['text ok', 'show 9 nodes']);
 
-    session.docChanged({ dsl: renameFirst(SEARCHED, ' 3') });
+    session.docChanged({ dsl: renameFirst(SEARCHED, WIDEST) });
     const request = worker.posted.at(-1);
     if (!request) throw new Error('nothing was posted');
     const own = planLayout(request.doc);
@@ -239,7 +242,7 @@ describe('DocumentSession', () => {
     worker.answer();
     told.length = 0;
 
-    const renamed = renameFirst(SEARCHED, ' 2');
+    const renamed = renameFirst(SEARCHED, WIDER);
     session.docChanged({ dsl: renamed });
     session.cursorMoved(renamed.indexOf('step "Reserve stock"') + 8);
     expect(told).toEqual(['text ok', 'show 9 nodes', 'cursor null step 1']);
