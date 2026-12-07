@@ -24,6 +24,7 @@ const { freshHostState, host, makePanel } = vi.hoisted(() => {
     errors: [] as string[],
     warningAnswer: undefined as string | undefined,
     saveDefaultUri: undefined as string | undefined,
+    saveDefault: undefined as unknown,
     saveUri: { fsPath: 'out.html' } as { fsPath: string } | undefined,
     webviewHtml: '',
     panelOptions: [] as unknown[],
@@ -147,6 +148,9 @@ vi.mock('vscode', () => {
       onDidChangeTextDocument: event,
       onDidCloseTextDocument: event,
       fs: {
+        // As VS Code answers: true or false where a provider is there, undefined where none is.
+        isWritableFileSystem: (scheme: string) =>
+          ({ file: true, 'vscode-vfs': true, git: false })[scheme],
         writeFile: async (_uri: unknown, bytes: Uint8Array) => {
           host.written.push(new TextDecoder().decode(bytes));
         },
@@ -200,6 +204,7 @@ vi.mock('vscode', () => {
       },
       showSaveDialog: async (options?: { defaultUri?: { fsPath: string } }) => {
         host.saveDefaultUri = options?.defaultUri?.fsPath;
+        host.saveDefault = options?.defaultUri;
         return host.saveUri;
       },
       registerWebviewPanelSerializer: (
@@ -244,12 +249,33 @@ function fakeDocument(
     isUntitled,
     version,
     uri: {
-      fsPath: name,
+      ...fakeUri(isUntitled ? 'untitled' : 'file', name),
       toString: () => (isUntitled ? `untitled:${name}` : `file:///${name}`),
     },
     getText: () => text,
     positionAt: (offset: number) => ({ line: 0, character: offset }),
     offsetAt: (position: { character: number }) => position.character,
+  };
+}
+
+interface FakeUri {
+  scheme: string;
+  authority: string;
+  path: string;
+  query: string;
+  fsPath: string;
+  with(change: { path?: string; query?: string }): FakeUri;
+}
+
+/** A Uri as the extension uses one: `with` keeps what it is not given. */
+function fakeUri(scheme: string, path: string, authority = '', query = ''): FakeUri {
+  return {
+    scheme,
+    authority,
+    path,
+    query,
+    fsPath: path,
+    with: (change) => fakeUri(scheme, change.path ?? path, authority, change.query ?? query),
   };
 }
 
@@ -502,6 +528,39 @@ describe('extension commands', () => {
 
       expect(getText).toHaveBeenCalledTimes(1);
       expect(host.written).toHaveLength(1);
+    });
+
+    it('suggests an export next to its diagram, in the file system the diagram is in', async () => {
+      // A file made of the path of a diagram on a virtual file system named a place on this
+      // computer that has nothing to do with it.
+      const remote = {
+        ...fakeDocument(docA.getText(), 'flow.dav'),
+        uri: fakeUri('vscode-vfs', '/owner/repo/docs/flow.dav', 'github', 'ref=main'),
+      };
+      host.activeTextEditor = { document: remote };
+      await run('dav.exportSvg');
+      expect(host.saveDefault).toMatchObject({
+        scheme: 'vscode-vfs',
+        authority: 'github',
+        path: '/owner/repo/docs/flow.svg',
+        query: '',
+      });
+
+      host.activeTextEditor = { document: fakeDocument(docA.getText(), '/repo/docs/Flow.DAV') };
+      await run('dav.exportHtml');
+      expect(host.saveDefault).toMatchObject({ scheme: 'file', path: '/repo/docs/Flow.html' });
+
+      // A version that cannot be written, as the one a diff shows, or of a file system nobody
+      // provides: next to the file on disk.
+      for (const scheme of ['git', 'unknown']) {
+        const version = {
+          ...fakeDocument(docA.getText(), 'flow.dav'),
+          uri: fakeUri(scheme, '/repo/docs/flow.dav', '', '{"ref":"HEAD"}'),
+        };
+        host.activeTextEditor = { document: version };
+        await run('dav.exportSvg');
+        expect(host.saveDefault, scheme).toEqual({ fsPath: '/repo/docs/flow.svg' });
+      }
     });
 
     it('anchors untitled save dialogs in the workspace or home directory', async () => {

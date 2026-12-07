@@ -34,9 +34,18 @@ export function toRange(
   return new vscode.Range(doc.positionAt(safeFrom), doc.positionAt(safeTo));
 }
 
-/** Next to the diagram, by the same name; `suffix` tells apart an export of part of it. */
+/**
+ * Next to the diagram, by the same name; `suffix` tells apart an export of part of it. It is in
+ * the file system the diagram is in where that one can be written: on a virtual one, the path of
+ * the diagram names nothing on this computer. A version of the diagram that cannot be written,
+ * as a `git:` one in a diff, puts it next to the file on disk.
+ */
 function defaultExportUri(doc: vscode.TextDocument, ext: 'html' | 'svg', suffix = ''): vscode.Uri {
   if (!doc.isUntitled) {
+    if (vscode.workspace.fs.isWritableFileSystem(doc.uri.scheme) === true) {
+      const path = `${doc.uri.path.replace(/\.dav$/i, '')}${suffix}.${ext}`;
+      return doc.uri.with({ path, query: '', fragment: '' });
+    }
     return vscode.Uri.file(`${doc.uri.fsPath.replace(/\.dav$/i, '')}${suffix}.${ext}`);
   }
   const base = vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(homedir());
