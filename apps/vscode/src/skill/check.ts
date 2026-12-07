@@ -1,10 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { type Diagnostic, format, formatDiagnostic, parse } from '../dsl';
+import { format, parse } from '../dsl';
 import { synthesizedConnections } from '../model/connections';
-import { lineAtOffset } from '../model/text';
 import { layoutMap } from './layoutMap';
 import { layoutReport } from './layoutReport';
-import { oneLine } from './lines';
+import { diagnosticLine, oneLine } from './lines';
 import { reviewDetail } from './review';
 
 /**
@@ -20,19 +19,6 @@ const FLAGS = ['--write', '--detail', '--map'];
 const EXIT_OK = 0;
 const EXIT_DIAGNOSTICS = 1;
 const EXIT_USAGE = 2;
-
-function location(text: string, offset: number): string {
-  const clamped = Number.isNaN(offset) ? 0 : Math.max(0, Math.min(text.length, Math.trunc(offset)));
-  const column = clamped === 0 ? 1 : clamped - text.lastIndexOf('\n', clamped - 1);
-  return `${lineAtOffset(text, clamped)}:${column}`;
-}
-
-/** A diagnostic as one line that names its place: `file:line:column: severity code: message`. */
-export function diagnosticLine(file: string, text: string, d: Diagnostic): string {
-  return oneLine(
-    `${file}:${location(text, d.from)}: ${d.severity} ${d.code}: ${formatDiagnostic(d)}`,
-  );
-}
 
 /** Prints the result for one file, and returns whether nothing was reported. */
 function checkFile(file: string, write: boolean, detail: boolean, map: boolean): boolean {

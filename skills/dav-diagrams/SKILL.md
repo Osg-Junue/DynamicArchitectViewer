@@ -58,11 +58,11 @@ Keep the example values consistent: the order that is created as `ord_104` in st
 
 ### Text that fits
 
-Nothing wraps except `desc`. A longer text is cut off with `…`, and `--detail` reports it for the texts of this table. It says nothing of a step's title, the diagram's title, or the language and title of code, which share the first line of the code: keep them short. Letters differ in width: a text full of capitals or of `m` and `w` fits fewer characters than the table says, and one full of `i` and `l` more.
+The label of a node and the name of a zone take up to two lines, broken at a space or between Japanese phrases, and `desc` wraps; nothing else does. A longer text is cut off with `…`, and `--detail` reports it for the texts of this table and for the name of a zone, which has the width of its zone. It says nothing of a step's title, the diagram's title, or the language and title of code, which share the first line of the code: keep them short. Letters differ in width: a text full of capitals or of `m` and `w` fits fewer characters than the table says, and one full of `i` and `l` more.
 
 | Text | Fits about (Latin letters) | Fits about (Japanese) |
 | :--- | :--- | :--- |
-| Node label | 20 | 12 |
+| Node label | 20 on each of its two lines | 12 on each |
 | Node `sub` | 26 | 15 |
 | `badge` | 16 | 10 |
 | `static` label | 28 | 16 |
@@ -167,7 +167,7 @@ A file is UTF-8 text. Lines end with `\n` or `\r\n`. A `\r` on its own does not 
 | Keyword | `title`, `group`, `node`, `step`, `desc`, `focus`, `state`, `animate`, `static`, `true`, `false`. Keywords are lowercase and reserved: none of them can be an identifier |
 | Identifier | `[A-Za-z_][A-Za-z0-9_]*`, other than a keyword. Identifiers are case-sensitive: `Api` and `api` are two identifiers, and `Node` is an identifier, not a keyword. `code` is a keyword only at the start of a statement in an `animate` body, so `node code` declares a node named `code`; `like` is one only after the identifier of a `group`, so `node like` declares a node named `like` |
 | Number | An optional `-`, digits, and optionally `.` and more digits. Read in attribute values only so that a number where another type is expected reports `invalid-attribute-value` |
-| String | Text between double quotes, which cannot hold a line feed: one in it is a `syntax-error`, though in a file with `\n` line endings one right after a `\` is an `invalid-escape` instead. The escapes are `\"`, `\\`, `\n` (a line break) and `\t` (a tab). A description and the text of code show a line break as one; a text drawn on one line, such as a label, a `sub`, a badge or the title of code, does not break at it, and how it shows there is not defined: leave it out of such texts. Any other sequence that starts with `\` reports `invalid-escape` and is kept as written. A string that is not read, such as the value of an attribute that is ignored, is not checked |
+| String | Text between double quotes, which cannot hold a line feed: one in it is a `syntax-error`, though in a file with `\n` line endings one right after a `\` is an `invalid-escape` instead. The escapes are `\"`, `\\`, `\n` (a line break) and `\t` (a tab). A description and the text of code show a line break as one; in any other text, such as a label, a `sub`, a badge or the title of code, how it shows is not defined: leave it out of such texts. Any other sequence that starts with `\` reports `invalid-escape` and is kept as written. A string that is not read, such as the value of an attribute that is ignored, is not checked |
 | Code fence | Text between two runs of three backticks, ```` ``` ... ``` ````, on one line or over several. Its text is taken as written, without escapes, from just after the opening backticks: in ```` ```json ````, `json` is the first line of the code, not its language. The text cannot contain three backticks in a row, nor end with a backtick |
 | Arrow | `-->`, `..>`, `<->`, `<.>` |
 | Hex color | `#` followed by letters and digits, such as `#ff0000`. It is read only so that it can be reported: no attribute takes it |
@@ -407,7 +407,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `invalid-attribute-value` | Error | The value has the wrong type. The attribute is ignored |
 | `attribute-not-applicable` | Warning | A `state` attribute does not apply to its kind of target, or `mount: border` is used on a top-level node. It changes nothing on the target, though `visible: false` on `state` still keeps the `state` from emphasizing it |
 | `empty-state` | Warning | A `state` has an empty attribute block |
-| `unknown-icon` | Error | The icon is not one of the 51. A name within reach is suggested, as [Attributes](#attributes) says |
+| `unknown-icon` | Error | The icon is not one of the 60. A name within reach is suggested, as [Attributes](#attributes) says |
 | `invalid-color` | Error | The color is not one of the nine names, or `none` outside `state`, or a hex color. A name within reach is suggested, as [Attributes](#attributes) says |
 | `invalid-self-arrow` | Error | An `animate` or `static` from an endpoint to itself uses `<->` or `<.>` |
 | `invalid-escape` | Error | A string contains an escape other than `\"`, `\\`, `\n` and `\t` |
@@ -463,7 +463,7 @@ A `code` block shows an example of what the packet carries. Give it to the packe
 | Two `code` entries on one `animate` | Combine into a single `code` block | `duplicate-code` |
 | `animate a --> b : "x" [desc: "y"] [parallel: true]` | One block: `[desc: "y", parallel: true]` | `syntax-error` |
 | `animate a --> b` with no label or `desc` | `animate a --> b : "What" [desc: "Why"]` | hint `animate-without-desc` |
-| `node db "PostgreSQL primary database server"` | `node db "Orders DB" [sub: "PostgreSQL"]` | hint `text-cut` |
+| `node db "PostgreSQL primary database server of the order service"` | `node db "Orders DB" [sub: "PostgreSQL"]` | hint `text-cut` |
 
 ## More detail
 

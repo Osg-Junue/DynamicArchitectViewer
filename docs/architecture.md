@@ -198,11 +198,12 @@ The extension and webview talk through typed messages in `protocol/messages.ts`:
 | Path | Source |
 | :--- | :--- |
 | `dav-diagrams/scripts/dav-check.mjs` | `src/skill/checkEntry.ts`, which runs `check.ts`, bundled with the parser so that it needs no install |
-| `dav-diagrams/references/` | `docs/specification.md` and `docs/layout.md` |
+| `dav-diagrams/references/` | `docs/specification.md`, `docs/layout.md` without its exact rules, `docs/large-diagrams.md` and `docs/checker.md` |
 | `dav-diagrams/assets/examples/` | `examples/` |
 | `dav-reading/scripts/dav-outline.mjs` | `src/skill/outlineEntry.ts`, which runs `outline.ts`, bundled the same way |
 | `dav-reading/references/` | `docs/specification.md` |
 | `dav-cli/references/manual.md` | `apps/cli/README.md`, the manual of the command |
+| `dav-cli/references/checker.md` | `docs/checker.md` |
 
 `dav-check` prints the diagnostics of the parser and can format the file. With `--detail` it also prints hints (`src/skill/review.ts`): an `animate` without a label, a step or packet without a `desc`, a diagram without any `code`, and every text that is drawn cut off (including node labels/subs, `static` labels, packet labels, and zone headers). Hints are not diagnostics of the language, so the editor does not show them. What is cut off comes from `scene/textCuts.ts`, which asks the same code that draws the text, so the checker cannot disagree with the preview. `--detail` also describes the layout (`src/skill/layoutReport.ts`): the size and proportion of the diagram, the columns and rows its nodes and zones take, and how many connections cross, with notes on a zone stacked in one column, a diagram much taller than wide, and crossings. These lines do not fail the check; they stand in for the look at the preview that an agent cannot take.
 
@@ -254,6 +255,8 @@ The page mounts the preview of `editor/` unchanged and stands in for the extensi
 | :--- | :--- |
 | `src/cli/__tests__/` | The `dav` command: its options, what each command writes and its exit codes, and that the built file of the npm package runs and has the version of the extension |
 | `src/__tests__/architecture.test.ts` | Dependency direction between modules |
+| `src/__tests__/specification.test.ts` | `docs/specification.md` names exactly the keywords, colors, icons, attributes, arrows and diagnostics of the implementation, and the language behaves as it says |
+| `src/__tests__/palette.test.ts` | Text and rails stand out on every palette color, in both themes |
 | `src/skill/__tests__/` | Each `SKILL.md` matches the language and its script, and the behavior of `dav-check` and `dav-outline` |
 | `src/dsl/__tests__/` | Parsing, every diagnostic, the formatter, and property tests with fast-check |
 | `src/layout/__tests__/` | Layout invariants and a crossing budget for each sample |
@@ -261,6 +264,8 @@ The page mounts the preview of `editor/` unchanged and stands in for the extensi
 | `src/samples/__tests__/` | Sample templates match `examples/` |
 | `src/model/__tests__/` | The text width estimate, code indentation and other shared helpers |
 | `src/exporter/__tests__/` | Exported HTML and its import, the SVG export and its camera plan |
+| `src/runtime/__tests__/` | The player's cache of the views of its steps, and the camera |
+| `src/playground/__tests__/` | The highlighting of the playground's editor, held to the grammar of the extension |
 | `src/extension/__tests__/` | Commands, language features and the preview panel, against a mocked `vscode` |
 | `src/editor/__tests__/` | Every example in the in-app documentation compiles and plays; what the preview shows as texts, cursor positions and other documents arrive; and the layout is handed to a worker and taken back correctly |
 | `src/prompt/__tests__/` | The AI prompt template, and that it asks for the detail and gives the text sizes of the `dav-diagrams` skill |

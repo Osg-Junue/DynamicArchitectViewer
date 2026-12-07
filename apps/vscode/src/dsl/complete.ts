@@ -1,7 +1,15 @@
 import { ICON_META } from '../model/icons';
-import { BORDER_STYLES, COLOR_NAMES, COLOR_RESET, ICON_NAMES, MOUNT_MODES } from '../model/types';
+import {
+  BORDER_STYLES,
+  COLOR_NAMES,
+  COLOR_RESET,
+  type DavGroup,
+  ICON_NAMES,
+  MOUNT_MODES,
+} from '../model/types';
 import { parse } from './analyze';
 import type { Locale } from './diagnostics';
+import { judgeLikes, type WrittenLike } from './likeRules';
 import { ARROW_TOKENS, ATTRIBUTE_SCHEMA, type AttrOwner } from './schema';
 
 export type CompletionItemKind = 'keyword' | 'property' | 'constant' | 'variable' | 'class';
@@ -204,6 +212,48 @@ function trailingWordLength(text: string): number {
 }
 
 /**
+ * The groups that the group `selfId`, declared on the line that starts at `lineStart`, can be
+ * written `like`: with each of them the checker keeps that like and every like it kept before
+ * (`likeRules.ts`). `text` is the document without the clause.
+ */
+function likeTargets(text: string, selfId: string, lineStart: number): DavGroup[] {
+  const { document, diagnostics, sourceMap } = parse(text);
+  const startOf = (id: string): number =>
+    id === selfId ? lineStart : (sourceMap.elements.get(id)?.from ?? Number.POSITIVE_INFINITY);
+  const parentOf = new Map(document.groups.map((g) => [g.id, g.parentId]));
+  if (!parentOf.has(selfId)) {
+    // A declaration that is not read as a group yet lies in the innermost group around its line.
+    let around: { id: string; from: number } | undefined;
+    for (const el of sourceMap.elements.values()) {
+      if (el.kind !== 'group' || el.from >= lineStart || el.to < lineStart) continue;
+      if (!around || el.from > around.from) around = el;
+    }
+    parentOf.set(selfId, around?.id);
+  }
+  // Every like of the document, kept or refused, in the order written.
+  const refused = new Map<string, string>();
+  for (const d of diagnostics) {
+    if (d.code === 'invalid-like' && d.args.id && d.args.target)
+      refused.set(d.args.id, d.args.target);
+  }
+  const written: WrittenLike[] = [];
+  for (const g of document.groups) {
+    const target = g.like ?? refused.get(g.id);
+    if (g.id !== selfId && target !== undefined) written.push({ id: g.id, target });
+  }
+  written.sort((a, b) => startOf(a.id) - startOf(b.id));
+  const before = written.filter((like) => startOf(like.id) < lineStart);
+  const after = written.slice(before.length);
+  return document.groups.filter((g) => {
+    if (g.id === selfId) return false;
+    const likes = [...before, { id: selfId, target: g.id }, ...after];
+    return judgeLikes(parentOf, likes).every(
+      (refusal, at) => refusal === undefined || refused.has(likes[at]?.id ?? ''),
+    );
+  });
+}
+
+/**
  * Computes context-aware completions at character offset `pos` in a `.dav` document.
  * Pure and editor-agnostic (used by the VS Code CompletionItemProvider and unit tests).
  */
@@ -308,33 +358,24 @@ export function computeCompletions(
   // 2a. `group b like a`: after the identifier of a group, `like`, and then the group it names.
   const likeTarget = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\s+like\s+[A-Za-z0-9_]*$/.exec(code);
   if (likeTarget) {
-    const selfId = likeTarget[1] ?? '';
     // The clause being typed is left out: the line reads as a group without it.
     const clauseFrom = lineStart + code.search(/\s+like\s+[A-Za-z0-9_]*$/);
-    const { document } = parse(
-      text.slice(0, clauseFrom) + ' '.repeat(pos - clauseFrom) + text.slice(pos),
-    );
-    const parentById = new Map(document.groups.map((g) => [g.id, g.parentId]));
-    const isAncestorOf = (ancestor: string, target: string): boolean => {
-      let cur = parentById.get(target);
-      while (cur !== undefined) {
-        if (cur === ancestor) return true;
-        cur = parentById.get(cur);
-      }
-      return false;
-    };
     return {
       from,
       to: pos,
-      items: document.groups
-        .filter(
-          (g) => g.id !== selfId && !isAncestorOf(g.id, selfId) && !isAncestorOf(selfId, g.id),
-        )
-        .map((g) => ({ label: g.id, kind: 'class', detail: `group "${g.label}"` })),
+      items: likeTargets(
+        text.slice(0, clauseFrom) + ' '.repeat(pos - clauseFrom) + text.slice(pos),
+        likeTarget[1] ?? '',
+        lineStart,
+      ).map((g) => ({ label: g.id, kind: 'class', detail: `group "${g.label}"` })),
     };
   }
-  if (/^\s*group\s+[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_]*$/.test(code)) {
+  const likeWord = /^\s*group\s+([A-Za-z_][A-Za-z0-9_]*)\s+[A-Za-z_]*$/.exec(code);
+  if (likeWord) {
     if (wordLength === 0 && !explicit) return null;
+    // `like` is a word of the language here only if a group can follow it.
+    const without = text.slice(0, from) + ' '.repeat(pos - from) + text.slice(pos);
+    if (likeTargets(without, likeWord[1] ?? '', lineStart).length === 0) return null;
     return { from, to: pos, items: localized([LIKE_KEYWORD], locale) };
   }
   if (code.includes(':') || /^\s*(?:node|group|title|step|desc)\b/.test(code)) return null;

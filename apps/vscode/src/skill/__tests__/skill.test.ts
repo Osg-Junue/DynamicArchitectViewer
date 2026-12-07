@@ -970,7 +970,18 @@ step "Fail over" {
       ),
     );
     expect(stdout).toContain('Nodes no step touches: c');
-    expect(stdout).toContain('Edges no packet rides: b ..> d');
+  });
+
+  it('gives a static link in its step and among the connections, not as left out of the steps', () => {
+    const { stdout } = outline(
+      fileWith(
+        'node a "A"\nnode b "B"\nnode d "D"\nstep "S" {\n  animate a --> b\n  static b ..> d\n}\n',
+      ),
+    );
+    expect(stdout).toContain('- B (b) ..> D (d) [static only]');
+    expect(stdout).toContain('Static link: B (b) ..> D (d)');
+    expect(stdout).not.toContain('Not part of any step');
+    expect(stdout).not.toContain('no packet rides');
   });
 
   it('counts what is in a group a step names as touched, as the viewer shows it', () => {
@@ -1021,7 +1032,8 @@ step "Fail over" {
     );
     expect(status).toBe(1);
     expect(stdout).toContain('- A (a): server');
-    expect(stderr).toContain('error undefined-reference');
+    // with its line and column, as the checker prints it
+    expect(stderr).toMatch(/\.dav:3:17: error undefined-reference: "missing" is not defined/);
   });
 
   it.each([[[]], [['a.dav', 'b.dav']], [[join(dir, 'missing.dav')]]])(

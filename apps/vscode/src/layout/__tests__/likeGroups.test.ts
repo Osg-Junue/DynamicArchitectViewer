@@ -1377,6 +1377,42 @@ step "Flow" {
     expect(checkStructure(document, layout)).toEqual([]);
   });
 
+  it('leaves the border nodes of groups that are only found alike in the order of their own lines', () => {
+    // No `like` is written: the two accounts are found to be copies, and such copies give no
+    // rule up. With the border nodes of g18 in the order of g4's, the line from p21 to n22 turns
+    // twice; in the order of its own lines it runs straight.
+    const { document, diagnostics } = parse(`
+node o1 "o1" [icon: user]
+group g4 "Production account (eu-west-1)" [icon: cloud] {
+  node p5 "p5" [icon: gateway, mount: border]
+  node p6 "p6" [icon: gateway, mount: border]
+  node p7 "p7" [icon: gateway, mount: border]
+  node n8 "n8" [icon: server]
+  node n9 "n9" [icon: database]
+  node n10 "n10" [icon: cache]
+}
+group g18 "Production account (eu-west-1)" {
+  node p19 "p19" [icon: gateway, mount: border]
+  node p20 "p20" [icon: gateway, mount: border]
+  node p21 "p21" [icon: gateway, mount: border]
+  node n22 "n22" [icon: server]
+  node n23 "n23" [icon: database]
+  node n24 "n24" [icon: cache]
+}
+step "one" {
+  animate n10 --> p6
+  animate p6 --> o1
+  animate o1 --> p21
+  animate p21 --> n22
+}
+`);
+    expect(diagnostics).toEqual([]);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    expect(layout.nodes.n22?.y).toBe(layout.nodes.p21?.y);
+    expect(layout.nodes.p6?.y).toBe(layout.nodes.n10?.y);
+  });
+
   it('puts the border nodes of a copy on each side in the order of its original', () => {
     // Two nodes on one side: in the copy the lines are written in the other order.
     const single = `
