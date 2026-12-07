@@ -954,8 +954,11 @@ step "Flow" {
       ).toBe(true);
     }
 
-    // Regression guards: defect-free diagrams must remain byte-for-byte identical to base c0c30c2
-    // (no over-constraining multi-pin sides as in p-180, no candidate flip as in p-58 and p-2575).
+    // Regression guards: diagrams without a pin defect keep the places they had at c0c30c2, which
+    // the repair must not change (no over-constraining multi-pin sides as in p-180, no candidate
+    // flip as in p-58 and p-2575). p-58 is drawn alike as two groups written `like`: since the
+    // lines of a copy pull on the places it shares with its original, its two databases stand one
+    // row higher; the nodes on the borders keep their places.
     const p180 = `title "r1-4 pins 180"
 
 node e0 "Ext 0" [icon: function]
@@ -1069,13 +1072,15 @@ step "Flow" {
         e2: { x: 345, y: 40, width: 176, height: 118 },
         e1: { x: 40, y: 356, width: 176, height: 118 },
         e0: { x: 557, y: 786, width: 176, height: 118 },
-        hc1: { x: 557, y: 1366, width: 176, height: 118 },
+        // The copy's lines pull on the places it shares with g: the database stands level with
+        // the third node on the border (24 crossings, 47 bends drawn before; 22 and 45 now).
+        hc1: { x: 557, y: 1234, width: 176, height: 118 },
         hc0: { x: 557, y: 970, width: 176, height: 118 },
         hp3: { x: 345, y: 1366, width: 176, height: 118 },
         hp2: { x: 345, y: 1234, width: 176, height: 118 },
         hp1: { x: 345, y: 1102, width: 176, height: 118 },
         hp0: { x: 345, y: 970, width: 176, height: 118 },
-        gc1: { x: 557, y: 620, width: 176, height: 118 },
+        gc1: { x: 557, y: 488, width: 176, height: 118 },
         gc0: { x: 557, y: 224, width: 176, height: 118 },
         gp3: { x: 345, y: 620, width: 176, height: 118 },
         gp2: { x: 345, y: 488, width: 176, height: 118 },

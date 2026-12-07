@@ -125,3 +125,95 @@ step "Flow" {
     expect(broken(dsl)).toEqual(NONE);
   });
 });
+
+describe('the lines inside copies pull on the arrangement the copies share', () => {
+  it('draws the lines two copies have straight, where their original has other lines too', () => {
+    // EU and AP take the inside of US, which also feeds its zone b: their lines into zone a and
+    // on to the regional database stepped aside, as US's own lines pulled the arrangement.
+    const dsl = `
+node user "User" [icon: users]
+node dns "DNS" [icon: dns]
+group us "US" {
+  node edge1 "Regional LB" [icon: lb]
+  group aza1 "Zone a" {
+    node web_a1 "Web" [icon: server]
+    node api_a1 "API" [icon: api]
+  }
+  group azb1 "Zone b" {
+    node web_b1 "Web" [icon: server]
+    node api_b1 "API" [icon: api]
+  }
+  node store1 "Regional DB" [icon: database]
+}
+group eu like us "EU" {
+  node edge2 "Regional LB" [icon: lb]
+  group aza2 "Zone a" {
+    node web_a2 "Web" [icon: server]
+    node api_a2 "API" [icon: api]
+  }
+  group azb2 "Zone b" {
+    node web_b2 "Web" [icon: server]
+    node api_b2 "API" [icon: api]
+  }
+  node store2 "Regional DB" [icon: database]
+}
+group ap like us "AP" {
+  node edge3 "Regional LB" [icon: lb]
+  group aza3 "Zone a" {
+    node web_a3 "Web" [icon: server]
+    node api_a3 "API" [icon: api]
+  }
+  group azb3 "Zone b" {
+    node web_b3 "Web" [icon: server]
+    node api_b3 "API" [icon: api]
+  }
+  node store3 "Regional DB" [icon: database]
+}
+step "Routing" {
+  animate user --> dns
+  animate dns --> edge1
+  animate dns --> edge2
+  animate dns --> edge3
+}
+step "US" {
+  animate edge1 --> web_a1
+  animate edge1 --> web_b1
+  animate web_a1 --> api_a1
+  animate web_b1 --> api_b1
+  animate api_a1 --> store1
+  animate api_b1 --> store1
+}
+step "EU and AP" {
+  animate edge2 --> web_a2
+  animate web_a2 --> api_a2
+  animate api_a2 --> store2
+  animate edge3 --> web_a3
+  animate web_a3 --> api_a3
+  animate api_a3 --> store3
+}
+step "Replication" {
+  static store1 ..> store2 : "async"
+  static store1 ..> store3 : "async"
+}
+`;
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(likeBroken(document, layout)).toEqual(NONE);
+    const inLine = (a: string, b: string): boolean => {
+      const p = layout.nodes[a];
+      const q = layout.nodes[b];
+      if (!p || !q) return false;
+      return (
+        Math.abs(p.x + p.width / 2 - (q.x + q.width / 2)) < 0.5 ||
+        Math.abs(p.y + p.height / 2 - (q.y + q.height / 2)) < 0.5
+      );
+    };
+    for (const [a, b] of [
+      ['edge2', 'web_a2'],
+      ['web_a2', 'api_a2'],
+      ['api_a2', 'store2'],
+    ] as const) {
+      expect(inLine(a, b), `${a} --> ${b}`).toBe(true);
+    }
+  });
+});

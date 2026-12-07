@@ -3938,7 +3938,9 @@ export class Engine {
     const WROOT = 5;
     const WNEAR = 1;
     const WTWIN = 60;
-    const extra = m.edges.length + m.twinPairs.reduce((sum, tp) => sum + tp.nodes.length, 0);
+    /** The lines inside copies, as lines between the boxes of their originals: [u, v, weight]. */
+    const copyLines: Array<[number, number, number]> = [];
+    let extra = m.edges.length + m.twinPairs.reduce((sum, tp) => sum + tp.nodes.length, 0);
     const self = (): Int32Array => {
       const a = new Int32Array(2 * n);
       for (let v = 0; v < 2 * n; v++) a[v] = v;
@@ -4047,6 +4049,11 @@ export class Engine {
             push(aux, 2 * nb, 0, WTWIN);
             aux++;
           }
+        }
+        for (const [u, v, w] of copyLines) {
+          push(aux, 2 * u, 0, w);
+          push(aux, 2 * v, 0, w);
+          aux++;
         }
         if (broken) return null;
         const used = new Int32Array(2 * n + extra).fill(-1);
@@ -4241,6 +4248,25 @@ export class Engine {
       };
       walk(tp.a, tp.b);
       this.copyMaps.push(map);
+    }
+    // A copy takes the places of its original, so its own lines pull on the original's boxes as
+    // well, and on those of the original's original in turn.
+    for (const e of m.edges) {
+      if (!this.has(e.u) || !this.has(e.v)) continue;
+      copyLines.push([e.u, e.v, e.kind === 0 ? (e.main ? WMAIN : WF) : WO]);
+    }
+    {
+      const own = copyLines.length;
+      for (let i = 0; i < copyLines.length && copyLines.length < 64 * (own + 1); i++) {
+        const [u, v, w] = copyLines[i] as [number, number, number];
+        for (const map of this.copyMaps) {
+          const u2 = map.get(u);
+          const v2 = map.get(v);
+          if (u2 !== undefined && v2 !== undefined) copyLines.push([u2, v2, w]);
+        }
+      }
+      copyLines.splice(0, own);
+      extra += copyLines.length;
     }
     let solved = solveOnce();
     if (repairPins) {
