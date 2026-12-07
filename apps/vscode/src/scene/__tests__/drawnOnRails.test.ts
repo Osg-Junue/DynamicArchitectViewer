@@ -5,11 +5,11 @@ import { parse } from '../../dsl';
 import { computeLayout, type Rect } from '../../layout';
 import { unorderedPairKey } from '../../model/connections';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import type { Point } from '../geometry';
+import type { Point, Rail } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
 import { nodeBody } from '../rails';
-import { findAll, LARGE_DIAGRAMS } from './helpers';
+import { findAll, LARGE_DIAGRAMS, readExample } from './helpers';
 
 const STOP_RADIUS = 11;
 
@@ -179,4 +179,110 @@ describe('numbered stops', () => {
       }
     },
   );
+});
+
+/** Points spread over the arrowheads drawn at the ends of a rail (tip 2.8 past the end, 14 long and wide). */
+function heads(path: Rail, bothEnds: boolean): Point[][] {
+  const pts = 'points' in path ? path.points : [path.p0, path.p1, path.p2, path.p3];
+  const head = (from: Point, end: Point): Point[] => {
+    const d = Math.hypot(end.x - from.x, end.y - from.y);
+    const u = { x: (end.x - from.x) / d, y: (end.y - from.y) / d };
+    const out: Point[] = [];
+    for (let i = 0; i <= 10; i++) {
+      for (let j = -5; j <= 5; j++) {
+        const back = (14 * i) / 10;
+        const across = (7 * back * j) / 14 / 5;
+        out.push({
+          x: end.x + u.x * (2.8 - back) - u.y * across,
+          y: end.y + u.y * (2.8 - back) + u.x * across,
+        });
+      }
+    }
+    return out;
+  };
+  const out = [head(pts[pts.length - 2] as Point, pts[pts.length - 1] as Point)];
+  if (bothEnds) out.push(head(pts[1] as Point, pts[0] as Point));
+  return out;
+}
+
+const share = (points: readonly Point[], inside: (p: Point) => boolean): number =>
+  points.filter(inside).length / points.length;
+
+describe('arrowheads under badges and stops', () => {
+  // On a short rail between stacked nodes, a badge that stays on the rail leaves the stops no
+  // room but the heads.
+  it.each(DIAGRAMS)('%s: no numbered stop covers half an arrowhead', (_, dsl) => {
+    for (const view of views(dsl)) {
+      for (const { packet, at } of drawnStops(view)) {
+        for (const e of view.edges) {
+          for (const head of heads(e.path, e.direction === 'bidirectional')) {
+            const under = share(head, (p) => Math.hypot(p.x - at.x, p.y - at.y) < STOP_RADIUS);
+            expect(
+              under,
+              `step ${view.stepIndex}: stop ${packet.stopLabel} over the head of ${e.id}`,
+            ).toBeLessThan(0.5);
+          }
+        }
+      }
+    }
+  });
+
+  it.each(DIAGRAMS)('%s: no badge covers half an arrowhead', (_, dsl) => {
+    for (const view of views(dsl)) {
+      const badges = drawnBadges(view);
+      for (const e of view.edges) {
+        // A loop's head under its own node's badge is drawn so by design.
+        if (e.from === e.to) continue;
+        for (const head of heads(e.path, e.direction === 'bidirectional')) {
+          for (const [id, { rect: r }] of badges) {
+            const under = share(head, (p) => distanceToRect(p, r) === 0);
+            expect(under, `step ${view.stepIndex}: head of ${e.id} under ${id}`).toBeLessThan(0.5);
+          }
+        }
+      }
+    }
+  });
+
+  it.each(DIAGRAMS)('%s: a badge stands at one place in every view', (_, dsl) => {
+    const seen = new Map<string, Rect>();
+    const middle = (r: Rect) => r.x + r.width / 2;
+    for (const view of views(dsl)) {
+      for (const [id, { rect }] of drawnBadges(view)) {
+        const first = seen.get(id) ?? rect;
+        seen.set(id, first);
+        // The same middle above the station, or beside it the same inner edge, whatever the text.
+        const same =
+          Math.abs(middle(rect) - middle(first)) < 0.01 ||
+          Math.abs(rect.x - first.x) < 0.01 ||
+          Math.abs(rect.x + rect.width - first.x - first.width) < 0.01;
+        expect(same && rect.y === first.y, `${id} in step ${view.stepIndex}`).toBe(true);
+      }
+    }
+  });
+
+  it('ends a rail from above over the badge where it comes straight down far enough', () => {
+    // Example 06, step 6: the rail from the UTM comes 72 units straight down into the LTE router.
+    const all = views(readExample('06-lan-office-network.dav'));
+    const step = all[6];
+    const edge = step?.edges.find((e) => e.id === 'utm->lte');
+    const badge = step ? drawnBadges(step).get('lte')?.rect : undefined;
+    if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into a badge');
+    const end = edge.path.points[edge.path.points.length - 1] as Point;
+    expect(end.y).toBe(badge.y - 2);
+    // Above the station, in the middle.
+    expect(badge.x + badge.width / 2).toBe(end.x);
+    // The packet still rides the whole rail, into the station.
+    const whole = step?.phases.flat().find((p) => p.from === 'utm' && p.to === 'lte')?.path;
+    expect(whole && 'points' in whole ? (whole.points[1] as Point).y : 0).toBe(end.y + 25);
+  });
+
+  it('moves the badge aside where the rail turns too close above it', () => {
+    // Example 01: the dotted rail into the standby database turns 31 units above its station.
+    const [overview] = views(readExample('01-infra-ha-failover.dav'));
+    const edge = overview?.edges.find((e) => e.to === 'db_sby');
+    const badge = overview ? drawnBadges(overview).get('db_sby')?.rect : undefined;
+    if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into db_sby');
+    const end = edge.path.points[edge.path.points.length - 1] as Point;
+    expect(badge.x >= end.x + 7 || badge.x + badge.width <= end.x - 7).toBe(true);
+  });
 });

@@ -5,6 +5,7 @@ import { type Point, type Route, round, routePieces, svgPath } from './geometry'
 import type { IconShapes } from './icons';
 import { buildPacket, iconGlyph, stopTextFill } from './packet';
 import { activeLabelFill, paint, THEME_COLOR } from './paint';
+import { badgeArea } from './rails';
 import {
   DEFAULT_FLOW_COLOR,
   type Packet,
@@ -1479,7 +1480,7 @@ function nodeElement(n: ResolvedNode, icons: IconShapes): VElement {
           fitText(n.sub, NODE_SUB_SIZE, width),
         )
       : null,
-    n.badge ? badge(cx, station.y, n.badge, strokeColor) : null,
+    n.badge ? badge(badgeMiddle(n), station.y, n.badge, strokeColor) : null,
   );
 }
 
@@ -1502,6 +1503,12 @@ function windowBar(station: Rect, stroke: string): VElement {
       }),
     ),
   );
+}
+
+/** The middle of a node's badge: above its station, or beside it (`badgeArea`). */
+function badgeMiddle(n: ResolvedNode): number {
+  const [area] = badgeArea(n);
+  return area ? area.x + area.width / 2 : 0;
 }
 
 function badge(cx: number, stationTop: number, text: string, color: string): VElement {

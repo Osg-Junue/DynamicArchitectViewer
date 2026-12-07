@@ -1,4 +1,4 @@
-import type { Layout, Rect } from '../layout';
+import { type Layout, type Rect, rectOverlaps } from '../layout';
 import {
   connectionIdMap,
   connectionLabels,
@@ -19,7 +19,14 @@ import {
 } from '../model/types';
 import { ancestorIds, parentMap, zoneOfGroups, zoneOfNodes } from '../model/zones';
 import { placePhaseCallouts } from './calloutPlace';
-import { expandRect, type Point, type Rail } from './geometry';
+import {
+  expandRect,
+  type Point,
+  pointAt,
+  type Rail,
+  type Route,
+  segmentIntersectsRect,
+} from './geometry';
 import { THEME_COLOR } from './paint';
 import {
   badgeArea,
@@ -44,6 +51,11 @@ export interface ResolvedNode {
   sub?: string;
   icon: IconName;
   badge?: string;
+  /**
+   * For a badge moved aside, clear of the arrowheads under it, how far right (left if less than 0)
+   * of the station's middle its inner edge is. The same in every view (`planBadges`).
+   */
+  badgeBeside?: number;
   /** Author-specified color; absent when the station follows the theme. */
   accent?: ColorName;
   rect: Rect;
@@ -413,6 +425,202 @@ function resolveEdges(
   return edges;
 }
 
+/** The straight run a rail needs above a badge for its arrowhead (14) and a rounded corner (9). */
+const HEAD_ABOVE_BADGE = 22;
+/** What an arrowhead and a numbered stop take of a rail that ends above a badge. */
+const HEAD_ROOM = 14;
+const STOP_ROOM = 24;
+/** Kept between a badge moved aside and the rails it would cover: half a head's width and a little. */
+const BADGE_ASIDE_GAP = 10;
+
+/** The badges moved aside, decided once for each diagram and the router of its layout. */
+const badgePlans = new WeakMap<RailRouter, Map<string, number>>();
+
+/** A rail's end that comes straight down into the top of a station under `badge`, and the point before it. */
+function headUnder(pts: readonly Point[], atEnd: boolean, badge: Rect) {
+  const end = atEnd ? pts[pts.length - 1] : pts[0];
+  const prev = atEnd ? pts[pts.length - 2] : pts[1];
+  if (!end || !prev || Math.abs(end.x - prev.x) > 0.05 || prev.y >= end.y) return undefined;
+  if (end.y < badge.y || Math.abs(end.x - (badge.x + badge.width / 2)) >= badge.width / 2 + 7) {
+    return undefined;
+  }
+  return { end, prev };
+}
+
+/**
+ * Whether a rail whose head comes down under a badge can end above the badge instead: it comes
+ * straight down far enough for its head, and is still long enough for its heads and stops.
+ */
+function fitsAbove(
+  pts: readonly Point[],
+  { end, prev }: { end: Point; prev: Point },
+  badge: Rect,
+  heads: number,
+  stops: number,
+): boolean {
+  const top = badge.y - 2;
+  if (top - prev.y < (pts.length > 2 ? HEAD_ABOVE_BADGE : HEAD_ROOM + 2)) return false;
+  if (stops === 0) return true;
+  let length = top - end.y;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i] as Point;
+    const b = pts[i + 1] as Point;
+    length += Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+  }
+  return length >= HEAD_ROOM * heads + STOP_ROOM * stops + 6;
+}
+
+/** How many packets of a step of several phases ride each pair, each with a numbered stop. */
+function stopsByPair(animations: ReadonlyArray<{ from: string; to: string; parallel?: boolean }>) {
+  const count = new Map<string, number>();
+  let phases = 0;
+  for (const a of animations) {
+    if (!a.parallel || phases === 0) phases++;
+    const pk = unorderedPairKey(a.from, a.to);
+    count.set(pk, (count.get(pk) ?? 0) + 1);
+  }
+  return phases > 1 ? count : new Map<string, number>();
+}
+
+/**
+ * A badge is written above its station, where a rail from above ends, and would hide the rail's
+ * arrowhead. Such a rail ends above the badge in a view where it comes straight down far enough
+ * for its head and its stops (`placeBadges`). Where that does not hold for every view, the badge
+ * moves aside, left or right of all those rails, the shorter way that covers no rail, node or zone
+ * name and does not cross a zone's border. That is decided once for the whole diagram, so that a
+ * badge stands at one place in every view: with the widest text any view gives it, every rail of
+ * the diagram, and the most stops a step puts on each. Where neither way is free, it stays.
+ * Returns, for each badge moved aside, how far right (left if less than 0) of its station's
+ * middle its inner edge is.
+ */
+function planBadges(
+  doc: DavDocument,
+  rails: RailRouter,
+  overview: ReturnType<typeof docConnections>,
+  nodes: readonly ResolvedNode[],
+  groups: readonly ResolvedGroup[],
+  zoneNames: readonly Rect[],
+): Map<string, number> {
+  const beside = new Map<string, number>();
+  const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  const widest = new Map<string, Rect>();
+  const say = (id: string, badge: string | undefined) => {
+    const node = nodeById.get(id);
+    const [r] = node && badge ? badgeArea({ ...node, badge }) : [];
+    if (r && r.width > (widest.get(id)?.width ?? 0)) widest.set(id, r);
+  };
+  for (const n of doc.nodes) say(n.id, n.badge);
+  for (const step of doc.steps) for (const st of step.states) say(st.target, st.badge);
+  if (widest.size === 0) return beside;
+  const stops = new Map<string, number>();
+  for (const step of doc.steps) {
+    for (const [pk, n] of stopsByPair(step.animations)) {
+      stops.set(pk, Math.max(stops.get(pk) ?? 0, n));
+    }
+  }
+  const endpoint = (id: string): RailEndpoint | undefined => {
+    const g = groups.find((group) => group.id === id);
+    return nodeById.get(id) ?? (g && { id, rect: g.rect });
+  };
+  const all = overview.flatMap((conn) => {
+    const a = endpoint(conn.from);
+    const b = endpoint(conn.to);
+    return a && b ? [{ conn, path: rails.railOf(a, b) }] : [];
+  });
+  const stretches = all.flatMap(({ path }) => {
+    const pts =
+      'points' in path ? path.points : Array.from({ length: 13 }, (_, i) => pointAt(path, i / 12));
+    return pts.slice(1).map((b, i) => [pts[i] as Point, b] as const);
+  });
+  for (const [id, badge] of widest) {
+    // The heads under the badge, and whether each can end above it in every view.
+    const under: Array<{ x: number; fits: boolean }> = [];
+    for (const { conn, path } of all) {
+      if (!('points' in path)) continue;
+      const heads = conn.direction === 'bidirectional' ? 2 : 1;
+      for (const atEnd of [true, false]) {
+        if (atEnd ? conn.to !== id : conn.from !== id || heads === 1) continue;
+        const pts = path.points;
+        const head = headUnder(pts, atEnd, badge);
+        if (!head) continue;
+        const pk = unorderedPairKey(conn.from, conn.to);
+        under.push({ x: head.end.x, fits: fitsAbove(pts, head, badge, heads, stops.get(pk) ?? 0) });
+      }
+    }
+    if (under.every((u) => u.fits)) continue;
+    const others = [
+      ...nodes.flatMap((n) => (n.id === id ? [] : nodeBody(n))),
+      ...[...widest].flatMap(([other, r]) => {
+        const at = beside.get(other);
+        const m = r.x + r.width / 2;
+        if (other === id) return [];
+        return [at === undefined ? r : { ...r, x: at > 0 ? m + at : m + at - r.width }];
+      }),
+      ...zoneNames,
+    ];
+    const free = (x: number): boolean => {
+      const moved = { ...badge, x };
+      const room = expandRect(moved, 3);
+      return (
+        !stretches.some(([a, b]) => segmentIntersectsRect(a, b, room)) &&
+        !others.some((o) => rectOverlaps(o, room)) &&
+        // Wholly inside or wholly outside each zone.
+        !groups.some(
+          ({ rect: g }) =>
+            rectOverlaps(g, moved) &&
+            (moved.x < g.x ||
+              moved.y < g.y ||
+              moved.x + moved.width > g.x + g.width ||
+              moved.y + moved.height > g.y + g.height),
+        )
+      );
+    };
+    const middle = badge.x + badge.width / 2;
+    const xs = under.map((u) => u.x);
+    const right = Math.max(...xs) + BADGE_ASIDE_GAP;
+    const left = Math.min(...xs) - BADGE_ASIDE_GAP;
+    const sides = middle - left < right - middle ? [left, right] : [right, left];
+    const side = sides.find((edge) => free(edge > middle ? edge : edge - badge.width));
+    if (side !== undefined) beside.set(id, side - middle);
+  }
+  return beside;
+}
+
+/**
+ * The badges of a view where the diagram's plan puts them (`planBadges`), and each rail with its
+ * head under a badge that stays above the station ended above the badge, where it fits in this
+ * view. Returns the rails so drawn; the routes are not changed.
+ */
+function placeBadges(
+  beside: ReadonlyMap<string, number>,
+  edges: readonly ResolvedEdge[],
+  nodeById: ReadonlyMap<string, ResolvedNode>,
+  step: DavStep | undefined,
+): Map<ResolvedEdge, Route> {
+  for (const [id, at] of beside) {
+    const node = nodeById.get(id);
+    if (node?.badge) node.badgeBeside = at;
+  }
+  const stops = stopsByPair(step?.animations ?? []);
+  const drawn = new Map<ResolvedEdge, Route>();
+  for (const e of edges) {
+    const heads = e.direction === 'bidirectional' ? 2 : 1;
+    for (const atEnd of [true, false]) {
+      const node = nodeById.get(atEnd ? e.to : e.from);
+      const [badge] = node?.visible && node.badgeBeside === undefined ? badgeArea(node) : [];
+      const path = drawn.get(e) ?? e.path;
+      if (!badge || !('points' in path) || (!atEnd && heads === 1)) continue;
+      const pts = path.points;
+      const head = headUnder(pts, atEnd, badge);
+      const pk = unorderedPairKey(e.from, e.to);
+      if (!head || !fitsAbove(pts, head, badge, heads, stops.get(pk) ?? 0)) continue;
+      const moved = { x: head.end.x, y: badge.y - 2 };
+      drawn.set(e, { points: atEnd ? [...pts.slice(0, -1), moved] : [moved, ...pts.slice(1)] });
+    }
+  }
+  return drawn;
+}
+
 /**
  * The rails of a diagram depend on where its nodes are, not on the step, so one router serves
  * every step of a layout. That also keeps each rail on the same course from step to step.
@@ -493,7 +701,18 @@ export function resolveView(
     showLabels,
   );
   const zoneNames = groups.map((g) => zoneNameArea(g.label, g.rect, Boolean(g.icon)));
-  const stops = stopPlacements(phases, stopSurroundings(edges, visibleNodes, zoneNames));
+  // The stops see the rails as drawn; the labels are placed along the whole rails.
+  let beside = badgePlans.get(rails);
+  if (!beside) {
+    beside = planBadges(doc, rails, overview, nodes, groups, zoneNames);
+    badgePlans.set(rails, beside);
+  }
+  const drawn = placeBadges(beside, edges, nodeById, step);
+  const seen = edges.map((e) => {
+    const path = drawn.get(e);
+    return path ? { ...e, path } : e;
+  });
+  const stops = stopPlacements(phases, stopSurroundings(seen, visibleNodes, zoneNames));
   if (ctx.step || showLabels) {
     rails.attachLabels(
       edges,
@@ -501,6 +720,7 @@ export function resolveView(
       stops.map((s) => s.at),
     );
   }
+  for (const [e, path] of drawn) e.path = path;
   if (phases.length > 0) {
     const stepRails = edges.map((e) => e.path);
     const closed = [

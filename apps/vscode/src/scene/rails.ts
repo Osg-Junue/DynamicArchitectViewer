@@ -315,9 +315,16 @@ export function badgeArea(node: ResolvedNode): Rect[] {
   const station = stationRect(node.rect, node.icon);
   const width =
     textWidth(fitText(node.badge, BADGE_SIZE, BADGE_MAX_WIDTH, 'bold'), BADGE_SIZE, 'bold') + 16;
+  const middle = station.x + station.width / 2;
+  const beside = node.badgeBeside;
   return [
     {
-      x: station.x + station.width / 2 - width / 2,
+      x:
+        beside === undefined
+          ? middle - width / 2
+          : beside > 0
+            ? middle + beside
+            : middle + beside - width,
       y: station.y - BADGE_RISE,
       width,
       height: BADGE_HEIGHT,
@@ -505,9 +512,9 @@ function stopCost(at: Point, own: Route, around: StopSurroundings, grow = 0): nu
   }
   const reach = radius + 1.5;
   const ends = railEnds(own);
-  // The same rail, drawn in the other direction.
+  // The same rail, drawn in the other direction or ending above a badge (`resolve.ts`).
   const same = (p: Point, q: Point): boolean =>
-    Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 0.5;
+    Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 30;
   for (const rail of around.rails) {
     if (!('points' in rail) || rail === own) continue;
     const other = railEnds(rail);
