@@ -3795,29 +3795,15 @@ export class Engine {
       const gt = top[g] as number;
       const gb = bottom[g] as number;
       const nameEnd = zoneNeededWidth(m.labels[g] as string, m.hasIcon[g] === 1) - 12;
-      let hit = false;
       for (const k of pins) {
         if (!this.active[k] || m.phantom[k]) continue;
-        const side = this.pinSide[k] as number;
         const cx = (left[k] as number) + NW / 2;
         const cy = (top[k] as number) + CY;
-        if (side === 2 || side === 3) {
-          if (
-            cx - gl < PIN_CORNER - 0.5 ||
-            gr - cx < PIN_CORNER - 0.5 ||
-            (side === 2 && cx - gl < nameEnd + PIN_CLEAR - 0.5)
-          ) {
-            hit = true;
-            break;
-          }
-        } else if (side === 0 || side === 1) {
-          if (cy < gt - 0.5 || cy > gb + 0.5) {
-            hit = true;
-            break;
-          }
+        if (this.pinAmiss(this.pinSide[k] as number, cx, cy, gl, gr, gt, gb, nameEnd)) {
+          bad.push(g);
+          break;
         }
       }
-      if (hit) bad.push(g);
     }
     return bad;
   }
@@ -3831,25 +3817,43 @@ export class Engine {
       const gr = layout.groups[m.ids[g] as string];
       if (!gr) continue;
       const nameEnd = zoneNeededWidth(m.labels[g] as string, m.hasIcon[g] === 1) - 12;
+      const right = gr.x + gr.width;
+      const bottom = gr.y + gr.height;
       for (const k of pins) {
         if (!this.active[k] || m.phantom[k]) continue;
         const rr = layout.nodes[m.ids[k] as string];
         if (!rr) continue;
         const side = this.pinSide[k] as number;
-        const cx = rr.x + NW / 2;
-        const cy = rr.y + CY;
-        if (side === 2 || side === 3) {
-          if (
-            cx - gr.x < PIN_CORNER - 0.5 ||
-            gr.x + gr.width - cx < PIN_CORNER - 0.5 ||
-            (side === 2 && cx - gr.x < nameEnd + PIN_CLEAR - 0.5)
-          )
-            return true;
-        } else if (side === 0 || side === 1) {
-          if (cy < gr.y - 0.5 || cy > gr.y + gr.height + 0.5) return true;
-        }
+        if (this.pinAmiss(side, rr.x + NW / 2, rr.y + CY, gr.x, right, gr.y, bottom, nameEnd))
+          return true;
       }
     }
+    return false;
+  }
+
+  /**
+   * Whether a node on a border of its box stands amiss (`defectivePinGroups`, `hasPinDefect`):
+   * on the top or bottom, within `PIN_CORNER` of a corner or past it, or on the top under the box's
+   * name (which ends at `nameEnd`); on the left or right, above or below the frame. `cx`, `cy` are
+   * the middle of its station; the frame spans `l` to `r` across and `t` to `b` down.
+   */
+  private pinAmiss(
+    side: number,
+    cx: number,
+    cy: number,
+    l: number,
+    r: number,
+    t: number,
+    b: number,
+    nameEnd: number,
+  ): boolean {
+    if (side === 2 || side === 3)
+      return (
+        cx - l < PIN_CORNER - 0.5 ||
+        r - cx < PIN_CORNER - 0.5 ||
+        (side === 2 && cx - l < nameEnd + PIN_CLEAR - 0.5)
+      );
+    if (side === 0 || side === 1) return cy < t - 0.5 || cy > b + 0.5;
     return false;
   }
 
