@@ -9,8 +9,10 @@ import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../model/text';
 import type { DavDocument, IconName } from '../model/types';
 import { ancestorIds, parentMap } from '../model/zones';
 import {
+  type Bezier,
   clamp,
   expandRect,
+  groupLoop,
   type Point,
   pointAt,
   type Rail,
@@ -65,10 +67,80 @@ export interface EdgeLabelSpot {
   anchor: 'start' | 'middle' | 'end';
 }
 
-/** A loop's label is written above the middle of its curve. */
-function loopLabelSpot(station: Rect): EdgeLabelSpot {
-  const middle = pointAt(selfLoop(station, 0), 0.5);
-  return { x: middle.x, y: middle.y - LOOP_LABEL_LIFT, anchor: 'middle' };
+/** A loop's label is written above the middle of its curve, or below a loop that goes down. */
+function loopLabelSpot(curve: Bezier): EdgeLabelSpot {
+  const middle = pointAt(curve, 0.5);
+  const down = middle.y > curve.p0.y;
+  return {
+    x: middle.x,
+    y: down ? middle.y + LOOP_LABEL_LIFT + EDGE_LABEL_FONT_SIZE : middle.y - LOOP_LABEL_LIFT,
+    anchor: 'middle',
+  };
+}
+
+/** The sizes a group's loop is tried at, largest first, round each corner of its frame. */
+const GROUP_LOOP_REACHES = [84, 56, 40];
+
+/**
+ * The loop of each group that has one: round the first corner of its frame, upper right first,
+ * where it stays inside the frame of the group's parent and off other zones, nodes and zone
+ * names; smaller where none has room for the full loop. Upper right where none has room at all.
+ */
+function groupLoops(
+  ids: ReadonlySet<string>,
+  groupRectById: ReadonlyMap<string, Rect>,
+  groupParent: ReadonlyMap<string, string | undefined>,
+  nodes: readonly ResolvedNode[],
+  names: readonly Rect[],
+): Map<string, Bezier> {
+  const loops = new Map<string, Bezier>();
+  for (const id of ids) {
+    const rect = groupRectById.get(id);
+    if (!rect) continue;
+    const parent = groupRectById.get(groupParent.get(id) ?? '');
+    const around = new Set(ancestorIds(groupParent, id));
+    const blocks = [
+      ...[...groupRectById].flatMap(([other, r]) => (around.has(other) ? [] : [r])),
+      ...nodes.map((n) => stationArea(n)),
+      ...names,
+    ];
+    const fits = (curve: Bezier): boolean => {
+      const pts = Array.from({ length: 25 }, (_, i) => pointAt(curve, i / 24));
+      const xs = pts.map((p) => p.x);
+      const ys = pts.map((p) => p.y);
+      const x = Math.min(...xs) - 4;
+      const y = Math.min(...ys) - 4;
+      const box = { x, y, width: Math.max(...xs) + 4 - x, height: Math.max(...ys) + 4 - y };
+      // Outside the group itself: the curve's box less the corner it starts from.
+      const outside = pts.filter(
+        (p) =>
+          p.x < rect.x || p.x > rect.x + rect.width || p.y < rect.y || p.y > rect.y + rect.height,
+      );
+      return (
+        (!parent ||
+          (box.x >= parent.x &&
+            box.y >= parent.y &&
+            box.x + box.width <= parent.x + parent.width &&
+            box.y + box.height <= parent.y + parent.height)) &&
+        !blocks.some((b) =>
+          outside.some(
+            (p) =>
+              p.x > b.x - 4 && p.x < b.x + b.width + 4 && p.y > b.y - 4 && p.y < b.y + b.height + 4,
+          ),
+        )
+      );
+    };
+    const tries = GROUP_LOOP_REACHES.flatMap((reach) =>
+      [
+        [true, true],
+        [false, true],
+        [true, false],
+        [false, false],
+      ].map(([right, up]) => groupLoop(rect, right, up, reach)),
+    );
+    loops.set(id, tries.find(fits) ?? groupLoop(rect));
+  }
+  return loops;
 }
 
 /**
@@ -87,14 +159,15 @@ function loopAreas(
   nodes: readonly ResolvedNode[],
   nodeIndex: ReadonlyMap<string, number>,
   groupRectById: ReadonlyMap<string, Rect>,
+  loops: ReadonlyMap<string, Bezier>,
 ): Rect[] {
   const areas: Rect[] = [];
   for (const id of loopNodes) {
     const node = nodes[nodeIndex.get(id) ?? -1];
     const groupRect = node ? undefined : groupRectById.get(id);
     const station = node ? stationRect(node.rect, node.icon) : groupRect;
-    if (!station) continue;
-    const curve = selfLoop(station, 0);
+    const curve = node && station ? selfLoop(station, 0) : loops.get(id);
+    if (!station || !curve) continue;
     const points = Array.from({ length: 25 }, (_, i) => pointAt(curve, i / 24));
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
@@ -104,20 +177,22 @@ function loopAreas(
     const right = Math.max(...xs) + LOOP_CLEARANCE;
     const bottom = Math.min(Math.max(...ys) + LOOP_CLEARANCE, station.y + station.height / 2 - 1);
     if (groupRect) {
-      // Keep group self-loop clearance strictly outside the group interior so child nodes and
-      // intra-group rails remain unblocked.
-      const gRight = groupRect.x + groupRect.width;
-      if (groupRect.y > y && right > x) {
-        areas.push({ x, y, width: right - x, height: groupRect.y - y });
-      }
-      if (right > gRight && bottom > groupRect.y) {
-        areas.push({
-          x: gRight,
-          y: groupRect.y,
-          width: right - gRight,
-          height: bottom - groupRect.y,
-        });
-      }
+      // The room round the curve of a group's loop, outside the group, so that its nodes and the
+      // rails inside it are not blocked: the parts of the curve's box above, below and beside it.
+      const g = groupRect;
+      const x0 = Math.min(...xs) - LOOP_CLEARANCE;
+      const y0 = Math.min(...ys) - LOOP_CLEARANCE;
+      const x1 = Math.max(...xs) + LOOP_CLEARANCE;
+      const y1 = Math.max(...ys) + LOOP_CLEARANCE;
+      const top = Math.max(y0, g.y);
+      const low = Math.min(y1, g.y + g.height);
+      const parts = [
+        { x: x0, y: y0, width: x1 - x0, height: g.y - y0 },
+        { x: x0, y: g.y + g.height, width: x1 - x0, height: y1 - g.y - g.height },
+        { x: x0, y: top, width: g.x - x0, height: low - top },
+        { x: g.x + g.width, y: top, width: x1 - g.x - g.width, height: low - top },
+      ];
+      areas.push(...parts.filter((r) => r.width > 0 && r.height > 0));
     } else {
       areas.push({ x, y, width: right - x, height: bottom - y });
     }
@@ -140,6 +215,8 @@ interface Routed {
   le?: { n: readonly ResolvedNode[]; g: ReadonlyArray<{ id: string; rect: Rect }>; w: Rect[] };
   groupRects: Map<string, Rect>;
   loopNodes: Set<string>;
+  /** The loop of each group that has one (`groupLoops`). */
+  groupLoops: Map<string, Bezier>;
 }
 
 const nodeLabelWidthCache = new Map<string, number>();
@@ -1236,14 +1313,21 @@ function routeDiagram(
   });
 
   const names = zoneNameAreas(doc, layout);
+  const loops = groupLoops(
+    new Set([...loopNodes].filter((id) => groupRectById.has(id))),
+    groupRectById,
+    groupParent,
+    nodes,
+    names,
+  );
   const loopRoom =
-    loopNodes.size > 0 ? loopAreas(loopNodes, nodes, endpointIndex, groupRectById) : [];
+    loopNodes.size > 0 ? loopAreas(loopNodes, nodes, endpointIndex, groupRectById, loops) : [];
   // Reserve space above self-loops when any step attaches a static label to that loop.
   const loopLabels: Rect[] = [];
   for (const [id, longest] of meta.ll) {
     const node = nodes[endpointIndex.get(id) ?? -1];
-    const station = node ? stationRect(node.rect, node.icon) : groupRectById.get(id);
-    if (station) loopLabels.push(edgeLabelArea(longest, loopLabelSpot(station)));
+    const curve = node ? selfLoop(stationRect(node.rect, node.icon), 0) : loops.get(id);
+    if (curve) loopLabels.push(edgeLabelArea(longest, loopLabelSpot(curve)));
   }
 
   const routeNodes = [
@@ -1340,6 +1424,7 @@ function routeDiagram(
     le: { n: nodes, g: groups, w: routeWalls },
     groupRects: groupRectById,
     loopNodes,
+    groupLoops: loops,
   };
 }
 
@@ -1410,7 +1495,8 @@ export class RailRouter {
   /** The routed rail from `from` to `to`, oriented in the caller's direction. */
   railOf(from: RailEndpoint, to: RailEndpoint): Rail {
     if (from.id === to.id) {
-      return selfLoop(from.icon ? stationRect(from.rect, from.icon) : from.rect, 0);
+      if (from.icon) return selfLoop(stationRect(from.rect, from.icon), 0);
+      return this.#routed.groupLoops.get(from.id) ?? groupLoop(from.rect);
     }
     const stored = this.#routed.rails.get(unorderedPairKey(from.id, to.id));
     if (!stored) return direct(from, to);
@@ -1433,11 +1519,11 @@ export class RailRouter {
       if (e.from === e.to) {
         if (e.label) {
           const node = nodeById.get(e.from);
-          const station = node
-            ? stationRect(node.rect, node.icon)
-            : this.#routed.groupRects.get(e.from);
-          if (station) {
-            e.labelAt = loopLabelSpot(station);
+          const curve = node
+            ? selfLoop(stationRect(node.rect, node.icon), 0)
+            : this.#routed.groupLoops.get(e.from);
+          if (curve) {
+            e.labelAt = loopLabelSpot(curve);
             extra.push(edgeLabelArea(e.label, e.labelAt));
           }
         }

@@ -5,7 +5,7 @@ import { parse } from '../../dsl';
 import { computeLayout, type Rect } from '../../layout';
 import { unorderedPairKey } from '../../model/connections';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import type { Point, Rail } from '../geometry';
+import { type Point, pointAt, type Rail } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
 import { nodeBody } from '../rails';
@@ -284,5 +284,122 @@ describe('arrowheads under badges and stops', () => {
     if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into db_sby');
     const end = edge.path.points[edge.path.points.length - 1] as Point;
     expect(badge.x >= end.x + 7 || badge.x + badge.width <= end.x - 7).toBe(true);
+  });
+});
+
+describe('a loop on a group', () => {
+  const rows = ['a', 'b', 'c', 'd']
+    .map((r) => [1, 2, 3].map((c) => `  node ${r}${c} [icon: server]`).join('\n'))
+    .join('\n');
+  const dsl = `node client [icon: user]\ngroup vpc "VPC" {\n${rows}\n}\nstep "Flow" {\n${[
+    'a',
+    'b',
+    'c',
+    'd',
+  ]
+    .map((r) => `  animate client --> ${r}1\n  animate ${r}1 --> ${r}2\n  animate ${r}2 --> ${r}3`)
+    .join('\n')}\n}\nstep "Rebalance" {\n  animate vpc --> vpc : "rebalance"\n}\n`;
+
+  it('goes round the corner of its frame, outside it, over none of its nodes', () => {
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    const view = resolveView(doc, layout, 1, { showLabels: true });
+    const loop = view.edges.find((e) => e.from === 'vpc' && e.to === 'vpc');
+    const g = layout.groups.vpc as Rect;
+    if (!loop) throw new Error('no loop');
+    for (let i = 1; i < 100; i++) {
+      const p = pointAt(loop.path, i / 100);
+      const inside = p.x > g.x && p.x < g.x + g.width && p.y > g.y && p.y < g.y + g.height;
+      expect(inside, `point ${i} of the loop`).toBe(false);
+    }
+    // It leaves the top of the frame and comes back into its right side, near the corner.
+    const { p0, p3 } = loop.path as { p0: Point; p3: Point };
+    expect(p0.y).toBe(g.y);
+    expect(p3.x).toBe(g.x + g.width);
+    expect(g.x + g.width - p0.x).toBeLessThan(30);
+    expect(p3.y - g.y).toBeLessThan(30);
+    // Its label above the curve, outside the group.
+    expect(loop.labelAt && loop.labelAt.y < g.y).toBe(true);
+  });
+
+  it.each([
+    // The subnet's right side stands 16 inside the VPC's: its loop goes round another corner.
+    [
+      'nested',
+      `node user [icon: user]
+group cloud {
+  group vpc {
+    group app {
+      node a1 [icon: server]
+      node a2 [icon: server]
+      node a3 [icon: server]
+      node a4 [icon: server]
+    }
+    node lb [icon: server]
+  }
+  node s3 [icon: storage]
+}
+step "S" {
+  animate user --> lb
+  animate lb --> a1
+  animate lb --> a3 [parallel: true]
+  animate a1 --> a2
+  animate a3 --> a4
+  animate a2 --> s3
+}
+step "L" {
+  animate app --> app : "scale out"
+}
+`,
+      'app',
+    ],
+    // A zone 32 to the right of the API tier.
+    [
+      'beside a zone',
+      `node client [icon: user]
+group api {
+  node gw [icon: server]
+  node auth [icon: server]
+}
+group workers {
+  node w1 [icon: server]
+  node w2 [icon: server]
+  node w3 [icon: server]
+}
+group store {
+  node db [icon: database]
+  node cache [icon: database]
+}
+step "S" {
+  animate client --> gw
+  animate gw --> auth
+  animate auth --> w1
+  animate w1 --> db
+  animate w2 --> cache
+  animate w3 --> db
+}
+step "L" {
+  animate api --> api
+}
+`,
+      'api',
+    ],
+  ])('%s: stays inside the frame of its parent and off other zones', (_, text, id) => {
+    const doc = parse(text).document;
+    const layout = computeLayout(doc);
+    const loop = resolveView(doc, layout, 1).edges.find((e) => e.from === id && e.to === id);
+    if (!loop) throw new Error('no loop');
+    const parent = doc.groups.find((g) => g.id === id)?.parentId;
+    const inside = (p: Point, r: Rect) =>
+      p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height;
+    for (let i = 0; i <= 100; i++) {
+      const p = pointAt(loop.path, i / 100);
+      for (const [other, r] of Object.entries(layout.groups)) {
+        if (other === parent) expect(inside(p, r), `point ${i} in ${other}`).toBe(true);
+        else if (other !== id && !(parent && other === 'cloud')) {
+          expect(inside(p, r), `point ${i} in ${other}`).toBe(false);
+        }
+      }
+    }
   });
 });
