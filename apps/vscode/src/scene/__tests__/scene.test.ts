@@ -1142,6 +1142,25 @@ describe('orthogonal crossing gaps in buildScene', () => {
     expect(railPathById(scene, 'hd1->hd2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
   });
 
+  it('draws the rail of an arrowhead over a rail that crosses the head', () => {
+    // The head points up to (100, 92); the level rail crosses 8 units behind its tip. Drawn across
+    // the head, the level rail would read as the rail the arrow points into.
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 200 },
+          { x: 100, y: 92 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 200 L 100 92');
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
+  });
+
   it('merges nearby parallel crossings into one tunnel gap while separating wider crossings', () => {
     const scene = buildScene(
       emptyView([

@@ -306,6 +306,8 @@ const CROSSING_END_TOL = 1.5;
 const CROSSING_ARROW_CLEAR = 11;
 const CROSSING_PORT_CLEAR = 3;
 const CROSSING_CORNER_CLEAR = 0.5;
+/** How far back from its tip an arrowhead reaches along its rail (`buildDefs`). */
+const HEAD_LENGTH = 14;
 
 type CrossingGaps = ReadonlyMap<string, readonly number[]>;
 
@@ -712,6 +714,18 @@ function computeCrossingGaps(
     }
   }
 
+  // Whether a component's rail ends in an arrowhead on the line `fixed` that reaches back over
+  // `along`: the rail crossing there passes under it, or the head reads as an arrow into that rail.
+  const headAt = (compId: number, upright: boolean, fixed: number, along: number): boolean =>
+    (comps.get(compId) ?? []).some(({ arrows }) =>
+      arrows.some(({ tip, dir }) => {
+        const d = upright ? dir[1] : dir[0];
+        if (d === 0 || Math.abs((upright ? tip.x : tip.y) - fixed) > 0.1) return false;
+        const back = ((upright ? tip.y : tip.x) - along) * d;
+        return back >= -1 && back <= HEAD_LENGTH;
+      }),
+    );
+
   const gaps = new Map<string, number[]>();
   const addGap = (key: string, coord: number) => {
     let list = gaps.get(key);
@@ -739,7 +753,8 @@ function computeCrossingGaps(
       ) {
         continue;
       }
-      if (hOver) {
+      const vHead = headAt(vSeg.compId, true, cx, cy);
+      if (vHead !== headAt(hSeg.compId, false, cy, cx) ? !vHead : hOver) {
         addGap(crossingGapKey(vSeg.emphasized, vSeg.style, 'v', vSeg.fixedKey), cy);
       } else {
         addGap(crossingGapKey(hSeg.emphasized, hSeg.style, 'h', hSeg.fixedKey), cx);
