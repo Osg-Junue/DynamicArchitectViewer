@@ -88,22 +88,26 @@ export function computeFlowLayout(
     }
     return x1 < x0 ? 1 : Math.max(1, (x1 - x0) / prm.fitW, (y1 - y0) / prm.fitH);
   };
-  const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Layout => {
+  const arrange = (
+    p: FlowParams,
+    into: FlowLayoutStats,
+    others?: Tried[],
+  ): { layout: Layout; repair?: (() => Layout) | undefined } => {
     const plain = layoutOnce({ ...p, fold: 0 }, into, Boolean(others), model, options);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain.layout) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
       if (others) plain.collectOthers(others);
-      return plain.layout;
+      return { layout: plain.layout, repair: plain.repair };
     }
     const folded: FlowLayoutStats = {};
     const fitted = layoutOnce(p, folded, Boolean(others), model, options);
     if (over(fitted.layout) >= over(plain.layout) - 1e-6) {
       if (others) plain.collectOthers(others);
-      return plain.layout;
+      return { layout: plain.layout, repair: plain.repair };
     }
     if (others) fitted.collectOthers(others);
     Object.assign(into, folded);
-    return fitted.layout;
+    return { layout: fitted.layout, repair: fitted.repair };
   };
   const give = (layout: Layout, from: FlowLayoutStats): Layout => {
     if (stats) Object.assign(stats, from);
@@ -116,7 +120,8 @@ export function computeFlowLayout(
   const draw = compare || prm.polish > 0 ? getRailEvaluator() : undefined;
   const firstStats: FlowLayoutStats = {};
   const tried: Tried[] = [];
-  const first = arrange(prm, firstStats, draw ? tried : undefined);
+  const firstRes = arrange(prm, firstStats, draw ? tried : undefined);
+  const first = firstRes.layout;
   const seen = new Set([JSON.stringify(first)]);
   const others = tried.filter((t) => {
     const text = JSON.stringify(t.layout);
@@ -124,7 +129,9 @@ export function computeFlowLayout(
     seen.add(text);
     return true;
   });
-  if (!draw || (others.length === 0 && prm.polish <= 0)) return give(first, firstStats);
+  if (!draw || (others.length === 0 && prm.polish <= 0)) {
+    return give(firstRes.repair ? firstRes.repair() : first, firstStats);
+  }
   const count = (d: Drawn): Counted => ({
     crossings: d.lines.crossings,
     sharedCrossings: d.lines.sharedCrossings,
@@ -133,9 +140,15 @@ export function computeFlowLayout(
     against: d.lines.flowAgainst ?? 0,
     over: d.over,
   });
-  let best: { layout: Layout; stats: FlowLayoutStats; drawn?: Drawn } = {
+  let best: {
+    layout: Layout;
+    stats: FlowLayoutStats;
+    drawn?: Drawn | undefined;
+    repair?: (() => Layout) | undefined;
+  } = {
     layout: first,
     stats: firstStats,
+    repair: firstRes.repair,
   };
   let judged: NonNullable<FlowLayoutStats['judged']> | undefined;
   if (others.length > 0) {
@@ -148,14 +161,25 @@ export function computeFlowLayout(
       over: over(layout),
     });
     const firstDrawn = drawn(first);
-    best = { layout: first, stats: firstStats, drawn: firstDrawn };
+    best = { layout: first, stats: firstStats, drawn: firstDrawn, repair: firstRes.repair };
     judged = { first: count(firstDrawn), tried: [] };
     for (const t of others) {
       const d = drawn(t.layout);
       const taken = drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen, prm.bendPerCross);
       judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
-      if (taken) best = { layout: t.layout, stats: { ...firstStats, ...t.stats }, drawn: d };
+      if (taken)
+        best = {
+          layout: t.layout,
+          stats: { ...firstStats, ...t.stats },
+          drawn: d,
+          repair: t.repair,
+        };
     }
+  }
+  // Repair border-pin defects only on the chosen winner so candidate comparison stays unchanged
+  // and defect-free diagrams incur no constraints.
+  if (best.repair) {
+    best = { ...best, layout: best.repair(), drawn: undefined, repair: undefined };
   }
   let polished: FlowLayoutStats['polished'];
   if (prm.polish > 0) {
@@ -200,12 +224,13 @@ function layoutOnce(
   wantOthers: boolean,
   model: Model,
   options?: EngineOptions,
-): { layout: Layout; collectOthers: (into: Tried[]) => void } {
+): { layout: Layout; collectOthers: (into: Tried[]) => void; repair?: (() => Layout) | undefined } {
   const own: FlowLayoutStats = {};
   const base = layoutWith(prm, false, own, wantOthers, model, options);
   Object.assign(stats, own);
   return {
     layout: base.layout,
+    repair: base.repair,
     collectOthers(into: Tried[]): void {
       if (!wantOthers) return;
       base.collectOthers(into);
@@ -222,6 +247,7 @@ function layoutOnce(
           box: '',
           layout: late.layout,
           stats: sides ? { mountSides: sides } : {},
+          repair: late.repair,
         });
         into.push(...more);
       }
@@ -240,7 +266,7 @@ function layoutWith(
   wantOthers: boolean,
   model: Model,
   options?: EngineOptions,
-): { layout: Layout; collectOthers: (into: Tried[]) => void } {
+): { layout: Layout; collectOthers: (into: Tried[]) => void; repair?: (() => Layout) | undefined } {
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm }, options);
   const names = ['left', 'right', 'top', 'bottom'] as const;
@@ -261,6 +287,7 @@ function layoutWith(
   const mainFirst = eng.pieceLined[0] === true;
   let main: Layout = { nodes: rectRecord(), groups: rectRecord() };
   let mainSides = eng.pinSide.slice();
+  let mainRepairSnap: (() => void) | undefined;
   let back: (() => void) | undefined;
   let stack = false;
   let share = false;
@@ -269,6 +296,7 @@ function layoutWith(
     settle(() => eng.improveAll());
     main = eng.finish();
     mainSides = eng.pinSide.slice();
+    if (eng.hasPinDefect(main)) mainRepairSnap = eng.keep();
     stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
     share = prm.shared > 0 && prm.useShared <= 0 && eng.sharedBoxes.length > 0;
     reach = prm.reach > 0 && !lineFirst;
@@ -277,13 +305,18 @@ function layoutWith(
     }
   }
   const parts: Layout[] = [];
+  const partRepairSnaps: Array<{ idx: number; piece: number; snap: () => void }> = [];
   for (let i = mainFirst ? 1 : 0; i < eng.pieces.length; i++) {
     eng.usePiece(i);
     settle(() => {
       eng.arrangeRoot();
       eng.improveAll();
     });
-    parts.push(eng.finish());
+    const part = eng.finish();
+    if (eng.hasPinDefect(part)) {
+      partRepairSnaps.push({ idx: parts.length, piece: i, snap: eng.keep() });
+    }
+    parts.push(part);
   }
   const partsSides = eng.pinSide.slice();
   /** The sides of the nodes on borders: those of the diagram as they were then, the rest as they are now. */
@@ -298,7 +331,12 @@ function layoutWith(
     return map;
   };
   /** Puts the other pieces in rows below the diagram. */
-  const whole = (layout: Layout): Layout => {
+  const whole = (baseMain: Layout, partList: readonly Layout[] = parts): Layout => {
+    if (partList.length === 0) return baseMain;
+    const layout: Layout = {
+      nodes: Object.assign(rectRecord(), baseMain.nodes),
+      groups: Object.assign(rectRecord(), baseMain.groups),
+    };
     let minX = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
     let maxY = Number.NEGATIVE_INFINITY;
@@ -315,7 +353,7 @@ function layoutWith(
     const rowLimit = empty ? 1800 : Math.max(1800, maxX - minX);
     let x = startX;
     let rowBottom = rowBaseY;
-    for (const part of parts) {
+    for (const part of partList) {
       let w = 0;
       let h = 0;
       for (const r of [...Object.values(part.nodes), ...Object.values(part.groups)]) {
@@ -338,7 +376,36 @@ function layoutWith(
     }
     return layout;
   };
+  const makeRepair = (
+    baseMain: Layout,
+    snap0: (() => void) | undefined,
+    useShared: number,
+  ): (() => Layout) | undefined => {
+    if (!snap0 && partRepairSnaps.length === 0) return undefined;
+    return () => {
+      let nextMain = baseMain;
+      if (snap0) {
+        eng.usePiece(0);
+        snap0();
+        eng.prm.useShared = useShared;
+        nextMain = eng.finish(true);
+        eng.prm.useShared = 0;
+      }
+      let nextParts: readonly Layout[] = parts;
+      if (partRepairSnaps.length > 0) {
+        const repaired = parts.slice();
+        for (const p of partRepairSnaps) {
+          eng.usePiece(p.piece);
+          p.snap();
+          repaired[p.idx] = eng.finish(true);
+        }
+        nextParts = repaired;
+      }
+      return whole(nextMain, nextParts);
+    };
+  };
   const layout = whole(main);
+  const repair = makeRepair(main, mainRepairSnap, 0);
   stats.evals = eng.evals;
   stats.lines = eng.lines;
   stats.copies = eng.copies.length;
@@ -362,11 +429,14 @@ function layoutWith(
       if (shared > 0) eng.flatten(eng.sharedBoxes[shared - 1]?.box ?? 0);
       eng.improveAll();
       const box = shared > 0 ? (model.ids[eng.sharedBoxes[shared - 1]?.box ?? 0] ?? '') : '';
+      const candMain = eng.finish();
+      const candSnap = eng.hasPinDefect(candMain) ? eng.keep() : undefined;
       into.push({
         what,
         box,
-        layout: whole(eng.finish()),
+        layout: whole(candMain),
         stats: { mountSides: sides(eng.pinSide.slice()) },
+        repair: makeRepair(candMain, candSnap, shared),
       });
       eng.prm.usePeers = 0;
       eng.prm.useShared = 0;
@@ -378,16 +448,19 @@ function layoutWith(
       // The longest lines tried shorter, the boxes inside following (once, not again for the
       // arrangement made for the lines alone where groups are written `like`).
       if (eng.reachLines(prm.reach, prm.reachRounds)) {
+        const candMain = eng.finish();
+        const candSnap = eng.hasPinDefect(candMain) ? eng.keep() : undefined;
         into.push({
           what: 'reached',
           box: '',
-          layout: whole(eng.finish()),
+          layout: whole(candMain),
           stats: { mountSides: sides(eng.pinSide.slice()) },
+          repair: makeRepair(candMain, candSnap, 0),
         });
       }
       back();
     }
     stats.evals = eng.evals;
   };
-  return { layout, collectOthers };
+  return { layout, collectOthers, repair };
 }

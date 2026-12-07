@@ -90,4 +90,6 @@ export interface Tried {
   box: string;
   layout: Layout;
   stats: FlowLayoutStats;
+  /** Re-solves this candidate's winning arrangement with border-pin repair if it had a pin defect. */
+  repair?: (() => Layout) | undefined;
 }

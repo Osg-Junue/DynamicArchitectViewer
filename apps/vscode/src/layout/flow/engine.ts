@@ -47,6 +47,7 @@ import {
   type Layout,
   ORIGIN,
   rectRecord,
+  zoneNeededWidth,
 } from '../metrics';
 import type { Edge, Model } from './model';
 import { networkSimplex } from './networkSimplex';
@@ -1438,7 +1439,7 @@ export class Engine {
     return list;
   }
 
-  consX(list: number[]): Cons {
+  consX(list: number[], repairGroups?: ReadonlySet<number>): Cons {
     const m = this.m;
     const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
     const lean = this.lean;
@@ -1466,6 +1467,20 @@ export class Engine {
       // A side that carries nodes is drawn through their stations, half a node further in.
       const inL = this.withLabels && this.hasPin(g, 0) ? PIN_INSET : 0;
       const inR = this.withLabels && this.hasPin(g, 1) ? PIN_INSET : 0;
+      const repairHere = Boolean(this.withLabels && repairGroups?.has(g));
+      let firstL = -1;
+      let firstR = -1;
+      if (repairHere) {
+        const pins = this.pinsOf[g];
+        if (pins) {
+          for (const q of pins) {
+            if (!this.active[q]) continue;
+            const qs = this.pinSide[q] as number;
+            if (qs === 0 && firstL < 0) firstL = q;
+            else if (qs === 1 && firstR < 0) firstR = q;
+          }
+        }
+      }
       add(2 * g, 2 * g + 1, minW > 0 ? minW + inL + inR : 0, 0, 1);
       for (const k of ks) {
         add(2 * g, 2 * k, pad, 1);
@@ -1475,10 +1490,17 @@ export class Engine {
         if (this.withLabels && side >= 2) {
           // A node on the top or bottom side keeps clear of the corners, and of the group's name.
           const name = side === 2 ? (m.titleEnd[g] as number) + PIN_CLEAR - PIN_CORNER : 0;
-          const fromLeft = inL + Math.max(PIN_CORNER, PIN_CORNER + name) - NW / 2;
+          const clear = Math.max(PIN_CORNER, PIN_CORNER + name);
+          const fromLeft = inL + clear - NW / 2;
           if (fromLeft > pad) add(2 * g, 2 * k, fromLeft);
           const fromRight = inR + PIN_CORNER + NW / 2;
           if (fromRight > NW + pad) add(2 * k, 2 * g + 1, fromRight);
+          if (repairHere) {
+            // During pin repair, all pins on a vertical side are tied to firstL/firstR: keep
+            // top/bottom pins between those drawn edges, clear of corners and the zone name.
+            if (firstL >= 0) add(2 * firstL, 2 * k, clear);
+            if (firstR >= 0) add(2 * k, 2 * firstR, PIN_CORNER);
+          }
         }
       }
       for (let i = 0; i < ks.length; i++) {
@@ -1573,9 +1595,14 @@ export class Engine {
    * its start (the lines of the flow are asked first, then the static ones). A rule of the last
    * kind that cannot hold together with the others is left out.
    */
-  rulesX(s: number, list: number[]): { cons: Cons; x: Float64Array } {
+  rulesX(
+    s: number,
+    list: number[],
+    repairGroups?: ReadonlySet<number>,
+    pinRep?: Int32Array,
+  ): { cons: Cons; x: Float64Array } {
     const m = this.m;
-    const c = this.consX(list);
+    const c = this.consX(list, repairGroups);
     const lean = this.lean;
     const push = (t: number, h: number, l: number): void => {
       c.tail.push(t);
@@ -1644,18 +1671,24 @@ export class Engine {
     // Pack to the left, then add the flow rules one by one, keeping the packing up to date.
     const nv = 2 * m.n;
     const nBase = c.tail.length;
+    const rep = (v: number): number => (pinRep ? (pinRep[v] as number) : v);
     const start = new Int32Array(nv + 1);
     const indeg = new Int32Array(nv);
     for (let e = 0; e < nBase; e++) {
-      start[(c.tail[e] as number) + 1] = (start[(c.tail[e] as number) + 1] as number) + 1;
-      indeg[c.head[e] as number] = (indeg[c.head[e] as number] as number) + 1;
+      const t = rep(c.tail[e] as number);
+      const h = rep(c.head[e] as number);
+      if (t === h) continue;
+      start[t + 1] = (start[t + 1] as number) + 1;
+      indeg[h] = (indeg[h] as number) + 1;
     }
     for (let i = 0; i < nv; i++) start[i + 1] = (start[i + 1] as number) + (start[i] as number);
-    const outE = new Int32Array(nBase);
+    const outE = new Int32Array(start[nv] as number);
     {
       const fill = start.slice(0, nv);
       for (let e = 0; e < nBase; e++) {
-        const t = c.tail[e] as number;
+        const t = rep(c.tail[e] as number);
+        const h = rep(c.head[e] as number);
+        if (t === h) continue;
         outE[fill[t] as number] = e;
         fill[t] = (fill[t] as number) + 1;
       }
@@ -1664,14 +1697,14 @@ export class Engine {
     {
       const q: number[] = [];
       for (const b of list) {
-        if (indeg[2 * b] === 0) q.push(2 * b);
+        if ((!pinRep || pinRep[2 * b] === 2 * b) && indeg[2 * b] === 0) q.push(2 * b);
         if (m.isGroup[b] && indeg[2 * b + 1] === 0) q.push(2 * b + 1);
       }
       for (let hq = 0; hq < q.length; hq++) {
         const v = q[hq] as number;
         for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
           const e = outE[k] as number;
-          const h = c.head[e] as number;
+          const h = rep(c.head[e] as number);
           const cand = (x[v] as number) + (c.len[e] as number);
           if (cand > (x[h] as number)) x[h] = cand;
           indeg[h] = (indeg[h] as number) - 1;
@@ -1694,7 +1727,7 @@ export class Engine {
         while (st.length > 0) {
           const v = st.pop() as number;
           for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
-            const h = c.head[outE[k] as number] as number;
+            const h = rep(c.head[outE[k] as number] as number);
             if (h === b) return true;
             if (mark[h] !== stamp) {
               mark[h] = stamp;
@@ -1721,7 +1754,7 @@ export class Engine {
           const xv = x[v] as number;
           for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
             const e = outE[k] as number;
-            const h = c.head[e] as number;
+            const h = rep(c.head[e] as number);
             if ((x[h] as number) < xv + (c.len[e] as number)) {
               x[h] = xv + (c.len[e] as number);
               st.push(h);
@@ -1740,11 +1773,12 @@ export class Engine {
       };
       for (const ei of flow) {
         const e = m.edges[ei] as Edge;
-        const a = 2 * e.u;
-        const b = 2 * e.v;
+        const a = rep(2 * e.u);
+        const b = rep(2 * e.v);
+        if (a === b) continue;
         // A way from b back to a would mean x[a] >= x[b]; only then it has to be searched for.
         if ((x[b] as number) <= (x[a] as number) && reach(b, a)) continue;
-        push(a, b, 0);
+        push(2 * e.u, 2 * e.v, 0);
         if (!lean) c.soft[c.soft.length - 1] = 1;
         let l = extra[a];
         if (!l) {
@@ -3590,10 +3624,93 @@ export class Engine {
   }
 
   /**
+   * Groups in `list` where a rendered border-mounted node stands outside the drawn frame, on or
+   * within `PIN_CORNER` of a corner, or inside a top border's zone-name clearance.
+   */
+  private defectivePinGroups(
+    list: number[],
+    left: Float64Array,
+    right: Float64Array,
+    top: Float64Array,
+    bottom: Float64Array,
+  ): number[] {
+    const m = this.m;
+    const bad: number[] = [];
+    for (const g of list) {
+      const pins = this.pinsOf[g];
+      if (!pins || g === 0) continue;
+      const gl = left[g] as number;
+      const gr = right[g] as number;
+      const gt = top[g] as number;
+      const gb = bottom[g] as number;
+      const nameEnd = zoneNeededWidth(m.labels[g] as string, m.hasIcon[g] === 1) - 12;
+      let hit = false;
+      for (const k of pins) {
+        if (!this.active[k] || m.phantom[k]) continue;
+        const side = this.pinSide[k] as number;
+        const cx = (left[k] as number) + NW / 2;
+        const cy = (top[k] as number) + CY;
+        if (side === 2 || side === 3) {
+          if (
+            cx - gl < PIN_CORNER - 0.5 ||
+            gr - cx < PIN_CORNER - 0.5 ||
+            (side === 2 && cx - gl < nameEnd + PIN_CLEAR - 0.5)
+          ) {
+            hit = true;
+            break;
+          }
+        } else if (side === 0 || side === 1) {
+          if (cy < gt - 0.5 || cy > gb + 0.5) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) bad.push(g);
+    }
+    return bad;
+  }
+
+  /** Whether any active border-mounted node in `layout` has a corner, span, or header-name defect. */
+  hasPinDefect(layout: Layout): boolean {
+    const m = this.m;
+    for (const g of this.boxesOf(0)) {
+      const pins = this.pinsOf[g];
+      if (!pins || g === 0) continue;
+      const gr = layout.groups[m.ids[g] as string];
+      if (!gr) continue;
+      const nameEnd = zoneNeededWidth(m.labels[g] as string, m.hasIcon[g] === 1) - 12;
+      for (const k of pins) {
+        if (!this.active[k] || m.phantom[k]) continue;
+        const rr = layout.nodes[m.ids[k] as string];
+        if (!rr) continue;
+        const side = this.pinSide[k] as number;
+        const cx = rr.x + NW / 2;
+        const cy = rr.y + CY;
+        if (side === 2 || side === 3) {
+          if (
+            cx - gr.x < PIN_CORNER - 0.5 ||
+            gr.x + gr.width - cx < PIN_CORNER - 0.5 ||
+            (side === 2 && cx - gr.x < nameEnd + PIN_CLEAR - 0.5)
+          )
+            return true;
+        } else if (side === 0 || side === 1) {
+          if (cy < gr.y - 0.5 || cy > gr.y + gr.height + 0.5) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * The final coordinates: the same rules, with the total length of the lines made minimal. Then
    * groups built the same way are given exactly the same inside, deepest first.
+   *
+   * When `repairPins` is true (called only on the winning candidate if its first solve had a
+   * border-pin defect), any defective group is re-solved with its vertical-side pins tied to one x
+   * and its top/bottom pins constrained between those drawn edges, clear of corners and the name.
    */
-  finish(): Layout {
+  finish(repairPins = false): Layout {
     const m = this.m;
     const n = m.n;
     const list = this.boxesOf(0);
@@ -3605,258 +3722,324 @@ export class Engine {
     const WNEAR = 1;
     const WTWIN = 60;
     const extra = m.edges.length + m.twinPairs.reduce((sum, tp) => sum + tp.nodes.length, 0);
-    /** anchor[v], off[v]: variable v stands at a fixed distance from another variable. */
-    const run = (
-      c: Cons,
-      vertical: boolean,
-      anchor: Int32Array,
-      off: Float64Array,
-    ): Float64Array | null => {
-      const tail: number[] = [];
-      const head: number[] = [];
-      const len: number[] = [];
-      const weight: number[] = [];
-      let broken = false;
-      const push = (t: number, h: number, l: number, w: number): void => {
-        const at = t < 2 * n ? (anchor[t] as number) : t;
-        const ah = h < 2 * n ? (anchor[h] as number) : h;
-        if (at === ah) {
-          // both ends hang on the same variable: the rule either holds already or cannot hold
-          if (
-            (h < 2 * n ? (off[h] as number) : 0) - (t < 2 * n ? (off[t] as number) : 0) <
-            l - 1e-6
-          )
-            broken = true;
-          return;
-        }
-        tail.push(at);
-        head.push(ah);
-        len.push(l + (t < 2 * n ? (off[t] as number) : 0) - (h < 2 * n ? (off[h] as number) : 0));
-        weight.push(w);
-      };
-      for (let e = 0; e < c.tail.length; e++) {
-        if (c.soft[e] && dropped[e]) continue;
-        const w = c.extent[e] ? (c.tail[e] === 0 ? WROOT : WBOX) : c.nearBorder[e] ? WNEAR : 0;
-        push(c.tail[e] as number, c.head[e] as number, c.len[e] as number, w);
-      }
-      let aux = 2 * n;
-      for (const e of m.edges) {
-        aux++;
-        if (!this.has(e.u) || !this.has(e.v)) continue;
-        const w = e.kind === 0 ? (e.main ? WMAIN : WF) : WO;
-        push(aux - 1, 2 * e.u, 0, w);
-        push(aux - 1, 2 * e.v, 0, w);
-      }
-      for (const tp of m.twinPairs) {
-        if (!tp.siblings || !this.has(tp.a) || !this.has(tp.b)) continue;
-        const r = this.rel(tp.a, tp.b);
-        const stacked = r === ABOVE || r === BELOW;
-        if (stacked === vertical) continue;
-        for (const [na, nb] of tp.nodes) {
-          push(aux, 2 * na, 0, WTWIN);
-          push(aux, 2 * nb, 0, WTWIN);
-          aux++;
-        }
-      }
-      if (broken) return null;
-      const used = new Int32Array(2 * n + extra).fill(-1);
-      let nv = 0;
-      const id = (v: number): number => {
-        if ((used[v] as number) < 0) used[v] = nv++;
-        return used[v] as number;
-      };
-      id(0);
-      const t2 = tail.map(id);
-      const h2 = head.map(id);
-      // The rules must not turn in a circle once boxes are made rigid.
-      {
-        const indeg = new Int32Array(nv);
-        const outs: number[][] = Array.from({ length: nv }, () => []);
-        for (let e = 0; e < t2.length; e++) {
-          indeg[h2[e] as number] = (indeg[h2[e] as number] as number) + 1;
-          (outs[t2[e] as number] as number[]).push(h2[e] as number);
-        }
-        const q: number[] = [];
-        for (let i = 0; i < nv; i++) if (indeg[i] === 0) q.push(i);
-        for (let hq = 0; hq < q.length; hq++) {
-          for (const y of outs[q[hq] as number] as number[]) {
-            indeg[y] = (indeg[y] as number) - 1;
-            if (indeg[y] === 0) q.push(y);
-          }
-        }
-        if (q.length < nv) return null;
-      }
-      const x = networkSimplex(nv, t2, h2, len, weight, 4 * nv + 200);
-      const out = new Float64Array(2 * n);
-      for (let v = 0; v < 2 * n; v++) {
-        const av = anchor[v] as number;
-        if ((used[av] as number) >= 0)
-          out[v] = (x[used[av] as number] as number) + (off[v] as number);
-      }
-      const x0 = out[0] as number;
-      for (let v = 0; v < 2 * n; v++) out[v] = (out[v] as number) - x0;
-      return out;
-    };
     const self = (): Int32Array => {
       const a = new Int32Array(2 * n);
       for (let v = 0; v < 2 * n; v++) a[v] = v;
       return a;
     };
-    let ancX = self();
-    let offX = new Float64Array(2 * n);
-    let ancY = self();
-    let offY = new Float64Array(2 * n);
-    const left = new Float64Array(n);
-    const right = new Float64Array(n);
-    const top = new Float64Array(n);
-    const bottom = new Float64Array(n);
-    this.withLabels = true;
-    const cx = this.rulesX(0, list).cons;
-    /** The soft rules of cx that were given up for groups drawn alike. */
-    const dropped = new Uint8Array(cx.tail.length);
-    const solveBoth = (
-      aX: Int32Array,
-      oX: Float64Array,
-      aY: Int32Array,
-      oY: Float64Array,
-    ): boolean => {
-      const x = run(cx, false, aX, oX);
-      if (!x) return false;
-      const l2 = new Float64Array(n);
-      const r2 = new Float64Array(n);
-      for (const b of list) {
-        l2[b] = x[2 * b] as number;
-        r2[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
-      }
-      const cyNow = this.consY(list, l2, r2);
-      const y = run(cyNow, true, aY, oY);
-      if (!y) return false;
-      for (const b of list) {
-        left[b] = l2[b] as number;
-        right[b] = r2[b] as number;
-        top[b] = y[2 * b] as number;
-        bottom[b] = m.isGroup[b] ? (y[2 * b + 1] as number) : (y[2 * b] as number) + NH;
-      }
-      return true;
-    };
-    solveBoth(ancX, offX, ancY, offY);
-
-    // Groups built the same way: the follower takes the inside of its leader, deepest pairs first.
     const depthOf = (b: number): number => {
       let d = 0;
       for (let x = b; x > 0; x = m.parent[x] as number) d++;
       return d;
     };
-    const pairs = m.twinPairs
-      .filter((tp) => this.has(tp.a) && this.has(tp.b))
-      .sort((p, q) => depthOf(q.a) - depthOf(p.a));
     const tie = (anc: Int32Array, off: Float64Array, v: number, base: number, d: number): void => {
       anc[v] = anc[base] as number;
       off[v] = (off[base] as number) + d;
     };
-    for (const tp of pairs) {
-      const attempt = (align: boolean): boolean => {
-        const aX = ancX.slice();
-        const oX = offX.slice();
-        const aY = ancY.slice();
-        const oY = offY.slice();
-        const r = tp.siblings ? this.rel(tp.a, tp.b) : LEFT;
-        const stacked = r === ABOVE || r === BELOW;
-        // The frames of sibling twins line up: one above the other, or side by side.
-        if (align && tp.siblings) {
-          if (stacked) tie(aX, oX, 2 * tp.b, 2 * tp.a, 0);
-          else tie(aY, oY, 2 * tp.b, 2 * tp.a, 0);
-        }
-        const w = (right[tp.a] as number) - (left[tp.a] as number);
-        const h = (bottom[tp.a] as number) - (top[tp.a] as number);
-        tie(aX, oX, 2 * tp.a + 1, 2 * tp.a, w);
-        tie(aX, oX, 2 * tp.b + 1, 2 * tp.b, w);
-        tie(aY, oY, 2 * tp.a + 1, 2 * tp.a, h);
-        tie(aY, oY, 2 * tp.b + 1, 2 * tp.b, h);
-        // box (inside base) takes the place that `from` has inside the leader
-        const fix = (box: number, base: number, from: number): void => {
-          tie(aX, oX, 2 * box, 2 * base, (left[from] as number) - (left[tp.a] as number));
-          tie(aX, oX, 2 * box + 1, 2 * base, (right[from] as number) - (left[tp.a] as number));
-          tie(aY, oY, 2 * box, 2 * base, (top[from] as number) - (top[tp.a] as number));
-          tie(aY, oY, 2 * box + 1, 2 * base, (bottom[from] as number) - (top[tp.a] as number));
-        };
-        const walk = (ga: number, gb: number): void => {
-          const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
-          if (!entry) return;
-          for (const ka of m.kids[ga] as number[]) {
-            const kb = entry.map.get(ka) as number;
-            fix(ka, tp.a, ka);
-            fix(kb, tp.b, ka);
-            if (m.isGroup[ka]) walk(ka, kb);
-          }
-        };
-        walk(tp.a, tp.b);
-        if (!solveBoth(aX, oX, aY, oY)) return false;
-        ancX = aX;
-        offX = oX;
-        ancY = aY;
-        offY = oY;
-        return true;
-      };
-      if (!attempt(true)) {
-        // Groups written `like` come first: a line that touches them need not keep its end from
-        // standing left of its start. Standing in line comes before that too. Groups that are
-        // only found to be copies give no rule up.
-        const touches = (v: number): boolean =>
-          this.inside(v >> 1, tp.a) || this.inside(v >> 1, tp.b);
-        const given: number[] = [];
-        for (let e = 0; tp.written && e < cx.tail.length; e++) {
-          if (!cx.soft[e] || dropped[e]) continue;
-          if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
-        }
-        const give = (on: number): void => {
-          for (const e of given) dropped[e] = on;
-        };
-        give(1);
-        if (given.length === 0 || !attempt(true)) {
-          give(0);
-          if (!attempt(false)) {
-            give(1);
-            if (given.length === 0 || !attempt(false)) {
-              give(0);
-              solveBoth(ancX, offX, ancY, offY);
+
+    const solveOnce = (
+      repairGroups?: ReadonlySet<number>,
+    ): {
+      left: Float64Array;
+      right: Float64Array;
+      top: Float64Array;
+      bottom: Float64Array;
+    } => {
+      let pinRep: Int32Array | undefined;
+      if (repairGroups && repairGroups.size > 0) {
+        pinRep = self();
+        for (const g of repairGroups) {
+          const pins = this.pinsOf[g];
+          if (!pins || g === 0) continue;
+          let firstL = -1;
+          let firstR = -1;
+          for (const k of pins) {
+            if (!this.active[k]) continue;
+            const sd = this.pinSide[k] as number;
+            if (sd === 0) {
+              if (firstL < 0) firstL = k;
+              else pinRep[2 * k] = 2 * firstL;
+            } else if (sd === 1) {
+              if (firstR < 0) firstR = k;
+              else pinRep[2 * k] = 2 * firstR;
             }
           }
         }
       }
+      let ancX = pinRep ? pinRep.slice() : self();
+      let offX = new Float64Array(2 * n);
+      let ancY = self();
+      let offY = new Float64Array(2 * n);
+      const left = new Float64Array(n);
+      const right = new Float64Array(n);
+      const top = new Float64Array(n);
+      const bottom = new Float64Array(n);
+      this.withLabels = true;
+      const cx = this.rulesX(0, list, repairGroups, pinRep).cons;
+      /** The soft rules of cx that were given up for groups drawn alike. */
+      const dropped = new Uint8Array(cx.tail.length);
+      /** anchor[v], off[v]: variable v stands at a fixed distance from another variable. */
+      const run = (
+        c: Cons,
+        vertical: boolean,
+        anchor: Int32Array,
+        off: Float64Array,
+      ): Float64Array | null => {
+        const tail: number[] = [];
+        const head: number[] = [];
+        const len: number[] = [];
+        const weight: number[] = [];
+        let broken = false;
+        const push = (t: number, h: number, l: number, w: number): void => {
+          const at = t < 2 * n ? (anchor[t] as number) : t;
+          const ah = h < 2 * n ? (anchor[h] as number) : h;
+          if (at === ah) {
+            // both ends hang on the same variable: the rule either holds already or cannot hold
+            if (
+              (h < 2 * n ? (off[h] as number) : 0) - (t < 2 * n ? (off[t] as number) : 0) <
+              l - 1e-6
+            )
+              broken = true;
+            return;
+          }
+          tail.push(at);
+          head.push(ah);
+          len.push(l + (t < 2 * n ? (off[t] as number) : 0) - (h < 2 * n ? (off[h] as number) : 0));
+          weight.push(w);
+        };
+        for (let e = 0; e < c.tail.length; e++) {
+          if (c.soft[e] && dropped[e]) continue;
+          const w = c.extent[e] ? (c.tail[e] === 0 ? WROOT : WBOX) : c.nearBorder[e] ? WNEAR : 0;
+          push(c.tail[e] as number, c.head[e] as number, c.len[e] as number, w);
+        }
+        let aux = 2 * n;
+        for (const e of m.edges) {
+          aux++;
+          if (!this.has(e.u) || !this.has(e.v)) continue;
+          const w = e.kind === 0 ? (e.main ? WMAIN : WF) : WO;
+          push(aux - 1, 2 * e.u, 0, w);
+          push(aux - 1, 2 * e.v, 0, w);
+        }
+        for (const tp of m.twinPairs) {
+          if (!tp.siblings || !this.has(tp.a) || !this.has(tp.b)) continue;
+          const r = this.rel(tp.a, tp.b);
+          const stacked = r === ABOVE || r === BELOW;
+          if (stacked === vertical) continue;
+          for (const [na, nb] of tp.nodes) {
+            push(aux, 2 * na, 0, WTWIN);
+            push(aux, 2 * nb, 0, WTWIN);
+            aux++;
+          }
+        }
+        if (broken) return null;
+        const used = new Int32Array(2 * n + extra).fill(-1);
+        let nv = 0;
+        const id = (v: number): number => {
+          if ((used[v] as number) < 0) used[v] = nv++;
+          return used[v] as number;
+        };
+        id(0);
+        const t2 = tail.map(id);
+        const h2 = head.map(id);
+        // The rules must not turn in a circle once boxes are made rigid.
+        {
+          const indeg = new Int32Array(nv);
+          const outs: number[][] = Array.from({ length: nv }, () => []);
+          for (let e = 0; e < t2.length; e++) {
+            indeg[h2[e] as number] = (indeg[h2[e] as number] as number) + 1;
+            (outs[t2[e] as number] as number[]).push(h2[e] as number);
+          }
+          const q: number[] = [];
+          for (let i = 0; i < nv; i++) if (indeg[i] === 0) q.push(i);
+          for (let hq = 0; hq < q.length; hq++) {
+            for (const y of outs[q[hq] as number] as number[]) {
+              indeg[y] = (indeg[y] as number) - 1;
+              if (indeg[y] === 0) q.push(y);
+            }
+          }
+          if (q.length < nv) return null;
+        }
+        const x = networkSimplex(nv, t2, h2, len, weight, 4 * nv + 200);
+        const out = new Float64Array(2 * n);
+        for (let v = 0; v < 2 * n; v++) {
+          const av = anchor[v] as number;
+          if ((used[av] as number) >= 0)
+            out[v] = (x[used[av] as number] as number) + (off[v] as number);
+        }
+        const x0 = out[0] as number;
+        for (let v = 0; v < 2 * n; v++) out[v] = (out[v] as number) - x0;
+        return out;
+      };
+      const solveBoth = (
+        aX: Int32Array,
+        oX: Float64Array,
+        aY: Int32Array,
+        oY: Float64Array,
+      ): boolean => {
+        const x = run(cx, false, aX, oX);
+        if (!x) return false;
+        const l2 = new Float64Array(n);
+        const r2 = new Float64Array(n);
+        for (const b of list) {
+          l2[b] = x[2 * b] as number;
+          r2[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
+        }
+        const cyNow = this.consY(list, l2, r2);
+        const y = run(cyNow, true, aY, oY);
+        if (!y) return false;
+        for (const b of list) {
+          left[b] = l2[b] as number;
+          right[b] = r2[b] as number;
+          top[b] = y[2 * b] as number;
+          bottom[b] = m.isGroup[b] ? (y[2 * b + 1] as number) : (y[2 * b] as number) + NH;
+        }
+        return true;
+      };
+      solveBoth(ancX, offX, ancY, offY);
+
+      // Groups built the same way: the follower takes the inside of its leader, deepest pairs first.
+      const pairs = m.twinPairs
+        .filter((tp) => this.has(tp.a) && this.has(tp.b))
+        .sort((p, q) => depthOf(q.a) - depthOf(p.a));
+      for (const tp of pairs) {
+        const attempt = (align: boolean): boolean => {
+          const aX = ancX.slice();
+          const oX = offX.slice();
+          const aY = ancY.slice();
+          const oY = offY.slice();
+          const r = tp.siblings ? this.rel(tp.a, tp.b) : LEFT;
+          const stacked = r === ABOVE || r === BELOW;
+          // The frames of sibling twins line up: one above the other, or side by side.
+          if (align && tp.siblings) {
+            if (stacked) tie(aX, oX, 2 * tp.b, 2 * tp.a, 0);
+            else tie(aY, oY, 2 * tp.b, 2 * tp.a, 0);
+          }
+          const w = (right[tp.a] as number) - (left[tp.a] as number);
+          const h = (bottom[tp.a] as number) - (top[tp.a] as number);
+          tie(aX, oX, 2 * tp.a + 1, 2 * tp.a, w);
+          tie(aX, oX, 2 * tp.b + 1, 2 * tp.b, w);
+          tie(aY, oY, 2 * tp.a + 1, 2 * tp.a, h);
+          tie(aY, oY, 2 * tp.b + 1, 2 * tp.b, h);
+          // box (inside base) takes the place that `from` has inside the leader
+          const fix = (box: number, base: number, from: number): void => {
+            tie(aX, oX, 2 * box, 2 * base, (left[from] as number) - (left[tp.a] as number));
+            tie(aX, oX, 2 * box + 1, 2 * base, (right[from] as number) - (left[tp.a] as number));
+            tie(aY, oY, 2 * box, 2 * base, (top[from] as number) - (top[tp.a] as number));
+            tie(aY, oY, 2 * box + 1, 2 * base, (bottom[from] as number) - (top[tp.a] as number));
+          };
+          const walk = (ga: number, gb: number): void => {
+            const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
+            if (!entry) return;
+            for (const ka of m.kids[ga] as number[]) {
+              const kb = entry.map.get(ka) as number;
+              fix(ka, tp.a, ka);
+              fix(kb, tp.b, ka);
+              if (m.isGroup[ka]) walk(ka, kb);
+            }
+          };
+          walk(tp.a, tp.b);
+          if (!solveBoth(aX, oX, aY, oY)) return false;
+          ancX = aX;
+          offX = oX;
+          ancY = aY;
+          offY = oY;
+          return true;
+        };
+        if (!attempt(true)) {
+          // Groups written `like` come first: a line that touches them need not keep its end from
+          // standing left of its start. Standing in line comes before that too. Groups that are
+          // only found to be copies give no rule up.
+          const touches = (v: number): boolean =>
+            this.inside(v >> 1, tp.a) || this.inside(v >> 1, tp.b);
+          const given: number[] = [];
+          for (let e = 0; tp.written && e < cx.tail.length; e++) {
+            if (!cx.soft[e] || dropped[e]) continue;
+            if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
+          }
+          const give = (on: number): void => {
+            for (const e of given) dropped[e] = on;
+          };
+          give(1);
+          if (given.length === 0 || !attempt(true)) {
+            give(0);
+            if (!attempt(false)) {
+              give(1);
+              if (given.length === 0 || !attempt(false)) {
+                give(0);
+                solveBoth(ancX, offX, ancY, offY);
+              }
+            }
+          }
+        }
+      }
+      this.withLabels = false;
+      // A node on a border: the nodes of one side stand in line, and the side is drawn through the
+      // middle of their stations. An empty place kept for a group drawn alike counts as a node.
+      for (const g of list) {
+        const pins = this.pinsOf[g];
+        if (!pins || g === 0) continue;
+        const { l, r, lefts, rights } = this.renderedSpanX(g, left, right);
+        if (lefts.length > 0) {
+          const x = l - NW / 2;
+          for (const k of lefts) left[k] = x;
+          left[g] = l;
+        }
+        if (rights.length > 0) {
+          const x = r - NW / 2;
+          for (const k of rights) left[k] = x;
+          right[g] = r;
+        }
+        const on = (side: number): number[] =>
+          pins.filter((k) => this.pinSide[k] === side && this.has(k));
+        const tops = on(2);
+        if (tops.length > 0) {
+          const y = Math.min(...tops.map((k) => top[k] as number));
+          for (const k of tops) top[k] = y;
+          top[g] = y + CY;
+        }
+        const bottoms = on(3);
+        if (bottoms.length > 0) {
+          const y = Math.max(...bottoms.map((k) => top[k] as number));
+          for (const k of bottoms) top[k] = y;
+          bottom[g] = y + CY;
+        }
+      }
+      return { left, right, top, bottom };
+    };
+
+    let solved = solveOnce();
+    if (repairPins) {
+      const repairGroups = new Set<number>();
+      while (true) {
+        const bad = this.defectivePinGroups(
+          list,
+          solved.left,
+          solved.right,
+          solved.top,
+          solved.bottom,
+        );
+        if (bad.length === 0) break;
+        let added = false;
+        const addWithTwins = (g: number): void => {
+          if (repairGroups.has(g)) return;
+          repairGroups.add(g);
+          added = true;
+          for (const f of m.followers.get(g) ?? []) {
+            if (this.has(f.target)) addWithTwins(f.target);
+          }
+          for (const [lead, listF] of m.followers) {
+            if (!this.has(lead)) continue;
+            for (const f of listF) {
+              if (f.target === g) addWithTwins(lead);
+            }
+          }
+        };
+        for (const g of bad) addWithTwins(g);
+        if (!added) break;
+        solved = solveOnce(repairGroups);
+      }
     }
-    this.withLabels = false;
-    // A node on a border: the nodes of one side stand in line, and the side is drawn through the
-    // middle of their stations. An empty place kept for a group drawn alike counts as a node.
-    for (const g of list) {
-      const pins = this.pinsOf[g];
-      if (!pins || g === 0) continue;
-      const { l, r, lefts, rights } = this.renderedSpanX(g, left, right);
-      if (lefts.length > 0) {
-        const x = l - NW / 2;
-        for (const k of lefts) left[k] = x;
-        left[g] = l;
-      }
-      if (rights.length > 0) {
-        const x = r - NW / 2;
-        for (const k of rights) left[k] = x;
-        right[g] = r;
-      }
-      const on = (side: number): number[] =>
-        pins.filter((k) => this.pinSide[k] === side && this.has(k));
-      const tops = on(2);
-      if (tops.length > 0) {
-        const y = Math.min(...tops.map((k) => top[k] as number));
-        for (const k of tops) top[k] = y;
-        top[g] = y + CY;
-      }
-      const bottoms = on(3);
-      if (bottoms.length > 0) {
-        const y = Math.max(...bottoms.map((k) => top[k] as number));
-        for (const k of bottoms) top[k] = y;
-        bottom[g] = y + CY;
-      }
-    }
+    const { left, right, top, bottom } = solved;
     const nodes = rectRecord();
     const groups = rectRecord();
     for (const b of list) {
