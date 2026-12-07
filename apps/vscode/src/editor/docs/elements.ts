@@ -109,12 +109,16 @@ function galleryItem(diagram: SVGSVGElement, caption: Node): HTMLElement {
   );
 }
 
+/**
+ * Cards drawn in the one step the prelude writes, not in the overview: a connection's label and
+ * its color are drawn in its step only, and the cards are there to show them.
+ */
 export function gallery(prelude: string, examples: readonly string[], suffix = ''): HTMLElement {
   return html(
     'div',
     { class: 'doc-gallery' },
     ...examples.map((code) =>
-      galleryItem(staticDiagram(prelude + code + suffix, code), codeBlock(code)),
+      galleryItem(staticDiagram(prelude + code + suffix, code, 0), codeBlock(code)),
     ),
   );
 }

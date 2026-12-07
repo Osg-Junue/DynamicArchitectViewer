@@ -73,6 +73,14 @@ test.describe('the documentation inside the preview', () => {
     await expect(badgeRow.locator('th')).toHaveText('db.badge');
     await expect(badgeRow.locator('td').last()).toHaveText('—');
 
+    // The connection cards are drawn in their step, where a label and a color are drawn.
+    await page.getByTestId('doc-nav-edges').click();
+    const cards = page.locator('.doc-gallery-item');
+    await expect(cards).toHaveCount(7);
+    await expect(cards.nth(4).locator('.dav-edge-label')).toHaveText('HTTPS');
+    await expect(cards.nth(5).locator('.dav-rail')).toHaveAttribute('stroke', 'var(--dav-c-blue)');
+    await expect(cards.nth(6).locator('.dav-edge-label')).toHaveText('retry');
+
     await page.getByTestId('doc-nav-diagnostics').click();
     await expect(page.getByTestId('doc-diagnostics').locator('tbody tr')).toHaveCount(
       DIAGNOSTIC_CODES.length,
