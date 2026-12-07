@@ -157,6 +157,59 @@ describe('computeCompletions', () => {
     expect(labels).not.toContain('inner');
   });
 
+  it('offers as like targets only the groups with which the checker keeps every like', () => {
+    const doc = [
+      'group a "A" {',
+      '  group a1 "A1" {',
+      '    node x1 "x"',
+      '  }',
+      '  group a2 like a1 "A2" {',
+      '    node x2 "x"',
+      '  }',
+      '}',
+      'group b like a "B" {',
+      '  group b1 "B1" {',
+      '    node y1 "y"',
+      '  }',
+      '  group b2 "B2" {',
+      '    node y2 "y"',
+      '  }',
+      '}',
+      'group c "C" {',
+      '  node z "z"',
+      '}',
+      'step "S" {',
+      '  animate x1 --> z',
+      '}',
+    ].join('\n');
+    /** What is offered where `line` gets `added` after its group's name; `null` for no list. */
+    const offered = (line: string, added: string, explicit = true): string[] | null => {
+      const at = doc.indexOf(line) + line.indexOf(' "');
+      const text = doc.slice(0, at) + added + doc.slice(at);
+      const list = computeCompletions(text, at + added.length, explicit);
+      if (!list) return null;
+      // every name offered after `like` is one the checker takes without a warning
+      if (added.endsWith('like ')) {
+        for (const item of list.items) {
+          const taken = text.slice(0, list.from) + item.label + text.slice(list.to);
+          expect(parse(taken).diagnostics, `${line} like ${item.label}`).toEqual([]);
+        }
+      }
+      return list.items.map((i) => i.label);
+    };
+    // a group inside a copy is not named: its match in the original is
+    expect(offered('group c "C"', ' like ')).toEqual(['a', 'a1', 'a2', 'b']);
+    // a like inside a copy is not written: the copy takes the likes of its original
+    expect(offered('group b2 "B2"', ' like ')).toEqual([]);
+    expect(offered('group b2 "B2"', ' ')).toBeNull();
+    expect(offered('group b2 "B2"', ' l', false)).toBeNull();
+    // a like that would make a copy of the group around a like written further down (a2's)
+    expect(offered('group a "A"', ' like ')).toEqual([]);
+    // a like that would close a circle with one written further down (a2 like a1)
+    expect(offered('group a1 "A1"', ' like ')).toEqual(['c']);
+    expect(offered('group c "C"', ' ')).toEqual(['like']);
+  });
+
   it('offers like after the identifier of a group, and nothing where a label may follow', () => {
     const head = 'group tokyo "Tokyo" {}\n';
     const at = (line: string, explicit: boolean): string[] | undefined =>
