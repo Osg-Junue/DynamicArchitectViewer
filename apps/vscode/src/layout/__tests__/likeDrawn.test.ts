@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
+import { buildModel, DEFAULT_FLOW_PARAMS, Engine } from '../flow2d';
 import { computeLayout } from '../index';
 import { likeBroken } from './drawnAlike';
 
@@ -215,5 +216,103 @@ step "Replication" {
     ] as const) {
       expect(inLine(a, b), `${a} --> ${b}`).toBe(true);
     }
+  });
+});
+
+describe('groups written like one another stand in one column', () => {
+  it('stands ten stores fed by one user in one column', () => {
+    // The fourth store stood left of the column, the user in its place: setting it in line failed
+    // on the lines of the stores set in line before it, which were not given up.
+    const stores = Array.from({ length: 10 }, (_, i) =>
+      [
+        `group s${i}${i > 0 ? ' like s0' : ''} "Store ${i + 1}" {`,
+        `  node s${i}_0 "POS" [icon: monitor]`,
+        '}',
+      ].join('\n'),
+    );
+    const lines = Array.from({ length: 10 }, (_, i) => `  animate user --> s${i}_0`);
+    const dsl = ['node user "User" [icon: users]', ...stores, 'step "Flow" {', ...lines, '}'].join(
+      '\n',
+    );
+    expect(broken(dsl)).toEqual(NONE);
+  });
+
+  it('stands three zones in one column where an outside node has lines into two of them', () => {
+    // Three copies are enough: zone 3 stood left of the other two.
+    const dsl = `
+node user "User" [icon: browser]
+node extra "Monitor" [icon: desktop]
+group az1 "Zone 1" {
+  node n1_0 "Web" [icon: server]
+  node n1_1 "App" [icon: container]
+}
+group az2 like az1 "Zone 2" {
+  node n2_0 "Web" [icon: server]
+  node n2_1 "App" [icon: container]
+}
+group az3 like az1 "Zone 3" {
+  node n3_0 "Web" [icon: server]
+  node n3_1 "App" [icon: container]
+}
+step "Flow" {
+  animate user --> n1_0
+  animate user --> n2_0
+  animate user --> n3_0
+  animate n1_0 --> n1_1
+  animate n2_0 --> n2_1
+  animate n3_0 --> n3_1
+}
+step "More" {
+  static extra ..> n2_1
+  static n3_0 ..> extra
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+  });
+
+  it('counts two piles of one box that cannot both be columns, and a pile it cannot set in line', () => {
+    const dsl = `
+node user "User" [icon: users]
+group a1 "A 1" {
+  node a1n "App" [icon: server]
+}
+group a2 like a1 "A 2" {
+  node a2n "App" [icon: server]
+}
+group b1 "B 1" {
+  node b1n "DB" [icon: database]
+}
+group b2 like b1 "B 2" {
+  node b2n "DB" [icon: database]
+}
+step "Flow" {
+  animate user --> a1n
+  animate user --> a2n
+  animate user --> b1n
+  animate user --> b2n
+}
+`;
+    const { document } = parse(dsl);
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
+    const [user, a1, a2, b1, b2] = ['user', 'a1', 'a2', 'b1', 'b2'].map((id) =>
+      model.ids.indexOf(id),
+    );
+    expect(eng.piles).toEqual([
+      [a1, a2],
+      [b1, b2],
+    ]);
+    eng.arrangeAll();
+    expect(eng.unstacked()).toBe(0);
+    // by hand: each pile in order, a1 left of b1 and b2 left of a2: the two columns cross
+    eng.P[0] = [user, a1, b1, b2, a2] as number[];
+    eng.M[0] = [user, b2, a2, a1, b1] as number[];
+    eng.reindex(0);
+    expect(eng.unstacked()).toBe(1);
+    const layout = eng.finish();
+    expect(likeBroken(document, layout).beside.length).toBeGreaterThan(0);
+    expect(eng.misdrawn).toBeGreaterThan(0);
+    // the search itself keeps the two columns apart
+    expect(likeBroken(document, computeLayout(document))).toEqual(NONE);
   });
 });

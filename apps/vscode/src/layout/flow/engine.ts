@@ -6,7 +6,8 @@
  *   shared boxes, peers, nodes on borders, and the switches of the fast packing).
  * - The arrangement: `reindex` (the one way a box's two orders become places `pp`/`pm`),
  *   `setLayered`, `setVariant`, `flatten`, `keep` (note and bring back), `usePiece`, `rel`,
- *   `unstacked`, `stackLike` (groups written `like` that the search left beside one another),
+ *   `unstacked`, `crossed`, `stackLike` (groups written `like` that the search left beside one
+ *   another),
  *   `inside`, `alikePairs`, `hasPin`, `kidsOf`, `coreKids`, `boxesOf`, `setMembers`, `has`.
  * - Packing the fast way, from caches kept per box: `fillBoxes`, `setActive`, `verifyBoxes`,
  *   `updateX`, `rulesXFast`, `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for:
@@ -174,6 +175,19 @@ export class Engine {
   readonly copies: Array<[number, number]> = [];
   /** Pairs of sibling groups written `like` one another, the one written first named first. */
   readonly alike: Array<[number, number]> = [];
+  /**
+   * The groups written `like` one another under one parent of which every pair is in `alike`, in
+   * the order written: each pile is to stand as one column.
+   */
+  readonly piles: number[][] = [];
+  /** Two piles of one box (indexes into `piles`): their columns must not cross (`crossed`). */
+  private readonly pilePairs: Array<[number, number]> = [];
+  /**
+   * How many times the last `finish` drew the rule of groups written `like` broken, read on its
+   * rectangles (`misdrawnAlike`): a pair not drawn at one size with the same inside, a pair that
+   * stands one above the other out of one column. `flow2d.ts` counts it with `unstacked`.
+   */
+  misdrawn = 0;
   /** The boxes shared by sibling groups drawn alike, each with the groups that share it. */
   readonly sharedBoxes: Array<{ box: number; users: number[] }> = [];
   /** For a shared box, and for each line between it and one of its groups: its number, from 1. */
@@ -400,6 +414,7 @@ export class Engine {
         // in the order they are written: the first stands on top
         members.sort((a, b) => a - b);
         let drawnAlike = false;
+        let pile = written.has(lead) && prm.likeStack > 0;
         for (let i = 0; i < members.length; i++) {
           for (let j = i + 1; j < members.length; j++) {
             const a = members[i] as number;
@@ -412,12 +427,16 @@ export class Engine {
             if (written.has(lead) && prm.likeStack > 0 && !serial) {
               this.alike.push([a, b]);
               drawnAlike = true;
-            } else if (shared || depth(a) === depth(b)) {
-              this.copies.push([a, b]);
-              drawnAlike = true;
+            } else {
+              pile = false;
+              if (shared || depth(a) === depth(b)) {
+                this.copies.push([a, b]);
+                drawnAlike = true;
+              }
             }
           }
         }
+        if (pile) this.piles.push(members.slice());
         if (!drawnAlike || prm.shared <= 0) continue;
         // A sibling that two or more of them have lines with, and that feeds none of them.
         const inClass = new Set(members);
@@ -457,6 +476,13 @@ export class Engine {
         this.sharedBoxes.push({ box: f.box, users: f.users });
         this.isShared[f.box] = this.sharedBoxes.length;
         for (const ei of f.lines) this.sharedLine[ei] = this.sharedBoxes.length;
+      }
+    }
+    for (let i = 0; i < this.piles.length; i++) {
+      for (let j = i + 1; j < this.piles.length; j++) {
+        const pi = this.piles[i] as number[];
+        const pj = this.piles[j] as number[];
+        if (m.parent[pi[0] as number] === m.parent[pj[0] as number]) this.pilePairs.push([i, j]);
       }
     }
     this.bandOf = new Int32Array(n);
@@ -1363,8 +1389,9 @@ export class Engine {
 
   /**
    * How many pairs of groups written `like` one another, among the boxes being laid out, do not
-   * stand one above the other. Breaking that rule costs more than any diagram's lines
-   * (`likeStack`), but the search looks at a limited number of places: it can end with such a pair.
+   * stand one above the other, and how many pairs of piles of one box cannot both be columns
+   * (`crossed`). Breaking that rule costs more than any diagram's lines (`likeStack`), but the
+   * search looks at a limited number of places: it can end so.
    */
   unstacked(): number {
     if (this.alike.length === 0) return 0;
@@ -1373,7 +1400,51 @@ export class Engine {
     for (const [a, b] of this.alike) {
       if (placed.has(a) && placed.has(b) && this.rel(a, b) !== ABOVE) apart++;
     }
-    return apart;
+    return apart + this.crossed((b) => placed.has(b));
+  }
+
+  /** Whether the groups of a pile that are present stand one above the other in the order written. */
+  private inOrder(pile: readonly number[], present: (b: number) => boolean): boolean {
+    let last = -1;
+    for (const x of pile) {
+      if (!present(x)) continue;
+      if (last >= 0 && this.rel(last, x) !== ABOVE) return false;
+      last = x;
+    }
+    return true;
+  }
+
+  /**
+   * Whether two piles of one box, each in order, cannot both be columns: each has a group that
+   * stands left of a group of the other. Each pair of them is in order, so nothing else tells.
+   */
+  private crosses(
+    pi: readonly number[],
+    pj: readonly number[],
+    present: (b: number) => boolean,
+  ): boolean {
+    if (!this.inOrder(pi, present) || !this.inOrder(pj, present)) return false;
+    let ij = false;
+    let ji = false;
+    for (const a of pi) {
+      if (!present(a)) continue;
+      for (const b of pj) {
+        if (!present(b)) continue;
+        const r = this.rel(a, b);
+        if (r === LEFT) ij = true;
+        else if (r === RIGHT) ji = true;
+      }
+    }
+    return ij && ji;
+  }
+
+  /** How many pairs of piles of one box, among the boxes present, cannot both be columns. */
+  crossed(present: (b: number) => boolean): number {
+    let count = 0;
+    for (const [i, j] of this.pilePairs) {
+      if (this.crosses(this.piles[i] as number[], this.piles[j] as number[], present)) count++;
+    }
+    return count;
   }
 
   /**
@@ -2696,6 +2767,10 @@ export class Engine {
       else if (prm.likeStack > 0)
         total += Math.abs((this.gx[a] as number) - (this.gx[b] as number)) / px;
     }
+    // Two piles of one box that cannot both be columns break the rule as well.
+    if (this.pilePairs.length > 0 && prm.likeOff <= 0 && prm.likeStack > 0) {
+      total += prm.likeStack * this.crossed((b) => this.has(b));
+    }
     // The shared box that is being tried stands between two of the groups that share it.
     const sb = prm.useShared > 0 ? this.sharedBoxes[prm.useShared - 1] : undefined;
     if (sb && this.has(sb.box)) {
@@ -3920,6 +3995,61 @@ export class Engine {
   }
 
   /**
+   * How many times the finished rectangles break the rule of groups written `like`, whatever the
+   * ties of `finish` were meant to make: a pair written `like` not drawn at one size, or with a
+   * part of the copy elsewhere in it than its counterpart in the original; a pair that is to stand
+   * one above the other and does, but not in one column (a pair out of order is `unstacked`).
+   */
+  private misdrawnAlike(
+    left: Float64Array,
+    right: Float64Array,
+    top: Float64Array,
+    bottom: Float64Array,
+  ): number {
+    const m = this.m;
+    const near = (x: number, y: number): boolean => Math.abs(x - y) < 0.5;
+    let broken = 0;
+    for (const tp of m.twinPairs) {
+      const { a, b } = tp;
+      if (!tp.written || !this.has(a) || !this.has(b)) continue;
+      const w = (g: number): number => (right[g] as number) - (left[g] as number);
+      const h = (g: number): number => (bottom[g] as number) - (top[g] as number);
+      let same = near(w(a), w(b)) && near(h(a), h(b));
+      const walk = (ga: number, gb: number): void => {
+        const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
+        if (!entry) return;
+        for (const ka of m.kids[ga] as number[]) {
+          const kb = entry.map.get(ka);
+          // an empty place is drawn nowhere: only what both draw is compared
+          if (kb === undefined || !this.has(ka) || !this.has(kb)) continue;
+          if (m.isGroup[ka]) walk(ka, kb);
+          if (m.phantom[ka] || m.phantom[kb]) continue;
+          same &&=
+            near(
+              (left[ka] as number) - (left[a] as number),
+              (left[kb] as number) - (left[b] as number),
+            ) &&
+            near(
+              (top[ka] as number) - (top[a] as number),
+              (top[kb] as number) - (top[b] as number),
+            ) &&
+            near(w(ka), w(kb)) &&
+            near(h(ka), h(kb));
+        }
+      };
+      walk(a, b);
+      if (!same) broken++;
+    }
+    for (const [a, b] of this.alike) {
+      if (!this.has(a) || !this.has(b) || this.rel(a, b) !== ABOVE) continue;
+      const inColumn =
+        near(left[a] as number, left[b] as number) && near(right[a] as number, right[b] as number);
+      if (!inColumn || (bottom[a] as number) > (top[b] as number) + 0.5) broken++;
+    }
+    return broken;
+  }
+
+  /**
    * The final coordinates: the same rules, with the total length of the lines made minimal. Then
    * groups built the same way are given exactly the same inside, deepest first.
    *
@@ -4171,27 +4301,39 @@ export class Engine {
         };
         if (!attempt(true)) {
           // Groups written `like` come first: a line that touches them need not keep its end from
-          // standing left of its start. Standing in line comes before that too. Groups that are
-          // only found to be copies give no rule up.
-          const touches = (v: number): boolean =>
+          // standing left of its start. Where that is not enough, nor one that touches a group
+          // set in line with them before: the column of a pile is one, and a line held by a
+          // member set in line earlier blocks the next as well. Standing in line comes before
+          // that too. Groups that are only found to be copies give no rule up.
+          const inPair = (v: number): boolean =>
             this.inside(v >> 1, tp.a) || this.inside(v >> 1, tp.b);
-          const given: number[] = [];
-          for (let e = 0; tp.written && e < cx.tail.length; e++) {
-            if (!cx.soft[e] || dropped[e]) continue;
-            if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
-          }
+          const inColumn = (v: number): boolean =>
+            inPair(v) || ancX[v] === ancX[2 * tp.a] || ancX[v] === ancX[2 * tp.b];
+          let given: number[] = [];
           const give = (on: number): void => {
             for (const e of given) dropped[e] = on;
           };
-          give(1);
-          if (given.length === 0 || !attempt(true)) {
-            give(0);
-            if (!attempt(false)) {
-              give(1);
-              // Given up: a failed attempt writes nothing, so `left`, `right`, `top` and `bottom`
-              // still hold the last solve that held, of the anchors and rules in force again.
-              if (given.length === 0 || !attempt(false)) give(0);
+          let held = false;
+          for (const touches of [inPair, inColumn]) {
+            given = [];
+            for (let e = 0; tp.written && e < cx.tail.length; e++) {
+              if (!cx.soft[e] || dropped[e]) continue;
+              if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
             }
+            if (given.length === 0) continue;
+            give(1);
+            held = attempt(true);
+            if (held) break;
+            give(0);
+          }
+          // Not in line: where the two are to stand one above the other, the rule is broken, and
+          // the check on the rectangles counts it (`misdrawnAlike`).
+          if (!held && !attempt(false)) {
+            give(1);
+            // Given up: a failed attempt writes nothing, so `left`, `right`, `top` and `bottom`
+            // still hold the last solve that held, of the anchors and rules in force again. A
+            // group written `like` another is then not drawn as it: the rule is broken.
+            if (given.length === 0 || !attempt(false)) give(0);
           }
         }
       }
@@ -4302,6 +4444,7 @@ export class Engine {
     }
     this.copyMaps = undefined;
     const { left, right, top, bottom } = solved;
+    this.misdrawn = this.misdrawnAlike(left, right, top, bottom);
     const nodes = rectRecord();
     const groups = rectRecord();
     for (const b of list) {

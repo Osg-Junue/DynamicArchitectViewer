@@ -315,7 +315,10 @@ function layoutWith(
   const mainFirst = eng.pieceLined[0] === true;
   let main: Layout = { nodes: rectRecord(), groups: rectRecord() };
   let mainSides = eng.pinSide.slice();
-  /** Pairs of groups written `like` that do not stand one above the other: in the diagram, in the other pieces. */
+  /**
+   * Where the rule of groups written `like` is broken: in the diagram, in the other pieces
+   * (`Engine.unstacked`, and what the rectangles of `finish` break: `Engine.misdrawn`).
+   */
   let mainApart = 0;
   let partsApart = 0;
   let mainRepairSnap: (() => void) | undefined;
@@ -326,7 +329,7 @@ function layoutWith(
   if (mainFirst) {
     settle(() => eng.improveAll());
     main = eng.finish();
-    mainApart = eng.unstacked();
+    mainApart = eng.unstacked() + eng.misdrawn;
     mainSides = eng.pinSide.slice();
     if (eng.hasPinDefect(main)) mainRepairSnap = eng.keep();
     stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
@@ -345,7 +348,7 @@ function layoutWith(
       eng.improveAll();
     });
     const part = eng.finish();
-    partsApart += eng.unstacked();
+    partsApart += eng.unstacked() + eng.misdrawn;
     if (eng.hasPinDefect(part)) {
       partRepairSnaps.push({ idx: parts.length, piece: i, snap: eng.keep() });
     }
@@ -450,7 +453,7 @@ function layoutWith(
   /** What is noted of a picture laid out another way: the other pieces stay as they are. */
   const noted = (): FlowLayoutStats => ({
     mountSides: sides(eng.pinSide.slice()),
-    unstacked: eng.unstacked() + partsApart,
+    unstacked: eng.unstacked() + eng.misdrawn + partsApart,
   });
   const collectOthers = (into: Tried[]): void => {
     if (!back) return;
