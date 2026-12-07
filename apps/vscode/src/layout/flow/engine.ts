@@ -3521,24 +3521,31 @@ export class Engine {
     }
   }
 
+  /**
+   * Arranges every box, the inside first, in the order written; the leader of a follower before
+   * the box that holds the follower, which is arranged with the follower at the size its leader
+   * gives it: so the picture does not depend on which of two boxes is written first.
+   */
   arrangeAll(): void {
     const m = this.m;
-    const order: number[] = [];
+    const seen = new Uint8Array(m.n);
     const walk = (g: number): void => {
+      if (seen[g]) return;
+      seen[g] = 1;
       for (const c of m.kids[g] as number[]) if (m.isGroup[c]) walk(c);
-      order.push(g);
-    };
-    walk(0);
-    for (const g of order) {
+      if (!this.arranges(g)) {
+        walk(this.leadOf[g] as number);
+        return;
+      }
       const ks = this.coreKids(g);
-      if (!this.arranges(g)) continue;
       if (ks.length === 0) {
         this.reindex(g);
-        continue;
+        return;
       }
       if (ks.every((c) => !m.isGroup[c])) this.arrangeLayered(g);
       else this.arrangeFree(g);
-    }
+    };
+    walk(0);
   }
 
   /** Takes each child out and puts it back where the whole diagram is best. */

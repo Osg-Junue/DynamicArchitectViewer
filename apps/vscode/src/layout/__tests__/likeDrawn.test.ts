@@ -388,3 +388,75 @@ step "Static files in site B" {
     expect(eng.misdrawn).toBe(0);
   });
 });
+
+describe('the picture does not depend on which of two boxes is written first', () => {
+  // Service B leads (it has a stage more): with region A written first, region A was arranged
+  // around Service A before Service B, and so Service A, was arranged at all.
+  const regionA = `group reg_a "Region A" {
+  node a_in "in" [icon: router]
+  node a_auth "auth" [icon: auth]
+  node a_cache "cache" [icon: cache]
+  node a_queue "queue" [icon: queue]
+  node a_mon "mon" [icon: desktop]
+  node a_log "log" [icon: storage]
+  node a_db "db" [icon: database]
+  node a_out "out" [icon: external]
+  group svc_a "Service A" {
+    node sa1 "Stage 1" [icon: container]
+    node sa2 "Stage 2" [icon: container]
+    node sa3 "Stage 3" [icon: container]
+    node sa4 "Stage 4" [icon: container]
+    node sa5 "Stage 5" [icon: container]
+  }
+}`;
+  const regionB = `group reg_b "Region B" {
+  node b_in "in" [icon: router]
+  group svc_b like svc_a "Service B" {
+    node sb1 "Stage 1" [icon: container]
+    node sb2 "Stage 2" [icon: container]
+    node sb3 "Stage 3" [icon: container]
+    node sb4 "Stage 4" [icon: container]
+    node sb5 "Stage 5" [icon: container]
+    node sb6 "Stage 6" [icon: container]
+  }
+  node b_out "out" [icon: external]
+}`;
+  const steps = `step "Region A" {
+  animate user --> a_in
+  animate a_in --> a_auth
+  animate a_auth --> sa1
+  animate sa1 --> sa2
+  animate sa2 --> sa3
+  animate sa3 --> sa4
+  animate sa4 --> sa5
+  animate sa5 --> a_out
+  animate sa5 --> a_cache
+  animate sa4 --> a_queue
+  animate a_queue --> a_db
+  static sa2 ..> a_log
+  static a_queue ..> a_mon
+  animate a_cache --> a_db
+}
+step "Region B" {
+  animate user --> b_in
+  animate b_in --> sb1
+  animate sb1 --> sb2
+  animate sb2 --> sb3
+  animate sb3 --> sb4
+  animate sb4 --> sb5
+  animate sb5 --> sb6
+  animate sb6 --> b_out
+}`;
+
+  it('arranges the leader of a copy before the box that holds the copy', () => {
+    const user = 'node user "User" [icon: browser]';
+    const ab = parse([user, regionA, regionB, steps].join('\n')).document;
+    const ba = parse([user, regionB, regionA, steps].join('\n')).document;
+    const sorted = (layout: ReturnType<typeof computeLayout>): string =>
+      JSON.stringify([
+        Object.entries(layout.nodes).sort(([x], [y]) => (x < y ? -1 : 1)),
+        Object.entries(layout.groups).sort(([x], [y]) => (x < y ? -1 : 1)),
+      ]);
+    expect(sorted(computeLayout(ab))).toBe(sorted(computeLayout(ba)));
+  });
+});
