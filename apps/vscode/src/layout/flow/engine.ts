@@ -8,11 +8,12 @@
  *   `setLayered`, `setVariant`, `flatten`, `keep` (note and bring back), `usePiece`, `rel`,
  *   `unstacked`, `stackLike` (groups written `like` that the search left beside one another),
  *   `inside`, `alikePairs`, `hasPin`, `kidsOf`, `coreKids`, `boxesOf`, `setMembers`, `has`.
- * - Packing the fast way, from caches kept per box: `fillBoxes`, `updateX`, `rulesXFast`,
- *   `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for: `gapX`, `gapY`, `consX`,
- *   `consY`, `rulesX`, `longest` (`packing.test.ts` holds the two to the same places).
+ * - Packing the fast way, from caches kept per box: `fillBoxes`, `setActive`, `verifyBoxes`,
+ *   `updateX`, `rulesXFast`, `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for:
+ *   `gapX`, `gapY`, `consX`, `consY`, `rulesX`, `longest` (`packing.test.ts` holds the two to the
+ *   same places).
  * - Solving and judging a subtree: `solve`, `rebuildNodeIndex`; `cost`, `blockedFast`, `blocked`,
- *   `hitH`, `hitV`; `evaluate` (both), `over`.
+ *   `hitH`, `hitV`, `deadRoom`; `evaluate` (both), `over`.
  * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
  *   `candidates`, `fitOrder`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`;
  *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the longest
@@ -31,6 +32,13 @@
  *   subtree (`lastSolveS`, `lastSolveLen`, `listBuf`). With the same boxes and no node moved,
  *   `solve` returns early and the node index (`byY*`, `byX*`, `node*Lo/Hi`) stays as it is; with the
  *   same boxes, the index is sorted again where nodes moved; otherwise it is rebuilt.
+ * - `active` is written by `setActive` alone, which counts the changes (`activeStamp`). While the
+ *   count is the one `fillBoxes` last listed the boxes of the same subtree at (`filledStamp`), it
+ *   answers "the same boxes" without walking them, and `cost` takes the unused room from what it
+ *   noted of them (`listNodes`, `emptyBuf`, `nEmpty`), exact after a fast `solve` only, where every
+ *   side is a whole number. A write of `active` past `setActive` leaves a stale list in use: the
+ *   option `verifyCaches` (tests) walks the boxes again and adds the room up box by box, and throws
+ *   where either differs.
  * - `cost` reuses what it worked out per line (`lastHit`) and the crossings (`lastCrossings`) only
  *   when it last ran on the same subtree after a fast `solve`, and no node has moved since
  *   (`lastCostValid`, `lastCostS`): `solve` clears that whenever a node moves or the boxes differ,
@@ -101,6 +109,11 @@ export interface EngineOptions {
   fastX?: boolean;
   /** Set `false` to disable the integer-gap Y packing (`updateY`, exact integer crossing checks). */
   intGapY?: boolean;
+  /**
+   * Set `true` to work out again what the caches of the fast packing answer with (the boxes of a
+   * subtree, the unused room) and throw where the two differ. Slow; for tests only.
+   */
+  verifyCaches?: boolean;
 }
 
 /**
@@ -123,7 +136,8 @@ export class Engine {
   readonly layered: Uint8Array;
   readonly orient: Uint8Array;
   readonly ranks: number[][][];
-  readonly active: Uint8Array;
+  /** Which boxes take part in the packing: written by `setActive` alone. */
+  private readonly active: Uint8Array;
   readonly gx: Float64Array;
   readonly gr: Float64Array;
   readonly gy: Float64Array;
@@ -250,6 +264,19 @@ export class Engine {
   private lastSolveS = -1;
   private lastSolveLen = -1;
   private lastSolveFast = false;
+  /** Counts the changes to `active` (`setActive`); `fillBoxes` notes the count it last listed the boxes at. */
+  private activeStamp = 0;
+  private filledStamp = -1;
+  /**
+   * Of the boxes last listed by `fillBoxes`: how many are nodes, and the groups other than the
+   * subtree's own with no active child (`emptyBuf`, `nEmpty`).
+   */
+  private listNodes = 0;
+  private readonly emptyBuf: Int32Array;
+  private nEmpty = 0;
+  /** Every box of the subtree was listed by the last `fillBoxes`: both ends of a line inside it are in `memb`. */
+  private allListed = false;
+  private readonly verifyCaches: boolean;
   private curHasSweepTurn = false;
   private lastCostValid = false;
   private lastCostS = -1;
@@ -275,6 +302,7 @@ export class Engine {
     this.orient = new Uint8Array(n);
     this.ranks = Array.from({ length: n }, () => []);
     this.active = new Uint8Array(n).fill(1);
+    this.emptyBuf = new Int32Array(n);
     this.gx = new Float64Array(n);
     this.gr = new Float64Array(n);
     this.gy = new Float64Array(n);
@@ -481,6 +509,7 @@ export class Engine {
     this.hasAnyPin = anyPin;
     this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
     this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
+    this.verifyCaches = options?.verifyCaches === true;
     this.intGapY =
       options?.intGapY !== false &&
       Number.isInteger(prm.gapLinked) &&
@@ -747,9 +776,19 @@ export class Engine {
     const list = this.listBuf;
     const st = this.boxSt;
     const memb = this.memb;
+    // No box was set aside or taken back since the last fast solve of this subtree: its list,
+    // `memb` and `membId` stand as they are (only `rulesX` writes them otherwise, and it clears
+    // `lastSolveFast`).
+    if (this.lastSolveFast && s === this.lastSolveS && this.filledStamp === this.activeStamp) {
+      if (this.verifyCaches) this.verifyBoxes(s);
+      return true;
+    }
     const id = ++this.membId;
     let sameList = this.lastSolveFast && s === this.lastSolveS;
     const prevLen = this.lastSolveLen;
+    const empty = this.emptyBuf;
+    let nEmpty = 0;
+    let nodes = 0;
     let top = 0;
     let len = 0;
     st[top++] = s;
@@ -760,15 +799,52 @@ export class Engine {
       memb[g] = id;
       if (isGroup[g]) {
         const kg = kids[g] as number[];
+        const before = top;
         for (let i = 0; i < kg.length; i++) {
           const c = kg[i] as number;
           if (active[c]) st[top++] = c;
         }
+        if (top === before && g !== s) empty[nEmpty++] = g;
+      } else {
+        nodes++;
       }
     }
     if (len !== prevLen) sameList = false;
     this.listLen = len;
+    this.listNodes = nodes;
+    this.nEmpty = nEmpty;
+    this.allListed = len === ((m.tout[s] as number) - (m.tin[s] as number) + 1) >> 1;
+    this.filledStamp = this.activeStamp;
     return sameList;
+  }
+
+  /** Sets a box aside (`0`) or takes it back (`1`): the one place `active` is written. */
+  private setActive(b: number, on: 0 | 1): void {
+    if (this.active[b] === on) return;
+    this.active[b] = on;
+    this.activeStamp++;
+  }
+
+  /** `verifyCaches`: the boxes of `s` listed again, against what `fillBoxes` kept of the last list. */
+  private verifyBoxes(s: number): void {
+    const m = this.m;
+    const list = this.boxesOf(s);
+    const nodes = list.filter((b) => !m.isGroup[b]).length;
+    const empty = list.filter(
+      (b) => b !== s && m.isGroup[b] && !(m.kids[b] as number[]).some((c) => this.active[c]),
+    );
+    const kept = Array.from(this.listBuf.subarray(0, this.listLen));
+    const keptEmpty = Array.from(this.emptyBuf.subarray(0, this.nEmpty));
+    if (
+      kept.length !== list.length ||
+      kept.some((b, i) => b !== list[i] || this.memb[b] !== this.membId) ||
+      nodes !== this.listNodes ||
+      this.allListed !==
+        (list.length === ((m.tout[s] as number) - (m.tin[s] as number) + 1) >> 1) ||
+      keptEmpty.length !== empty.length ||
+      keptEmpty.some((b, i) => b !== empty[i])
+    )
+      throw new Error(`fillBoxes kept the boxes of ${m.ids[s] || 'the root'} after they changed`);
   }
 
   /**
@@ -821,11 +897,10 @@ export class Engine {
     let nFlow = 0;
     let nStill = 0;
     let needRaise = false;
+    // The lines of `rules` lie inside `s`: with every box of it listed, all of them count.
+    const allListed = this.allListed;
     for (let ri = 0; ri < rules.length; ri++) {
       const ei = rules[ri] as number;
-      const u = eU[ei] as number;
-      const v = eV[ei] as number;
-      if (memb[u] !== mId || memb[v] !== mId) continue;
       const cu = eCu[ei] as number;
       const cv = eCv[ei] as number;
       if (
@@ -834,6 +909,9 @@ export class Engine {
           : (pm[cv] as number) < (pm[cu] as number)
       )
         continue;
+      const u = eU[ei] as number;
+      const v = eV[ei] as number;
+      if (!allListed && (memb[u] !== mId || memb[v] !== mId)) continue;
       const box = eLca[ei] as number;
       if (
         layered[box] &&
@@ -1405,7 +1483,7 @@ export class Engine {
     for (const c of this.m.kids[0] as number[]) {
       const on = this.piece[c] === i;
       this.rootIso[c] = on ? 0 : 1;
-      this.active[c] = on ? 1 : 0;
+      this.setActive(c, on ? 1 : 0);
     }
     this.dirtyYGroup(0);
   }
@@ -1463,6 +1541,7 @@ export class Engine {
   }
 
   setMembers(list: number[]): void {
+    this.allListed = false;
     this.membId++;
     for (const b of list) this.memb[b] = this.membId;
   }
@@ -2215,7 +2294,8 @@ export class Engine {
     const eW = m.eW;
     const subEdges = m.subtreeEdges[s] as Int32Array;
     const subMask = m.subtreeEdgeMask[s] as Uint8Array;
-    const isGroup = m.isGroup;
+    // An end inside `s` is in `memb` when every box of `s` was listed (`fillBoxes`).
+    const allListed = this.allListed;
     const gx = this.gx;
     const gr = this.gr;
     const gy = this.gy;
@@ -2251,7 +2331,7 @@ export class Engine {
       const v = eV[ei] as number;
       if (mask === 19) {
         // Common fast path: both endpoints active nodes strictly inside s (inU && inV && !uGrp && !vGrp && cu!=lca && cv!=lca).
-        if (memb[u] !== mId || memb[v] !== mId) continue;
+        if (!allListed && (memb[u] !== mId || memb[v] !== mId)) continue;
         const kind = eKind[ei] as number;
         const cu = eCu[ei] as number;
         const cv = eCv[ei] as number;
@@ -2349,7 +2429,7 @@ export class Engine {
       }
       const inU = (mask & 1) !== 0;
       const inV = (mask & 2) !== 0;
-      if ((inU && memb[u] !== mId) || (inV && memb[v] !== mId)) continue;
+      if (!allListed && ((inU && memb[u] !== mId) || (inV && memb[v] !== mId))) continue;
       const kind = eKind[ei] as number;
       let ux: number;
       let uy: number;
@@ -2586,28 +2666,28 @@ export class Engine {
       }
     }
     // Unused room inside the boxes.
-    {
-      const area = this.areaBuf;
-      const list = this.listBuf;
-      const listLen = this.listLen;
-      for (let i = 0; i < listLen; i++) area[list[i] as number] = 0;
-      for (let i = 0; i < listLen; i++) {
-        const b = list[i] as number;
-        if (b === s) continue;
-        const p = m.parent[b] as number;
-        area[p] =
-          (area[p] as number) +
-          ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
-      }
+    if (this.lastSolveFast) {
+      // After a fast solve every side is a whole number, so the sums below are exact in any order:
+      // the room of each box less that of its children adds up to the subtree's own room less its
+      // nodes and its empty groups (`deadRoom` adds it up box by box).
       let dead = 0;
-      for (let i = 0; i < listLen; i++) {
-        const b = list[i] as number;
-        if (!isGroup[b] || (area[b] as number) === 0) continue;
-        dead +=
-          ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number)) -
-          (area[b] as number);
+      if (this.listLen > 1) {
+        dead =
+          ((gr[s] as number) - (gx[s] as number)) * ((gb[s] as number) - (gy[s] as number)) -
+          this.listNodes * (NW * NH);
+        const empty = this.emptyBuf;
+        for (let i = 0; i < this.nEmpty; i++) {
+          const b = empty[i] as number;
+          dead -= ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
+        }
       }
+      if (this.verifyCaches && dead !== this.deadRoom(s))
+        throw new Error(
+          `the unused room of ${m.ids[s]} is ${dead}, box by box ${this.deadRoom(s)}`,
+        );
       total += (prm.dead * dead) / (px * py);
+    } else {
+      total += (prm.dead * this.deadRoom(s)) / (px * py);
     }
     total +=
       prm.area *
@@ -2800,6 +2880,37 @@ export class Engine {
     return Math.min(a, b);
   }
 
+  /** The room inside the boxes of the last list of `s` that none of their children takes. */
+  private deadRoom(s: number): number {
+    const isGroup = this.m.isGroup;
+    const parent = this.m.parent;
+    const gx = this.gx;
+    const gr = this.gr;
+    const gy = this.gy;
+    const gb = this.gb;
+    const area = this.areaBuf;
+    const list = this.listBuf;
+    const listLen = this.listLen;
+    for (let i = 0; i < listLen; i++) area[list[i] as number] = 0;
+    for (let i = 0; i < listLen; i++) {
+      const b = list[i] as number;
+      if (b === s) continue;
+      const p = parent[b] as number;
+      area[p] =
+        (area[p] as number) +
+        ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
+    }
+    let dead = 0;
+    for (let i = 0; i < listLen; i++) {
+      const b = list[i] as number;
+      if (!isGroup[b] || (area[b] as number) === 0) continue;
+      dead +=
+        ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number)) -
+        (area[b] as number);
+    }
+    return dead;
+  }
+
   evaluate(s: number): number {
     this.solve(s);
     return this.cost(s);
@@ -2945,7 +3056,7 @@ export class Engine {
     const full = P.length < this.prm.fullSearchKids;
     const ci = this.candidates(g, c, P, full);
     const cj = this.candidates(g, c, M, full);
-    this.active[c] = 1;
+    this.setActive(c, 1);
     for (const v of this.variants(c)) {
       this.setVariant(c, v);
       const sameV = skipI >= 0 && (v < 0 || v === skipV);
@@ -3071,7 +3182,7 @@ export class Engine {
       all.filter((c) => m.connected[c]),
     );
     const iso = all.filter((c) => !m.connected[c]);
-    for (const c of all) this.active[c] = 0;
+    for (const c of all) this.setActive(c, 0);
     this.dirtyYGroup(g);
     interface State {
       P: number[];
@@ -3193,7 +3304,7 @@ export class Engine {
         }
       }
     }
-    for (const c of all) this.active[c] = 1;
+    for (const c of all) this.setActive(c, 1);
     if (folded) {
       for (const [k, o] of acrossKids) this.setVariant(k, o);
       this.layered[g] = 1;
