@@ -12,8 +12,8 @@
  *   `updateX`, `rulesXFast`, `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for:
  *   `gapX`, `gapY`, `consX`, `consY`, `rulesX`, `longest` (`packing.test.ts` holds the two to the
  *   same places).
- * - Solving and judging a subtree: `solve`, `rebuildNodeIndex`; `cost`, `blockedFast`, `blocked`,
- *   `hitH`, `hitV`, `deadRoom`; `evaluate` (both), `over`.
+ * - Solving and judging a subtree: `solve`, `rebuildNodeIndex`, `indexByY`, `indexByX`; `cost`,
+ *   `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`; `evaluate` (both), `over`.
  * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
  *   `candidates`, `fitOrder`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`;
  *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the longest
@@ -2035,68 +2035,22 @@ export class Engine {
           return;
         }
         this.lastCostValid = false;
-        const byYId = this.byYId;
-        const byYTop = this.byYTop;
-        const byYLeft = this.byYLeft;
-        const byXId = this.byXId;
-        const byXLeft = this.byXLeft;
-        const byXTop = this.byXTop;
+        // The same nodes: an order of the index is sorted again where a node moved along it, and
+        // otherwise only takes the other coordinate.
         if (nodeYChanged) {
-          insertionSortIdx(byYId, nn, gy);
-          const nodeYLo = this.nodeYLo;
-          const nodeYHi = this.nodeYHi;
-          for (let i = 0; i < nn; i++) {
-            const idY = byYId[i] as number;
-            byYTop[i] = gy[idY] as number;
-            byYLeft[i] = gx[idY] as number;
-          }
-          let loY = 0;
-          let hiY = 0;
-          let prevTop = Number.NaN;
-          for (let i = 0; i < nn; i++) {
-            const idY = byYId[i] as number;
-            const top = byYTop[i] as number;
-            if (top !== prevTop) {
-              prevTop = top;
-              const yCenter = top + CY;
-              const yFrom = yCenter - NH + 8;
-              const yTo = yCenter - 8;
-              while (loY < nn && (byYTop[loY] as number) <= yFrom) loY++;
-              while (hiY < nn && (byYTop[hiY] as number) < yTo) hiY++;
-            }
-            nodeYLo[idY] = loY;
-            nodeYHi[idY] = hiY;
-          }
+          insertionSortIdx(this.byYId, nn, gy);
+          this.indexByY(nn);
         } else {
+          const byYId = this.byYId;
+          const byYLeft = this.byYLeft;
           for (let i = 0; i < nn; i++) byYLeft[i] = gx[byYId[i] as number] as number;
         }
         if (nodeXChanged) {
-          insertionSortIdx(byXId, nn, gx);
-          const nodeXLo = this.nodeXLo;
-          const nodeXHi = this.nodeXHi;
-          for (let i = 0; i < nn; i++) {
-            const idX = byXId[i] as number;
-            byXLeft[i] = gx[idX] as number;
-            byXTop[i] = gy[idX] as number;
-          }
-          let loX = 0;
-          let hiX = 0;
-          let prevLeft = Number.NaN;
-          for (let i = 0; i < nn; i++) {
-            const idX = byXId[i] as number;
-            const left = byXLeft[i] as number;
-            if (left !== prevLeft) {
-              prevLeft = left;
-              const xCenter = left + NW / 2;
-              const xFrom = xCenter - NW + 40;
-              const xTo = xCenter - 40;
-              while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
-              while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
-            }
-            nodeXLo[idX] = loX;
-            nodeXHi[idX] = hiX;
-          }
+          insertionSortIdx(this.byXId, nn, gx);
+          this.indexByX(nn);
         } else {
+          const byXId = this.byXId;
+          const byXTop = this.byXTop;
           for (let i = 0; i < nn; i++) byXTop[i] = gy[byXId[i] as number] as number;
         }
         this.evals++;
@@ -2215,28 +2169,30 @@ export class Engine {
       sortIdxByKey(byYId, nn, gy);
       sortIdxByKey(byXId, nn, gx);
     }
+    this.indexByY(nn);
+    this.indexByX(nn);
+  }
+
+  /**
+   * From the nodes in order of their tops (`byYId`): their tops and lefts in that order, and for each
+   * node the stretch of the order whose tops lie in its band across (`nodeYLo`, `nodeYHi`).
+   */
+  private indexByY(nn: number): void {
+    const gx = this.gx;
+    const gy = this.gy;
+    const byYId = this.byYId;
     const byYTop = this.byYTop;
     const byYLeft = this.byYLeft;
-    const byXLeft = this.byXLeft;
-    const byXTop = this.byXTop;
+    const nodeYLo = this.nodeYLo;
+    const nodeYHi = this.nodeYHi;
     for (let i = 0; i < nn; i++) {
       const idY = byYId[i] as number;
       byYTop[i] = gy[idY] as number;
       byYLeft[i] = gx[idY] as number;
-      const idX = byXId[i] as number;
-      byXLeft[i] = gx[idX] as number;
-      byXTop[i] = gy[idX] as number;
     }
-    const nodeYLo = this.nodeYLo;
-    const nodeYHi = this.nodeYHi;
-    const nodeXLo = this.nodeXLo;
-    const nodeXHi = this.nodeXHi;
     let loY = 0;
     let hiY = 0;
-    let loX = 0;
-    let hiX = 0;
     let prevTop = Number.NaN;
-    let prevLeft = Number.NaN;
     for (let i = 0; i < nn; i++) {
       const idY = byYId[i] as number;
       const top = byYTop[i] as number;
@@ -2250,7 +2206,27 @@ export class Engine {
       }
       nodeYLo[idY] = loY;
       nodeYHi[idY] = hiY;
+    }
+  }
 
+  /** As `indexByY`, down: the nodes in order of their lefts (`byXId`), and their bands down. */
+  private indexByX(nn: number): void {
+    const gx = this.gx;
+    const gy = this.gy;
+    const byXId = this.byXId;
+    const byXLeft = this.byXLeft;
+    const byXTop = this.byXTop;
+    const nodeXLo = this.nodeXLo;
+    const nodeXHi = this.nodeXHi;
+    for (let i = 0; i < nn; i++) {
+      const idX = byXId[i] as number;
+      byXLeft[i] = gx[idX] as number;
+      byXTop[i] = gy[idX] as number;
+    }
+    let loX = 0;
+    let hiX = 0;
+    let prevLeft = Number.NaN;
+    for (let i = 0; i < nn; i++) {
       const idX = byXId[i] as number;
       const left = byXLeft[i] as number;
       if (left !== prevLeft) {
