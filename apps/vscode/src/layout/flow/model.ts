@@ -113,6 +113,25 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     nodes: Array<[string, string]>;
   }
   const likeLinks: LikeLink[] = [];
+  // The boxes that stand in the same place of groups written `like` one another are kin. A group
+  // that holds a `like` and is itself drawn like another makes kin across both.
+  const kin = new Map<string, string>();
+  const kinOf = (id: string): string => {
+    let root = id;
+    for (let up = kin.get(root); up !== undefined && up !== root; up = kin.get(root)) root = up;
+    for (let x = id; x !== root; ) {
+      const up = kin.get(x) as string;
+      kin.set(x, root);
+      x = up;
+    }
+    return root;
+  };
+  const joinKin = (first: string, other: string): void => {
+    const a = kinOf(first);
+    const b = kinOf(other);
+    kin.set(a, a);
+    kin.set(b, a);
+  };
   for (const cls of resolveLikeClasses(doc)) {
     const members = cls.members;
     const groupOf = new Map<string, Map<string, string>>();
@@ -130,6 +149,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
           phantomSpecs.push({ id, group: true, parentId, icon: '' });
         }
         gm.set(mem, id);
+        joinKin(gm.get(members[0] as string) as string, id);
       }
       groupOf.set(slot.slotId, gm);
       for (const ns of slot.nodeSlots) {
@@ -149,6 +169,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
             real.set(mem, (real.get(mem) as number) + 1);
           }
           nm.set(mem, id);
+          joinKin(nm.get(members[0] as string) as string, id);
         }
         nodeOf.set(ns.slotId, nm);
       }
@@ -180,6 +201,104 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       walkSlot(cls.mapping.rootSlot);
       likeLinks.push(link);
     }
+  }
+  // Groups that are kin hold kin. A group written `like` another, and a group inside one that is
+  // drawn like another, belong to two classes at once: where one of them has a part that its kin
+  // lack, an empty place is kept in each of the others, so that every one can be drawn like the rest.
+  if (likeLinks.length > 0) {
+    const info = new Map<string, { group: boolean; icon: string; mount?: NodeMount }>();
+    const kidsOfId = new Map<string, string[]>();
+    const addKid = (parentId: string, id: string): void => {
+      const list = kidsOfId.get(parentId);
+      if (list) list.push(id);
+      else kidsOfId.set(parentId, [id]);
+    };
+    for (const g of doc.groups) {
+      if (info.has(g.id)) continue;
+      info.set(g.id, { group: true, icon: '' });
+      if (g.parentId !== undefined) addKid(g.parentId, g.id);
+    }
+    for (const nd of doc.nodes) {
+      if (info.has(nd.id)) continue;
+      info.set(nd.id, { group: false, icon: nd.icon, ...(nd.mount ? { mount: nd.mount } : {}) });
+      if (nd.parentId !== undefined) addKid(nd.parentId, nd.id);
+    }
+    for (const ph of phantomSpecs) {
+      if (info.has(ph.id)) continue;
+      info.set(ph.id, ph);
+      addKid(ph.parentId, ph.id);
+    }
+    const families = new Map<string, string[]>();
+    for (const id of kin.keys()) {
+      if (!info.get(id)?.group) continue;
+      const root = kinOf(id);
+      const list = families.get(root);
+      if (list) list.push(id);
+      else families.set(root, [id]);
+    }
+    const before = phantomSpecs.length;
+    // Kin never hold one another where the document was checked: the bound only keeps a document
+    // made by hand from growing without end.
+    const most = 8 * (ids.length + before) + 64;
+    const queue = [...families.keys()];
+    let closed = true;
+    for (let qi = 0; qi < queue.length && closed; qi++) {
+      const members = families.get(queue[qi] as string) as string[];
+      if (members.length < 2) continue;
+      // Of each kind of part, as many as the member that holds the most of it: two groups written
+      // `like` one another inside a member are two parts of one kind.
+      const byKin = (g: string): Map<string, string[]> => {
+        const out = new Map<string, string[]>();
+        for (const k of kidsOfId.get(g) ?? []) {
+          const f = kinOf(k);
+          const list = out.get(f);
+          if (list) list.push(k);
+          else out.set(f, [k]);
+        }
+        return out;
+      };
+      const wanted = new Map<string, string[]>();
+      for (const g of members) {
+        for (const [f, list] of byKin(g)) {
+          if (list.length > (wanted.get(f)?.length ?? 0)) wanted.set(f, list);
+        }
+      }
+      for (const g of members) {
+        const have = byKin(g);
+        for (const [f, samples] of wanted) {
+          for (let i = have.get(f)?.length ?? 0; i < samples.length && closed; i++) {
+            if (phantomSpecs.length - before >= most) {
+              closed = false;
+              break;
+            }
+            const sample = samples[i] as string;
+            const s = info.get(sample) as { group: boolean; icon: string; mount?: NodeMount };
+            let id = `\u0000like:+:${g}:${sample}`;
+            while (info.has(id)) id += '+';
+            const spec: PhantomSpec = {
+              id,
+              group: s.group,
+              parentId: g,
+              icon: s.group ? '' : s.icon.toLowerCase(),
+              ...(s.mount ? { mount: s.mount } : {}),
+            };
+            phantomSpecs.push(spec);
+            info.set(spec.id, spec);
+            addKid(g, spec.id);
+            joinKin(sample, spec.id);
+            if (s.group) {
+              const list = families.get(f);
+              if (list) list.push(spec.id);
+              else families.set(f, [sample, spec.id]);
+              queue.push(f);
+            }
+          }
+          if (!closed) break;
+        }
+        if (!closed) break;
+      }
+    }
+    if (!closed) phantomSpecs.length = before;
   }
   const nReal = ids.length;
   for (const ph of phantomSpecs) {
@@ -454,31 +573,121 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     written: boolean;
   }> = [];
   const inLike = new Uint8Array(n);
+  /** The kin of each box, as one of them; the box itself where it has none. */
+  const kinIdx = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    kinIdx[i] = likeLinks.length > 0 ? (index.get(kinOf(ids[i] as string)) ?? i) : i;
+  }
+  /** The box each written follower follows. */
+  const leadOf = new Int32Array(n).fill(-1);
+  /** Whether `box` leads `under`, straight or by way of others (or is it). */
+  const leads = (box: number, under: number): boolean => {
+    for (let x = under, steps = 0; x >= 0 && steps <= n; x = leadOf[x] as number, steps++) {
+      if (x === box) return true;
+    }
+    return false;
+  };
+  const follow = (a: number, b: number, map: Map<number, number>): void => {
+    const list = followers.get(a) ?? [];
+    list.push({ target: b, map, written: true });
+    followers.set(a, list);
+    isFollower[b] = 1;
+    leadOf[b] = a;
+    inLike[a] = 1;
+    inLike[b] = 1;
+  };
   for (const link of likeLinks) {
     const la = index.get(link.leader) as number;
     const lb = index.get(link.follower) as number;
-    // A group follows one leader only, and never one that follows it.
-    let ok = !isFollower[lb];
-    for (const bx of link.boxes) if (isFollower[index.get(bx.b) as number]) ok = false;
-    if (!ok) continue;
-    for (const bx of link.boxes) {
-      const a = index.get(bx.a) as number;
-      const b = index.get(bx.b) as number;
-      const map = new Map<number, number>();
-      for (const [ka, kb] of bx.kids) map.set(index.get(ka) as number, index.get(kb) as number);
-      const list = followers.get(a) ?? [];
-      list.push({ target: b, map, written: true });
-      followers.set(a, list);
-      isFollower[b] = 1;
-      inLike[a] = 1;
-      inLike[b] = 1;
+    // Each group of the leader with the follower's, child for child: as the class pairs them,
+    // then the kin that the class does not name (the empty places kept for another class).
+    const boxes: Array<{ a: number; b: number; map: Map<number, number> }> = [];
+    const nodes = link.nodes.map(
+      ([x, y]) => [index.get(x) as number, index.get(y) as number] as [number, number],
+    );
+    const todo = link.boxes.map((bx) => ({
+      a: index.get(bx.a) as number,
+      b: index.get(bx.b) as number,
+      map: new Map<number, number>(
+        bx.kids.map(([ka, kb]) => [index.get(ka) as number, index.get(kb) as number]),
+      ),
+    }));
+    let whole = true;
+    for (let ti = 0; ti < todo.length && whole; ti++) {
+      const { a, b, map } = todo[ti] as (typeof todo)[number];
+      const ka = kids[a] as number[];
+      const kb = kids[b] as number[];
+      if (map.size < ka.length) {
+        const taken = new Set<number>(map.values());
+        for (const k of ka) {
+          if (map.has(k)) continue;
+          const t = kb.find((c) => kinIdx[c] === kinIdx[k] && !taken.has(c));
+          if (t === undefined || isGroup[t] !== isGroup[k]) {
+            whole = false;
+            break;
+          }
+          map.set(k, t);
+          taken.add(t);
+          if (isGroup[k]) todo.push({ a: k, b: t, map: new Map<number, number>() });
+          else nodes.push([k, t]);
+        }
+      }
+      if (map.size !== ka.length || map.size !== kb.length) whole = false;
+      boxes.push({ a, b, map });
+    }
+    // A pair that cannot be made child for child is left as it is written apart.
+    if (!whole) continue;
+    // A group follows one leader only, and never one that follows it. Where a group of the
+    // follower already follows another, that lead moves to the leader's side: the leader then
+    // holds the like, and the follower takes it with the rest.
+    const twin = new Map<number, number>();
+    for (const bx of boxes) {
+      twin.set(bx.b, bx.a);
+      for (const [ka, kb] of bx.map) twin.set(kb, ka);
+    }
+    for (const bx of boxes) {
+      const x = bx.b;
+      if (!isFollower[x]) continue;
+      const p = leadOf[x] as number;
+      const list = followers.get(p) as Array<{
+        target: number;
+        map: Map<number, number>;
+        written: boolean;
+      }>;
+      const at = list.findIndex((f) => f.target === x);
+      const entry = list[at] as (typeof list)[number];
+      list.splice(at, 1);
+      if (list.length === 0) followers.delete(p);
+      isFollower[x] = 0;
+      leadOf[x] = -1;
+      const lead = twin.get(p) ?? p;
+      const to = bx.a;
+      const moved = lead !== to && !isFollower[to] && !leads(to, lead);
+      if (moved) {
+        const map = new Map<number, number>();
+        for (const [kp, kx] of entry.map) map.set(twin.get(kp) ?? kp, twin.get(kx) as number);
+        follow(lead, to, map);
+      }
+      const ti = twinPairs.findIndex((tp) => tp.written && tp.a === p && tp.b === x);
+      if (ti < 0) continue;
+      if (!moved) {
+        twinPairs.splice(ti, 1);
+        continue;
+      }
+      const tp = twinPairs[ti] as (typeof twinPairs)[number];
+      tp.a = lead;
+      tp.b = to;
+      tp.nodes = tp.nodes.map(([u, v]) => [twin.get(u) ?? u, twin.get(v) as number]);
+      tp.siblings = parent[lead] === parent[to];
+    }
+    for (const bx of boxes) {
+      if (leads(bx.b, bx.a)) continue;
+      follow(bx.a, bx.b, bx.map);
     }
     twinPairs.push({
       a: la,
       b: lb,
-      nodes: link.nodes.map(
-        ([x, y]) => [index.get(x) as number, index.get(y) as number] as [number, number],
-      ),
+      nodes,
       siblings: parent[la] === parent[lb],
       written: true,
     });
@@ -553,6 +762,46 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     for (const f of list) {
       titleEnd[f.target] = end;
       minW[f.target] = wide;
+    }
+  }
+  // Groups written `like` one another in a row (a follower that leads others in its turn, as
+  // inside a group that is itself drawn like another) are all drawn like the first: every group
+  // of the row takes its widest room. A leader with its own followers only is done above.
+  if (likeLinks.length > 0) {
+    const row = new Int32Array(n);
+    for (let i = 0; i < n; i++) row[i] = i;
+    const rowOf = (x: number): number => {
+      while (row[x] !== x) {
+        row[x] = row[row[x] as number] as number;
+        x = row[x] as number;
+      }
+      return x;
+    };
+    const leads = new Uint8Array(n);
+    const follows = new Uint8Array(n);
+    for (const [a, list] of followers) {
+      for (const f of list) {
+        if (!f.written) continue;
+        leads[a] = 1;
+        follows[f.target] = 1;
+        row[rowOf(f.target)] = rowOf(a);
+      }
+    }
+    const long = new Uint8Array(n);
+    for (let i = 1; i < n; i++) if (leads[i] && follows[i]) long[rowOf(i)] = 1;
+    const end = new Float64Array(n);
+    const wide = new Float64Array(n);
+    for (let i = 1; i < n; i++) {
+      const r = rowOf(i);
+      if (!long[r] || !(leads[i] || follows[i])) continue;
+      end[r] = Math.max(end[r] as number, titleEnd[i] as number);
+      wide[r] = Math.max(wide[r] as number, minW[i] as number);
+    }
+    for (let i = 1; i < n; i++) {
+      const r = rowOf(i);
+      if (!long[r] || !(leads[i] || follows[i])) continue;
+      titleEnd[i] = end[r] as number;
+      minW[i] = wide[r] as number;
     }
   }
   // A leader written `like` takes the loop and static-label room of its written followers;

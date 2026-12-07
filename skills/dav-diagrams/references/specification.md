@@ -119,7 +119,7 @@ A group is a zone: a frame drawn round its members. It contains only groups and 
 | `icon` | icon | none | Optional header icon drawn beside the zone label (e.g. `cloud`, `region`, `account`, `network`, `building`) |
 | `color` | color | none | Color of the zone |
 | `border` | border | `solid` | Border stroke style (`solid` or `dashed`, e.g. for Availability Zones) |
-| `like` | group | none | Arranges the group with the same internal layout as the named group (recursively for nested subgroups), pairing same-icon nodes by connectivity and declaration order and leaving missing slots empty (a `mount: border` node pairs only with another `mount: border` node); sibling groups under the same parent also stand one above the other in the order they are written, with the same outer size, unless one only follows the other in the flow as the stages of a pipeline do (`invalid-like` warning and ignored if naming itself, an ancestor, or a descendant) |
+| `like` | group | none | Arranges the group (the copy) with the same internal layout as the named group (its original), nested subgroups included: the copy takes the whole inside of the original, together with any `like` written between the original's own subgroups. Parts are paired by what they are, then by their connections, then by the order they are written (nodes by icon, a `mount: border` node only with another `mount: border` node; subgroups by their contents), and a part that only one of the two has leaves an empty place in the other; sibling groups under the same parent also stand one above the other in the order they are written, with the same outer size, unless one only follows the other in the flow as the stages of a pipeline do. `invalid-like` warning and ignored: a `like` naming the group itself, an ancestor, or a descendant; a `like` written inside a copy; a `like` naming a group inside a copy (name the matching group of the original instead); a `like` that would close a circle of likes |
 
 ### `node`
 
@@ -304,7 +304,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `unknown-attribute` | Warning | The statement does not take the attribute. It is ignored |
 | `duplicate-attribute` | Warning | An attribute that the statement takes appears twice in one block. The last one that is not ignored is used |
 | `duplicate-code` | Warning | An `animate` has more than one `code`. The last one that is not empty is used |
-| `invalid-like` | Warning | A group's `like` names itself, an ancestor, or a descendant. It is ignored |
+| `invalid-like` | Warning | A group's `like` names itself, an ancestor, or a descendant; it is written inside a copy (a group that is itself written `like` another); it names a group inside a copy; or it would close a circle of likes. It is ignored |
 | `invalid-attribute-value` | Error | The value has the wrong type. The attribute is ignored |
 | `attribute-not-applicable` | Warning | A `state` attribute does not apply to its kind of target, or `mount: border` is used on a top-level node. It changes nothing on the target, though `visible: false` on `state` still keeps the `state` from emphasizing it |
 | `empty-state` | Warning | A `state` has an empty attribute block |

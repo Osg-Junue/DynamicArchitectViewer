@@ -54,8 +54,7 @@ const MESSAGES: Record<Locale, Record<DiagnosticCode, string>> = {
     'empty-state': 'state に属性が指定されていません',
     'duplicate-code':
       'code は1つの animate に1つだけ指定できます（空でない最後のものが使われます）',
-    'invalid-like':
-      'グループ "{id}" の like に "{target}" は指定できません（自分自身・親・子孫は指定不可）',
+    'invalid-like': 'グループ "{id}" の like に "{target}" は指定できません（{reason}）',
   },
   en: {
     'syntax-error': 'Syntax error: unexpected "{token}"{hint}',
@@ -77,8 +76,27 @@ const MESSAGES: Record<Locale, Record<DiagnosticCode, string>> = {
     'empty-state': 'state has no attributes',
     'duplicate-code':
       'Only one code block is allowed per animate (the last one that is not empty is used)',
-    'invalid-like':
-      'Group "{id}" cannot use like "{target}" (cannot reference itself, an ancestor, or a descendant)',
+    'invalid-like': 'Group "{id}" cannot use like "{target}" ({reason})',
+  },
+};
+
+/** Why a `like` is ignored (`reason` of `invalid-like`). */
+const LIKE_REASONS: Record<Locale, Record<string, string>> = {
+  ja: {
+    relation: '自分自身・親・子孫は指定不可',
+    'inside-copy':
+      'like を持つ "{copy}" の中には書けません。"{copy}" の中は、like 先の中に書かれた like も含めて、like 先と同じ並びになります',
+    'target-in-copy':
+      '"{target}" は like を持つ "{copy}" の中にあります。"{copy}" の like 先の中の、対応するグループを指定してください',
+    circle: 'like をたどると元のグループに戻ってしまいます',
+  },
+  en: {
+    relation: 'cannot reference itself, an ancestor, or a descendant',
+    'inside-copy':
+      'it is inside "{copy}", which is written like another group and takes the whole inside of that group, its likes included',
+    'target-in-copy':
+      '"{target}" is inside "{copy}", which is written like another group: name the matching group of the original instead',
+    circle: 'the likes would turn in a circle',
   },
 };
 
@@ -141,6 +159,13 @@ export function formatDiagnostic(diagnostic: Diagnostic, locale: Locale = 'en'):
     if (key === 'hint') {
       // A function, so that a `$` in the title is not read as a pattern of the replacement.
       return (HINTS[locale][raw] ?? '').replaceAll('{title}', () => diagnostic.args.title ?? '');
+    }
+    if (key === 'reason') {
+      const reasons = LIKE_REASONS[locale];
+      // Functions, so that a `$` in an identifier is not read as a pattern of the replacement.
+      return (reasons[raw] ?? (reasons.relation as string))
+        .replaceAll('{copy}', () => diagnostic.args.copy ?? '')
+        .replaceAll('{target}', () => diagnostic.args.target ?? '');
     }
     if (KIND_ARGS.has(key)) {
       return raw

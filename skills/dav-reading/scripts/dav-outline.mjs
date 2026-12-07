@@ -275,14 +275,14 @@ var N = class e {
 		return r.moveTo(e, t), j.set(this, r._tree), r;
 	}
 	get topNode() {
-		return new L(this, 0, 0, null);
+		return new I(this, 0, 0, null);
 	}
 	resolve(e, t = 0) {
-		let n = I(j.get(this) || this.topNode, e, t, !1);
+		let n = F(j.get(this) || this.topNode, e, t, !1);
 		return j.set(this, n), n;
 	}
 	resolveInner(e, t = 0) {
-		let n = I(ee.get(this) || this.topNode, e, t, !0);
+		let n = F(ee.get(this) || this.topNode, e, t, !0);
 		return ee.set(this, n), n;
 	}
 	resolveStack(e, t = 0) {
@@ -364,7 +364,7 @@ var te = class e {
 	}
 	findChild(e, t, n, r, i) {
 		let { buffer: a } = this, o = -1;
-		for (let s = e; s != t && !(F(i, r, a[s + 1], a[s + 2]) && (o = s, n > 0)); s = a[s + 3]);
+		for (let s = e; s != t && !(ne(i, r, a[s + 1], a[s + 2]) && (o = s, n > 0)); s = a[s + 3]);
 		return o;
 	}
 	slice(t, n, r) {
@@ -377,7 +377,7 @@ var te = class e {
 		return new e(a, o, this.set);
 	}
 };
-function F(e, t, n, r) {
+function ne(e, t, n, r) {
 	switch (e) {
 		case -2: return n < t;
 		case -1: return r >= t && n < t;
@@ -387,39 +387,39 @@ function F(e, t, n, r) {
 		case 4: return !0;
 	}
 }
-function I(e, t, n, r) {
+function F(e, t, n, r) {
 	for (; e.from == e.to || (n < 1 ? e.from >= t : e.from > t) || (n > -1 ? e.to <= t : e.to < t);) {
-		let t = !r && e instanceof L && e.index < 0 ? null : e.parent;
+		let t = !r && e instanceof I && e.index < 0 ? null : e.parent;
 		if (!t) return e;
 		e = t;
 	}
 	let i = r ? 0 : M.IgnoreOverlays;
-	if (r) for (let r = e, a = r.parent; a; r = a, a = r.parent) r instanceof L && r.index < 0 && a.enter(t, n, i)?.from != r.from && (e = a);
+	if (r) for (let r = e, a = r.parent; a; r = a, a = r.parent) r instanceof I && r.index < 0 && a.enter(t, n, i)?.from != r.from && (e = a);
 	for (;;) {
 		let r = e.enter(t, n, i);
 		if (!r) return e;
 		e = r;
 	}
 }
-var ne = class {
+var re = class {
 	cursor(e = 0) {
 		return new B(this, e);
 	}
 	getChild(e, t = null, n = null) {
-		let r = re(this, e, t, n);
+		let r = ie(this, e, t, n);
 		return r.length ? r[0] : null;
 	}
 	getChildren(e, t = null, n = null) {
-		return re(this, e, t, n);
+		return ie(this, e, t, n);
 	}
 	resolve(e, t = 0) {
-		return I(this, e, t, !1);
+		return F(this, e, t, !1);
 	}
 	resolveInner(e, t = 0) {
-		return I(this, e, t, !0);
+		return F(this, e, t, !0);
 	}
 	matchContext(e) {
-		return R(this.parent, e);
+		return L(this.parent, e);
 	}
 	enterUnfinishedNodesBefore(e) {
 		let t = this.childBefore(e), n = this;
@@ -436,7 +436,7 @@ var ne = class {
 	get next() {
 		return this.parent;
 	}
-}, L = class e extends ne {
+}, I = class e extends re {
 	constructor(e, t, n, r) {
 		super(), this._tree = e, this.from = t, this.index = n, this._parent = r;
 	}
@@ -453,11 +453,11 @@ var ne = class {
 		for (let o = this;;) {
 			for (let { children: s, positions: c } = o._tree, l = n > 0 ? s.length : -1; t != l; t += n) {
 				let l = s[t], u = c[t] + o.from, d;
-				if (a & M.EnterBracketed && l instanceof N && (d = D.get(l)) && !d.overlay && d.bracketed && r >= u && r <= u + l.length || F(i, r, u, u + l.length)) {
+				if (a & M.EnterBracketed && l instanceof N && (d = D.get(l)) && !d.overlay && d.bracketed && r >= u && r <= u + l.length || ne(i, r, u, u + l.length)) {
 					if (l instanceof P) {
 						if (a & M.ExcludeBuffers) continue;
 						let e = l.findChild(0, l.buffer.length, n, r - u, i);
-						if (e > -1) return new z(new ie(o, l, t, u), null, e);
+						if (e > -1) return new R(new ae(o, l, t, u), null, e);
 					} else if (a & M.IncludeAnonymous || !l.type.isAnonymous || V(l)) {
 						let s;
 						if (!(a & M.IgnoreMounts) && (s = D.get(l)) && !s.overlay) return new e(s.tree, u, t, o);
@@ -516,7 +516,7 @@ var ne = class {
 		return this._tree.toString();
 	}
 };
-function re(e, t, n, r) {
+function ie(e, t, n, r) {
 	let i = e.cursor(), a = [];
 	if (!i.firstChild()) return a;
 	if (n != null) {
@@ -527,7 +527,7 @@ function re(e, t, n, r) {
 		if (i.type.is(t) && a.push(i.node), !i.nextSibling()) return r == null ? a : [];
 	}
 }
-function R(e, t, n = t.length - 1) {
+function L(e, t, n = t.length - 1) {
 	for (let r = e; n >= 0; r = r.parent) {
 		if (!r) return !1;
 		if (!r.type.isAnonymous) {
@@ -537,11 +537,11 @@ function R(e, t, n = t.length - 1) {
 	}
 	return !0;
 }
-var ie = class {
+var ae = class {
 	constructor(e, t, n, r) {
 		this.parent = e, this.buffer = t, this.index = n, this.start = r;
 	}
-}, z = class e extends ne {
+}, R = class e extends re {
 	get name() {
 		return this.type.name;
 	}
@@ -607,14 +607,14 @@ var ie = class {
 		return this.context.buffer.childString(this.index);
 	}
 };
-function ae(e) {
+function z(e) {
 	if (!e.length) return null;
 	let t = 0, n = e[0];
 	for (let r = 1; r < e.length; r++) {
 		let i = e[r];
 		(i.from > n.from || i.to < n.to) && (n = i, t = r);
 	}
-	let r = n instanceof L && n.index < 0 ? null : n.parent, i = e.slice();
+	let r = n instanceof I && n.index < 0 ? null : n.parent, i = e.slice();
 	return r ? i[t] = r : i.splice(t, 1), new oe(i, n);
 }
 var oe = class {
@@ -622,29 +622,29 @@ var oe = class {
 		this.heads = e, this.node = t;
 	}
 	get next() {
-		return ae(this.heads);
+		return z(this.heads);
 	}
 };
 function se(e, t, n) {
 	let r = e.resolveInner(t, n), i = null;
-	for (let e = r instanceof L ? r : r.context.parent; e; e = e.parent) if (e.index < 0) {
+	for (let e = r instanceof I ? r : r.context.parent; e; e = e.parent) if (e.index < 0) {
 		let a = e.parent;
 		(i ||= [r]).push(a.resolve(t, n)), e = a;
 	} else {
 		let a = D.get(e.tree);
 		if (a && a.overlay && a.overlay[0].from <= t && a.overlay[a.overlay.length - 1].to >= t) {
-			let o = new L(a.tree, a.overlay[0].from + e.from, -1, e);
-			(i ||= [r]).push(I(o, t, n, !1));
+			let o = new I(a.tree, a.overlay[0].from + e.from, -1, e);
+			(i ||= [r]).push(F(o, t, n, !1));
 		}
 	}
-	return i ? ae(i) : r;
+	return i ? z(i) : r;
 }
 var B = class {
 	get name() {
 		return this.type.name;
 	}
 	constructor(e, t = 0) {
-		if (this.buffer = null, this.stack = [], this.index = 0, this.bufferNode = null, this.mode = t & ~M.EnterBracketed, e instanceof L) this.yieldNode(e);
+		if (this.buffer = null, this.stack = [], this.index = 0, this.bufferNode = null, this.mode = t & ~M.EnterBracketed, e instanceof I) this.yieldNode(e);
 		else {
 			this._tree = e.context.parent, this.buffer = e.context;
 			for (let t = e._parent; t; t = t._parent) this.stack.unshift(t.index);
@@ -660,7 +660,7 @@ var B = class {
 		return this.type = t || r.set.types[r.buffer[e]], this.from = n + r.buffer[e + 1], this.to = n + r.buffer[e + 2], !0;
 	}
 	yield(e) {
-		return e ? e instanceof L ? (this.buffer = null, this.yieldNode(e)) : (this.buffer = e.context, this.yieldBuf(e.index, e.type)) : !1;
+		return e ? e instanceof I ? (this.buffer = null, this.yieldNode(e)) : (this.buffer = e.context, this.yieldBuf(e.index, e.type)) : !1;
 	}
 	toString() {
 		return this.buffer ? this.buffer.buffer.childString(this.index) : this._tree.toString();
@@ -752,8 +752,8 @@ var B = class {
 			}
 			r = this.stack[--i];
 		}
-		for (let e = n; e < this.stack.length; e++) t = new z(this.buffer, t, this.stack[e]);
-		return this.bufferNode = new z(this.buffer, t, this.index);
+		for (let e = n; e < this.stack.length; e++) t = new R(this.buffer, t, this.stack[e]);
+		return this.bufferNode = new R(this.buffer, t, this.index);
 	}
 	get tree() {
 		return this.buffer ? null : this._tree._tree;
@@ -776,10 +776,10 @@ var B = class {
 		}
 	}
 	matchContext(e) {
-		if (!this.buffer) return R(this.node.parent, e);
+		if (!this.buffer) return L(this.node.parent, e);
 		let { buffer: t } = this.buffer, { types: n } = t.set;
 		for (let r = e.length - 1, i = this.stack.length - 1; r >= 0; i--) {
-			if (i < 0) return R(this._tree, e, r);
+			if (i < 0) return L(this._tree, e, r);
 			let a = n[t.buffer[this.stack[i]]];
 			if (!a.isAnonymous) {
 				if (e[r] && e[r] != a.name) return !1;
@@ -2393,11 +2393,37 @@ var Xe = class {
 			let e = new Map(this.doc.groups.map((e) => [e.id, e.parentId])), t = (t, n) => {
 				for (let r = e.get(n); r !== void 0; r = e.get(r)) if (r === t) return !0;
 				return !1;
+			}, n = (e, t, n) => {
+				this.report("invalid-like", "warning", e.range, {
+					id: e.group.id,
+					target: e.target,
+					reason: t,
+					...n === void 0 ? {} : { copy: n }
+				});
+			}, r = this.likeChecks.filter((e) => this.elements.get(e.target)?.kind === "group" ? e.group.id === e.target || t(e.group.id, e.target) || t(e.target, e.group.id) ? (n(e, "relation"), !1) : !0 : !1), i = new Set(r.map((e) => e.group.id)), a = (t) => {
+				for (let n = e.get(t); n !== void 0; n = e.get(n)) if (i.has(n)) return n;
+			}, o = /* @__PURE__ */ new Map();
+			for (let [t, n] of e) {
+				if (n === void 0) continue;
+				let e = o.get(n);
+				e ? e.push(t) : o.set(n, [t]);
+			}
+			let s = /* @__PURE__ */ new Map(), c = (e, n) => {
+				let r = /* @__PURE__ */ new Set(), i = [e];
+				for (; i.length > 0;) {
+					let e = i.pop();
+					if (r.has(e)) continue;
+					if (r.add(e), e === n || t(e, n)) return !0;
+					let a = s.get(e);
+					a !== void 0 && i.push(a);
+					for (let t of o.get(e) ?? []) i.push(t);
+				}
+				return !1;
 			};
-			for (let e of this.likeChecks) this.elements.get(e.target)?.kind === "group" && (e.group.id === e.target || t(e.group.id, e.target) || t(e.target, e.group.id) ? this.report("invalid-like", "warning", e.range, {
-				id: e.group.id,
-				target: e.target
-			}) : e.group.like = e.target);
+			for (let e of r) {
+				let t = a(e.group.id), r = t === void 0 ? a(e.target) : void 0;
+				t === void 0 ? r === void 0 ? c(e.target, e.group.id) ? n(e, "circle") : (e.group.like = e.target, s.set(e.group.id, e.target)) : n(e, "target-in-copy", r) : n(e, "inside-copy", t);
+			}
 		}
 	}
 	report(e, t, n, r = {}) {
@@ -2431,7 +2457,7 @@ var Qe = {
 		"attribute-not-applicable": "属性 \"{name}\" は{kind}には適用されません",
 		"empty-state": "state に属性が指定されていません",
 		"duplicate-code": "code は1つの animate に1つだけ指定できます（空でない最後のものが使われます）",
-		"invalid-like": "グループ \"{id}\" の like に \"{target}\" は指定できません（自分自身・親・子孫は指定不可）"
+		"invalid-like": "グループ \"{id}\" の like に \"{target}\" は指定できません（{reason}）"
 	},
 	en: {
 		"syntax-error": "Syntax error: unexpected \"{token}\"{hint}",
@@ -2451,9 +2477,22 @@ var Qe = {
 		"attribute-not-applicable": "Attribute \"{name}\" does not apply to {kind}",
 		"empty-state": "state has no attributes",
 		"duplicate-code": "Only one code block is allowed per animate (the last one that is not empty is used)",
-		"invalid-like": "Group \"{id}\" cannot use like \"{target}\" (cannot reference itself, an ancestor, or a descendant)"
+		"invalid-like": "Group \"{id}\" cannot use like \"{target}\" ({reason})"
 	}
 }, $e = {
+	ja: {
+		relation: "自分自身・親・子孫は指定不可",
+		"inside-copy": "like を持つ \"{copy}\" の中には書けません。\"{copy}\" の中は、like 先の中に書かれた like も含めて、like 先と同じ並びになります",
+		"target-in-copy": "\"{target}\" は like を持つ \"{copy}\" の中にあります。\"{copy}\" の like 先の中の、対応するグループを指定してください",
+		circle: "like をたどると元のグループに戻ってしまいます"
+	},
+	en: {
+		relation: "cannot reference itself, an ancestor, or a descendant",
+		"inside-copy": "it is inside \"{copy}\", which is written like another group and takes the whole inside of that group, its likes included",
+		"target-in-copy": "\"{target}\" is inside \"{copy}\", which is written like another group: name the matching group of the original instead",
+		circle: "the likes would turn in a circle"
+	}
+}, et = {
 	ja: {
 		node: "ノード",
 		group: "グループ",
@@ -2470,12 +2509,12 @@ var Qe = {
 		static: "a static",
 		"group id": "group id"
 	}
-}, et = {
+}, tt = {
 	ja: "（もしかして \"{value}\"？）",
 	en: " (did you mean \"{value}\"?)"
 };
 Object.keys(Qe.en);
-var tt = {
+var nt = {
 	ja: {
 		"code-title": "。1行形式の code にはタイトルを付けられません。{title} がタイトルなら消すか、タイトルを残すならコードを ``` の行で囲んでください",
 		"v1-header": "。.dav v2 にヘッダはありません。この行を消してください",
@@ -2486,26 +2525,32 @@ var tt = {
 		"v1-header": ". A .dav v2 file has no header: remove this line",
 		"v1-edge": ". In v2 a connection is written inside a step: animate {title} when a packet travels it, static {title} when none does"
 	}
-}, nt = /* @__PURE__ */ new Set([
+}, rt = /* @__PURE__ */ new Set([
 	"owner",
 	"kind",
 	"actual",
 	"expected"
 ]);
-function rt(e, t = "en") {
+function it(e, t = "en") {
 	return Qe[t][e.code].replace(/\{(\w+)\}/g, (n, r) => {
 		let i = e.args[r] ?? "";
-		return r === "suggestion" ? i ? et[t].replace("{value}", i) : "" : r === "hint" ? (tt[t][i] ?? "").replaceAll("{title}", () => e.args.title ?? "") : nt.has(r) ? i.split(/\s*\|\s*/).map((e) => $e[t][e] ?? e).join(t === "ja" ? "・" : " or ") : i;
+		if (r === "suggestion") return i ? tt[t].replace("{value}", i) : "";
+		if (r === "hint") return (nt[t][i] ?? "").replaceAll("{title}", () => e.args.title ?? "");
+		if (r === "reason") {
+			let n = $e[t];
+			return (n[i] ?? n.relation).replaceAll("{copy}", () => e.args.copy ?? "").replaceAll("{target}", () => e.args.target ?? "");
+		}
+		return rt.has(r) ? i.split(/\s*\|\s*/).map((e) => et[t][e] ?? e).join(t === "ja" ? "・" : " or ") : i;
 	});
 }
 // src/model/zones.ts
-var it = (e, t) => `${e}\u0000${t}`;
+var at = (e, t) => `${e}\u0000${t}`;
 // src/model/connections.ts
-function at(e, t) {
-	return e <= t ? it(e, t) : it(t, e);
+function ot(e, t) {
+	return e <= t ? at(e, t) : at(t, e);
 }
-function ot(e, t, n, r, i, a, o, s) {
-	let c = at(t, n), l = e.get(c);
+function Q(e, t, n, r, i, a, o, s) {
+	let c = ot(t, n), l = e.get(c);
 	l || (l = {
 		key: c,
 		from: t,
@@ -2529,18 +2574,18 @@ function st(e, t = g(e.from, e.to)) {
 function ct(e) {
 	let t = /* @__PURE__ */ new Map();
 	for (let n of e.steps) {
-		for (let e of n.animations) ot(t, e.from, e.to, e.style, e.direction, "animate");
-		for (let e of n.statics) ot(t, e.from, e.to, e.style, e.direction, "static", e.label, e.color);
+		for (let e of n.animations) Q(t, e.from, e.to, e.style, e.direction, "animate");
+		for (let e of n.statics) Q(t, e.from, e.to, e.style, e.direction, "static", e.label, e.color);
 	}
 	return [...t.values()].map((e) => st(e));
 }
 // src/skill/lines.ts
-var lt = (e) => e.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, (e) => /^\t+$/.test(e) ? e : " "), ut = "Usage: node dav-outline.mjs [--json] <file.dav>", Q = 0, dt = 1, ft = 2, $ = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
-function pt(e, t) {
+var lt = (e) => e.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, (e) => /^\t+$/.test(e) ? e : " "), ut = "Usage: node dav-outline.mjs [--json] <file.dav>", dt = 0, ft = 1, pt = 2, $ = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
+function mt(e, t) {
 	let n = e.steps.find((e) => e.states.some((e) => e.target === t && e.visible) || e.animations.some((e) => e.from === t || e.to === t) || e.statics.some((e) => e.from === t || e.to === t));
 	return n ? n.index + 1 : 0;
 }
-function mt(e) {
+function ht(e) {
 	let t = [];
 	for (let n of e.animations) {
 		let e = t[t.length - 1];
@@ -2557,14 +2602,14 @@ function mt(e) {
 		return n.label && (i.label = n.label), n.description && (i.desc = n.description), n.icon && (i.icon = n.icon), n.color && (i.color = n.color), n.code?.body.trim() && (i.code = { body: a(n.code.body, { stripAllOuterBlankLines: !0 }) }, n.code.lang && (i.code.lang = n.code.lang), n.code.title && (i.code.title = n.code.title)), i;
 	}));
 }
-function ht(e) {
+function gt(e) {
 	let t = ct(e), n = (t) => {
 		let n = {
 			id: t.id,
 			label: t.label,
 			icon: t.icon
 		};
-		return t.sub && (n.sub = t.sub), t.badge && (n.badge = t.badge), t.color && (n.color = t.color), t.visible || (n.shownFromStep = pt(e, t.id)), n;
+		return t.sub && (n.sub = t.sub), t.badge && (n.badge = t.badge), t.color && (n.color = t.color), t.visible || (n.shownFromStep = mt(e, t.id)), n;
 	}, r = (t) => {
 		let i = e.groups.find((e) => e.id === t), a = {
 			id: t,
@@ -2595,7 +2640,7 @@ function ht(e) {
 			focus: e.focus,
 			changes: n,
 			statics: r,
-			phases: mt(e)
+			phases: ht(e)
 		};
 		return e.description.trim() && (i.desc = e.description.trim()), i;
 	}), l = new Set(e.steps.flatMap((e) => [
@@ -2627,7 +2672,7 @@ function ht(e) {
 		edgesWithoutPackets: e.steps.length > 0 ? t.filter((e) => !e.animated).map((e) => `${e.from} ${$(e)} ${e.to}`) : []
 	};
 }
-function gt(e, t, n) {
+function _t(e, t, n) {
 	let r = new Map([...t.nodes.map((e) => [e.id, e.label]), ...t.groups.filter((e) => e.label.length > 0).map((e) => [e.id, e.label])]), i = (e) => r.has(e) ? `${r.get(e)} (${e})` : e, a = (e) => e.from === e.to ? `${i(e.from)} ↻ (on itself)` : `${i(e.from)} ${e.roundTrip ? "⇄" : "→"} ${i(e.to)}`, o = [], { counts: s } = n;
 	o.push(`# ${n.title || "(no title)"}`), o.push(""), o.push(`${e}: ${s.nodes} nodes, ${s.zones} zones, ${s.edges} edges, ${s.steps} steps`);
 	let c = (e) => e === void 0 ? "" : e === 0 ? "; hidden, and no step shows it" : `; hidden until step ${e}`, l = (e, t) => `${t}- ${e.label} (${e.id}): ${e.icon}${e.sub ? `; ${e.sub}` : ""}${e.badge ? `; badge "${e.badge}"` : ""}${e.color ? `; ${e.color}` : ""}${c(e.shownFromStep)}`, u = (e, t) => {
@@ -2673,21 +2718,21 @@ function gt(e, t, n) {
 	}
 	return (n.neverInAStep.length > 0 || n.edgesWithoutPackets.length > 0) && (o.push("", "## Not part of any step", ""), d("Nodes no step touches", n.neverInAStep), d("Edges no packet rides", n.edgesWithoutPackets, (e) => e)), `${o.map(lt).join("\n")}\n`;
 }
-function _t(t, n = ut) {
-	if (t.includes("--help") || t.includes("-h")) return console.log(n), Q;
+function vt(t, n = ut) {
+	if (t.includes("--help") || t.includes("-h")) return console.log(n), dt;
 	let r = t.filter((e) => e !== "--json"), [i] = r;
-	if (r.length !== 1 || !i || i.startsWith("-")) return console.error(n), ft;
+	if (r.length !== 1 || !i || i.startsWith("-")) return console.error(n), pt;
 	let a;
 	try {
 		a = e(i, "utf8").replace(/^﻿/, "");
 	} catch (e) {
-		return console.error(`${i}: ${e instanceof Error ? e.message : String(e)}`), ft;
+		return console.error(`${i}: ${e instanceof Error ? e.message : String(e)}`), pt;
 	}
-	let { document: o, diagnostics: s } = Ye(a), c = ht(o);
-	console.log(t.includes("--json") ? JSON.stringify(c, null, 2) : gt(i, o, c));
+	let { document: o, diagnostics: s } = Ye(a), c = gt(o);
+	console.log(t.includes("--json") ? JSON.stringify(c, null, 2) : _t(i, o, c));
 	let l = s.filter((e) => e.severity === "error");
-	for (let e of l) console.error(lt(`${i}: error ${e.code}: ${rt(e)}`));
-	return l.length > 0 ? dt : Q;
+	for (let e of l) console.error(lt(`${i}: error ${e.code}: ${it(e)}`));
+	return l.length > 0 ? ft : dt;
 }
 // src/skill/outlineEntry.ts
-process.exitCode = _t(process.argv.slice(2));
+process.exitCode = vt(process.argv.slice(2));

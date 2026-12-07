@@ -345,15 +345,27 @@ function buildLikeClassMapping(
     }
   }
 
-  const extNeighborsOfGroupSubtree = (gid: string): Set<string> => {
+  /**
+   * What the lines of a group's subtree lead to and come from outside it. With `member`, only
+   * what stands outside that member of the class too, as for nodes: a line to a neighbour in the
+   * same member says nothing about which group of another member stands in the same place.
+   */
+  const extNeighborsOfGroupSubtree = (gid: string, member?: string): Set<string> => {
     const inside = new Set<string>([
       ...(idx.descNodes.get(gid) ?? []).map((n) => n.id),
       ...(idx.descGroups.get(gid) ?? []),
     ]);
+    const own =
+      member === undefined
+        ? inside
+        : new Set<string>([
+            ...(idx.descNodes.get(member) ?? []).map((n) => n.id),
+            ...(idx.descGroups.get(member) ?? []),
+          ]);
     const ext = new Set<string>();
     for (const id of inside) {
-      for (const e of idx.outByNode.get(id) ?? []) if (!inside.has(e.to)) ext.add(`out:${e.to}`);
-      for (const e of idx.inByNode.get(id) ?? []) if (!inside.has(e.from)) ext.add(`in:${e.from}`);
+      for (const e of idx.outByNode.get(id) ?? []) if (!own.has(e.to)) ext.add(`out:${e.to}`);
+      for (const e of idx.inByNode.get(id) ?? []) if (!own.has(e.from)) ext.add(`in:${e.from}`);
     }
     return ext;
   };
@@ -417,6 +429,16 @@ function buildLikeClassMapping(
       });
       const candHists = candChildren.map((cid) => iconHistogram(idx.descNodes.get(cid) ?? []));
       const candExts = candChildren.map((cid) => extNeighborsOfGroupSubtree(cid));
+      // The same, counting only what stands outside the members: this decides between groups
+      // that could each stand in the place.
+      const tplOuter = tplChildren.map((c) => {
+        const s = new Set<string>();
+        for (const [root, mg] of c.memberGroups) {
+          for (const k of extNeighborsOfGroupSubtree(mg, root)) s.add(k);
+        }
+        return s;
+      });
+      const candOuter = candChildren.map((cid) => extNeighborsOfGroupSubtree(cid, memberRootId));
 
       const scoreMatrix: number[][] = [];
       for (let r = 0; r < tplChildren.length; r++) {
@@ -454,8 +476,12 @@ function buildLikeClassMapping(
           if (cIcon && tIcons.length > 0) {
             iconBonus = tIcons.includes(cIcon) ? 40 : -20;
           }
+          let outerShared = 0;
+          for (const k of candOuter[c] as Set<string>) {
+            if ((tplOuter[r] as Set<string>).has(k)) outerShared++;
+          }
           row.push(
-            Math.round(jac * 1000) + extShared * 50 + iconBonus + (tEmpty && cEmpty ? 10 : 0),
+            Math.round(jac * 1000) + outerShared * 50 + iconBonus + (tEmpty && cEmpty ? 10 : 0),
           );
         }
         scoreMatrix.push(row);

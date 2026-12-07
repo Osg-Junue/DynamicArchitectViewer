@@ -451,6 +451,29 @@ export class Engine {
     }
     for (const list of this.pinsOf)
       list?.sort((a, b) => (m.flowIdx[a] as number) - (m.flowIdx[b] as number) || a - b);
+    // A group drawn like another takes the sides of its border nodes from that group (reindex):
+    // on one side they stand in that group's order too, whatever the order of their own lines.
+    if (anyPin && m.followers.size > 0) {
+      const done = new Uint8Array(n);
+      const orderPins = (a: number): void => {
+        if (done[a]) return;
+        done[a] = 1;
+        const lead = this.pinsOf[a];
+        for (const f of m.followers.get(a) ?? []) {
+          const pins = this.pinsOf[f.target];
+          if (lead && pins) {
+            const at = new Map<number, number>();
+            lead.forEach((k, i) => {
+              const kb = f.map.get(k);
+              if (kb !== undefined) at.set(kb, i);
+            });
+            pins.sort((p, q) => (at.get(p) ?? lead.length) - (at.get(q) ?? lead.length));
+          }
+          orderPins(f.target);
+        }
+      };
+      for (const a of m.followers.keys()) if (!m.isFollower[a]) orderPins(a);
+    }
     this.hasAnyPin = anyPin;
     this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
     this.minxBuf = new Float64Array(Math.max(1, m.edges.length));

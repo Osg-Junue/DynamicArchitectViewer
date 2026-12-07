@@ -237,6 +237,30 @@ describe('the language as docs/specification.md describes it', () => {
     expect(codes(`group a [like: a] { node x }${foot}`)).toEqual(['invalid-like']);
     expect(codes(`group p {\n  group c [like: p] { node x }\n}${foot}`)).toEqual(['invalid-like']);
     expect(codes(`group p [like: c] {\n  group c { node x }\n}${foot}`)).toEqual(['invalid-like']);
+    // A group written `like` another is a copy: it takes the inside of its original, likes included.
+    const zones = (inA: string, inB: string, after = ''): string =>
+      `group a {\n  group a1 { node x1 }\n  group a2${inA} { node x2 }\n}\ngroup b [like: a] {\n  group b1 { node y1 }\n  group b2${inB} { node y2 }\n}${after}${foot}`;
+    expect(codes(zones(' [like: a1]', ''))).toEqual([]);
+    expect(codes(zones(' [like: a1]', ' [like: b1]'))).toEqual(['invalid-like']);
+    expect(codes(zones('', ' [like: a2]'))).toEqual(['invalid-like']);
+    expect(codes(zones('', '', '\ngroup c [like: b1] { node z }'))).toEqual(['invalid-like']);
+    expect(codes(zones(' [like: b2]', ''))).toEqual(['invalid-like']);
+    expect(codes(zones('', '', '\ngroup c [like: a1] { node z }'))).toEqual([]);
+    expect(codes(zones('', '', '\ngroup c [like: b] { node z }'))).toEqual([]);
+    // Likes that turn in a circle: the one written last is ignored.
+    const ring = (...likes: string[]): string =>
+      `${likes.map((to, i) => `group g${i} [like: ${to}] { node n${i} }`).join('\n')}${foot}`;
+    expect(codes(ring('g1', 'g0'))).toEqual(['invalid-like']);
+    expect(codes(ring('g1', 'g2', 'g0'))).toEqual(['invalid-like']);
+    // A row (each like the one before) and a fan (two like one) turn in no circle.
+    const three = (likeOfC: string): string =>
+      `group a { node x }\ngroup b [like: a] { node y }\ngroup c [like: ${likeOfC}] { node z }${foot}`;
+    expect(codes(three('b'))).toEqual([]);
+    expect(codes(three('a'))).toEqual([]);
+    // A group drawn like another that holds a group drawn like the first would hold itself.
+    expect(
+      codes(`group a [like: b] { node x }\ngroup b {\n  group c [like: a] { node y }\n}${foot}`),
+    ).toEqual(['invalid-like']);
   });
 
   it('reads animate and code as their sections say', () => {

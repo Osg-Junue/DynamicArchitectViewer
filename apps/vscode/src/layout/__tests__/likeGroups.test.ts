@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { computeCompletions, format, parse } from '../../dsl';
+import { computeCompletions, format, formatDiagnostic, parse } from '../../dsl';
 import { buildModel } from '../flow/model';
 import { DEFAULT_FLOW_PARAMS } from '../flow/params';
 import { computeLayout, type Layout, type Rect, rectContains } from '../index';
@@ -88,6 +88,77 @@ step "Flow" {
     const descRef = parse(`group p [like: c] {\n  group c { node x }\n}${foot}`);
     expect(descRef.diagnostics.map((d) => d.code)).toEqual(['invalid-like']);
     expect(descRef.document.groups.find((g) => g.id === 'p')?.like).toBeUndefined();
+    expect(descRef.diagnostics[0]?.args).toEqual({ id: 'p', target: 'c', reason: 'relation' });
+  });
+
+  it('ignores a like inside a copy, a like naming a group inside a copy, and a circle of likes', () => {
+    const foot = '\nstep "S" {}\n';
+    const likeOf = (src: string, id: string): string | undefined =>
+      parse(src).document.groups.find((g) => g.id === id)?.like;
+    const regions = (inCopy: string, after = ''): string =>
+      `group tokyo {\n  group t_a { node t1 }\n  group t_c [like: t_a] { node t2 }\n}\n` +
+      `group osaka [like: tokyo] {\n  group vpc {\n    group o_a { node o1 }\n    group o_c${inCopy} { node o2 }\n  }\n}${after}${foot}`;
+
+    // The copy needs no like inside: the original's own stays, and so does the copy's.
+    const plain = regions('');
+    expect(parse(plain).diagnostics).toEqual([]);
+    expect(likeOf(plain, 't_c')).toBe('t_a');
+    expect(likeOf(plain, 'osaka')).toBe('tokyo');
+
+    // Inside a copy, at any depth: ignored, and the message names the copy.
+    const inside = parse(regions(' [like: o_a]'));
+    expect(inside.diagnostics.map((d) => [d.code, d.severity, d.args])).toEqual([
+      [
+        'invalid-like',
+        'warning',
+        { id: 'o_c', target: 'o_a', reason: 'inside-copy', copy: 'osaka' },
+      ],
+    ]);
+    expect(likeOf(regions(' [like: o_a]'), 'o_c')).toBeUndefined();
+    expect(likeOf(regions(' [like: o_a]'), 'osaka')).toBe('tokyo');
+    expect(likeOf(regions(' [like: o_a]'), 't_c')).toBe('t_a');
+    const [warn] = inside.diagnostics;
+    expect(warn && formatDiagnostic(warn, 'en')).toBe(
+      'Group "o_c" cannot use like "o_a" (it is inside "osaka", which is written like another group and takes the whole inside of that group, its likes included)',
+    );
+    expect(warn && formatDiagnostic(warn, 'ja')).toContain(
+      'like を持つ "osaka" の中には書けません',
+    );
+
+    // A group inside a copy cannot be named: the matching group of the original can.
+    const outsider = regions('', '\ngroup extra [like: o_a] { node e1 }');
+    expect(parse(outsider).diagnostics.map((d) => d.args)).toEqual([
+      { id: 'extra', target: 'o_a', reason: 'target-in-copy', copy: 'osaka' },
+    ]);
+    expect(likeOf(outsider, 'extra')).toBeUndefined();
+    const [named] = parse(outsider).diagnostics;
+    expect(named && formatDiagnostic(named, 'en')).toContain(
+      '"o_a" is inside "osaka", which is written like another group: name the matching group of the original instead',
+    );
+    expect(named && formatDiagnostic(named, 'ja')).toContain('"osaka" の like 先の中の');
+    const original = regions('', '\ngroup extra [like: t_a] { node e1 }');
+    expect(parse(original).diagnostics).toEqual([]);
+    expect(likeOf(original, 'extra')).toBe('t_a');
+
+    // Of likes that turn in a circle, the one written last is ignored; the others stay.
+    const ring = `group a [like: b] { node x }\ngroup b [like: c] { node y }\ngroup c [like: a] { node z }${foot}`;
+    expect(parse(ring).diagnostics.map((d) => d.args)).toEqual([
+      { id: 'c', target: 'a', reason: 'circle' },
+    ]);
+    expect([likeOf(ring, 'a'), likeOf(ring, 'b'), likeOf(ring, 'c')]).toEqual([
+      'b',
+      'c',
+      undefined,
+    ]);
+    const [circle] = parse(ring).diagnostics;
+    expect(circle && formatDiagnostic(circle, 'en')).toBe(
+      'Group "c" cannot use like "a" (the likes would turn in a circle)',
+    );
+    // A circle through a group that holds one of them: `a` would hold a copy of itself.
+    const holds = `group a [like: b] { node x }\ngroup b {\n  group c [like: a] { node y }\n}${foot}`;
+    expect(parse(holds).diagnostics.map((d) => d.args)).toEqual([
+      { id: 'c', target: 'a', reason: 'circle' },
+    ]);
   });
 
   it('formats like attribute canonically and completes group IDs excluding self', () => {
@@ -520,7 +591,11 @@ step "Traffic" {
 }
 `;
     const { document, diagnostics } = parse(dsl);
-    expect(diagnostics).toEqual([]);
+    // az2 names az1 back: that like closes a circle and is ignored, and the three are still one
+    // set of groups drawn alike.
+    expect(diagnostics.map((d) => d.args)).toEqual([
+      { id: 'az2', target: 'az1', reason: 'circle' },
+    ]);
     const layout = computeLayout(document);
     expect(checkStructure(document, layout)).toEqual([]);
     expectSameFrameSize(layout, 'az1', 'az2');
@@ -1035,5 +1110,400 @@ step "Requests" {
     expectSameFrameSize(layout, 's1a', 's1b');
     expectSameFrameSize(layout, 's2a', 's2b');
     expect(layout.groups.s1a?.height).toBeLessThan(layout.groups.s2a?.height ?? 0);
+  });
+});
+
+describe('group like inside a group that is itself drawn like another', () => {
+  /** Every written like of the model: in one follow tree, each map pairing all parts of both groups. */
+  function expectWholeLikes(dsl: string): void {
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const leaderOf = new Map<number, number>();
+    for (const [a, list] of model.followers) {
+      for (const f of list) {
+        if (!f.written) continue;
+        expect(leaderOf.has(f.target), `${model.ids[f.target]} follows one group`).toBe(false);
+        leaderOf.set(f.target, a);
+        const ka = model.kids[a] as number[];
+        const kb = model.kids[f.target] as number[];
+        expect(f.map.size, `${model.ids[a]} -> ${model.ids[f.target]}`).toBe(ka.length);
+        expect(new Set(f.map.values()).size).toBe(kb.length);
+        expect(ka.length).toBe(kb.length);
+      }
+    }
+    const top = (x: number): number => {
+      let at = x;
+      for (let steps = 0; leaderOf.has(at) && steps <= model.n; steps++)
+        at = leaderOf.get(at) as number;
+      return at;
+    };
+    for (const g of document.groups) {
+      if (g.like === undefined) continue;
+      expect(top(model.ids.indexOf(g.id)), `${g.id} like ${g.like}`).toBe(
+        top(model.ids.indexOf(g.like)),
+      );
+    }
+  }
+
+  const REGIONS = `
+node user "User" [icon: users]
+group tokyo "Tokyo" {
+  group t_a "AZ-a" {
+    node t_app_a "App" [icon: server]
+    node t_db_a "DB" [icon: database]
+  }
+  group t_c "AZ-c" [like: t_a] {
+    node t_app_c "App" [icon: server]
+    node t_db_c "DB" [icon: database]
+  }
+}
+group osaka "Osaka" [like: tokyo] {
+  group o_a "AZ-a" {
+    node o_app_a "App" [icon: server]
+    EXTRA
+    node o_db_a "DB" [icon: database]
+  }
+  group o_c "AZ-c" {
+    node o_app_c "App" [icon: server]
+    node o_db_c "DB" [icon: database]
+  }
+}
+step "Requests" {
+  animate user --> t_app_a
+  animate t_app_a --> t_db_a
+  animate user --> t_app_c
+  animate t_app_c --> t_db_c
+  animate user --> o_app_a
+  FLOW
+  animate user --> o_app_c
+  animate o_app_c --> o_db_c
+}
+`;
+
+  it('draws the zones of a copy like one another as its original does, with no like inside it', () => {
+    const dsl = REGIONS.replace('EXTRA', '').replace('FLOW', 'animate o_app_a --> o_db_a');
+    expectWholeLikes(dsl);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    expectSameFrameSize(layout, 'tokyo', 'osaka');
+    expect(isTwinAligned(layout, 'tokyo', 'osaka')).toBe(true);
+    for (const zone of ['t_c', 'o_a', 'o_c']) expectSameFrameSize(layout, 't_a', zone);
+    expectSameRelPos(layout, 'tokyo', 't_app_a', 'osaka', 'o_app_a');
+    expectSameRelPos(layout, 'tokyo', 't_db_c', 'osaka', 'o_db_c');
+    // The zones of the copy among themselves, though none of them is written `like` the other.
+    expectSameRelPos(layout, 'o_a', 'o_app_a', 'o_c', 'o_app_c');
+    expectSameRelPos(layout, 'o_a', 'o_db_a', 'o_c', 'o_db_c');
+    expectSameRelPos(layout, 't_a', 't_db_a', 'o_c', 'o_db_c');
+  });
+
+  it('keeps every like where the copy has a part its original lacks', () => {
+    // The copy has the most parts, so it leads: the zones of the original follow one another
+    // and the copy's zones at once.
+    const dsl = REGIONS.replace('EXTRA', 'node o_q_a "Queue" [icon: queue]').replace(
+      'FLOW',
+      'animate o_app_a --> o_q_a\n  animate o_q_a --> o_db_a',
+    );
+    expectWholeLikes(dsl);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    expectSameFrameSize(layout, 'tokyo', 'osaka');
+    expect(isTwinAligned(layout, 'tokyo', 'osaka')).toBe(true);
+    for (const zone of ['t_c', 'o_a', 'o_c']) expectSameFrameSize(layout, 't_a', zone);
+    expectSameRelPos(layout, 'tokyo', 't_app_a', 'osaka', 'o_app_a');
+    expectSameRelPos(layout, 'tokyo', 't_db_a', 'osaka', 'o_db_a');
+    expectSameRelPos(layout, 'o_a', 'o_db_a', 'o_c', 'o_db_c');
+    expectSameRelPos(layout, 't_a', 't_db_a', 't_c', 't_db_c');
+  });
+
+  it('pairs the subgroups of a copy by what joins them outside the copy, then by the order written', () => {
+    // The writer has a line to the replica beside it and one to Osaka's secondary: both are
+    // neighbours of the writer, which says nothing of which zone of Osaka stands for which.
+    const dsl = `
+node user "User" [icon: users]
+group tokyo "Tokyo" {
+  group t_a "AZ-a" {
+    node t_app_a "App" [icon: server]
+    node t_writer "Writer" [icon: database]
+  }
+  group t_c "AZ-c" {
+    node t_app_c "App" [icon: server]
+    node t_replica "Replica" [icon: database]
+  }
+}
+group osaka "Osaka" [like: tokyo] {
+  group o_a "AZ-a" {
+    node o_app_a "App" [icon: server]
+    node o_db_a "Secondary" [icon: database]
+  }
+  group o_c "AZ-c" {
+    node o_app_c "App" [icon: server]
+    node o_db_c "Replica" [icon: database]
+  }
+}
+step "Flow" {
+  animate user --> t_app_a
+  animate t_app_a --> t_writer
+  animate user --> t_app_c
+  animate t_app_c --> t_writer
+  static t_writer ..> t_replica
+  static t_writer ..> o_db_a
+  static o_db_a ..> o_db_c
+}
+`;
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+    const [cls] = resolveLikeClasses(document);
+    const pairs = cls?.mapping.rootSlot.childGroupSlots.map((slot) =>
+      [slot.memberGroups.get('tokyo'), slot.memberGroups.get('osaka')].join('='),
+    );
+    expect(pairs?.sort()).toEqual(['t_a=o_a', 't_c=o_c']);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    expectSameRelPos(layout, 'tokyo', 't_app_a', 'osaka', 'o_app_a');
+    expectSameRelPos(layout, 'tokyo', 't_replica', 'osaka', 'o_db_c');
+  });
+
+  it('keeps the likes of three levels: zones in a region, regions in a cloud, two clouds', () => {
+    const cloud = (p: string, likes: boolean, like = ''): string => `
+group ${p} "Cloud ${p}"${like} {
+  group ${p}_r1 "Region 1" {
+    group ${p}_r1a "AZ-a" {
+      node ${p}_r1a_app "App" [icon: server]
+      node ${p}_r1a_db "DB" [icon: database]
+    }
+    group ${p}_r1c "AZ-c"${likes ? ` [like: ${p}_r1a]` : ''} {
+      node ${p}_r1c_app "App" [icon: server]
+      node ${p}_r1c_db "DB" [icon: database]
+    }
+  }
+  group ${p}_r2 "Region 2"${likes ? ` [like: ${p}_r1]` : ''} {
+    group ${p}_r2a "AZ-a" {
+      node ${p}_r2a_app "App" [icon: server]
+      node ${p}_r2a_db "DB" [icon: database]
+    }
+    group ${p}_r2c "AZ-c" {
+      node ${p}_r2c_app "App" [icon: server]
+    }
+  }
+}`;
+    const zones = ['r1a', 'r1c', 'r2a', 'r2c'];
+    const flow = (p: string): string =>
+      zones
+        .map(
+          (z) =>
+            `  animate user --> ${p}_${z}_app${z === 'r2c' ? '' : `\n  animate ${p}_${z}_app --> ${p}_${z}_db`}`,
+        )
+        .join('\n');
+    const dsl = `node user "User" [icon: users]${cloud('x', true)}${cloud('y', false, ' [like: x]')}
+step "Requests" {
+${flow('x')}
+${flow('y')}
+}
+`;
+    expectWholeLikes(dsl);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    expectSameFrameSize(layout, 'x', 'y');
+    expect(isTwinAligned(layout, 'x', 'y')).toBe(true);
+    for (const region of ['x_r2', 'y_r1', 'y_r2']) expectSameFrameSize(layout, 'x_r1', region);
+    for (const p of ['x', 'y']) {
+      for (const z of zones) {
+        expectSameFrameSize(layout, 'x_r1a', `${p}_${z}`);
+        expectSameRelPos(layout, 'x_r1a', 'x_r1a_app', `${p}_${z}`, `${p}_${z}_app`);
+      }
+    }
+    expectSameRelPos(layout, 'x', 'x_r2a_db', 'y', 'y_r2a_db');
+  });
+
+  it('keeps an empty place for each of two alike subgroups that the copy lacks', () => {
+    // The original's tier is drawn like its zone, which holds two cells drawn alike: the tier of
+    // the copy, which has none, keeps a place for both.
+    const dsl = `
+node user "User" [icon: users]
+group r1 "Region 1" {
+  group tier1 "Data tier" [like: zone1] {
+    node db1 "DB" [icon: database]
+  }
+  group zone1 "Zone" {
+    node cache1 "Cache" [icon: cache]
+    group cell1a "Cell A" {
+      node app1a "App" [icon: server]
+    }
+    group cell1b "Cell B" [like: cell1a] {
+      node app1b "App" [icon: server]
+      node mon1b "Monitor" [icon: monitor]
+    }
+  }
+}
+group r2 "Region 2" [like: r1] {
+  group tier2 "Data tier" {
+    node db2 "DB" [icon: database]
+  }
+  group zone2 "Zone" {
+    node cache2 "Cache" [icon: cache]
+    group cell2a "Cell A" {
+      node app2a "App" [icon: server]
+    }
+  }
+}
+step "Flow" {
+  animate user --> cache1
+  animate cache1 --> app1a
+  animate cache1 --> app1b
+  animate app1b --> mon1b
+  animate user --> cache2
+  animate cache2 --> app2a
+}
+`;
+    expectWholeLikes(dsl);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+  });
+
+  it('puts the border nodes of a copy on each side in the order of its original', () => {
+    // Two nodes on one side: in the copy the lines are written in the other order.
+    const single = `
+group g1 "Standby zone" {
+  node n0 "n0" [icon: database, mount: border]
+  node n1 "n1" [icon: monitor]
+  node n2 "n2" [icon: monitor, mount: border]
+}
+group g4 "Standby zone" [like: g1] {
+  node n5 "n5" [icon: database, mount: border]
+  node n6 "n6" [icon: monitor]
+  node n7 "n7" [icon: monitor, mount: border]
+}
+node n3 "n3" [icon: storage]
+node n4 "n4" [icon: storage]
+node n8 "n8" [icon: storage]
+node n9 "n9" [icon: storage]
+step "Flow" {
+  animate n1 --> n0
+  animate n0 --> n3
+  animate n1 --> n2
+  animate n2 --> n4
+  animate n6 --> n7
+  animate n7 --> n8
+  animate n6 --> n5
+  animate n5 --> n9
+}
+`;
+    const one = parse(single);
+    expect(one.diagnostics).toEqual([]);
+    const flat = computeLayout(one.document);
+    expect(checkStructure(one.document, flat)).toEqual([]);
+    expectSameFrameSize(flat, 'g1', 'g4');
+    expectSameRelPos(flat, 'g1', 'n0', 'g4', 'n5');
+    expectSameRelPos(flat, 'g1', 'n1', 'g4', 'n6');
+    expectSameRelPos(flat, 'g1', 'n2', 'g4', 'n7');
+
+    // The same inside regions drawn alike, where a zone is also written like its neighbour.
+    const nested = `
+node user "User" [icon: users]
+group g0 "Region 1" {
+  group g1 "Standby zone with a longer name" [like: g2] {
+    node n0 "n0" [icon: database, mount: border]
+    node n1 "n1" [icon: monitor]
+    node n2 "n2" [icon: monitor, mount: border]
+  }
+  group g2 "B" {
+    node n3 "n3" [icon: storage]
+  }
+}
+group g3 "Region 2" [like: g0] {
+  node n4 "n4" [icon: function]
+  group g4 "Standby zone with a longer name" {
+    node n5 "n5" [icon: database, mount: border]
+    node n6 "n6" [icon: monitor]
+    node n7 "n7" [icon: monitor, mount: border]
+  }
+  group g5 "B" {
+    node n8 "n8" [icon: storage]
+  }
+}
+step "Flow" {
+  animate user --> n0
+  animate n1 --> n2
+  animate n2 --> n3
+  static n3 ..> n0 : "Replication to the start"
+  animate user --> n4
+  static n5 ..> n7
+  animate n7 --> n8
+  static n0 ..> n7 : "Async replication"
+}
+`;
+    expectWholeLikes(nested);
+    const { document } = parse(nested);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    expectSameFrameSize(layout, 'g0', 'g3');
+    expect(isTwinAligned(layout, 'g0', 'g3')).toBe(true);
+    for (const zone of ['g2', 'g4', 'g5']) expectSameFrameSize(layout, 'g1', zone);
+    expectSameRelPos(layout, 'g0', 'n0', 'g3', 'n5');
+    expectSameRelPos(layout, 'g0', 'n1', 'g3', 'n6');
+    expectSameRelPos(layout, 'g0', 'n2', 'g3', 'n7');
+    expectSameRelPos(layout, 'g0', 'n3', 'g3', 'n8');
+  });
+
+  it('lays out a document made by hand with the likes the checker ignores', () => {
+    // A document from another program can carry them: the layout must end, with a sound picture.
+    const withLikes = (dsl: string, likes: Record<string, string>) => {
+      const { document } = parse(dsl);
+      return {
+        ...document,
+        groups: document.groups.map((g) => {
+          const like = likes[g.id];
+          return like === undefined ? g : { ...g, like };
+        }),
+      };
+    };
+    const flat = `
+node u "User" [icon: users]
+group a "A" { node a1 "App" [icon: server] }
+group b "B" { node b1 "App" [icon: server] }
+group c "C" { node c1 "App" [icon: server] }
+step "Flow" {
+  animate u --> a1
+  animate u --> b1
+  animate u --> c1
+}
+`;
+    const held = `
+node u "User" [icon: users]
+group a "A" {
+  node x "X" [icon: server]
+  group a2 "A2" { node x2 "X2" [icon: database] }
+}
+group b "B" {
+  node y0 "Y0" [icon: server]
+  group c "C" { node y "Y" [icon: server] }
+  group d "D" { node z "Z" [icon: queue] }
+}
+step "Flow" {
+  animate u --> x
+  animate u --> y
+  animate y --> z
+}
+`;
+    const zones = REGIONS.replace('EXTRA', '').replace('FLOW', 'animate o_app_a --> o_db_a');
+    const documents = [
+      withLikes(flat, { a: 'b', b: 'a' }),
+      withLikes(flat, { a: 'b', b: 'c', c: 'a' }),
+      withLikes(held, { a: 'b', c: 'a' }),
+      withLikes(held, { a: 'b', c: 'a', d: 'c' }),
+      withLikes(held, { a: 'b', a2: 'c', c: 'a2' }),
+      withLikes(zones, { o_c: 'o_a' }),
+      withLikes(zones, { o_c: 'o_a', t_a: 'o_c' }),
+      withLikes(zones, { t_a: 'o_a', t_c: 'o_a' }),
+    ];
+    for (const document of documents) {
+      const layout = computeLayout(document);
+      expect(checkStructure(document, layout)).toEqual([]);
+    }
   });
 });
