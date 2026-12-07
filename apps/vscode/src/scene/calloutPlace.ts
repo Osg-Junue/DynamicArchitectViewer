@@ -65,8 +65,8 @@ export interface CalloutSurroundings {
 /** The closest a callout comes to its own rail: the packet passes between them. */
 const OWN_RAIL_GAP = 22;
 /** The closest a callout comes to any other rail; more than the radius of a numbered stop. */
-const RAIL_CLEARANCE = 12;
-const CALLOUT_CLEARANCE = 16;
+export const RAIL_CLEARANCE = 12;
+export const CALLOUT_CLEARANCE = 16;
 const ZONE_OUTSIDE_CLEARANCE = 16;
 const ZONE_INSIDE_PAD = 16;
 /** How much nearer its own rail than any other packet's a callout must be. */
@@ -103,7 +103,7 @@ const SAMPLE_SPACING = 10;
 const LEVEL_REACH = 30;
 const LEVEL_COST = 14;
 /** Grid bucket width for spatial pre-filtering of rail samples. */
-const CELL = 64;
+export const CELL = 64;
 
 interface Sampled {
   points: Point[];
@@ -150,9 +150,9 @@ function respectsZone(rect: Rect, zone: Rect): boolean {
   );
 }
 
-const cellKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + cy + 32768;
+export const cellKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + cy + 32768;
 
-function sampleInRect(grid: Map<number, Point[]>, rect: Rect): boolean {
+export function sampleInRect(grid: Map<number, Point[]>, rect: Rect): boolean {
   const pr = rect.x + rect.width;
   const pb = rect.y + rect.height;
   const x1 = Math.floor(pr / CELL);
@@ -164,6 +164,95 @@ function sampleInRect(grid: Map<number, Point[]>, rect: Rect): boolean {
     }
   }
   return false;
+}
+
+/** The values a scan loop from `from` to `to` by `SEARCH_STEP` takes, as it takes them. */
+export function lattice(from: number, to: number): number[] {
+  const out: number[] = [];
+  for (let v = from; v <= to; v += SEARCH_STEP) out.push(v);
+  return out;
+}
+
+/**
+ * The first and last index of ascending `t` where a box at `t[i]`, `span` long once grown by
+ * `pad`, meets the open stretch from `near` to `far` the way `expandRect` and `rectOverlaps`
+ * (or `sampleInRect`, for a point) tell it: `t[i] - pad < far && near < t[i] - pad + span`.
+ */
+function meeting(
+  t: readonly number[],
+  pad: number,
+  span: number,
+  near: number,
+  far: number,
+): [number, number] {
+  let a = 0;
+  let b = t.length;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (near < (t[m] as number) - pad + span) b = m;
+    else a = m + 1;
+  }
+  let c = a;
+  b = t.length;
+  while (c < b) {
+    const m = (c + b) >> 1;
+    if ((t[m] as number) - pad < far) c = m + 1;
+    else b = m;
+  }
+  return [a, c - 1];
+}
+
+/**
+ * The places of the scan that `closed`, other callouts or a rail rule out, as `freedom` asks it,
+ * counted into a difference array over the `(xs, ys)` lattice by index ranges (stride `xs.length + 1`).
+ */
+export function buildBlockedMask(
+  xs: readonly number[],
+  ys: readonly number[],
+  size: { width: number; height: number },
+  closed: readonly Rect[],
+  taken: readonly Rect[],
+  rails: readonly { points: readonly Point[]; bounds: Bounds }[],
+): Int32Array {
+  const stride = xs.length + 1;
+  const mask = new Int32Array((ys.length + 1) * stride);
+  if (xs.length === 0 || ys.length === 0) return mask;
+  const block = (pad: number, x0: number, x1: number, y0: number, y1: number): void => {
+    const [ca, cb] = meeting(xs, pad, size.width + pad * 2, x0, x1);
+    const [ra, rb] = meeting(ys, pad, size.height + pad * 2, y0, y1);
+    if (ca > cb || ra > rb) return;
+    mask[ra * stride + ca] = (mask[ra * stride + ca] as number) + 1;
+    mask[ra * stride + cb + 1] = (mask[ra * stride + cb + 1] as number) - 1;
+    mask[(rb + 1) * stride + ca] = (mask[(rb + 1) * stride + ca] as number) - 1;
+    mask[(rb + 1) * stride + cb + 1] = (mask[(rb + 1) * stride + cb + 1] as number) + 1;
+  };
+  for (const a of closed) block(0, a.x, a.x + a.width, a.y, a.y + a.height);
+  for (const o of taken) block(CALLOUT_CLEARANCE, o.x, o.x + o.width, o.y, o.y + o.height);
+  // A sample left of every place grown by RAIL_CLEARANCE, or right, above or below, meets none.
+  // (the arithmetic of `meeting`: `t - pad + span`)
+  const left = (xs[0] as number) - RAIL_CLEARANCE;
+  const right = (xs[xs.length - 1] as number) - RAIL_CLEARANCE + (size.width + RAIL_CLEARANCE * 2);
+  const top = (ys[0] as number) - RAIL_CLEARANCE;
+  const bottom =
+    (ys[ys.length - 1] as number) - RAIL_CLEARANCE + (size.height + RAIL_CLEARANCE * 2);
+  for (const { points, bounds: b } of rails) {
+    if (b.maxX <= left || b.minX >= right || b.maxY <= top || b.minY >= bottom) continue;
+    for (const p of points) {
+      if (p.x > left && p.x < right && p.y > top && p.y < bottom) {
+        block(RAIL_CLEARANCE, p.x, p.x, p.y, p.y);
+      }
+    }
+  }
+  for (let r = 0; r < ys.length; r++) {
+    for (let c = 0; c < xs.length; c++) {
+      const i = r * stride + c;
+      mask[i] =
+        (mask[i] as number) +
+        (c > 0 ? (mask[i - 1] as number) : 0) +
+        (r > 0 ? (mask[i - stride] as number) - (c > 0 ? (mask[i - stride - 1] as number) : 0) : 0);
+    }
+  }
+  return mask;
 }
 
 interface Candidate {
@@ -232,11 +321,18 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
      * `OWN_RAIL_GAP` but fails the rival-rail margin (checked before other step lines, and used as
      * a fallback if no `apart` or `byOther` place exists), and `undefined` when it is not free.
      */
-    const freedom = (rect: Rect, known?: number): 'apart' | 'byOther' | 'byRival' | undefined => {
-      if (closed.some((area) => rectOverlaps(rect, area))) return undefined;
-      const spaced = expandRect(rect, CALLOUT_CLEARANCE);
-      if (taken.some((other) => rectOverlaps(spaced, other))) return undefined;
-      if (sampleInRect(sampleGrid, expandRect(rect, RAIL_CLEARANCE))) return undefined;
+    const freedom = (
+      rect: Rect,
+      known?: number,
+      clear?: boolean,
+    ): 'apart' | 'byOther' | 'byRival' | undefined => {
+      // `clear`: the scan's mask said nothing below rules the place out.
+      if (!clear) {
+        if (closed.some((area) => rectOverlaps(rect, area))) return undefined;
+        const spaced = expandRect(rect, CALLOUT_CLEARANCE);
+        if (taken.some((other) => rectOverlaps(spaced, other))) return undefined;
+        if (sampleInRect(sampleGrid, expandRect(rect, RAIL_CLEARANCE))) return undefined;
+      }
       const mine = known ?? nearestRun(rect, ownRuns);
       if (mine < OWN_RAIL_GAP) return undefined;
       /** Whether a rail comes nearer the place than `than`; its box is asked first. */
@@ -281,8 +377,15 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
         gap > within || (best !== undefined && gap >= best.cost);
       const box = expandRect(railBox(packet.path), limit);
       const heap: Candidate[] = [];
-      for (let y = box.y - size.height; y <= box.y + box.height; y += SEARCH_STEP) {
-        for (let x = box.x - size.width; x <= box.x + box.width; x += SEARCH_STEP) {
+      const xs = lattice(box.x - size.width, box.x + box.width);
+      const ys = lattice(box.y - size.height, box.y + box.height);
+      const stride = xs.length + 1;
+      const mask = buildBlockedMask(xs, ys, size, closed, taken, rails);
+      for (let r = 0; r < ys.length; r++) {
+        const y = ys[r] as number;
+        for (let c = 0; c < xs.length; c++) {
+          if ((mask[r * stride + c] as number) > 0) continue;
+          const x = xs[c] as number;
           const rect = { x, y, width: size.width, height: size.height };
           // No nearer the rail than to the bounds of its samples, which is quicker to tell.
           if (tooFar(reachBounds(rect, ownBounds))) continue;
@@ -303,7 +406,7 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
         }
         // No place further down the heap can cost less than its distance alone.
         if (best && base >= best.cost) break;
-        const free = freedom(rect, gap);
+        const free = freedom(rect, gap, true);
         if (!free) continue;
         if (free === 'byRival') {
           if (!best && (!bestFallback || base < bestFallback.cost)) {
