@@ -13,8 +13,9 @@ type Place = Layout['nodes'][string];
  * the rectangles of the nodes as laid out; two places of one group and size are tried in turn,
  * neighbours on one line first, each set in the order the places stand in the picture, so that
  * the order in which the nodes are written plays no part. In groups drawn alike, the nodes that
- * stand for the two are swapped as well; a node of a group that follows another is never moved on
- * its own, nor is a node on a border. No swap turns a line to point left.
+ * stand for the two are swapped as well, or the empty places that do; a node of a group that
+ * follows another is never moved on its own, nor is a node on a border. No swap turns a line to
+ * point left.
  */
 export function polishOrder(
   doc: DavDocument,
@@ -181,12 +182,44 @@ export function polishOrder(
     }
     return 0;
   });
+  /** The empty places kept in groups drawn alike: they are in no layout, but swap like nodes. */
+  const isEmpty = (id: string): boolean => model.phantom[indexById.get(id) ?? 0] === 1;
+  /**
+   * The places of the nodes of a layout, with the empty places in them: a group drawn alike with
+   * another has the same inside, so an empty place stands where the node it pairs with stands in
+   * the other group, shifted as the two frames are.
+   */
+  const placesOf = (from: Layout): Record<string, Place> => {
+    const nodes = Object.assign(rectRecord(), from.nodes);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const tp of model.twinPairs) {
+        const fa = from.groups[model.ids[tp.a] as string];
+        const fb = from.groups[model.ids[tp.b] as string];
+        if (!fa || !fb) continue;
+        for (const [na, nb] of tp.nodes) {
+          const ia = model.ids[na] as string;
+          const ib = model.ids[nb] as string;
+          const ra = nodes[ia];
+          const rb = nodes[ib];
+          if (ra && !rb && isEmpty(ib)) {
+            nodes[ib] = { ...ra, x: ra.x + fb.x - fa.x, y: ra.y + fb.y - fa.y };
+            grew = true;
+          } else if (rb && !ra && isEmpty(ia)) {
+            nodes[ia] = { ...rb, x: rb.x + fa.x - fb.x, y: rb.y + fa.y - fb.y };
+            grew = true;
+          }
+        }
+      }
+    }
+    return nodes;
+  };
   /** The layout with a and b swapped, and the nodes that stand for them in groups drawn alike. */
   const swapped = (from: Layout, a: string, b: string): Layout | undefined => {
     const ta = twinsOf.get(a) ?? [];
     const tb = twinsOf.get(b) ?? [];
     if (ta.length !== tb.length) return undefined;
-    const nodes = Object.assign(rectRecord(), from.nodes);
+    const nodes = placesOf(from);
     const swap = (x: string, y: string): boolean => {
       const rx = nodes[x];
       const ry = nodes[y];
@@ -196,6 +229,7 @@ export function polishOrder(
       return true;
     };
     if (!swap(a, b) || !ta.every((x, k) => swap(x, tb[k] as string))) return undefined;
+    for (const id of Object.keys(nodes)) if (!from.nodes[id]) delete nodes[id];
     return { nodes, groups: from.groups };
   };
   /** Whether every moved node with a self-loop still has the room its loop needs. */
@@ -297,7 +331,9 @@ export function polishOrder(
       const b = holder[p.b] as string;
       const next = swapped(cur.layout, a, b);
       if (!next) continue;
-      const moved = [a, b, ...(twinsOf.get(a) ?? []), ...(twinsOf.get(b) ?? [])];
+      const moved = [a, b, ...(twinsOf.get(a) ?? []), ...(twinsOf.get(b) ?? [])].filter(
+        (id) => !isEmpty(id),
+      );
       if (!inOrder(cur.layout, next, moved)) continue;
       if (!glance) {
         seen.push({ p, a, b, moved, gain: 0, sure: true });
