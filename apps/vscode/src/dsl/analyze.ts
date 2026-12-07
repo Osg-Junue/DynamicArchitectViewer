@@ -15,7 +15,7 @@ import type {
 import { type ParsedAttrs, readAttributes, readStringLiteral, type ValidAttr } from './attributes';
 import type { Diagnostic, DiagnosticCode, Severity } from './diagnostics';
 import { judgeLikes, type LikeRefusal } from './likeRules';
-import { ARROW_SPECS, type AttrOwner, STATE_ATTRIBUTES_BY_TARGET } from './schema';
+import { ARROW_SPECS, type AttrOwner, KEYWORDS, STATE_ATTRIBUTES_BY_TARGET } from './schema';
 import {
   type ElementKind,
   type ElementSource,
@@ -69,7 +69,7 @@ const DEFAULT_ARROW = { style: 'solid', direction: 'forward' } as const;
 /** The header every `.dav` v1 file began with. */
 const V1_HEADER = /^\s*dav\s+\d+(?:\.\d+)?\s*(?:\/\/.*)?$/;
 /** A connection as v1 wrote it outside a step, two names and an arrow with no keyword before. */
-const V1_EDGE = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*(?:-->|\.\.>|<->|<\.>)\s*[A-Za-z_][A-Za-z0-9_]*/;
+const V1_EDGE = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:-->|\.\.>|<->|<\.>)\s*[A-Za-z_][A-Za-z0-9_]*/;
 
 /**
  * The lines written as `.dav` v1 has them, the `dav 1` header or a connection without `animate` or
@@ -89,7 +89,10 @@ function versionOneLines(text: string, diagnostics: readonly Diagnostic[]) {
     const end = start + raw.length;
     const line = raw.replace(/\r$/, '');
     const header = V1_HEADER.test(line);
-    const edge = header ? null : V1_EDGE.exec(line);
+    const written = header ? null : V1_EDGE.exec(line);
+    // A keyword is no name: `animate --> db` is a v2 statement with its first name left out.
+    // Read as a v1 line, it was named a v1 connection and blanked, its body's lines with it.
+    const edge = written && !KEYWORDS.has(written[1] ?? '') ? written : null;
     while (next < rejectedAt.length && (rejectedAt[next] as number) < start) next++;
     const rejected = next < rejectedAt.length && (rejectedAt[next] as number) <= end;
     if ((header || edge) && rejected) {
