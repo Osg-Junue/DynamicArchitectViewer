@@ -801,7 +801,7 @@ group tokyo "Tokyo" {
     node t_db "DB" [icon: database]
   }
 }
-group osaka "Osaka" [like: tokyo] {
+group osaka like tokyo "Osaka" {
   node o_lb "ALB" [icon: lb]
   node o_app "App" [icon: server]
   group o_data "Data" {

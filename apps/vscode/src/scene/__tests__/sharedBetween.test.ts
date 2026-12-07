@@ -24,7 +24,7 @@ group az_a "AZ A" [color: blue] {
   node a_api "API" [icon: api]
   node a_db "DB" [icon: database]
 }
-group az_b "AZ B" [color: green, like: az_a] {
+group az_b like az_a "AZ B" [color: green] {
   node b_gw "GW" [icon: gateway]
   node b_api "API" [icon: api]
   node b_db "DB" [icon: database]
@@ -88,7 +88,7 @@ group cloud "Cloud" {
     node a_app "App" [icon: container]
     node a_db "DB" [icon: database]
   }
-  group reg_b "Region B" [color: green, like: reg_a] {
+  group reg_b like reg_a "Region B" [color: green] {
     node b_lb "LB" [icon: lb]
     node b_app "App" [icon: container]
     node b_db "DB" [icon: database]

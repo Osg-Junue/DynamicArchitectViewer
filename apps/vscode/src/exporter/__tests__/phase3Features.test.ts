@@ -1018,7 +1018,7 @@ group g "Service" {
   node gc0 "Core g0" [icon: storage]
   node gc1 "Core g1" [icon: database]
 }
-group h "Service" [like: g] {
+group h like g "Service" {
   node hp0 "Pin h0" [icon: gateway, mount: border]
   node hp1 "Pin h1" [icon: gateway, mount: border]
   node hp2 "Pin h2" [icon: gateway, mount: border]
@@ -1225,10 +1225,7 @@ step "Flow" {
         const twin = out
           .slice(start + 1)
           .map((l) => l.replace(/\bg(p|c)(\d)/g, 'h$1$2').replace(/"(Pin|Core) g/g, '"$1 h'));
-        const head = (out[start] as string)
-          .replace('group g ', 'group h ')
-          .replace(/ \[(.*)\] \{$/, ' [$1, like: g] {')
-          .replace(/" \{$/, '" [like: g] {');
+        const head = (out[start] as string).replace('group g ', 'group h like g ');
         out.push(head, ...twin.slice(0, -1), '}');
         const extra: Array<[string, string]> = [];
         for (const [a, b] of edges) {

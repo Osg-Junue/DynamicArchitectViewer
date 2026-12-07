@@ -7,6 +7,7 @@
     { "include": "#code-fences" },
     { "include": "#attributes" },
     { "include": "#code-statement" },
+    { "include": "#group-like" },
     { "include": "#keywords" },
     { "include": "#booleans" },
     { "include": "#arrows" },
@@ -41,6 +42,18 @@
           "captures": {
             "1": { "name": "keyword.control.dav" },
             "2": { "name": "entity.name.type.dav" }
+          }
+        }
+      ]
+    },
+    "group-like": {
+      "patterns": [
+        {
+          "match": "\\b(group)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+(like)\\b",
+          "captures": {
+            "1": { "name": "keyword.control.dav" },
+            "2": { "name": "variable.other.readwrite.dav" },
+            "3": { "name": "keyword.control.dav" }
           }
         }
       ]
@@ -123,7 +136,7 @@
           }
         },
         {
-          "match": "\\b(icon|sub|badge|color|border|mount|like|visible|parallel|desc|code)\\s*(:)",
+          "match": "\\b(icon|sub|badge|color|border|mount|visible|parallel|desc|code)\\s*(:)",
           "captures": {
             "1": { "name": "variable.other.property.dav" },
             "2": { "name": "punctuation.separator.key-value.dav" }

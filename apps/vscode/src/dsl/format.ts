@@ -152,6 +152,11 @@ class Printer {
         case 'Label':
           parts.push(sliceOf(this.text, child));
           break;
+        case 'Like': {
+          const target = child.getChild('Identifier');
+          parts.push(target ? `like ${sliceOf(this.text, target)}` : sliceOf(this.text, child));
+          break;
+        }
         case ',': {
           // Focus list separator.
           const prev = parts[parts.length - 1];

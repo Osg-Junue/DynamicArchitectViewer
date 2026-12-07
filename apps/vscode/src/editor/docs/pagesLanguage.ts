@@ -126,7 +126,7 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
       const { t } = ctx;
       return [
         live(ctx, GROUPS_DSL),
-        syntax('group <id> "label"? [attributes]? { (group | node)* }'),
+        syntax('group <id> (like <group id>)? "label"? [attributes]? { (group | node)* }'),
         attrTable(t, [
           [
             '`icon`',
@@ -145,16 +145,12 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
               'Frame line (default `solid`), e.g. for an AZ',
             ),
           ],
-          [
-            '`like`',
-            t('グループID', 'group ID'),
-            t(
-              '指定したグループと同じ組み方で並べる（同じアイコンどうしを接続と宣言順で対応付け、欠けた位置は空ける）',
-              'Match the layout arrangement of the named group (pairs same-icon nodes by connectivity and order, leaving missing slots empty)',
-            ),
-          ],
         ]),
         list([
+          t(
+            '`group b like a "label" { ... }` と書くと、`b` を `a` と同じ並びで描きます（同じアイコンどうしを接続と宣言順で対応付け、欠けた位置は空ける）。`a` の中に書いた `like` も受け取るので、`like` の付いたグループの中では `like` を書きません。',
+            '`group b like a "label" { ... }` draws `b` as `a` is drawn (same-icon nodes are paired by connections and order, and a missing one leaves an empty place). `b` takes any `like` written inside `a` with it, so write no `like` inside a group that has one.',
+          ),
           t(
             '中に書けるのは `group` と `node` だけです。`step` はトップレベルに書きます。',
             'Only `group` and `node` may appear inside. `step` stays at the top level.',

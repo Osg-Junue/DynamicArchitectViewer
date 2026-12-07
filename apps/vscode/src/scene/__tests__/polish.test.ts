@@ -317,14 +317,14 @@ group r1 "Region 1" {
     node n1a2 "Node 1a2" [icon: server]
     node n1a3 "Node 1a3" [icon: queue]
   }
-  group z1b "Zone 1b" [like: z1a] {
+  group z1b like z1a "Zone 1b" {
     node n1b0 "Node 1b0" [icon: queue]
     node n1b1 "Node 1b1" [icon: cache]
     node n1b2 "Node 1b2" [icon: server]
     node n1b3 "Node 1b3" [icon: queue]
   }
 }
-group r2 "Region 2" [like: r1] {
+group r2 like r1 "Region 2" {
   group z2a "Zone 2a" {
     node n2a0 "Node 2a0" [icon: queue]
     node n2a1 "Node 2a1" [icon: cache]
@@ -386,12 +386,12 @@ group r1 "Region 1" {
     node a0 "A0" [icon: server]
     node a1 "A1" [icon: server]
   }
-  group z1b "Zone 1b" [like: z1a] {
+  group z1b like z1a "Zone 1b" {
     node b0 "B0" [icon: server]
     node b1 "B1" [icon: server]
   }
 }
-group r2 "Region 2" [like: r1] {
+group r2 like r1 "Region 2" {
   group z2a "Zone 2a" {
     node c0 "C0" [icon: server]
     node c1 "C1" [icon: server]
@@ -481,12 +481,12 @@ group r1 "Region 1" {
   }
 }
 group r2 "Region 2" {
-  group a20 "AZ 0" [like: a10] {
+  group a20 like a10 "AZ 0" {
     node n200 "Node 200" [icon: queue]
     node n201 "Node 201" [icon: queue]
     node n202 "Node 202" [icon: server]
   }
-  group a21 "AZ 1" [like: a11] {
+  group a21 like a11 "AZ 1" {
     node n210 "Node 210" [icon: queue]
     node n211 "Node 211" [icon: queue]
     node n212 "Node 212" [icon: server]
@@ -551,12 +551,12 @@ step "Flow" {
       for (let i = 0; i < nExt; i++) out.push(`node u${i} "Ext ${i}" [icon: users]`);
       const zones: string[][] = [];
       for (const reg of [1, 2]) {
-        const like = reg === 2 && mode > 0 ? ' [like: r1]' : '';
-        out.push(`group r${reg} "Region ${reg}"${like} {`);
+        const like = reg === 2 && mode > 0 ? ' like r1' : '';
+        out.push(`group r${reg}${like} "Region ${reg}" {`);
         for (const z of ['a', 'b']) {
           const inner =
-            z === 'b' && (mode === 1 || (mode === 2 && reg === 1)) ? ` [like: z${reg}a]` : '';
-          out.push(`  group z${reg}${z} "Zone ${reg}${z}"${inner} {`);
+            z === 'b' && (mode === 1 || (mode === 2 && reg === 1)) ? ` like z${reg}a` : '';
+          out.push(`  group z${reg}${z}${inner} "Zone ${reg}${z}" {`);
           const ids: string[] = [];
           for (let i = 0; i < k; i++) {
             const id = `n${reg}${z}${i}`;

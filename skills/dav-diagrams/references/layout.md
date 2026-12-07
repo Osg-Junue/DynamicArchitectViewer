@@ -86,7 +86,7 @@ step "Read" {
 ```
 
 - **Nested groups** (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones ⊃ Subnets) are laid out from the inside out: each group arranges the groups and nodes directly inside it.
-- **A group written `[like: other]`** is arranged inside exactly as the other group is, nested groups included, with an empty place where it lacks a node the other has. Where both stand under the same parent, they stand one above the other in the order they are written, with the same outer size. Stages of a pipeline, where one only follows the other in the flow, stay in a line.
+- **A group written `like` another** (`group b like a`) is arranged inside exactly as the other group is, nested groups included, with an empty place where one of the two lacks a part the other has. It takes the `like` written between the other group's own subgroups with it, so `like` is written on the outermost copy only: inside a copy it is ignored with a warning. Where both stand under the same parent, they stand one above the other in the order they are written, with the same outer size. Stages of a pipeline, where one only follows the other in the flow, stay in a line.
 - **Groups that are built exactly alike** (the same icons in the same nesting) are arranged alike inside without `like`. Where they stand at the same place in the flow, the layout also tries them one above the other, and keeps that picture if its drawn lines are no worse in any respect (short lines come first: a bend more is let pass where the lines get a tenth shorter).
 - **A group or node shared by groups drawn alike** (two or more of them have lines with it, and it feeds none of them: a bus, a hub, shared services) is no stage of the flow. The layout also tries it between two of those groups, its nodes in one row or column beside the nodes they have lines with, and keeps that picture on the same terms.
 - **A node written `[mount: border]`** stands on the border of its group, on the side its connections leave by.
@@ -106,7 +106,7 @@ step "Read" {
 | Keep related components together | Put them in a `group`, nesting groups to mirror real architectural boundaries |
 | Show a gateway or endpoint on a group's border | Declare it inside the group with `[mount: border]`: the layout picks the side that faces its connections |
 | Distinguish logical or HA boundaries (such as AZs) from strong boundaries (such as VPCs) | Add `[border: dashed]` on the `group` |
-| Draw two groups alike, one above the other (even when one omits nodes) | Add `[like: <group_id>]` on the second `group` (for example `group osaka [like: tokyo]`) |
+| Draw two groups alike, one above the other (even when one omits nodes) | Write `like <group_id>` after the identifier of the second `group` (for example `group osaka like tokyo "Osaka" { ... }`) |
 | Connect an entire group to another endpoint without picking an arbitrary inner node | Use the group ID as an endpoint of `static` or `animate` (for example `static vpc ..> cloudwatch : "Flow Logs"` or `animate client --> ext_group`) |
 | Reveal a node only in a later step without shifting the layout | Declare it with `[visible: false]`, then show it via `state` (or use it in that step's `animate` / `static`) |
 | Widen the gap between two neighbouring nodes | Use a longer `static` label on the connection between them |

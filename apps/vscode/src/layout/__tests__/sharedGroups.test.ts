@@ -10,13 +10,7 @@ const ROOT = join(__dirname, '../../../../..');
 const FIX_05 = join(ROOT, 'apps/vscode/src/scene/__tests__/fixtures/05-multi-region.dav');
 
 function addLikeToGroup(src: string, gid: string, target: string): string {
-  return src.replace(
-    new RegExp(`(group ${gid} "[^"]*")\\s*(?:\\[([^\\]]*)\\])?\\s*\\{`),
-    (_m, head: string, attrs: string | undefined) =>
-      attrs?.trim()
-        ? `${head} [${attrs.trim()}, like: ${target}] {`
-        : `${head} [like: ${target}] {`,
-  );
+  return src.replace(new RegExp(`group ${gid} (?=")`), `group ${gid} like ${target} `);
 }
 
 function expectSameFrameSize(layout: Layout, a: string, b: string): void {
@@ -52,7 +46,7 @@ group az_a "AZ A" [color: blue] {
   node a_api "API" [icon: api]
   node a_db "DB" [icon: database]
 }
-group az_b "AZ B" [color: green, like: az_a] {
+group az_b like az_a "AZ B" [color: green] {
   node b_gw "GW" [icon: gateway]
   node b_api "API" [icon: api]
   node b_db "DB" [icon: database]
@@ -111,7 +105,7 @@ group cloud "Cloud" {
     node a_app "App" [icon: container]
     node a_db "DB" [icon: database]
   }
-  group reg_b "Region B" [color: green, like: reg_a] {
+  group reg_b like reg_a "Region B" [color: green] {
     node b_lb "LB" [icon: lb]
     node b_app "App" [icon: container]
     node b_db "DB" [icon: database]
@@ -155,12 +149,12 @@ group az1 "AZ 1" [color: blue] {
   node api1 "API" [icon: api]
   node db1 "DB" [icon: database]
 }
-group az2 "AZ 2" [color: green, like: az1] {
+group az2 like az1 "AZ 2" [color: green] {
   node gw2 "GW" [icon: gateway, mount: border]
   node api2 "API" [icon: api]
   node db2 "DB" [icon: database]
 }
-group az3 "AZ 3" [color: purple, like: az1] {
+group az3 like az1 "AZ 3" [color: purple] {
   node gw3 "GW" [icon: gateway, mount: border]
   node api3 "API" [icon: api]
   node db3 "DB" [icon: database]
@@ -307,7 +301,7 @@ step "Wide Pipeline" {
     }
   });
 
-  it('is 100% ID-rename invariant on 05-multi-region with like: tokyo (0.0 px drift)', () => {
+  it('is 100% ID-rename invariant on 05-multi-region with like tokyo (0.0 px drift)', () => {
     const baseDsl = readFileSync(FIX_05, 'utf8');
     const srcA = addLikeToGroup(baseDsl, 'osaka', 'tokyo');
     const { document: docA } = parse(srcA);
@@ -405,7 +399,7 @@ group region_a "Region A" [color: blue] {
   node a_wrk "Worker" [icon: container]
   node a_db "DB" [icon: database]
 }
-group region_b "Region B" [color: green, like: region_a] {
+group region_b like region_a "Region B" [color: green] {
   node b_api "API" [icon: api]
   node b_wrk "Worker" [icon: container]
   node b_db "DB" [icon: database]
@@ -505,14 +499,14 @@ group vpc "Production VPC" [icon: network, color: blue] {
     node az1_db "DB 1" [icon: database]
   }
 
-  group az2 "AZ 2" [color: green, like: az1] {
+  group az2 like az1 "AZ 2" [color: green] {
     node az2_lb "AZ2 ALB" [icon: lb, mount: border]
     node az2_api "App 2" [icon: api]
     node az2_cache "Cache 2" [icon: cache]
     node az2_db "DB 2" [icon: database]
   }
 
-  group az3 "AZ 3" [color: purple, like: az1] {
+  group az3 like az1 "AZ 3" [color: purple] {
     node az3_lb "AZ3 ALB" [icon: lb, mount: border]
     node az3_api "App 3" [icon: api]
     node az3_db "DB 3" [icon: database]

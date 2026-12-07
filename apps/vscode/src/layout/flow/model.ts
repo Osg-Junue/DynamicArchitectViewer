@@ -1,9 +1,9 @@
 /** The diagram as the search sees it: boxes, their children, and the lines classified. */
 import { selfLoopNodeIds } from '../../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH, textWidth } from '../../model/text';
-import type { DavDocument, NodeMount } from '../../model/types';
-import { resolveLikeClasses, type TemplateGroupSlot } from '../likeGroups';
+import type { DavDocument } from '../../model/types';
 import { SELF_LOOP_ROOM, zoneMinWidth, zoneNeededWidth } from '../metrics';
+import { arrangeAlike, type Follower, likePlaces, shareRoom, type TwinPair } from './alike';
 import { type FlowParams, NW } from './params';
 
 /** kind 0: runs with the flow from u to v. 1: closes a loop (a response or a retry). 2: static. */
@@ -39,18 +39,12 @@ export interface Model {
   /** How far the name of a group reaches from its left border. */
   titleEnd: Float64Array;
   /** For a box that leads others built the same way: each follower and which child goes where. */
-  followers: Map<number, Array<{ target: number; map: Map<number, number>; written: boolean }>>;
+  followers: Map<number, Follower[]>;
   isFollower: Uint8Array;
   /** 1 for a group that participates in an explicit `like` relationship. */
   inLike: Uint8Array;
   /** Sibling groups built the same way, with the nodes that correspond. */
-  twinPairs: Array<{
-    a: number;
-    b: number;
-    nodes: Array<[number, number]>;
-    siblings: boolean;
-    written: boolean;
-  }>;
+  twinPairs: TwinPair[];
   /** 1 for an empty place kept in a group written `like` another that has a part this one lacks. */
   phantom: Uint8Array;
   /** The gap two neighbouring nodes need for the label of the static line between them. */
@@ -97,90 +91,8 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     ids.push(nd.id);
   }
   // Groups written `like` one another: where one lacks a part the other has, an empty place is kept.
-  interface PhantomSpec {
-    id: string;
-    group: boolean;
-    parentId: string;
-    icon: string;
-    mount?: NodeMount;
-  }
-  const phantomSpecs: PhantomSpec[] = [];
-  interface LikeLink {
-    leader: string;
-    follower: string;
-    /** For each group of the leader: the follower's group and which child goes where. */
-    boxes: Array<{ a: string; b: string; kids: Array<[string, string]> }>;
-    nodes: Array<[string, string]>;
-  }
-  const likeLinks: LikeLink[] = [];
-  for (const cls of resolveLikeClasses(doc)) {
-    const members = cls.members;
-    const groupOf = new Map<string, Map<string, string>>();
-    const nodeOf = new Map<string, Map<string, string>>();
-    const real = new Map<string, number>(members.map((mem) => [mem, 0]));
-    const visit = (slot: TemplateGroupSlot, parentSlot: TemplateGroupSlot | undefined): void => {
-      const gm = new Map<string, string>();
-      for (const mem of members) {
-        let id = slot.memberGroups.get(mem);
-        if (id === undefined) {
-          id = `\u0000like:${cls.id}:${slot.slotId}:${mem}`;
-          const parentId = parentSlot
-            ? ((groupOf.get(parentSlot.slotId) as Map<string, string>).get(mem) as string)
-            : mem;
-          phantomSpecs.push({ id, group: true, parentId, icon: '' });
-        }
-        gm.set(mem, id);
-      }
-      groupOf.set(slot.slotId, gm);
-      for (const ns of slot.nodeSlots) {
-        const nm = new Map<string, string>();
-        for (const mem of members) {
-          let id = ns.memberNodes.get(mem);
-          if (id === undefined) {
-            id = `\u0000like:${cls.id}:${ns.slotId}:${mem}`;
-            phantomSpecs.push({
-              id,
-              group: false,
-              parentId: gm.get(mem) as string,
-              icon: ns.icon,
-              ...(ns.mount ? { mount: ns.mount } : {}),
-            });
-          } else {
-            real.set(mem, (real.get(mem) as number) + 1);
-          }
-          nm.set(mem, id);
-        }
-        nodeOf.set(ns.slotId, nm);
-      }
-      for (const cs of slot.childGroupSlots) visit(cs, slot);
-    };
-    visit(cls.mapping.rootSlot, undefined);
-    // The member with the most parts of its own leads.
-    let leader = members[0] as string;
-    for (const mem of members)
-      if ((real.get(mem) as number) > (real.get(leader) as number)) leader = mem;
-    for (const mem of members) {
-      if (mem === leader) continue;
-      const link: LikeLink = { leader, follower: mem, boxes: [], nodes: [] };
-      const walkSlot = (slot: TemplateGroupSlot): void => {
-        const gm = groupOf.get(slot.slotId) as Map<string, string>;
-        const kidsPairs: Array<[string, string]> = [];
-        for (const cs of slot.childGroupSlots) {
-          const cm = groupOf.get(cs.slotId) as Map<string, string>;
-          kidsPairs.push([cm.get(leader) as string, cm.get(mem) as string]);
-        }
-        for (const ns of slot.nodeSlots) {
-          const nm = nodeOf.get(ns.slotId) as Map<string, string>;
-          kidsPairs.push([nm.get(leader) as string, nm.get(mem) as string]);
-          link.nodes.push([nm.get(leader) as string, nm.get(mem) as string]);
-        }
-        link.boxes.push({ a: gm.get(leader) as string, b: gm.get(mem) as string, kids: kidsPairs });
-        for (const cs of slot.childGroupSlots) walkSlot(cs);
-      };
-      walkSlot(cls.mapping.rootSlot);
-      likeLinks.push(link);
-    }
-  }
+  const like = likePlaces(doc, ids.length);
+  const { phantomSpecs } = like;
   const nReal = ids.length;
   for (const ph of phantomSpecs) {
     if (index.has(ph.id)) continue;
@@ -421,179 +333,12 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     const i = index.get(id);
     if (i !== undefined) loop[i] = SELF_LOOP_ROOM;
   }
-  // Sibling groups built the same way are arranged the same way: one leads, the others follow.
-  const sig: string[] = new Array(n).fill('');
-  const nodeCount = new Int32Array(n);
-  {
-    const up = (g: number): void => {
-      if (!isGroup[g]) {
-        sig[g] = `n:${iconOf[g]}${mounted[g] ? ':m' : ''}`;
-        nodeCount[g] = 1;
-        return;
-      }
-      const parts: string[] = [];
-      for (const c of kids[g] as number[]) {
-        up(c);
-        parts.push(sig[c] as string);
-        nodeCount[g] = (nodeCount[g] as number) + (nodeCount[c] as number);
-      }
-      sig[g] = `g(${parts.sort().join(',')})`;
-    };
-    up(0);
-  }
-  const followers = new Map<
-    number,
-    Array<{ target: number; map: Map<number, number>; written: boolean }>
-  >();
-  const isFollower = new Uint8Array(n);
-  const twinPairs: Array<{
-    a: number;
-    b: number;
-    nodes: Array<[number, number]>;
-    siblings: boolean;
-    written: boolean;
-  }> = [];
-  const inLike = new Uint8Array(n);
-  for (const link of likeLinks) {
-    const la = index.get(link.leader) as number;
-    const lb = index.get(link.follower) as number;
-    // A group follows one leader only, and never one that follows it.
-    let ok = !isFollower[lb];
-    for (const bx of link.boxes) if (isFollower[index.get(bx.b) as number]) ok = false;
-    if (!ok) continue;
-    for (const bx of link.boxes) {
-      const a = index.get(bx.a) as number;
-      const b = index.get(bx.b) as number;
-      const map = new Map<number, number>();
-      for (const [ka, kb] of bx.kids) map.set(index.get(ka) as number, index.get(kb) as number);
-      const list = followers.get(a) ?? [];
-      list.push({ target: b, map, written: true });
-      followers.set(a, list);
-      isFollower[b] = 1;
-      inLike[a] = 1;
-      inLike[b] = 1;
-    }
-    twinPairs.push({
-      a: la,
-      b: lb,
-      nodes: link.nodes.map(
-        ([x, y]) => [index.get(x) as number, index.get(y) as number] as [number, number],
-      ),
-      siblings: parent[la] === parent[lb],
-      written: true,
-    });
-  }
-  {
-    const bySig = (a: number, b: number): number =>
-      (sig[a] as string) < (sig[b] as string)
-        ? -1
-        : (sig[a] as string) > (sig[b] as string)
-          ? 1
-          : a - b;
-    const pair = (a: number, b: number, nodes: Array<[number, number]>): void => {
-      if (!isGroup[a]) {
-        nodes.push([a, b]);
-        return;
-      }
-      const ka = [...(kids[a] as number[])].sort(bySig);
-      const kb = [...(kids[b] as number[])].sort(bySig);
-      const map = new Map<number, number>();
-      for (let i = 0; i < ka.length; i++) map.set(ka[i] as number, kb[i] as number);
-      const list = followers.get(a) ?? [];
-      list.push({ target: b, map, written: false });
-      followers.set(a, list);
-      isFollower[b] = 1;
-      for (let i = 0; i < ka.length; i++) pair(ka[i] as number, kb[i] as number, nodes);
-    };
-    const walk = (g: number): void => {
-      const groups = (kids[g] as number[]).filter(
-        (c) =>
-          isGroup[c] &&
-          (nodeCount[c] as number) >= 2 &&
-          !isFollower[c] &&
-          !inLike[c] &&
-          !phantom[c],
-      );
-      const buckets = new Map<string, number[]>();
-      for (const c of groups) {
-        const l = buckets.get(sig[c] as string) ?? [];
-        l.push(c);
-        buckets.set(sig[c] as string, l);
-      }
-      for (const members of buckets.values()) {
-        if (members.length < 2) continue;
-        members.sort((a, b) => (flowIdx[a] as number) - (flowIdx[b] as number) || a - b);
-        const lead = members[0] as number;
-        for (let i = 1; i < members.length; i++) {
-          const nodes: Array<[number, number]> = [];
-          pair(lead, members[i] as number, nodes);
-          twinPairs.push({
-            a: lead,
-            b: members[i] as number,
-            nodes,
-            siblings: true,
-            written: false,
-          });
-        }
-      }
-      for (const c of kids[g] as number[]) if (isGroup[c]) walk(c);
-    };
-    walk(0);
-  }
-  // Groups drawn alike share the room their names ask for, so that their frames can be the same.
-  for (const [a, list] of followers) {
-    let end = titleEnd[a] as number;
-    let wide = minW[a] as number;
-    for (const f of list) {
-      end = Math.max(end, titleEnd[f.target] as number);
-      wide = Math.max(wide, minW[f.target] as number);
-    }
-    titleEnd[a] = end;
-    minW[a] = wide;
-    for (const f of list) {
-      titleEnd[f.target] = end;
-      minW[f.target] = wide;
-    }
-  }
-  // A leader written `like` takes the loop and static-label room of its written followers;
-  // the followers take the leader's places in `finish` and need nothing more.
-  const pairKey = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
-  let grown = true;
-  while (grown) {
-    grown = false;
-    for (const [a, all] of followers) {
-      if (!inLike[a]) continue;
-      const list = all.filter((f) => f.written);
-      if (list.length === 0) continue;
-      for (const ka of kids[a] as number[]) {
-        for (const f of list) {
-          const kb = f.map.get(ka);
-          if (kb !== undefined && (loop[kb] as number) > (loop[ka] as number)) {
-            loop[ka] = loop[kb] as number;
-            grown = true;
-          }
-        }
-      }
-      if (labelNeed.size === 0) continue;
-      const nodeKids = (kids[a] as number[]).filter((k) => !isGroup[k]);
-      for (let i = 0; i < nodeKids.length; i++) {
-        const u = nodeKids[i] as number;
-        for (let j = i + 1; j < nodeKids.length; j++) {
-          const v = nodeKids[j] as number;
-          for (const f of list) {
-            const fu = f.map.get(u);
-            const fv = f.map.get(v);
-            if (fu === undefined || fv === undefined) continue;
-            const need = labelNeed.get(pairKey(fu, fv)) ?? 0;
-            if (need > (labelNeed.get(pairKey(u, v)) ?? 0)) {
-              labelNeed.set(pairKey(u, v), need);
-              grown = true;
-            }
-          }
-        }
-      }
-    }
-  }
+  // Groups written `like` one another, and sibling groups built the same way, are arranged the
+  // same way: one leads, the others follow, and they share the room they ask for.
+  const boxes = { n, ids, index, isGroup, parent, kids, phantom, mounted, iconOf, flowIdx };
+  const alike = arrangeAlike(boxes, like);
+  const { followers, isFollower, inLike, twinPairs } = alike;
+  shareRoom(boxes, alike, like.likeLinks.length > 0, { titleEnd, minW, loop, labelNeed });
   // Precompute per-group edge index lists for rulesX and cost in exact ascending ei order.
   const rulesBuckets: number[][] = Array.from({ length: n }, () => []);
   const subEdgeBuckets: number[][] = Array.from({ length: n }, () => []);

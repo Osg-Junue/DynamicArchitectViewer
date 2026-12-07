@@ -9,7 +9,9 @@ statement { Title | Group | Node | Step }
 
 Title { kw<"title"> String }
 
-Group { kw<"group"> Identifier Label? Attributes? GroupBody }
+Group { kw<"group"> Identifier Like? Label? Attributes? GroupBody }
+// `like` is a word of the language only here, after the identifier of a group.
+Like { ckw<"like"> Identifier }
 GroupBody { "{" (Group | Node)* "}" }
 
 Node { kw<"node"> Identifier Label? Attributes? }

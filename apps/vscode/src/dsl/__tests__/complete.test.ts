@@ -135,7 +135,7 @@ describe('computeCompletions', () => {
   it('excludes self, ancestors, and descendants when completing group like targets', () => {
     const nested = [
       'group outer "Outer" {',
-      '  group mid "Mid" [like: ] {',
+      '  group mid like  "Mid" {',
       '    group inner "Inner" {',
       '      node a "A"',
       '    }',
@@ -148,12 +148,27 @@ describe('computeCompletions', () => {
       '  animate a --> b',
       '}',
     ].join('\n');
-    const pos = nested.indexOf('[like: ') + '[like: '.length;
+    const pos = nested.indexOf('mid like ') + 'mid like '.length;
     const result = computeCompletions(nested, pos, true);
     const labels = result?.items.map((i) => i.label) ?? [];
     expect(labels).toContain('peer');
     expect(labels).not.toContain('mid');
     expect(labels).not.toContain('outer');
     expect(labels).not.toContain('inner');
+  });
+
+  it('offers like after the identifier of a group, and nothing where a label may follow', () => {
+    const head = 'group tokyo "Tokyo" {}\n';
+    const at = (line: string, explicit: boolean): string[] | undefined =>
+      computeCompletions(`${head}${line}`, head.length + line.length, explicit)?.items.map(
+        (i) => i.label,
+      );
+    expect(at('group osaka l', false)).toEqual(['like']);
+    expect(at('group osaka ', true)).toEqual(['like']);
+    expect(at('group osaka ', false)).toBeUndefined();
+    expect(at('group osaka like t', false)).toEqual(['tokyo']);
+    // After the group it names, the label or the block follows: no word of the language.
+    expect(at('group osaka like tokyo ', true)).toBeUndefined();
+    expect(at('group ', true)).toBeUndefined();
   });
 });

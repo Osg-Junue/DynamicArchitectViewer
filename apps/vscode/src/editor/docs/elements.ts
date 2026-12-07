@@ -209,7 +209,6 @@ export function attributeTypeLabels(t: Translate): Record<AttrType, string> {
     icon: t('アイコン名', 'icon'),
     border: BORDER_STYLES.join(' | '),
     mount: MOUNT_MODES.join(' | '),
-    group: t('グループID', 'group'),
   };
 }
 

@@ -194,11 +194,7 @@ describe('parse: diagnostics', () => {
     ],
     ['undefined state target', 'step "s" { state x [visible: true] }', ['undefined-reference']],
     ['animate to group allowed', 'node a\ngroup g {}\nstep "s" { animate a --> g }', []],
-    [
-      'like targeting node',
-      'node a\ngroup g [like: a] {}\nstep "s" {}',
-      ['reference-kind-mismatch'],
-    ],
+    ['like targeting node', 'node a\ngroup g like a {}\nstep "s" {}', ['reference-kind-mismatch']],
     ['unknown attribute', 'node a [shape: box]\nstep "s" {}', ['unknown-attribute']],
     [
       'unknown static attribute',
@@ -314,7 +310,7 @@ describe('parse: diagnostics', () => {
   });
 
   it('localizes kind names', () => {
-    const [d] = parse('node a\ngroup g [like: a] {}\nstep "s" {}').diagnostics;
+    const [d] = parse('node a\ngroup g like a {}\nstep "s" {}').diagnostics;
     expect(d && formatDiagnostic(d, 'ja')).toBe('"a" はノードです（グループを指定してください）');
   });
 

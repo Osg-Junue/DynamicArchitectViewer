@@ -33,9 +33,21 @@ describe('playground Monarch tokenizer', () => {
     ]) {
       expect(rule.test(sample), sample).toBe(true);
     }
-    for (const nonNamed of ['like: primary', 'visible: true', 'badge: "OK"']) {
+    for (const nonNamed of ['sub: primary', 'visible: true', 'badge: "OK"']) {
       expect(rule.test(nonNamed), nonNamed).toBe(false);
     }
+  });
+
+  it('colors like as a word of the language only after the identifier of a group', () => {
+    const rule = (DAV_TOKENS.tokenizer.root ?? []).find(
+      (r): r is [RegExp, string[]] =>
+        Array.isArray(r) && r[0] instanceof RegExp && r[0].source.includes('(like)'),
+    );
+    expect(rule?.[1]).toEqual(['keyword', '', 'identifier', '', 'keyword']);
+    expect(rule?.[0].test('group osaka like tokyo "Osaka" {')).toBe(true);
+    expect(rule?.[0].test('node like "Like"')).toBe(false);
+    expect(rule?.[0].test('group like "Like" {')).toBe(false);
+    expect(DAV_TOKENS.keywords).not.toContain('like');
   });
 
   it('covers every constant-valued attribute in dav.tmLanguage.json', () => {
