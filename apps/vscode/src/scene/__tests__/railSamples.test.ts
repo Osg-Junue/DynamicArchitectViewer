@@ -4,7 +4,7 @@ import { computeLayout, type Rect } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { type Point, pointAt, type Rail, railLength } from '../geometry';
 import { resolveView } from '../index';
-import { boundsOfPoints, nearestRun, reach, reachBounds, runsEnter, runsOf } from '../railSamples';
+import { boundsOfPoints, nearestRun, reach, reachBounds, runsOf } from '../railSamples';
 import { readExample } from './helpers';
 
 /** Samples as the placer takes them: no more than 10 units apart. */
@@ -74,19 +74,6 @@ describe('the runs of a rail', () => {
         expect(nearestRun(rect, runs, one + 1e-6)).toBe(one);
         expect(nearestRun(rect, runs, one)).toBe(one);
         if (one > 1) expect(nearestRun(rect, runs, one - 1)).toBe(one - 1);
-      }
-    }
-  });
-
-  it('tells whether a sample lies inside a rectangle as a search of every sample does', () => {
-    for (const points of rails) {
-      const runs = runsOf(points);
-      for (const rect of rectsNear(points)) {
-        const one = points.some(
-          (p) =>
-            p.x > rect.x && p.x < rect.x + rect.width && p.y > rect.y && p.y < rect.y + rect.height,
-        );
-        expect(runsEnter(rect, runs)).toBe(one);
       }
     }
   });

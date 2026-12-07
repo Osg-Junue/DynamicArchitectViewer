@@ -1,4 +1,3 @@
-import { selfLoopNodeIds } from '../model/connections';
 import {
   textWidth,
   ZONE_HEADER_MAX_EXPAND,
@@ -8,7 +7,7 @@ import {
   ZONE_LABEL_INSET,
   ZONE_LABEL_LINE_HEIGHT,
 } from '../model/text';
-import type { DavDocument, IconName } from '../model/types';
+import type { IconName } from '../model/types';
 
 export interface Rect {
   x: number;
@@ -75,11 +74,6 @@ export function stationRect(node: Rect, icon: IconName): Rect {
     y: node.y + STATION_CENTER - size.height / 2,
     ...size,
   };
-}
-
-/** Vertical space each node with self-loops needs above its rectangle. */
-export function selfLoopRoom(doc: Pick<DavDocument, 'steps'>): Map<string, number> {
-  return new Map([...selfLoopNodeIds(doc)].map((id) => [id, SELF_LOOP_ROOM]));
 }
 
 /** Prototype-less map: IDs such as `__proto__` or `constructor` must behave as plain keys. */

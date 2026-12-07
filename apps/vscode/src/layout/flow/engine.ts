@@ -190,11 +190,11 @@ export class Engine {
    * Whether the search may pack boxes the fast way (`updateX`, `updateY`, `rulesXFast`,
    * `blockedFast`) instead of by the full rules (`consX`, `consY`, `rulesX`, `blocked`), which
    * must give the same places: the gaps are whole numbers, and for X none is so large that the
-   * per-group cache would miss a rule; no line ends at a phantom. True with the default gaps.
+   * per-group cache would miss a rule. True with the default gaps. (No line ends at a phantom: the
+   * ids of the empty places kept for groups drawn alike cannot be written in a line.)
    */
   private readonly intGapY: boolean;
   private readonly fastX: boolean;
-  private readonly noPhantomEdges: boolean;
   /** Pre-allocated scratch buffers for hierarchical Y/X solves and zero-alloc rulesX. */
   private readonly yDirty: Uint8Array;
   private readonly yH: Float64Array;
@@ -526,14 +526,6 @@ export class Engine {
       Number.isInteger(prm.gapPeerX) &&
       minGapX >= 0 &&
       NW + minGapX >= maxGapX;
-    let noPh = true;
-    for (let ei = 0; ei < m.edges.length; ei++) {
-      if (m.phantom[m.eU[ei] as number] || m.phantom[m.eV[ei] as number]) {
-        noPh = false;
-        break;
-      }
-    }
-    this.noPhantomEdges = noPh;
     this.yDirty = new Uint8Array(n).fill(1);
     this.yH = new Float64Array(n);
     this.yRel = new Float64Array(n);
@@ -1490,14 +1482,8 @@ export class Engine {
 
   /** Arranges the top-level parts of the piece in use. */
   arrangeRoot(): void {
+    // A piece holds one top-level part at least, and the root has no border to stand on.
     const ks = this.coreKids(0);
-    if (ks.length === 0) {
-      this.P[0] = [];
-      this.M[0] = [];
-      this.layered[0] = 0;
-      this.reindex(0);
-      return;
-    }
     if (ks.every((c) => !this.m.isGroup[c])) this.arrangeLayered(0);
     else this.arrangeFree(0);
   }
@@ -2287,7 +2273,7 @@ export class Engine {
     const swStamp = this.sweepStamp;
     const hasTurn = this.curHasSweepTurn;
     const reuseGeom = this.lastCostValid && this.lastCostS === s && !hasTurn;
-    const useBlockedFast = this.fastX && this.intGapY && this.noPhantomEdges;
+    const useBlockedFast = this.fastX && this.intGapY;
     const lastHit = this.lastHit;
     const useShared = prm.useShared;
     const sharedLine = this.sharedLine;
@@ -3211,19 +3197,6 @@ export class Engine {
           beam.push(st);
           if (beam.length >= this.prm.beam) break;
         }
-      }
-      const trace = (globalThis as { __davTrace?: (t: string) => void }).__davTrace;
-      if (trace) {
-        const nm = (b: number): string => m.ids[b] as string;
-        trace(
-          `box ${nm(g) || '(root)'} + ${nm(c)}: ${next
-            .slice(0, 8)
-            .map(
-              (st) =>
-                `${st.cost.toFixed(2)} P[${st.P.map(nm).join(',')}] M[${st.M.map(nm).join(',')}]`,
-            )
-            .join('  ||  ')}`,
-        );
       }
     }
     const best = beam[0] as State;

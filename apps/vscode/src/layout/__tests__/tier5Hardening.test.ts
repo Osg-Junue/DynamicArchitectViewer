@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
+import { selfLoopNodeIds } from '../../model/connections';
 import type { DavDocument } from '../../model/types';
 import { topLevelGroups } from '../../model/zones';
 import {
@@ -17,13 +18,13 @@ import {
   stationRect,
   WINDOW_SIZE,
 } from '../index';
-import { crossingsOf, primaryCrossingsOf, type Segment } from '../links';
-import { enclosingRect, STATION_CENTER, selfLoopRoom } from '../metrics';
+import { crossingsOf, type Segment } from '../links';
+import { enclosingRect, SELF_LOOP_ROOM, STATION_CENTER } from '../metrics';
 
 function assertValidLayout(doc: DavDocument, layout: Layout): void {
-  const loops = selfLoopRoom(doc);
+  const loops = selfLoopNodeIds(doc);
   const nodeVisual = (id: string, r: Rect): Rect => {
-    const room = loops.get(id) ?? 0;
+    const room = loops.has(id) ? SELF_LOOP_ROOM : 0;
     return { x: r.x, y: r.y - room, width: r.width, height: r.height + room };
   };
   for (const n of doc.nodes) {
@@ -373,7 +374,7 @@ step "S" {
   });
 
   describe('Section B: flow.ts, index.ts, ranks.ts, links.ts, metrics.ts', () => {
-    it('links.ts treats collinear overlaps and T-junctions as 0 crossings, and primaryCrossingsOf ignores non-primary', () => {
+    it('links.ts treats collinear overlaps and T-junctions as 0 crossings', () => {
       const colA: Segment = { from: 'a', to: 'b', ax: 0, ay: 0, bx: 100, by: 0 };
       const colB: Segment = { from: 'c', to: 'd', ax: 20, ay: 0, bx: 120, by: 0 };
       expect(crossingsOf([colA, colB])).toBe(0);
@@ -381,34 +382,6 @@ step "S" {
       const tA: Segment = { from: 'a', to: 'b', ax: 0, ay: 50, bx: 100, by: 50 };
       const tB: Segment = { from: 'c', to: 'd', ax: 50, ay: 0, bx: 50, by: 50 };
       expect(crossingsOf([tA, tB])).toBe(0);
-
-      const lay: Layout = {
-        nodes: {
-          a: { x: 0, y: 0, ...NODE_SIZE },
-          b: { x: 400, y: 200, ...NODE_SIZE },
-          c: { x: 0, y: 200, ...NODE_SIZE },
-          d: { x: 400, y: 0, ...NODE_SIZE },
-        },
-        groups: {},
-      };
-      expect(
-        primaryCrossingsOf(
-          [
-            { from: 'a', to: 'b', role: 'static' },
-            { from: 'c', to: 'd', role: 'return' },
-          ],
-          lay,
-        ),
-      ).toBe(0);
-      expect(
-        primaryCrossingsOf(
-          [
-            { from: 'a', to: 'b', role: 'primary' },
-            { from: 'c', to: 'd', role: 'primary' },
-          ],
-          lay,
-        ),
-      ).toBe(1);
     });
 
     it('metrics.ts stationRect, enclosingRect, rectOverlaps, and rectContains boundaries', () => {

@@ -112,30 +112,6 @@ export function nearestRun(rect: Rect, runs: Runs, ceiling = Number.POSITIVE_INF
   return best;
 }
 
-/** Whether a sample of `runs` lies strictly inside `rect`. */
-export function runsEnter(rect: Rect, runs: Runs): boolean {
-  const right = rect.x + rect.width;
-  const bottom = rect.y + rect.height;
-  const strictlyBetween = (values: readonly number[], lo: number, hi: number): boolean => {
-    // The first value above `lo`.
-    let i = firstAtLeast(values, lo);
-    while (i < values.length && (values[i] as number) <= lo) i++;
-    const v = values[i];
-    return v !== undefined && v < hi;
-  };
-  for (const run of runs.level) {
-    if (run.at > rect.y && run.at < bottom && strictlyBetween(run.along, rect.x, right)) {
-      return true;
-    }
-  }
-  for (const run of runs.upright) {
-    if (run.at > rect.x && run.at < right && strictlyBetween(run.along, rect.y, bottom)) {
-      return true;
-    }
-  }
-  return runs.loose.some((p) => p.x > rect.x && p.x < right && p.y > rect.y && p.y < bottom);
-}
-
 /** The least and greatest coordinates of some points. */
 export interface Bounds {
   minX: number;
