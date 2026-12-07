@@ -451,8 +451,10 @@ export class Engine {
     }
     for (const list of this.pinsOf)
       list?.sort((a, b) => (m.flowIdx[a] as number) - (m.flowIdx[b] as number) || a - b);
-    // A group drawn like another takes the sides of its border nodes from that group (reindex):
-    // on one side they stand in that group's order too, whatever the order of their own lines.
+    // A group drawn like another takes the sides of its border nodes from that group (reindex).
+    // Where the like is written, they stand on one side in that group's order too, whatever the
+    // order of their own lines. Groups that are only found to be copies give no rule up: their
+    // border nodes keep the order of their own lines.
     if (anyPin && m.followers.size > 0) {
       const done = new Uint8Array(n);
       const orderPins = (a: number): void => {
@@ -461,7 +463,7 @@ export class Engine {
         const lead = this.pinsOf[a];
         for (const f of m.followers.get(a) ?? []) {
           const pins = this.pinsOf[f.target];
-          if (lead && pins) {
+          if (f.written && lead && pins) {
             const at = new Map<number, number>();
             lead.forEach((k, i) => {
               const kb = f.map.get(k);
