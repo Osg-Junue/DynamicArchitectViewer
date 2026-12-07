@@ -141,6 +141,35 @@ describe('DocumentSession', () => {
     expect(told).toEqual(['show 9 nodes']);
   });
 
+  it('holds an export until a diagram of the document is drawn, and sends no empty text', () => {
+    const { session, worker } = setup();
+    const sent: string[] = [];
+    const exportNow = () => session.whenDrawn(() => sent.push(session.valid.dsl));
+    session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
+    exportNow();
+    expect(sent).toEqual([SMALL]);
+
+    // Right after a switch to a document whose layout is searched, nothing of it is drawn.
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///b.dav', version: 1 });
+    expect(session.valid.dsl).toBe('');
+    exportNow();
+    expect(sent).toEqual([SMALL]);
+    worker.answer();
+    expect(sent).toEqual([SMALL, SEARCHED]);
+
+    // What waited is dropped with its document, and when a text that cannot be drawn follows.
+    const longer = SEARCHED.replace('dav 1', 'dav 1\nnode audit "Audit log"');
+    session.docChanged({ dsl: longer, uri: 'file:///c.dav', version: 1 });
+    exportNow();
+    session.docChanged({ dsl: SMALL, uri: 'file:///d.dav', version: 1 });
+    session.docChanged({ dsl: longer, uri: 'file:///e.dav', version: 1 });
+    exportNow();
+    session.docChanged({ dsl: BROKEN, uri: 'file:///e.dav', version: 2 });
+    worker.answer();
+    expect(session.valid.dsl).toBe(longer);
+    expect(sent).toEqual([SMALL, SEARCHED]);
+  });
+
   it('keeps the last diagram until the search for the next is done', () => {
     const { session, worker, told } = setup();
     session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });

@@ -65,6 +65,8 @@ export class DocumentSession {
   #valid: ValidState | null = null;
   #awaitingLayout = false;
   #heldCursorOffset: number | null = null;
+  /** What waits for the first diagram of this document (`whenDrawn`). */
+  #heldUntilDrawn: (() => void) | null = null;
 
   constructor(planner: ZonePlanner, view: SessionView) {
     this.#planner = planner;
@@ -102,6 +104,7 @@ export class DocumentSession {
       this.#planner.cancel();
       this.#awaitingLayout = false;
       this.#heldCursorOffset = null;
+      this.#heldUntilDrawn = null;
       this.#valid = null;
       this.#view.switched(uri);
     }
@@ -133,6 +136,17 @@ export class DocumentSession {
     return this.valid.sourceMap.elements.get(elementId);
   }
 
+  /**
+   * Does `act` once a diagram of this document is drawn: at once when one is, else when the
+   * first is, as after a switch to a document whose layout is still being searched. Until then
+   * `valid` is the empty diagram, and an export would send no text at all. Only the last `act`
+   * waits; another document, or a text that cannot be drawn, drops it.
+   */
+  whenDrawn(act: () => void): void {
+    if (this.#valid) act();
+    else this.#heldUntilDrawn = act;
+  }
+
   #apply(dsl: string): void {
     this.#dsl = dsl;
     const parsed = parse(dsl);
@@ -141,6 +155,7 @@ export class DocumentSession {
     if (fatal) {
       // A held offset was into a text before this one: it means nothing here.
       this.#heldCursorOffset = null;
+      this.#heldUntilDrawn = null;
       this.#view.show(this.valid);
       return;
     }
@@ -153,6 +168,9 @@ export class DocumentSession {
         this.#heldCursorOffset = null;
         this.cursorMoved(offset);
       }
+      const held = this.#heldUntilDrawn;
+      this.#heldUntilDrawn = null;
+      held?.();
     };
     // A newer valid text supersedes any cursor offset held for an earlier pending layout.
     this.#heldCursorOffset = null;
