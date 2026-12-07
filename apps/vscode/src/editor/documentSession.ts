@@ -89,10 +89,13 @@ export class DocumentSession {
   }
 
   docChanged({ dsl, uri, version }: DocumentChange): void {
-    // The page may have drawn this very version already, from what the host put into it.
-    const drawn =
-      uri !== undefined && uri === this.#uri && version !== undefined && version === this.#version;
-    if (drawn) return;
+    // The page may have this very text already, from what the host put into it. The text decides,
+    // not the version: a file closed, changed on disk and opened again has the same URI and
+    // starts at version 1 again.
+    if (uri !== undefined && uri === this.#uri && dsl === this.#dsl) {
+      this.#version = version;
+      return;
+    }
     if (uri !== this.#uri) {
       this.#uri = uri;
       this.#planner.cancel();

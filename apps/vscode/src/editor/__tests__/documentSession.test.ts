@@ -66,14 +66,20 @@ describe('DocumentSession', () => {
     expect([session.uri, session.version]).toEqual(['file:///a.dav', 1]);
   });
 
-  it('ignores the version it has already drawn, and draws the next', () => {
+  it('ignores the text it has already drawn, and draws another even at a version it has seen', () => {
     const { session, told } = setup();
     session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
     told.length = 0;
-    session.docChanged({ dsl: `${SMALL}node c "C"\n`, uri: 'file:///a.dav', version: 1 });
+    session.docChanged({ dsl: SMALL, uri: 'file:///a.dav', version: 1 });
     expect(told).toEqual([]);
+    // A file closed, changed on disk and opened again starts at version 1 again.
+    session.docChanged({ dsl: `${SMALL}node c "C"\n`, uri: 'file:///a.dav', version: 1 });
+    expect(told).toEqual(['text ok', 'show 3 nodes']);
+    // A later version with the text already drawn, as after an edit and its undo: nothing is
+    // drawn again, and the version is kept.
     session.docChanged({ dsl: `${SMALL}node c "C"\n`, uri: 'file:///a.dav', version: 2 });
     expect(told).toEqual(['text ok', 'show 3 nodes']);
+    expect(session.version).toBe(2);
   });
 
   it('keeps the last diagram while the text cannot be drawn', () => {
