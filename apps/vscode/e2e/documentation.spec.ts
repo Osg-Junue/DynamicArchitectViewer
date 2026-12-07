@@ -85,6 +85,10 @@ test.describe('the documentation inside the preview', () => {
     await expect(page.getByTestId('doc-diagnostics').locator('tbody tr')).toHaveCount(
       DIAGNOSTIC_CODES.length,
     );
+    // `like`, a word of the language after the name of a group, is colored as one.
+    await expect(
+      page.getByTestId('doc-diagnostics').locator('.doc-tok-keyword', { hasText: /^like$/ }),
+    ).toHaveCount(2);
 
     await page.getByTestId('doc-nav-prompt').click();
     await expect(page.getByTestId('ai-prompt-textarea')).toHaveValue(/`static`/);

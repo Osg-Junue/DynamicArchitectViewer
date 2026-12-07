@@ -32,7 +32,8 @@ function tokenize(dsl: string, tree: SyntaxTree): Token[] {
       if (name === 'CodeLang') {
         return false;
       }
-      if (KEYWORDS.has(name) || name === 'code') {
+      // `code` and `like` are words of the language only where the grammar reads them as such.
+      if (KEYWORDS.has(name) || name === 'code' || name === 'like') {
         tokens.push({ from, to, kind: 'keyword' });
         return false;
       }
