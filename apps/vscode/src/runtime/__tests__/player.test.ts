@@ -554,6 +554,29 @@ step "Ends far apart, then close" {
     }
   });
 
+  it('plays the first step from the overview after a pause, at the first press', () => {
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const play = byTestId(container, 'btn-play');
+      const paused = () => byTestId(container, 'zone-hud').classList.contains('is-paused');
+      play.dispatch('click');
+      play.dispatch('click');
+      expect([player.isPlaying(), paused()]).toEqual([false, true]);
+
+      player.goTo(null);
+      play.dispatch('click');
+      expect([player.getStepIndex(), player.isPlaying(), paused()]).toEqual([0, true, false]);
+
+      // In a step, a press after a pause still resumes the step.
+      play.dispatch('click');
+      expect([player.getStepIndex(), player.isPlaying(), paused()]).toEqual([0, false, true]);
+      play.dispatch('click');
+      expect([player.getStepIndex(), player.isPlaying(), paused()]).toEqual([0, true, false]);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('ends Play all on a node click with reduced motion, and the button says so', () => {
     (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)',

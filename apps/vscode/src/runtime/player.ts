@@ -402,14 +402,15 @@ export class Player {
 
   /**
    * Freezes whatever plays, in place; otherwise starts `mode`, or resumes a frozen playback in
-   * `mode` from where it stopped.
+   * `mode` from where it stopped. The overview has nothing to resume: there `mode` starts from
+   * the first step, frozen or not.
    */
   #togglePlayback(mode: PlayMode): void {
     if (this.#data.document.steps.length === 0) return;
     this.#setMotionOff(false);
     if (this.isPlaying()) {
       this.#setPlayback(this.#playMode, true);
-    } else if (this.#paused) {
+    } else if (this.#paused && this.#stepIndex !== null) {
       this.#setPlayback(mode, false);
     } else {
       this.#setPlayback(mode, false);
