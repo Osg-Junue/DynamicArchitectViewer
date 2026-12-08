@@ -362,6 +362,27 @@ describe('Player step view cache', () => {
     }
   });
 
+  it('shows a step shown again with the scene drawn for it, set for the phase that plays', () => {
+    const { player } = mountPlayer();
+    try {
+      const drawn = () =>
+        ((player.getWorldElement() as unknown as FakeElement).children[0] as FakeElement)
+          .children[0];
+      const first = drawn();
+      const firstDom = sceneSnapshot(player);
+      player.next();
+      expect(drawn()).not.toBe(first);
+      player.prev();
+      expect(drawn()).toBe(first);
+      expect(sceneSnapshot(player)).toBe(firstDom);
+      // A new document is drawn anew.
+      player.update(makeData(EDITED_DSL));
+      expect(drawn()).not.toBe(first);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('keys the cache by showLabels so toggleLabels() never returns a stale view', () => {
     const resolveSpy = vi.mocked(scene.resolveView);
     const { player } = mountPlayer();

@@ -108,6 +108,13 @@ export class Player {
   #lastFrame = 0;
   #frame = 0;
   #targets: SceneTargets = { groups: [], flows: [], edgeLabels: [], stops: [] };
+  /**
+   * The scene drawn for each view, with its targets: a step shown again is not drawn anew. Its
+   * highlights are set again for the phase that plays, and a new document has new views.
+   */
+  readonly #scenes = new WeakMap<ResolvedView, { scene: SVGElement; targets: SceneTargets }>();
+  /** A step is being framed: a move of the camera to its packets would be framed over at once. */
+  #framing = false;
 
   readonly #camera: Camera;
   #userMoved = false;
@@ -551,8 +558,16 @@ export class Player {
     this.#view = view;
     this.#stepIndex = view.stepIndex;
     clear(this.#sceneLayer);
-    this.#sceneLayer.append(renderSvg(buildScene(this.#view, this.#data.icons)));
-    this.#targets = collectSceneTargets(this.#sceneLayer);
+    let drawn = this.#scenes.get(view);
+    if (!drawn) {
+      const scene = renderSvg(buildScene(view, this.#data.icons));
+      this.#sceneLayer.append(scene);
+      drawn = { scene, targets: collectSceneTargets(this.#sceneLayer) };
+      this.#scenes.set(view, drawn);
+    } else {
+      this.#sceneLayer.append(drawn.scene);
+    }
+    this.#targets = drawn.targets;
     this.#updateCameraOverlays();
     this.#minimap.showStep(this.#view);
     if (!opts.keepPhase) this.#holdFrame = false;
@@ -562,9 +577,12 @@ export class Player {
       this.#pinned = false;
     }
     this.#pace(0);
+    const framing = !opts.keepPhase && !this.#followAnim && !this.#userMoved;
+    this.#framing = framing;
     this.#renderPackets();
+    this.#framing = false;
     this.#updateDock();
-    if (!opts.keepPhase && !this.#followAnim && !this.#userMoved) this.#frameStep(true);
+    if (framing) this.#frameStep(true);
     this.#ensureLoop();
   }
 
@@ -590,7 +608,13 @@ export class Player {
     }
     syncPhaseHighlights(this.#targets, phases, this.#phase, stopped, this.#pinned);
     if (this.#followAnim) this.#focusCurrentPhase(!stopped);
-    else if (!stopped && !this.#userMoved && !this.#holdFrame && !this.#fixedFrame) {
+    else if (
+      !stopped &&
+      !this.#userMoved &&
+      !this.#holdFrame &&
+      !this.#fixedFrame &&
+      !this.#framing
+    ) {
       const frame = calmMove(
         this.#camera.viewSize,
         this.#data.layout,
