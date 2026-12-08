@@ -81,6 +81,9 @@ function planOf(values: {
   if (values.out !== undefined && values['out-dir'] !== undefined) {
     throw new UsageError('--out and --out-dir cannot be given together');
   }
+  // An empty name names nothing: --out-dir "" wrote into the working directory.
+  if (values.out === '') throw new UsageError('--out takes the name of a file, not ""');
+  if (values['out-dir'] === '') throw new UsageError('--out-dir takes a directory, not ""');
   return {
     format,
     camera: oneOf('camera', values.camera, ['follow', 'whole'], 'follow'),
@@ -224,12 +227,17 @@ async function rendered(
   return render(text, document, plan);
 }
 
-/** What is on disk, with the line endings a checkout may have changed set back. */
+/**
+ * What is on disk, with the line endings a checkout may have changed set back; `null` where there
+ * is no such file. A target that cannot be read, as a directory of that name, is no missing file:
+ * it throws, and is reported as a file that cannot be read.
+ */
 function readExisting(target: string): string | null {
   try {
     return readFileSync(target, 'utf8').replace(/\r\n/g, '\n');
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+    throw new Error(`${target} cannot be read: ${errorMessage(error)}`);
   }
 }
 

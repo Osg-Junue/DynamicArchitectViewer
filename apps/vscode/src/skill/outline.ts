@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { parse } from '../dsl';
 import { synthesizedConnections } from '../model/connections';
 import { normalizeCodeIndent } from '../model/text';
@@ -12,7 +12,7 @@ import {
   type LineStyle,
   packetNumber,
 } from '../model/types';
-import { diagnosticLine, oneLine } from './lines';
+import { diagnosticLine, oneLine, readDav } from './lines';
 
 /**
  * The outline bundled with the reading skill: what a `.dav` file says, worked out by the
@@ -21,7 +21,7 @@ import { diagnosticLine, oneLine } from './lines';
  * that part, so that the agent can keep to explaining.
  */
 
-const USAGE = 'Usage: node dav-outline.mjs [--json] <file.dav>';
+export const OUTLINE_SCRIPT_USAGE = 'Usage: node dav-outline.mjs [--json] [--] <file.dav>';
 
 const EXIT_OK = 0;
 const EXIT_ERRORS = 1;
@@ -359,23 +359,35 @@ function render(file: string, doc: DavDocument, outline: Outline): string {
   return `${lines.map(oneLine).join('\n')}\n`;
 }
 
-/** Prints the outline of the file in its arguments and returns the exit code. `usage` names the command. */
-export function runOutline(args: readonly string[], usage = USAGE): number {
-  if (args.includes('--help') || args.includes('-h')) {
-    console.log(usage);
+/**
+ * Prints the outline of the file in its arguments and returns the exit code. `usage`, `help` and
+ * `files` are as for `runCheck`, and the arguments are read the same way: `--` ends the options.
+ */
+export function runOutline(
+  args: readonly string[],
+  usage = OUTLINE_SCRIPT_USAGE,
+  help = usage,
+  files: (names: string[]) => string[] = (names) => names,
+): number {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+  });
+  if (values.help) {
+    console.log(help);
     return EXIT_OK;
   }
-  const files = args.filter((arg) => arg !== '--json');
-  const [file] = files;
-  if (files.length !== 1 || !file || file.startsWith('-')) {
+  const named = files(positionals);
+  const [file] = named;
+  if (named.length !== 1 || file === undefined) {
     console.error(usage);
     return EXIT_USAGE;
   }
 
   let text: string;
   try {
-    // VS Code ignores a byte order mark, and some shells write one.
-    text = readFileSync(file, 'utf8').replace(/^﻿/, '');
+    text = readDav(file);
   } catch (error) {
     console.error(`${file}: ${error instanceof Error ? error.message : String(error)}`);
     return EXIT_USAGE;
@@ -383,9 +395,7 @@ export function runOutline(args: readonly string[], usage = USAGE): number {
 
   const { document, diagnostics } = parse(text);
   const outline = outlineOf(document);
-  console.log(
-    args.includes('--json') ? JSON.stringify(outline, null, 2) : render(file, document, outline),
-  );
+  console.log(values.json ? JSON.stringify(outline, null, 2) : render(file, document, outline));
   // The outline still describes what could be read; the reader should know it may be partial.
   const errors = diagnostics.filter((d) => d.severity === 'error');
   for (const d of errors) console.error(diagnosticLine(file, text, d));

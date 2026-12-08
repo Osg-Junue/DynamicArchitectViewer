@@ -10,6 +10,7 @@ import {
   packetsOnScreen,
   type ResolvedView,
   resolveView,
+  stepFrame,
   stillDiagramFrame,
   visibleWorld,
   wholeDiagramFrame,
@@ -185,5 +186,55 @@ step "Run" {
     expect(rectContains(whole, railBox(loop.path))).toBe(true);
     // Whatever the still picture of the step frames, the whole frame holds too.
     expect(rectContains(whole, stillDiagramFrame(layout, view).rect)).toBe(true);
+  });
+});
+
+describe('the frame of a step', () => {
+  it('holds the rails the step draws and their labels, and the camera a playing rail', () => {
+    const { layout, view } = stepOf(
+      `title "frame"
+node a "Client"
+node b "Gateway"
+step "Run" {
+  animate a --> b : "call"
+  static b --> a : "audit trail of every call, kept"
+}
+`,
+      0,
+    );
+    const a = need(layout.nodes.a, 'a');
+    const b = need(layout.nodes.b, 'b');
+    // A rail from a to b that runs far round other boxes, above and to the left.
+    const far = { x: Math.min(a.x, b.x) - 2000, y: Math.min(a.y, b.y) - 1200 };
+    const from = { x: a.x + a.width / 2, y: a.y };
+    const to = { x: b.x + b.width / 2, y: b.y };
+    const detour = {
+      points: [
+        from,
+        { x: from.x, y: far.y },
+        far,
+        { x: far.x, y: to.y - 40 },
+        { x: to.x, y: to.y - 40 },
+        to,
+      ],
+    };
+    const edge = need(view.edges[0], 'edge');
+    const drawn = { ...view, edges: [{ ...edge, path: detour }, ...view.edges.slice(1)] };
+    const frame = stepFrame(CANVAS, layout, drawn).rect;
+    expect(rectContains(frame, railBox(detour))).toBe(true);
+    for (const e of drawn.edges) {
+      if (e.label && e.labelAt)
+        expect(rectContains(frame, edgeLabelArea(e.label, e.labelAt))).toBe(true);
+    }
+    // While the step plays: both nodes on screen, the packet's rail far off it.
+    const packet = { ...need(view.phases[0]?.[0], 'packet'), path: detour };
+    const ends = {
+      x: Math.min(a.x, b.x) - 100,
+      y: Math.min(a.y, b.y) - 100,
+      width: Math.max(a.x + a.width, b.x + b.width) - Math.min(a.x, b.x) + 200,
+      height: Math.max(a.y + a.height, b.y + b.height) - Math.min(a.y, b.y) + 200,
+    };
+    const held = framePose(CANVAS, { rect: ends, maxZoom: 1 });
+    expect(packetsOnScreen(layout, [packet], visibleWorld(CANVAS, held))).toBe(false);
   });
 });

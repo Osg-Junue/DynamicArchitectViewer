@@ -362,6 +362,27 @@ describe('Player step view cache', () => {
     }
   });
 
+  it('shows a step shown again with the scene drawn for it, set for the phase that plays', () => {
+    const { player } = mountPlayer();
+    try {
+      const drawn = () =>
+        ((player.getWorldElement() as unknown as FakeElement).children[0] as FakeElement)
+          .children[0];
+      const first = drawn();
+      const firstDom = sceneSnapshot(player);
+      player.next();
+      expect(drawn()).not.toBe(first);
+      player.prev();
+      expect(drawn()).toBe(first);
+      expect(sceneSnapshot(player)).toBe(firstDom);
+      // A new document is drawn anew.
+      player.update(makeData(EDITED_DSL));
+      expect(drawn()).not.toBe(first);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('keys the cache by showLabels so toggleLabels() never returns a stale view', () => {
     const resolveSpy = vi.mocked(scene.resolveView);
     const { player } = mountPlayer();
@@ -549,6 +570,66 @@ step "Ends far apart, then close" {
       if (!own) throw new Error('no frame');
       expect(zoom()).toBeCloseTo(scene.framePose(canvas, own).zoom, 3);
       expect(zoom()).toBeGreaterThanOrEqual(0.6);
+    } finally {
+      player.destroy();
+    }
+  });
+
+  it('plays the first step from the overview after a pause, at the first press', () => {
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const play = byTestId(container, 'btn-play');
+      const paused = () => byTestId(container, 'zone-hud').classList.contains('is-paused');
+      play.dispatch('click');
+      play.dispatch('click');
+      expect([player.isPlaying(), paused()]).toEqual([false, true]);
+
+      player.goTo(null);
+      play.dispatch('click');
+      expect([player.getStepIndex(), player.isPlaying(), paused()]).toEqual([0, true, false]);
+
+      // In a step, a press after a pause still resumes the step.
+      play.dispatch('click');
+      expect([player.getStepIndex(), player.isPlaying(), paused()]).toEqual([0, false, true]);
+      play.dispatch('click');
+      expect([player.getStepIndex(), player.isPlaying(), paused()]).toEqual([0, true, false]);
+    } finally {
+      player.destroy();
+    }
+  });
+
+  it('plays the steps one after another with reduced motion, and pauses and resumes them', () => {
+    (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    });
+    const frames: Array<(now: number) => void> = [];
+    (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: (now: number) => void) =>
+      frames.push(cb);
+    let now = performance.now();
+    /** Runs the frames for `ms`, 50 ms apart. */
+    const run = (ms: number) => {
+      for (let t = 0; t < ms && frames.length > 0; t += 50) {
+        now += 50;
+        frames.shift()?.(now);
+      }
+    };
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const play = byTestId(container, 'btn-play');
+      expect([play.disabled, play.title]).toEqual([false, 'Play all steps']);
+      play.dispatch('click');
+      expect(player.isPlaying()).toBe(true);
+      run(1500);
+      expect(player.getStepIndex()).toBe(1);
+      // Paused, it stays on its step; resumed, it goes on to the next.
+      play.dispatch('click');
+      expect(player.isPlaying()).toBe(false);
+      run(3000);
+      expect(player.getStepIndex()).toBe(1);
+      play.dispatch('click');
+      expect(player.isPlaying()).toBe(true);
+      run(800);
+      expect(player.getStepIndex()).toBe(2);
     } finally {
       player.destroy();
     }

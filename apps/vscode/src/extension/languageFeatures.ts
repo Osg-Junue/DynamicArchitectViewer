@@ -5,10 +5,34 @@ import {
   type Diagnostic as DavDiagnostic,
   format,
   formatDiagnostic,
+  type ParseResult,
   parse,
 } from '../dsl';
 import { LANGUAGE_ID, toRange } from './documents';
 import { t, uiLocale } from './locale';
+
+/**
+ * The parse of each open document at its version: its diagnostics, its outline and its
+ * completions read the text once for each edit. Dropped when the document closes, as a file
+ * opened again can start at the same version with other text.
+ */
+interface Read {
+  version: number;
+  /** The length of the text read. */
+  length: number;
+  parsed: ParseResult;
+}
+const parses = new Map<string, Read>();
+
+function readOf(doc: vscode.TextDocument): Read {
+  const key = doc.uri.toString();
+  const kept = parses.get(key);
+  if (kept && kept.version === doc.version) return kept;
+  const text = doc.getText();
+  const read = { version: doc.version, length: text.length, parsed: parse(text) };
+  parses.set(key, read);
+  return read;
+}
 
 function toVsDiagnostic(
   doc: vscode.TextDocument,
@@ -59,7 +83,13 @@ function provideCompletions(
   // A trigger character offers what the statement expects there; the full list of statements
   // on an empty spot waits until the reader asks for it, or it would open after every space.
   const explicit = context.triggerKind === vscode.CompletionTriggerKind.Invoke;
-  const result = computeCompletions(text, doc.offsetAt(position), explicit, uiLocale());
+  const result = computeCompletions(
+    text,
+    doc.offsetAt(position),
+    explicit,
+    uiLocale(),
+    () => readOf(doc).parsed,
+  );
   if (!result) return undefined;
   const replaceRange = toRange(doc, result.from, result.to, text.length);
   return result.items.map((item) => {
@@ -80,18 +110,18 @@ function provideFormattingEdits(doc: vscode.TextDocument): vscode.TextEdit[] {
 }
 
 function provideDocumentSymbols(doc: vscode.TextDocument): vscode.DocumentSymbol[] {
-  const text = doc.getText();
-  const { document: model, sourceMap } = parse(text);
+  const {
+    length,
+    parsed: { document: model, sourceMap },
+  } = readOf(doc);
   const declared = (
     { id, label }: { id: string; label: string },
     kind: vscode.SymbolKind,
   ): vscode.DocumentSymbol[] => {
     const src = sourceMap.elements.get(id);
     if (!src) return [];
-    const range = toRange(doc, src.from, src.to, text.length);
-    const selRange = src.idRange
-      ? toRange(doc, src.idRange.from, src.idRange.to, text.length)
-      : range;
+    const range = toRange(doc, src.from, src.to, length);
+    const selRange = src.idRange ? toRange(doc, src.idRange.from, src.idRange.to, length) : range;
     return [new vscode.DocumentSymbol(id, label, kind, range, selRange)];
   };
   // Groups hold their nodes and nested groups, as they do in the diagram.
@@ -112,7 +142,7 @@ function provideDocumentSymbols(doc: vscode.TextDocument): vscode.DocumentSymbol
   model.steps.forEach((s, idx) => {
     const src = sourceMap.steps[idx];
     if (!src) return;
-    const range = toRange(doc, src.from, src.to, text.length);
+    const range = toRange(doc, src.from, src.to, length);
     symbols.push(
       new vscode.DocumentSymbol(
         `${t('ステップ', 'Step')} ${idx + 1}: ${s.title}`,
@@ -133,12 +163,14 @@ export function registerLanguageFeatures(context: vscode.ExtensionContext): void
 
   const refreshDiagnostics = (doc: vscode.TextDocument): DavDiagnostic[] => {
     if (doc.languageId !== LANGUAGE_ID) return [];
-    const text = doc.getText();
-    const { diagnostics: parsed } = parse(text);
+    const {
+      length,
+      parsed: { diagnostics: parsed },
+    } = readOf(doc);
     latestDiagnostics.set(doc.uri.toString(), parsed);
     diagnostics.set(
       doc.uri,
-      parsed.map((d) => toVsDiagnostic(doc, d, text.length)),
+      parsed.map((d) => toVsDiagnostic(doc, d, length)),
     );
     return parsed;
   };
@@ -165,11 +197,14 @@ export function registerLanguageFeatures(context: vscode.ExtensionContext): void
       refreshDiagnostics(doc);
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
+      // Saving, or the editor marking the text changed, changes no text: nothing to read again.
+      if (e.contentChanges.length === 0) return;
       refreshDiagnostics(e.document);
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       diagnostics.delete(doc.uri);
       latestDiagnostics.delete(doc.uri.toString());
+      parses.delete(doc.uri.toString());
     }),
     // Quick Fix CodeActionProvider for diagnostics with suggestions
     vscode.languages.registerCodeActionsProvider(

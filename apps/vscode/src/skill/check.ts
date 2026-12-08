@@ -1,9 +1,10 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
 import { format, parse } from '../dsl';
 import { synthesizedConnections } from '../model/connections';
 import { layoutMap } from './layoutMap';
 import { layoutReport } from './layoutReport';
-import { diagnosticLine, oneLine } from './lines';
+import { diagnosticLine, oneLine, readDav } from './lines';
 import { reviewDetail } from './review';
 
 /**
@@ -13,8 +14,8 @@ import { reviewDetail } from './review';
  * `--map` it says which node is where.
  */
 
-const USAGE = 'Usage: node dav-check.mjs [--write] [--detail] [--map] <file.dav>...';
-const FLAGS = ['--write', '--detail', '--map'];
+export const CHECK_SCRIPT_USAGE =
+  'Usage: node dav-check.mjs [--write] [--detail] [--map] [--] <file.dav>...';
 
 const EXIT_OK = 0;
 const EXIT_DIAGNOSTICS = 1;
@@ -22,8 +23,7 @@ const EXIT_USAGE = 2;
 
 /** Prints the result for one file, and returns whether nothing was reported. */
 function checkFile(file: string, write: boolean, detail: boolean, map: boolean): boolean {
-  // VS Code ignores a byte order mark, and some shells write one.
-  let text = readFileSync(file, 'utf8').replace(/^﻿/, '');
+  let text = readDav(file);
   if (write) {
     const formatted = format(text);
     if (formatted !== text) {
@@ -58,24 +58,45 @@ function checkFile(file: string, write: boolean, detail: boolean, map: boolean):
   return diagnostics.length === 0 && hints.length === 0;
 }
 
-/** Runs the checker on its arguments and returns the exit code. `usage` names the command. */
-export function runCheck(args: readonly string[], usage = USAGE): number {
-  if (args.includes('--help') || args.includes('-h')) {
-    console.log(usage);
+/**
+ * Runs the checker on its arguments and returns the exit code. `usage` and `help` are what the
+ * command that runs it shows, and `files` gives the files the names after the options stand for
+ * (the command line expands a pattern). The arguments are read as `node:util` reads them: `--`
+ * ends the options, so that a file after it may start with a dash; an option the checker does
+ * not have throws.
+ */
+export function runCheck(
+  args: readonly string[],
+  usage = CHECK_SCRIPT_USAGE,
+  help = usage,
+  files: (names: string[]) => string[] = (names) => names,
+): number {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    allowPositionals: true,
+    options: {
+      write: { type: 'boolean' },
+      detail: { type: 'boolean' },
+      map: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.help) {
+    console.log(help);
     return EXIT_OK;
   }
-  const files = args.filter((arg) => !FLAGS.includes(arg));
-  if (files.length === 0 || files.some((file) => file.startsWith('-'))) {
+  const named = files(positionals);
+  if (named.length === 0) {
     console.error(usage);
     return EXIT_USAGE;
   }
 
   let clean = true;
   let unread = false;
-  for (const file of files) {
+  for (const file of named) {
     try {
-      const given = (flag: string) => args.includes(flag);
-      if (!checkFile(file, given('--write'), given('--detail'), given('--map'))) clean = false;
+      const { write = false, detail = false, map = false } = values;
+      if (!checkFile(file, write, detail, map)) clean = false;
     } catch (error) {
       // The other files are still checked: one that cannot be read hides nothing of theirs.
       console.error(`${file}: ${error instanceof Error ? error.message : String(error)}`);

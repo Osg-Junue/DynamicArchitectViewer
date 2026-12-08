@@ -16,8 +16,11 @@
  * groups are copies; so the likes are judged again with the copies the last judgment made, until
  * it makes the same ones, starting from every group with a `like` that names no group above or
  * below it. A copy written after a `like` that names a group inside it counts too. Where the
- * refusals turn in a circle and no judgment settles, the judgment kept is one in which no like
- * holds inside a copy, nor names a group inside one (`judgeLikes`).
+ * refusals turn in a circle, as `a like b1` and `b like a1` with `a1` in `a` and `b1` in `b`, no
+ * judgment settles that way: there the like of the circle written first holds, and refuses the
+ * others it can; a like left that no copy refuses, but that would refuse a like that holds, closes
+ * the circle and is refused as one (`judgeLikes`). Every judgment returned settles: the copies it
+ * names in its refusals are the groups whose likes hold.
  */
 
 export type LikeRefusalReason = 'relation' | 'inside-copy' | 'target-in-copy' | 'circle';
@@ -90,43 +93,77 @@ export function judgeLikes(
     return false;
   };
 
+  /** Likes refused as closing a circle where refusals turn in one (below). */
+  const closing = new Set<number>();
   const judge = (): Array<LikeRefusal | undefined> => {
     kept.clear();
-    return likes.map((like): LikeRefusal | undefined => {
+    return likes.map((like, at): LikeRefusal | undefined => {
       if (related(like)) return { reason: 'relation' };
       const holder = copyAround(like.id);
       if (holder !== undefined) return { reason: 'inside-copy', copy: holder };
       const targetHolder = copyAround(like.target);
       if (targetHolder !== undefined) return { reason: 'target-in-copy', copy: targetHolder };
-      if (restsOn(like.target, like.id)) return { reason: 'circle' };
+      if (closing.has(at) || restsOn(like.target, like.id)) return { reason: 'circle' };
       kept.set(like.id, like.target);
       return undefined;
     });
   };
-  const within = (x: ReadonlySet<string>, y: ReadonlySet<string>): boolean =>
-    [...x].every((id) => y.has(id));
-  const every = copies;
-  const tried: Array<Set<string>> = [];
+  const settled = (): boolean =>
+    kept.size === copies.size && [...kept.keys()].every((id) => copies.has(id));
   let refusals = judge();
-  for (let round = 0; ; round++) {
-    const now = new Set(kept.keys());
-    if (now.size === copies.size && within(now, copies)) return refusals;
-    tried.push(copies);
-    if (round >= likes.length) break;
-    copies = now;
+  for (let round = 0; round < likes.length; round++) {
+    if (settled()) return refusals;
+    copies = new Set(kept.keys());
     refusals = judge();
   }
+  if (settled()) return refusals;
+
   // Refusals that turn in a circle settle on no judgment: likes that each make a group a copy
-  // that refuses another of them (one inside a copy, one naming a group inside a copy), so that
-  // taking one set of copies keeps the other likes and taking those refuses the first. Then the
-  // judgment is the one made with the most copies of those tried whose kept likes are all among
-  // the copies it took, so that no like holds inside a group whose like holds, nor names a group
-  // inside one; where there is none, every group with a `like` is taken for a copy.
-  for (const c of [...tried].sort((p, q) => q.size - p.size)) {
-    copies = c;
+  // that refuses another of them, as `a like b1` and `b like a1` with `a1` in `a` and `b1` in `b`:
+  // taking one set of copies keeps the other likes, and taking those refuses the first. There the
+  // likes are decided one by one: a like holds where every like that could refuse it (by making a
+  // copy around it or around the group it names) is refused, and is refused where one of them
+  // holds. Where only circles are left open, the first like written of them holds, and those that
+  // would refuse it are refused. A like then refused by no copy that holds, but that would refuse
+  // one that holds, as the third of three likes that turn so, closes a circle: it is refused as one,
+  // and the likes are decided again.
+  const refusers = likes.map((like) =>
+    likes.flatMap((other, at) =>
+      !related(other) &&
+      other.id !== like.id &&
+      (isAncestor(other.id, like.id) || isAncestor(other.id, like.target))
+        ? [at]
+        : [],
+    ),
+  );
+  for (;;) {
+    /** 1: holds, -1: refused, 0: open. */
+    const state = likes.map((like, at): number => (related(like) || closing.has(at) ? -1 : 0));
+    const decide = (): void => {
+      for (let changed = true; changed; ) {
+        changed = false;
+        state.forEach((s, at) => {
+          if (s !== 0) return;
+          const by = (refusers[at] as number[]).map((other) => state[other]);
+          if (by.includes(1)) state[at] = -1;
+          else if (by.every((t) => t === -1)) state[at] = 1;
+          else return;
+          changed = true;
+        });
+      }
+    };
+    decide();
+    for (let open = state.indexOf(0); open >= 0; open = state.indexOf(0)) {
+      state[open] = 1;
+      for (const other of refusers[open] as number[]) if (state[other] === 0) state[other] = -1;
+      decide();
+    }
+    copies = new Set(likes.filter((_, at) => state[at] === 1).map((like) => like.id));
     refusals = judge();
-    if (within(new Set(kept.keys()), copies)) return refusals;
+    if (settled()) return refusals;
+    // Each round refuses one like more as closing a circle, so this ends.
+    refusals.forEach((refusal, at) => {
+      if (refusal === undefined ? state[at] !== 1 : refusal.reason === 'circle') closing.add(at);
+    });
   }
-  copies = every;
-  return judge();
 }

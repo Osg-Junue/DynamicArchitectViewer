@@ -70,7 +70,7 @@ export async function exportHtml(dsl: string, options: ExportOptions = {}): Prom
 
   assertSafeInline(runtimeScript, 'runtime script');
   assertSafeInline(PAGE_STYLES, 'styles');
-  const [scriptHash, styleHash] = await Promise.all([sha256(runtimeScript), sha256(PAGE_STYLES)]);
+  const [scriptHash, styleHash] = await pageHashes(runtimeScript, PAGE_STYLES);
   const csp = [
     "default-src 'none'",
     `script-src 'sha256-${scriptHash}'`,
@@ -105,6 +105,21 @@ function assertSafeInline(content: string, what: string): void {
   if (/<\/(script|style)/i.test(content) || content.includes('<!--')) {
     throw new Error(`Inline ${what} contains a sequence that would break out of its element`);
   }
+}
+
+/** The hashes of the player and its styles, which are the same for every export. */
+let hashes: { script: string; style: string; both: Promise<[string, string]> } | undefined;
+
+function pageHashes(script: string, style: string): Promise<[string, string]> {
+  if (hashes?.script !== script || hashes.style !== style) {
+    const both = Promise.all([sha256(script), sha256(style)]);
+    hashes = { script, style, both };
+    // A hash that failed is worked out again next time.
+    both.catch(() => {
+      if (hashes?.both === both) hashes = undefined;
+    });
+  }
+  return hashes.both;
 }
 
 async function sha256(content: string): Promise<string> {

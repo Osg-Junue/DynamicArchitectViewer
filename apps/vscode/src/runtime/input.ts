@@ -13,6 +13,9 @@ export function bindPointer(viewport: HTMLElement, svgEl: SVGSVGElement, on: Poi
   };
   const move = (e: PointerEvent) => {
     if (!drag || drag.id !== e.pointerId) return;
+    // A press let go outside the canvas before the drag took the pointer never comes up here:
+    // a move with no button down ends it, as the release would have.
+    if ((e.buttons & 1) === 0) return up(e);
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
     if (!drag.captured) {

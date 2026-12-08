@@ -109,10 +109,14 @@ export class StepDock {
   ): void {
     const fill = stepIndex === null ? undefined : this.#tickFills[stepIndex];
     if (!fill) return;
-    const total = phaseDurations.reduce((sum, ms) => sum + ms, 0);
-    const done =
-      phaseDurations.slice(0, phase).reduce((sum, ms) => sum + ms, 0) +
-      Math.min(elapsed, phaseDurations[phase] ?? 0);
+    // Summed in place: this runs every frame.
+    let total = 0;
+    let done = 0;
+    phaseDurations.forEach((ms, i) => {
+      total += ms;
+      if (i < phase) done += ms;
+    });
+    done += Math.min(elapsed, phaseDurations[phase] ?? 0);
     const progress = total === 0 || stopped ? 1 : Math.min(1, done / total);
     fill.style.transform = `scaleX(${progress.toFixed(3)})`;
   }

@@ -170,17 +170,20 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   };
 
   const dag: number[][] = Array.from({ length: n }, () => []);
+  /** The boxes each search of `reach` has met, by the number of the search: no array per line. */
+  const met = new Int32Array(n);
+  let search = 0;
   const reach = (a: number, b: number): boolean => {
     if (a === b) return true;
-    const seen = new Uint8Array(n);
+    search++;
     const st = [a];
-    seen[a] = 1;
+    met[a] = search;
     while (st.length > 0) {
       const x = st.pop() as number;
       for (const y of dag[x] as number[]) {
         if (y === b) return true;
-        if (!seen[y]) {
-          seen[y] = 1;
+        if (met[y] !== search) {
+          met[y] = search;
           st.push(y);
         }
       }

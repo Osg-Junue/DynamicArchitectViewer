@@ -116,21 +116,26 @@ export function networkSimplex(
   }
   if (size < nv) return x;
 
-  const par = new Int32Array(nv);
-  const parEdge = new Int32Array(nv);
+  // The tree, rooted at node 0: each node's parent and the edge to it, and the range of post-order
+  // numbers of its subtree (low..lim), with the nodes in that order (`post`). The cut value of each
+  // tree edge is kept on the edge. A pivot changes them only between the ends of the edge that
+  // enters and their lowest common ancestor (Gansner et al.), so they are updated there, and the
+  // choices are those of building them anew.
+  const par = new Int32Array(nv).fill(-1);
+  const parEdge = new Int32Array(nv).fill(-1);
   const low = new Int32Array(nv);
   const lim = new Int32Array(nv);
   const post = new Int32Array(nv);
-  const cut = new Float64Array(nv);
-  const rebuild = (): void => {
-    // Iterative DFS over tree edges from node 0: parents, post-order numbers, positions.
-    par.fill(-1);
-    parEdge.fill(-1);
-    let counter = 1;
-    let pi = 0;
-    const stV: number[] = [0];
-    const stK: number[] = [start[0] as number];
-    low[0] = 1;
+  const cut = new Float64Array(m);
+  /**
+   * Depth-first over the tree edges below `root`, numbering from `first`: parents, ranges and
+   * positions, each node where the tight edge from its parent puts it. Returns the next number.
+   */
+  const ranges = (root: number, first: number): number => {
+    let counter = first;
+    const stV: number[] = [root];
+    const stK: number[] = [start[root] as number];
+    low[root] = first;
     while (stV.length > 0) {
       const v = stV[stV.length - 1] as number;
       let k = stK[stK.length - 1] as number;
@@ -138,10 +143,8 @@ export function networkSimplex(
       while (k < (start[v + 1] as number)) {
         const e = inc[k] as number;
         k++;
-        if (!treeEdge[e]) continue;
+        if (!treeEdge[e] || e === parEdge[v]) continue;
         const o = tail[e] === v ? (head[e] as number) : (tail[e] as number);
-        if (o === par[v] && e === parEdge[v]) continue;
-        if (par[o] !== -1 || o === 0) continue;
         par[o] = v;
         parEdge[o] = e;
         x[o] =
@@ -156,73 +159,104 @@ export function networkSimplex(
         break;
       }
       if (pushed) continue;
-      lim[v] = counter++;
-      post[pi++] = v;
+      lim[v] = counter;
+      post[counter - 1] = v;
+      counter++;
       stV.pop();
       stK.pop();
     }
-    // Cut values in post-order.
-    for (let i = 0; i < pi; i++) {
-      const c = post[i] as number;
-      if (c === 0) continue;
-      const te = parEdge[c] as number;
-      const childIsTail = tail[te] === c;
-      let cv = weight[te] as number;
-      for (let k = start[c] as number; k < (start[c + 1] as number); k++) {
-        const e = inc[k] as number;
-        if (e === te) continue;
-        const isOut = tail[e] === c;
-        const o = isOut ? (head[e] as number) : (tail[e] as number);
-        const pointsToHead = isOut === childIsTail;
-        cv += pointsToHead ? (weight[e] as number) : -(weight[e] as number);
-        if (treeEdge[e] && par[o] === c && parEdge[o] === e) {
-          const oc = cut[o] as number;
-          cv += pointsToHead ? -oc : oc;
-        }
-      }
-      cut[c] = cv;
-    }
+    return counter;
   };
-  rebuild();
+  ranges(0, 1);
+  // Cut values in post-order.
+  for (let i = 0; i < nv; i++) {
+    const c = post[i] as number;
+    if (c === 0) continue;
+    const te = parEdge[c] as number;
+    const childIsTail = tail[te] === c;
+    let cv = weight[te] as number;
+    for (let k = start[c] as number; k < (start[c + 1] as number); k++) {
+      const e = inc[k] as number;
+      if (e === te) continue;
+      const isOut = tail[e] === c;
+      const o = isOut ? (head[e] as number) : (tail[e] as number);
+      const pointsToHead = isOut === childIsTail;
+      cv += pointsToHead ? (weight[e] as number) : -(weight[e] as number);
+      if (treeEdge[e] && par[o] === c && parEdge[o] === e) {
+        const oc = cut[e] as number;
+        cv += pointsToHead ? -oc : oc;
+      }
+    }
+    cut[te] = cv;
+  }
   const isDesc = (v: number, root: number): boolean =>
     (low[root] as number) <= (lim[v] as number) && (lim[v] as number) <= (lim[root] as number);
+  /**
+   * Adds `value` to the cut values of the tree edges from `v` up to the first node above both `v`
+   * and `w`, with the sign of each edge's direction (`dir` for an edge pointing up); returns that
+   * node.
+   */
+  const cutsUp = (v: number, w: number, value: number, dir: boolean): number => {
+    let u = v;
+    while (!isDesc(w, u)) {
+      const e = parEdge[u] as number;
+      if ((tail[e] === u) === dir) cut[e] = (cut[e] as number) + value;
+      else cut[e] = (cut[e] as number) - value;
+      u = par[u] as number;
+    }
+    return u;
+  };
   for (let iter = 0; iter < maxIter; iter++) {
     let leave = -1;
     for (let c = 1; c < nv; c++) {
-      if ((cut[c] as number) < -1e-9) {
+      if ((cut[parEdge[c] as number] as number) < -1e-9) {
         leave = c;
         break;
       }
     }
     if (leave < 0) break;
     const te = parEdge[leave] as number;
-    const v = tail[te] as number;
-    const w = head[te] as number;
-    let tailLabel = v;
-    let flip = false;
-    if ((lim[v] as number) > (lim[w] as number)) {
-      tailLabel = w;
-      flip = true;
-    }
+    // `leave` is the child end of the edge: its subtree is one side of the cut. The edge that
+    // enters goes from the side of the edge's head to the side of its tail, of least slack, the
+    // first of those written where several have it. The edges across the cut are found from the
+    // smaller side.
+    const flip = head[te] === leave;
+    const inside = (lim[leave] as number) - (low[leave] as number) + 1;
+    const fromInside = 2 * inside <= nv;
     let enter = -1;
     let bestSlack = Number.POSITIVE_INFINITY;
-    for (let e = 0; e < m; e++) {
-      if (treeEdge[e]) continue;
-      if (
-        flip === isDesc(tail[e] as number, tailLabel) &&
-        flip !== isDesc(head[e] as number, tailLabel)
-      ) {
-        const s = slack(e);
-        if (s < bestSlack) {
-          bestSlack = s;
-          enter = e;
+    const lo = fromInside ? (low[leave] as number) : 1;
+    const hi = fromInside ? (lim[leave] as number) : nv;
+    for (let at = lo; at <= hi; at++) {
+      if (!fromInside && at === (low[leave] as number)) {
+        at = lim[leave] as number;
+        continue;
+      }
+      const u = post[at - 1] as number;
+      for (let k = start[u] as number; k < (start[u + 1] as number); k++) {
+        const e = inc[k] as number;
+        if (treeEdge[e]) continue;
+        if (
+          flip === isDesc(tail[e] as number, leave) &&
+          flip !== isDesc(head[e] as number, leave)
+        ) {
+          const s = slack(e);
+          if (s < bestSlack || (s === bestSlack && e < enter)) {
+            bestSlack = s;
+            enter = e;
+          }
         }
       }
     }
     if (enter < 0) break;
+    const value = cut[te] as number;
+    const lca = cutsUp(tail[enter] as number, head[enter] as number, value, true);
+    cutsUp(head[enter] as number, tail[enter] as number, value, false);
+    cut[enter] = -value;
+    cut[te] = 0;
     treeEdge[te] = 0;
     treeEdge[enter] = 1;
-    rebuild();
+    ranges(lca, low[lca] as number);
   }
   let min = Number.POSITIVE_INFINITY;
   for (let i = 0; i < nv; i++) if ((x[i] as number) < min) min = x[i] as number;

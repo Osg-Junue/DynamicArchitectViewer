@@ -108,6 +108,13 @@ export class Player {
   #lastFrame = 0;
   #frame = 0;
   #targets: SceneTargets = { groups: [], flows: [], edgeLabels: [], stops: [] };
+  /**
+   * The scene drawn for each view, with its targets: a step shown again is not drawn anew. Its
+   * highlights are set again for the phase that plays, and a new document has new views.
+   */
+  readonly #scenes = new WeakMap<ResolvedView, { scene: SVGElement; targets: SceneTargets }>();
+  /** A step is being framed: a move of the camera to its packets would be framed over at once. */
+  #framing = false;
 
   readonly #camera: Camera;
   #userMoved = false;
@@ -391,7 +398,8 @@ export class Player {
    * Plays a mode chosen in the menu. A playback under way carries on from where it is in the new
    * mode; a paused one resumes. The play button itself always plays the current step.
    */
-  #playIn(mode: PlayMode): void {
+  #playIn(chosen: PlayMode): void {
+    const mode = this.#modeOf(chosen);
     if (this.isPlaying()) {
       this.#setPlayback(mode, false);
       this.#ensureLoop();
@@ -402,14 +410,16 @@ export class Player {
 
   /**
    * Freezes whatever plays, in place; otherwise starts `mode`, or resumes a frozen playback in
-   * `mode` from where it stopped.
+   * `mode` from where it stopped. The overview has nothing to resume: there `mode` starts from
+   * the first step, frozen or not.
    */
-  #togglePlayback(mode: PlayMode): void {
+  #togglePlayback(chosen: PlayMode): void {
     if (this.#data.document.steps.length === 0) return;
+    const mode = this.#modeOf(chosen);
     this.#setMotionOff(false);
     if (this.isPlaying()) {
       this.#setPlayback(this.#playMode, true);
-    } else if (this.#paused) {
+    } else if (this.#paused && this.#stepIndex !== null) {
       this.#setPlayback(mode, false);
     } else {
       this.#setPlayback(mode, false);
@@ -422,6 +432,14 @@ export class Player {
       }
     }
     this.#ensureLoop();
+  }
+
+  /**
+   * With motion reduced nothing of a step moves, so playing a step shows nothing: every playback
+   * shows the steps one after another, as Play all does.
+   */
+  #modeOf(mode: PlayMode): PlayMode {
+    return this.#reducedMotion ? 'all' : mode;
   }
 
   selectNodeAnimation(nodeId: string): void {
@@ -550,8 +568,16 @@ export class Player {
     this.#view = view;
     this.#stepIndex = view.stepIndex;
     clear(this.#sceneLayer);
-    this.#sceneLayer.append(renderSvg(buildScene(this.#view, this.#data.icons)));
-    this.#targets = collectSceneTargets(this.#sceneLayer);
+    let drawn = this.#scenes.get(view);
+    if (!drawn) {
+      const scene = renderSvg(buildScene(view, this.#data.icons));
+      this.#sceneLayer.append(scene);
+      drawn = { scene, targets: collectSceneTargets(this.#sceneLayer) };
+      this.#scenes.set(view, drawn);
+    } else {
+      this.#sceneLayer.append(drawn.scene);
+    }
+    this.#targets = drawn.targets;
     this.#updateCameraOverlays();
     this.#minimap.showStep(this.#view);
     if (!opts.keepPhase) this.#holdFrame = false;
@@ -561,9 +587,12 @@ export class Player {
       this.#pinned = false;
     }
     this.#pace(0);
+    const framing = !opts.keepPhase && !this.#followAnim && !this.#userMoved;
+    this.#framing = framing;
     this.#renderPackets();
+    this.#framing = false;
     this.#updateDock();
-    if (!opts.keepPhase && !this.#followAnim && !this.#userMoved) this.#frameStep(true);
+    if (framing) this.#frameStep(true);
     this.#ensureLoop();
   }
 
@@ -589,7 +618,13 @@ export class Player {
     }
     syncPhaseHighlights(this.#targets, phases, this.#phase, stopped, this.#pinned);
     if (this.#followAnim) this.#focusCurrentPhase(!stopped);
-    else if (!stopped && !this.#userMoved && !this.#holdFrame && !this.#fixedFrame) {
+    else if (
+      !stopped &&
+      !this.#userMoved &&
+      !this.#holdFrame &&
+      !this.#fixedFrame &&
+      !this.#framing
+    ) {
       const frame = calmMove(
         this.#camera.viewSize,
         this.#data.layout,
@@ -703,7 +738,12 @@ export class Player {
 
   #updatePlayButton(): void {
     this.#zoneHud.classList.toggle('is-paused', this.#paused);
-    showPlayback(this.#controls, this.#strings, this.isPlaying());
+    const playing = this.isPlaying();
+    showPlayback(this.#controls, this.#strings, playing);
+    // The button says what it plays.
+    if (this.#reducedMotion && !playing) {
+      setButtonPressed(this.#controls.playBtn, false, this.#strings.playAll);
+    }
   }
 
   // ---------------------------------------------------------------------------

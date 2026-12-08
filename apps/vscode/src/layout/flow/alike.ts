@@ -136,7 +136,10 @@ export function likePlaces(doc: DavDocument, boxCount: number): LikePlaces {
   const phantomSpecs: PhantomSpec[] = [];
   const likeLinks: LikeLink[] = [];
   const kin = newKin();
-  for (const cls of resolveLikeClasses(doc)) placesOfClass(cls, phantomSpecs, likeLinks, kin);
+  const placed = new Map<string, PhantomSpec[]>();
+  for (const cls of resolveLikeClasses(doc)) {
+    placesOfClass(cls, phantomSpecs, placed, likeLinks, kin);
+  }
   if (likeLinks.length > 0) completeKin(doc, boxCount, phantomSpecs, kin);
   return { phantomSpecs, likeLinks, kinOf: kin.of };
 }
@@ -144,10 +147,17 @@ export function likePlaces(doc: DavDocument, boxCount: number): LikePlaces {
 /**
  * One class: an empty place in each member for every slot it leaves empty, the boxes of each
  * slot made kin, and a link from the leader to each other member.
+ *
+ * A group can be a member of two classes: written `like` a sibling, inside a group written `like`
+ * another. Where both leave a part of the same kind empty in it, it is one empty place: the class
+ * placed later takes the place the earlier one keeps there (`placed`, by the box that holds it),
+ * and so makes the parts of both classes that stand in it kin. Two places would be two parts, and
+ * every kin of the group would keep room for both.
  */
 function placesOfClass(
   cls: LikeClass,
   phantomSpecs: PhantomSpec[],
+  placed: Map<string, PhantomSpec[]>,
   likeLinks: LikeLink[],
   kin: Kin,
 ): void {
@@ -155,16 +165,40 @@ function placesOfClass(
   const groupOf = new Map<string, Map<string, string>>();
   const nodeOf = new Map<string, Map<string, string>>();
   const real = new Map<string, number>(members.map((mem) => [mem, 0]));
+  /** The places this class has taken or made. */
+  const taken = new Set<string>();
+  const emptyPlace = (spec: PhantomSpec): string => {
+    const here = placed.get(spec.parentId);
+    const earlier = here?.find(
+      (p) =>
+        !taken.has(p.id) &&
+        p.group === spec.group &&
+        p.icon === spec.icon &&
+        p.mount === spec.mount,
+    );
+    const id = earlier?.id ?? spec.id;
+    if (!earlier) {
+      phantomSpecs.push(spec);
+      if (here) here.push(spec);
+      else placed.set(spec.parentId, [spec]);
+    }
+    taken.add(id);
+    return id;
+  };
   const visit = (slot: TemplateGroupSlot, parentSlot: TemplateGroupSlot | undefined): void => {
     const gm = new Map<string, string>();
     for (const mem of members) {
       let id = slot.memberGroups.get(mem);
       if (id === undefined) {
-        id = `\u0000like:${cls.id}:${slot.slotId}:${mem}`;
         const parentId = parentSlot
           ? ((groupOf.get(parentSlot.slotId) as Map<string, string>).get(mem) as string)
           : mem;
-        phantomSpecs.push({ id, group: true, parentId, icon: '' });
+        id = emptyPlace({
+          id: `\u0000like:${cls.id}:${slot.slotId}:${mem}`,
+          group: true,
+          parentId,
+          icon: '',
+        });
       }
       gm.set(mem, id);
       kin.join(gm.get(members[0] as string) as string, id);
@@ -175,9 +209,8 @@ function placesOfClass(
       for (const mem of members) {
         let id = ns.memberNodes.get(mem);
         if (id === undefined) {
-          id = `\u0000like:${cls.id}:${ns.slotId}:${mem}`;
-          phantomSpecs.push({
-            id,
+          id = emptyPlace({
+            id: `\u0000like:${cls.id}:${ns.slotId}:${mem}`,
             group: false,
             parentId: gm.get(mem) as string,
             icon: ns.icon,
@@ -268,9 +301,11 @@ function completeKin(
   const most = 8 * (boxCount + before) + 64;
   const queue = [...families.keys()];
   let closed = true;
+  const empty = new Set(phantomSpecs.map((ph) => ph.id));
   for (let qi = 0; qi < queue.length && closed; qi++) {
-    const members = families.get(queue[qi] as string) as string[];
-    if (members.length < 2) continue;
+    const members = families.get(queue[qi] as string);
+    if (!members || members.length < 2) continue;
+    joinApart(members, kidsOfId, info, empty, kin, families, queue);
     // Of each kind of part, as many as the member that holds the most of it: two groups written
     // `like` one another inside a member are two parts of one kind.
     const byKin = (g: string): Map<string, string[]> => {
@@ -310,6 +345,7 @@ function completeKin(
           };
           phantomSpecs.push(spec);
           info.set(spec.id, spec);
+          empty.add(spec.id);
           addKid(g, spec.id);
           kin.join(sample, spec.id);
           if (s.group) {
@@ -325,6 +361,70 @@ function completeKin(
     }
   }
   if (!closed) phantomSpecs.length = before;
+}
+
+/**
+ * A box of two classes can be given an empty place by each for a part that none of the boxes of
+ * the other class holds, as a zone of a region written `like` another, whose sibling is written
+ * `like` it: the region's class gives each of the two zones a place, each kin of a part of the
+ * other region, and the zones' own class pairs nothing there. The two places stand for one part,
+ * but are kin of two parts, and every kin box would keep room for both. So, among the kin boxes
+ * `members`, two kinds of part that are the same kind (a node of one icon and mount, or a group),
+ * each with an empty place, and of which no box holds both, are made one: each box then holds
+ * one, as where one class had paired them.
+ */
+function joinApart(
+  members: readonly string[],
+  kidsOfId: ReadonlyMap<string, readonly string[]>,
+  info: ReadonlyMap<string, { group: boolean; icon: string; mount?: NodeMount }>,
+  empty: ReadonlySet<string>,
+  kin: Kin,
+  families: Map<string, string[]>,
+  queue: string[],
+): void {
+  /** For each part met, by its kin: the boxes that hold it, and whether one place is empty. */
+  const parts = new Map<string, { kind: string; boxes: Set<string>; empty: boolean }>();
+  for (const g of members) {
+    for (const k of kidsOfId.get(g) ?? []) {
+      const f = kin.of(k);
+      let part = parts.get(f);
+      if (!part) {
+        const s = info.get(k);
+        const kind = s?.group ? '\u0000group' : `${s?.icon.toLowerCase()}\u0000${s?.mount ?? ''}`;
+        part = { kind, boxes: new Set(), empty: false };
+        parts.set(f, part);
+      }
+      part.boxes.add(g);
+      if (empty.has(k)) part.empty = true;
+    }
+  }
+  /** The parts kept, in the order met: each takes in the later ones of its kind it can. */
+  const kept: Array<{ root: string; kind: string; boxes: Set<string> }> = [];
+  for (const [f, part] of parts) {
+    const into = part.empty
+      ? kept.find(
+          (k) =>
+            k.kind === part.kind &&
+            (parts.get(k.root) as { empty: boolean }).empty &&
+            ![...part.boxes].some((b) => k.boxes.has(b)),
+        )
+      : undefined;
+    if (!into) {
+      kept.push({ root: f, kind: part.kind, boxes: new Set(part.boxes) });
+      continue;
+    }
+    kin.join(into.root, f);
+    for (const b of part.boxes) into.boxes.add(b);
+    // Groups made one are one family of boxes, whose own parts are made alike in turn.
+    const absorbed = families.get(f);
+    if (absorbed) {
+      const list = families.get(into.root);
+      if (list) list.push(...absorbed);
+      else families.set(into.root, [...absorbed]);
+      families.delete(f);
+      queue.push(into.root);
+    }
+  }
 }
 
 /** A line as the pieces of the diagram need it: the top-level parts holding its two ends. */

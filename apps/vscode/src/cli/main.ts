@@ -2,7 +2,14 @@ import { runCheck } from '../skill/check';
 import { runOutline } from '../skill/outline';
 import { runExport } from './export';
 import { runFormat } from './format';
-import { EXIT_OK, EXIT_USAGE, errorMessage, expandFiles, UsageError } from './shared';
+import {
+  EXIT_OK,
+  EXIT_USAGE,
+  errorMessage,
+  expandFiles,
+  isOptionError,
+  UsageError,
+} from './shared';
 
 /**
  * The `dav` command: what the extension does with a `.dav` file, without the editor. It is for
@@ -23,7 +30,7 @@ Options:
   -h, --help      Show this help; after a command, the help of that command
   -v, --version   Show the version`;
 
-const CHECK_USAGE = 'Usage: dav check [--write] [--detail] [--map] <file.dav>...';
+const CHECK_USAGE = 'Usage: dav check [--write] [--detail] [--map] [--] <file.dav>...';
 
 export const CHECK_HELP = `${CHECK_USAGE}
 
@@ -38,7 +45,7 @@ Options:
   --map        For such a file, also say which node is where, in words and small tables
   -h, --help   Show this help`;
 
-const OUTLINE_USAGE = 'Usage: dav outline [--json] <file.dav>';
+const OUTLINE_USAGE = 'Usage: dav outline [--json] [--] <file.dav>';
 
 export const OUTLINE_HELP = `${OUTLINE_USAGE}
 
@@ -50,36 +57,13 @@ Options:
   --json       Print the outline as JSON
   -h, --help   Show this help`;
 
-/** A command of the skill scripts, which answer `--help` with their usage line alone. */
-function withHelp(
-  help: string,
-  run: (args: string[]) => number,
-): (args: readonly string[]) => number {
-  return (args) => {
-    if (args.includes('--help') || args.includes('-h')) {
-      console.log(help);
-      return EXIT_OK;
-    }
-    return run(expandFiles(args));
-  };
-}
-
+/** `check` and `outline` are the scripts of the skills, with this command's help and patterns. */
 const COMMANDS: Readonly<Record<string, (args: readonly string[]) => number | Promise<number>>> = {
   export: runExport,
-  check: withHelp(CHECK_HELP, (files) => runCheck(files, CHECK_USAGE)),
+  check: (args) => runCheck(args, CHECK_USAGE, CHECK_HELP, expandFiles),
   format: runFormat,
-  outline: withHelp(OUTLINE_HELP, (files) => runOutline(files, OUTLINE_USAGE)),
+  outline: (args) => runOutline(args, OUTLINE_USAGE, OUTLINE_HELP, expandFiles),
 };
-
-/** An option the command does not have, or a value that is missing, as `node:util` reports it. */
-function isOptionError(error: unknown): error is Error {
-  return (
-    error instanceof Error &&
-    'code' in error &&
-    typeof error.code === 'string' &&
-    error.code.startsWith('ERR_PARSE_ARGS_')
-  );
-}
 
 /** Runs the command line and returns the exit code: 0, 1 when something is reported, 2 for misuse. */
 export async function runCli(args: readonly string[], version: string): Promise<number> {

@@ -875,6 +875,25 @@ step "Traffic" {
   });
 });
 
+describe('the options of the scripts', () => {
+  it('end at --, after which a file may start with a dash', () => {
+    const file = fileWith('node a\nnode b\nstep "S" {\n  animate a --> b\n}\n');
+    for (const script of [CHECKER, OUTLINER]) {
+      expect(run(script, '--', file).status, script).toBe(0);
+      const named = run(script, '--', '-h');
+      expect([named.status, named.stdout], script).toEqual([2, '']);
+    }
+  });
+
+  it('name one they do not have, with their usage', () => {
+    const { status, stderr } = run(CHECKER, '--bogus', fileWith('node a\n'));
+    expect(status).toBe(2);
+    expect(stderr).toBe(
+      "Unknown option '--bogus'\nUsage: node dav-check.mjs [--write] [--detail] [--map] [--] <file.dav>...\n",
+    );
+  });
+});
+
 describe('dav-outline', () => {
   const outline = (...args: string[]) => run(OUTLINER, ...args);
   const dsl = `title "Orders"

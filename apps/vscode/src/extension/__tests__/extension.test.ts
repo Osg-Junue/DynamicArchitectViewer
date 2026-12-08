@@ -32,6 +32,13 @@ const { freshHostState, host, makePanel } = vi.hoisted(() => {
     restorePanel: null as null | ((panel: unknown, state: unknown) => Promise<void> | void),
     webviewPosted: [] as unknown[],
     receive: (_msg: unknown): void => {},
+    visibleTextEditors: [] as Array<{ document: unknown; viewColumn: number }>,
+    shown: [] as Array<{ document: unknown; column: unknown }>,
+    revealed: [] as unknown[],
+    activeEditorChanged: (_editor: unknown): void => {},
+    textChanged: (_e: unknown): void => {},
+    symbols: null as null | { provideDocumentSymbols(doc: unknown): unknown[] },
+    filesRenamed: (_e: unknown): void => {},
   });
   const host = freshHostState();
   // A panel as VS Code hands it out, for `createWebviewPanel` and for restored panels.
@@ -93,6 +100,11 @@ vi.mock('vscode', () => {
       readonly end: Position,
     ) {}
   }
+  class Selection extends Range {}
+  class DocumentSymbol {
+    readonly children: DocumentSymbol[] = [];
+    constructor(readonly name: string) {}
+  }
   class Diagnostic {
     code: unknown;
     source: unknown;
@@ -111,10 +123,14 @@ vi.mock('vscode', () => {
   return {
     Position,
     Range,
+    Selection,
+    TextEditorRevealType: { InCenter: 2 },
     Diagnostic,
     CodeAction,
     WorkspaceEdit,
     CodeActionKind: { QuickFix: 'quickfix' },
+    DocumentSymbol,
+    SymbolKind: { Namespace: 2, Object: 18, Event: 23 },
     DiagnosticSeverity: { Error: 0, Warning: 1 },
     ViewColumn: { One: 1, Beside: -2 },
     Uri: {
@@ -132,7 +148,10 @@ vi.mock('vscode', () => {
       },
       registerCompletionItemProvider: () => noop,
       registerDocumentFormattingEditProvider: () => noop,
-      registerDocumentSymbolProvider: () => noop,
+      registerDocumentSymbolProvider: (_lang: string, provider: typeof host.symbols) => {
+        host.symbols = provider;
+        return noop;
+      },
     },
     workspace: {
       textDocuments: [],
@@ -145,8 +164,15 @@ vi.mock('vscode', () => {
         return host.workspaceFolders;
       },
       onDidOpenTextDocument: event,
-      onDidChangeTextDocument: event,
+      onDidChangeTextDocument: (listener: (e: unknown) => void) => {
+        host.textChanged = listener;
+        return noop;
+      },
       onDidCloseTextDocument: event,
+      onDidRenameFiles: (listener: (e: unknown) => void) => {
+        host.filesRenamed = listener;
+        return noop;
+      },
       fs: {
         // As VS Code answers: true or false where a provider is there, undefined where none is.
         isWritableFileSystem: (scheme: string) =>
@@ -184,8 +210,22 @@ vi.mock('vscode', () => {
       get activeTextEditor() {
         return host.activeTextEditor;
       },
+      get visibleTextEditors() {
+        return host.visibleTextEditors;
+      },
+      showTextDocument: async (document: unknown, column: unknown) => {
+        host.shown.push({ document, column });
+        return {
+          document,
+          selection: undefined,
+          revealRange: (range: unknown) => host.revealed.push(range),
+        };
+      },
       onDidChangeTextEditorSelection: event,
-      onDidChangeActiveTextEditor: event,
+      onDidChangeActiveTextEditor: (listener: (editor: unknown) => void) => {
+        host.activeEditorChanged = listener;
+        return noop;
+      },
       showInformationMessage: async (msg: string) => {
         host.infos.push(msg);
         return undefined;
@@ -405,6 +445,73 @@ describe('extension commands', () => {
     await run('dav.exportHtml');
 
     expect(host.written).toEqual([]);
+  });
+
+  it('shows a part double-clicked in the preview in the column that shows its text', async () => {
+    host.activeTextEditor = { document: docA };
+    await run('dav.openPreview');
+
+    // The text in the second column: there, not again in the first.
+    host.visibleTextEditors = [
+      { document: docB, viewColumn: 1 },
+      { document: docA, viewColumn: 3 },
+    ];
+    host.receive({ type: 'revealRange', from: 2, to: 5 });
+    // Shown nowhere: in the first column.
+    host.visibleTextEditors = [{ document: docB, viewColumn: 1 }];
+    host.receive({ type: 'revealRange', from: 2, to: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.shown).toEqual([
+      { document: docA, column: 3 },
+      { document: docA, column: 1 },
+    ]);
+    expect(host.revealed).toHaveLength(2);
+  });
+
+  it('follows the previewed file to its new name, also where its editor is not in front', async () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const lastUri = () => (host.webviewPosted.at(-1) as { uri?: string } | undefined)?.uri;
+    const docP = fakeDocument('dav 1\ntitle "Doc P"\nnode p', 'proj/p.dav');
+    host.activeTextEditor = { document: docP };
+    await run('dav.openPreview');
+    host.activeTextEditor = { document: docB };
+    const uri = (value: string) => ({ toString: () => value });
+
+    // The file itself, renamed in the explorer while another editor is in front.
+    const renamed = fakeDocument('dav 1\ntitle "Doc P"\nnode p', 'proj/q.dav');
+    host.openable.set('file:///proj/q.dav', renamed);
+    host.filesRenamed({
+      files: [{ oldUri: uri('file:///proj/p.dav'), newUri: uri('file:///proj/q.dav') }],
+    });
+    await flush();
+    expect(lastUri()).toBe('file:///proj/q.dav');
+
+    // The folder that holds it.
+    const moved = fakeDocument('dav 1\ntitle "Doc P"\nnode p', 'work/q.dav');
+    host.openable.set('file:///work/q.dav', moved);
+    host.filesRenamed({ files: [{ oldUri: uri('file:///proj'), newUri: uri('file:///work') }] });
+    await flush();
+    expect(lastUri()).toBe('file:///work/q.dav');
+
+    // An export from the preview is suggested next to the file at its new name.
+    host.receive({ type: 'exportHtml', dsl: moved.getText() });
+    await vi.waitFor(() => expect(host.written).toHaveLength(1));
+    expect(host.saveDefaultUri).toBe('work/q.html');
+  });
+
+  it('takes a .dav file in another language mode for a diagram everywhere', async () => {
+    host.activeTextEditor = { document: docA };
+    await run('dav.openPreview');
+    const plain = fakeDocument('dav 1\ntitle "Doc C"\nnode c', 'c.dav', 'plaintext');
+
+    // Brought to the front, it is previewed, as Open Preview and the title bar's buttons take it.
+    host.activeTextEditor = { document: plain };
+    host.activeEditorChanged({ document: plain });
+    expect((host.webviewPosted.at(-1) as { uri?: string }).uri).toBe('file:///c.dav');
+    // And the export button of its title bar exports it, not the diagram previewed before.
+    await run('dav.exportHtml');
+    expect(host.written.at(-1)).toContain('<title>Doc C</title>');
   });
 
   it('does not open a preview for a non-dav editor', async () => {
@@ -840,6 +947,24 @@ describe('extension commands', () => {
       expect(host.infos).toContain(copiedNotice);
     },
   );
+
+  it('reads the text of a version once for its diagnostics and its outline, and none for a save', () => {
+    const getText = vi.fn(() => 'node a "A"\nstep "S" {}');
+    const doc = { ...fakeDocument('', 'read.dav'), getText };
+
+    // Saving, or the editor marking the text changed, changes no text.
+    host.textChanged({ document: doc, contentChanges: [] });
+    expect(getText).not.toHaveBeenCalled();
+
+    host.textChanged({ document: doc, contentChanges: [{ text: 'x' }] });
+    const symbols = host.symbols?.provideDocumentSymbols(doc) ?? [];
+    expect(symbols.map((s) => (s as { name: string }).name)).toEqual(['a', 'Step 1: S']);
+    expect(getText).toHaveBeenCalledTimes(1);
+
+    // The next version is read again.
+    host.textChanged({ document: { ...doc, version: 2 }, contentChanges: [{ text: 'y' }] });
+    expect(getText).toHaveBeenCalledTimes(2);
+  });
 
   it('offers a Quick Fix for a misspelled icon', async () => {
     const text = 'dav 1\nnode a [icon: servr]';

@@ -7,6 +7,14 @@ import { t, uiLocale } from './locale';
 
 export const LANGUAGE_ID = 'dav';
 
+/**
+ * A diagram: a document in the language `dav`, or a file named `.dav` in another language mode,
+ * as the buttons of the editor's title bar take it. Every command and event asks this one.
+ */
+export function isDavDocument(doc: vscode.TextDocument): boolean {
+  return doc.languageId === LANGUAGE_ID || /\.dav$/i.test(doc.uri.path);
+}
+
 /** Where exports run: on their own thread once the extension is active, else here. */
 let exportThread: ExportThread | undefined;
 

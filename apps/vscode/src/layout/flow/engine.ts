@@ -4040,14 +4040,16 @@ export class Engine {
     // Two nodes share a rank unless the flow leads from one to the other.
     const member = new Set(all);
     const before = new Map<number, number[]>(all.map((c) => [c, []]));
-    for (const a of all) {
-      const seen = new Set<number>([a]);
+    // The boxes met from each child, marked with its place in `all`: no set for each child.
+    const met = new Int32Array(m.n).fill(-1);
+    for (const [i, a] of all.entries()) {
+      met[a] = i;
       const st = [a];
       while (st.length > 0) {
         const x = st.pop() as number;
         for (const y of m.dag[x] as number[]) {
-          if (seen.has(y)) continue;
-          seen.add(y);
+          if (met[y] === i) continue;
+          met[y] = i;
           st.push(y);
           if (member.has(y)) (before.get(y) as number[]).push(a);
         }

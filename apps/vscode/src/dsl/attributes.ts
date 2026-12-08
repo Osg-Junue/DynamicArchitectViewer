@@ -162,11 +162,13 @@ function coerceColor(
   const colorName = raw.toLowerCase();
   if (isColorName(colorName)) return colorName;
   if (allowsReset && colorName === COLOR_RESET) return COLOR_RESET;
-  const suggestion = node.name === 'Color' ? undefined : closestMatch(raw, COLOR_NAMES);
+  // The names a misspelling is matched against are the ones the message lists.
+  const names = allowsReset ? [...COLOR_NAMES, COLOR_RESET] : COLOR_NAMES;
+  const suggestion = node.name === 'Color' ? undefined : closestMatch(raw, names);
   report('invalid-color', 'error', node, {
     value: raw,
     suggestion: suggestion ?? '',
-    names: (allowsReset ? [...COLOR_NAMES, COLOR_RESET] : COLOR_NAMES).join(', '),
+    names: names.join(', '),
   });
   return undefined;
 }

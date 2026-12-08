@@ -29,8 +29,18 @@ export type TextStyle = 'normal' | 'bold' | 'mono';
  * - Monospaced text takes the widest of the usual code fonts, 0.605 em a character.
  * - A CJK character is one em wide in every font and at every weight, and kana, punctuation
  *   and signs are no wider.
- * - An emoji is wider than its em: 1.37 in Segoe UI Emoji.
- * - Any other letter, such as an accented one, counts as a broad small letter.
+ * - An emoji is wider than its em: 1.37 in Segoe UI Emoji. So is a sign drawn as an emoji
+ *   unless asked otherwise (⚡, ⌚), and one VS16 (U+FE0F) asks to be (⚠️, ©️). A skin tone after
+ *   an emoji, and an emoji after a zero-width joiner (U+200D) after an emoji, as in 👍🏽 and 👨‍💻,
+ *   are drawn into the emoji before and take no room of their own. Two emoji joined that no font
+ *   draws as one, as 😀‍😀, are drawn side by side and counted as one: telling them apart takes
+ *   the list of the sequences fonts draw.
+ * - A character beyond the emoji, from U+20000 (CJK Extension B and later), is a CJK character;
+ *   from Extension F, some fonts draw it a little wider.
+ * - A character drawn with no width takes none: zero-width spaces and joiners, marks of direction,
+ *   variation selectors and tags.
+ * - `©` and `®` are drawn almost one em wide. Any other letter, such as an accented one, counts as
+ *   a broad small letter.
  */
 /** Hundredths of an em for the characters from space to `~`, room included. */
 const ASCII_EM: Record<Exclude<TextStyle, 'mono'>, readonly number[]> = {
@@ -58,13 +68,41 @@ const OTHER_EM: Record<TextStyle, number> = { normal: 0.6, bold: 0.65, mono: MON
 const FULL_WIDTH_EM = 1;
 const EMOJI_EM = 1.4;
 const FIRST_EMOJI = 0x1f300;
+/** Mahjong tiles, from where the emoji font draws the blocks before `FIRST_EMOJI`. */
+const FIRST_EMOJI_BLOCKS = 0x1f000;
+const FIRST_CJK_B = 0x20000;
+/** From CJK Extension F, drawn about 2% wider than an em. */
+const FIRST_CJK_F = 0x2ceb0;
+const CJK_F_EM = 1.03;
+const ZERO_WIDTH_JOINER = 0x200d;
+const VS16 = 0xfe0f;
+/** Signs drawn as an emoji unless asked otherwise. */
+const EMOJI_SIGN = /\p{Emoji_Presentation}/u;
 
 function emOf(ch: string, style: TextStyle): number {
   const code = ch.codePointAt(0) ?? 0;
   if (style !== 'mono' && code >= FIRST_ASCII && code <= LAST_ASCII) {
     return (ASCII_EM[style][code - FIRST_ASCII] as number) / 100;
   }
-  if (takesFullWidth(ch)) return code >= FIRST_EMOJI ? EMOJI_EM : FULL_WIDTH_EM;
+  if (
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x206f) ||
+    (code >= 0xfe00 && code <= 0xfe0f) ||
+    code === 0xfeff ||
+    (code >= 0xe0000 && code <= 0xe01ef)
+  ) {
+    return 0;
+  }
+  if (code >= FIRST_CJK_B) return code >= FIRST_CJK_F ? CJK_F_EM : FULL_WIDTH_EM;
+  // Mahjong tiles, playing cards, enclosed letters and ideographs: drawn by the emoji font. Not
+  // the regional indicators, which a flag pairs and Windows draws as two letters.
+  if (code >= FIRST_EMOJI_BLOCKS && code < FIRST_EMOJI && (code < 0x1f1e6 || code > 0x1f1ff)) {
+    return EMOJI_EM;
+  }
+  if (takesFullWidth(ch)) {
+    return code >= FIRST_EMOJI || (code < 0x2c00 && EMOJI_SIGN.test(ch)) ? EMOJI_EM : FULL_WIDTH_EM;
+  }
   return OTHER_EM[style];
 }
 
@@ -75,7 +113,29 @@ function emOf(ch: string, style: TextStyle): number {
  */
 export function textWidth(text: string, fontSize: number, style: TextStyle = 'normal'): number {
   let em = 0;
-  for (const ch of text) em += emOf(ch, style);
+  /** The room of the character before, with all drawn into it, and whether it is an emoji. */
+  let last = 0;
+  let emoji = false;
+  /** The character before is a joiner after an emoji. */
+  let joined = false;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    let w = emOf(ch, style);
+    let drawn = w === EMOJI_EM;
+    if (code === VS16) {
+      // Draws the character before as an emoji.
+      w = Math.max(0, EMOJI_EM - last);
+      drawn = true;
+    } else if ((emoji && code >= 0x1f3fb && code <= 0x1f3ff) || (joined && drawn)) {
+      // A skin tone, or an emoji joined: drawn into the emoji before.
+      w = 0;
+      drawn = true;
+    }
+    em += w;
+    joined = emoji && code === ZERO_WIDTH_JOINER;
+    emoji = drawn;
+    last = drawn ? EMOJI_EM : w;
+  }
   return em * fontSize;
 }
 
@@ -88,6 +148,8 @@ function takesFullWidth(ch: string): boolean {
   const code = ch.codePointAt(0) ?? 0;
   return (
     code === 0x00a5 ||
+    code === 0x00a9 ||
+    code === 0x00ae ||
     code === 0x00b7 ||
     code === 0x00d7 ||
     code === 0x00f7 ||

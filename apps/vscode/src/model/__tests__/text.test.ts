@@ -63,6 +63,211 @@ describe('isWide and textWidth', () => {
     }
   });
 
+  it('takes an emoji sequence for one emoji, and a character of no width for none', () => {
+    // Chromium draws each of these 1.37 em wide in Segoe UI Emoji, as one emoji. They counted
+    // as 2, 3.8, 8.6 and 2.8 em.
+    for (const emoji of ['⚠️', '👨‍💻', '👩‍👩‍👧‍👦', '👍🏽']) {
+      expect(textWidth(emoji, 10), emoji).toBeCloseTo(14, 6);
+    }
+    // Text presentation (VS15) leaves a sign one em wide.
+    expect(textWidth('⚠︎', 10)).toBeCloseTo(10, 6);
+    // A zero-width space, a word joiner, a byte order mark, marks of direction.
+    for (const none of ['​', '⁠', '﻿', '‎', '‪']) {
+      expect(textWidth(`a${none}b`, 10, 'bold')).toBe(textWidth('ab', 10, 'bold'));
+    }
+  });
+
+  it('takes a character of CJK Extension B and later to be a CJK character, not an emoji', () => {
+    // 𠮷 (U+20BB7) is drawn one em wide, as 吉 is; it counted as an emoji, 1.4 em.
+    expect(textWidth('𠮷野家', 10)).toBeCloseTo(30, 6);
+    expect(textWidth('𪚲', 10, 'bold')).toBeCloseTo(10, 6);
+  });
+
+  it('never takes a text narrower than Chromium draws it, in the font of the diagrams', () => {
+    // Measured in Chromium on Windows (getComputedTextLength, the font stack of scene.css), in
+    // em: 16 px regular and 14 px semibold. Left out: two emoji joined that no font draws as
+    // one (U+1F600 U+200D U+1F600), drawn side by side and counted as one emoji.
+    const measured: Record<'normal' | 'bold', Array<[string, number]>> = {
+      normal: [
+        ['👨\u{200d}💻', 1.375],
+        ['👩\u{200d}👩\u{200d}👧\u{200d}👦', 1.25],
+        ['🏳\u{fe0f}\u{200d}🌈', 1.375],
+        ['🏳\u{fe0f}\u{200d}⚧\u{fe0f}', 1.375],
+        ['❤\u{fe0f}\u{200d}🔥', 1.375],
+        ['❤\u{fe0f}\u{200d}🩹', 1.375],
+        ['🧑\u{200d}🤝\u{200d}🧑', 1.375],
+        ['👁\u{fe0f}\u{200d}🗨\u{fe0f}', 1.375],
+        ['🐦\u{200d}🔥', 1.375],
+        ['🍋\u{200d}🟩', 1.375],
+        ['🙂\u{200d}↔\u{fe0f}', 1.375],
+        ['🧑\u{200d}🧑\u{200d}🧒', 1.25],
+        ['⛓\u{fe0f}\u{200d}💥', 1.375],
+        ['🍄\u{200d}🟫', 1.375],
+        ['🧑\u{200d}🩰', 1.375],
+        ['🫨', 1.375],
+        ['a\u{200d}😀', 1.881],
+        ['A\u{200d}🔥B', 2.594],
+        ['🇯🇵', 0.762],
+        ['🇺🇸', 0.956],
+        ['🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', 1.375],
+        ['1\u{fe0f}⃣', 1.375],
+        ['#\u{fe0f}⃣', 1.375],
+        ['*\u{fe0f}⃣', 1.375],
+        ['👍🏽', 1.375],
+        ['🧑🏿\u{200d}💻', 1.375],
+        ['🏽', 1],
+        ['👋🏻', 1.375],
+        ['⚠\u{fe0f}', 1.375],
+        ['©\u{fe0f}', 1.375],
+        ['®\u{fe0f}', 1.375],
+        ['™\u{fe0f}', 1.375],
+        ['‼\u{fe0f}', 1.375],
+        ['↔\u{fe0f}', 1.375],
+        ['▶\u{fe0f}', 1.375],
+        ['☺\u{fe0f}', 1.375],
+        ['✈\u{fe0f}', 1.375],
+        ['❤\u{fe0f}', 1.375],
+        ['☁\u{fe0f}', 1.375],
+        ['⚠\u{fe0e}', 1],
+        ['❤', 0.969],
+        ['©', 0.894],
+        ['⌚', 1.375],
+        ['☕', 1.375],
+        ['⚡', 1.375],
+        ['🀄', 1.375],
+        ['🃏', 1.375],
+        ['🅰', 1],
+        ['🆗', 1],
+        ['🈁', 1],
+        ['𠮷', 1],
+        ['𩸽', 1],
+        ['𪚲', 1],
+        ['𫝆', 1],
+        ['𬺰', 1],
+        ['𮯠', 1],
+        ['𰀀', 1],
+        ['𱍐', 1],
+        ['𠮷野家', 3],
+        ['\u{f0000}', 0.644],
+        ['e\u{301}', 0.525],
+        ['n\u{303}a\u{301}', 1.075],
+        ['क्षि', 0.975],
+        ['กำ', 1.081],
+        ['مرحبا', 2.175],
+        ['שָׁלוֹם', 2.3],
+        ['a\u{200b}b', 1.094],
+        ['a\u{200d}b', 1.094],
+        ['a\u{200c}b', 1.094],
+        ['a\u{200f}b', 1.094],
+        ['\u{2066}ab\u{2069}', 1.094],
+        ['\u{feff}ab', 1.094],
+        ['a\u{2060}b', 1.094],
+        ['a\u{fe0f}b', 1.094],
+        ['Users 👥', 4.056],
+        ['API ⚡', 3.119],
+        ['Deploy 🚀 (prod)', 7.756],
+        ['Dev 👨\u{200d}💻 team', 5.856],
+        ['⚠\u{fe0f} Alerts', 4.169],
+        ['©\u{fe0f} Legal', 3.981],
+        ['Payments 💳🔒', 7.25],
+        ['Ops 👩🏽\u{200d}🔧', 3.413],
+        ['🇯🇵 Tokyo', 3.612],
+        ['吉野家 𠮷', 4.275],
+      ],
+      bold: [
+        ['👨\u{200d}💻', 1.371],
+        ['👩\u{200d}👩\u{200d}👧\u{200d}👦', 1.25],
+        ['🏳\u{fe0f}\u{200d}🌈', 1.371],
+        ['🏳\u{fe0f}\u{200d}⚧\u{fe0f}', 1.371],
+        ['❤\u{fe0f}\u{200d}🔥', 1.371],
+        ['❤\u{fe0f}\u{200d}🩹', 1.371],
+        ['🧑\u{200d}🤝\u{200d}🧑', 1.371],
+        ['👁\u{fe0f}\u{200d}🗨\u{fe0f}', 1.371],
+        ['🐦\u{200d}🔥', 1.371],
+        ['🍋\u{200d}🟩', 1.371],
+        ['🙂\u{200d}↔\u{fe0f}', 1.371],
+        ['🧑\u{200d}🧑\u{200d}🧒', 1.25],
+        ['⛓\u{fe0f}\u{200d}💥', 1.371],
+        ['🍄\u{200d}🟫', 1.371],
+        ['🧑\u{200d}🩰', 1.371],
+        ['🫨', 1.371],
+        ['a\u{200d}😀', 1.893],
+        ['A\u{200d}🔥B', 2.65],
+        ['🇯🇵', 0.757],
+        ['🇺🇸', 0.957],
+        ['🀄', 1.377],
+        ['🃏', 1.377],
+        ['🅰', 1],
+        ['🆗', 1],
+        ['🈁', 1],
+        ['🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}', 1.371],
+        ['1\u{fe0f}⃣', 1.371],
+        ['#\u{fe0f}⃣', 1.371],
+        ['*\u{fe0f}⃣', 1.371],
+        ['👍🏽', 1.371],
+        ['🧑🏿\u{200d}💻', 1.371],
+        ['🏽', 1],
+        ['👋🏻', 1.371],
+        ['⚠\u{fe0f}', 1.371],
+        ['©\u{fe0f}', 1.371],
+        ['®\u{fe0f}', 1.371],
+        ['™\u{fe0f}', 1.371],
+        ['‼\u{fe0f}', 1.371],
+        ['↔\u{fe0f}', 1.371],
+        ['▶\u{fe0f}', 1.371],
+        ['☺\u{fe0f}', 1.371],
+        ['✈\u{fe0f}', 1.371],
+        ['❤\u{fe0f}', 1.371],
+        ['☁\u{fe0f}', 1.371],
+        ['⚠\u{fe0e}', 1],
+        ['❤', 0.971],
+        ['©', 0.886],
+        ['⌚', 1.371],
+        ['☕', 1.371],
+        ['⚡', 1.371],
+        ['𠮷', 1],
+        ['𩸽', 1],
+        ['𪚲', 1],
+        ['𫝆', 1],
+        ['𬺰', 1.021],
+        ['𮯠', 1.021],
+        ['𰀀', 1],
+        ['𱍐', 1],
+        ['𠮷野家', 3],
+        ['\u{f0000}', 0.643],
+        ['e\u{301}', 0.529],
+        ['n\u{303}a\u{301}', 1.107],
+        ['क्षि', 1.121],
+        ['กำ', 1.214],
+        ['مرحبا', 2.171],
+        ['שָׁלוֹם', 2.329],
+        ['a\u{200b}b', 1.129],
+        ['a\u{200d}b', 1.129],
+        ['a\u{200c}b', 1.129],
+        ['a\u{200f}b', 1.129],
+        ['\u{2066}ab\u{2069}', 1.129],
+        ['\u{feff}ab', 1.129],
+        ['a\u{2060}b', 1.129],
+        ['a\u{fe0f}b', 1.129],
+        ['Users 👥', 4.121],
+        ['API ⚡', 3.193],
+        ['Deploy 🚀 (prod)', 7.971],
+        ['Dev 👨\u{200d}💻 team', 5.971],
+        ['⚠\u{fe0f} Alerts', 4.307],
+        ['©\u{fe0f} Legal', 4.057],
+        ['Payments 💳🔒', 7.4],
+        ['Ops 👩🏽\u{200d}🔧', 3.436],
+        ['🇯🇵 Tokyo', 3.707],
+        ['吉野家 𠮷', 4.279],
+      ],
+    };
+    for (const style of ['normal', 'bold'] as const) {
+      for (const [text, em] of measured[style]) {
+        expect(textWidth(text, 1, style), `${text} in ${style}`).toBeGreaterThanOrEqual(em - 0.004);
+      }
+    }
+  });
+
   it('does not take a text all in capitals to be as narrow as the same in small letters', () => {
     // In Segoe UI Bold, DOWN is 3.29 em wide: a flat 0.58 em a letter gave 2.32.
     expect(textWidth('DOWN', 1, 'bold')).toBeGreaterThan(3.29);

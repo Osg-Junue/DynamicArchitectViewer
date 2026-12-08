@@ -1,5 +1,37 @@
+import { readFileSync } from 'node:fs';
 import { type Diagnostic, formatDiagnostic } from '../dsl';
 import { lineAtOffset } from '../model/text';
+
+/** Reads a `.dav` file as the editor does: VS Code ignores a byte order mark, and some shells write one. */
+export function readDav(file: string): string {
+  return readFileSync(file, 'utf8').replace(/^﻿/, '');
+}
+
+/** An option a command does not have, or a value that is missing, as `node:util` reports it. */
+export function isOptionError(error: unknown): error is Error {
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    error.code.startsWith('ERR_PARSE_ARGS_')
+  );
+}
+
+/**
+ * Runs the script of a skill and sets its exit code. An option the script does not have is
+ * misuse (2), said in one line with its usage: `node:util` goes on to explain how to pass a file
+ * whose name starts with a dash, which the usage line shows.
+ */
+export function runScript(usage: string, run: () => number): void {
+  try {
+    process.exitCode = run();
+  } catch (error) {
+    if (!isOptionError(error)) throw error;
+    console.error(error.message.split('. ')[0]);
+    console.error(usage);
+    process.exitCode = 2;
+  }
+}
 
 /**
  * A text from a diagram, as part of one printed line. A label can hold a line break (`\n`), and
