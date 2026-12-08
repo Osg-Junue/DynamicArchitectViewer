@@ -75,4 +75,61 @@ describe('judgeLikes', () => {
       undefined,
     ]);
   });
+
+  it('keeps the first of two likes that each name a group inside the other', () => {
+    // Taking `a` for a copy refuses `b like a1`, and taking `b` refuses `a like b1`. Both were
+    // refused, each for a group inside a copy that was none.
+    expect(judgeLikes(parentOf, [like('a', 'b1'), like('b', 'a1')])).toEqual([
+      undefined,
+      { reason: 'target-in-copy', copy: 'a' },
+    ]);
+    expect(judgeLikes(parentOf, [like('b', 'a1'), like('a', 'b1')])).toEqual([
+      undefined,
+      { reason: 'target-in-copy', copy: 'b' },
+    ]);
+  });
+
+  it('refuses as a circle the like that would refuse the first of three that turn so', () => {
+    const three = new Map([...parentOf, ['c1', 'c']]);
+    // `a` names a group inside `b`, `b` one inside `c`, `c` one inside `a`: no two of them hold
+    // together, and any one leaves another free to refuse it.
+    expect(judgeLikes(three, [like('a', 'b1'), like('b', 'c1'), like('c', 'a1')])).toEqual([
+      undefined,
+      { reason: 'circle' },
+      { reason: 'target-in-copy', copy: 'a' },
+    ]);
+  });
+
+  it('names as a copy only a group whose like holds, and keeps every like no copy refuses', () => {
+    // Small random documents: three to eight groups in one tree or several, two to six likes.
+    let seed = 7;
+    const random = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    for (let run = 0; run < 3000; run++) {
+      const groups = Array.from({ length: 3 + random(6) }, (_, i) => `g${i}`);
+      const parents = new Map<string, string | undefined>(
+        groups.map((g, i) => [g, i > 0 && random(3) > 0 ? groups[random(i)] : undefined]),
+      );
+      const likes = groups
+        .filter(() => random(2) === 0)
+        .map((g) => like(g, groups[random(groups.length)] as string));
+      const refusals = judgeLikes(parents, likes);
+      const copies = new Set(likes.filter((_, at) => refusals[at] === undefined).map((l) => l.id));
+      const copyAbove = (id: string): string | undefined => {
+        for (let p = parents.get(id); p !== undefined; p = parents.get(p)) {
+          if (copies.has(p)) return p;
+        }
+        return undefined;
+      };
+      likes.forEach((l, at) => {
+        const refusal = refusals[at];
+        if (refusal?.copy !== undefined) expect(copies.has(refusal.copy)).toBe(true);
+        if (refusal === undefined) {
+          expect([copyAbove(l.id), copyAbove(l.target)]).toEqual([undefined, undefined]);
+        }
+      });
+    }
+  });
 });

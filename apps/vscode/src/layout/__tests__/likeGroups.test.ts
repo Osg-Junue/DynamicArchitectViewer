@@ -236,11 +236,20 @@ step "Flow" {
       }
       return ['A', 'x', 'C'].map((id) => [id, document.groups.find((g) => g.id === id)?.like]);
     };
-    // no judgment of the three settles: none of them holds, as before likes were judged again
+    // Judging again settles on nothing: the first like written of the three holds, and refuses
+    // the two others, each with a warning that names A, which is a copy.
     expect(held(flip(false))).toEqual([
-      ['A', undefined],
+      ['A', 'B'],
       ['x', undefined],
       ['C', undefined],
+    ]);
+    expect(
+      parse(flip(false))
+        .diagnostics.filter((d) => d.code === 'invalid-like')
+        .map((d) => [d.args.id, d.args.reason, d.args.copy]),
+    ).toEqual([
+      ['x', 'inside-copy', 'A'],
+      ['C', 'target-in-copy', 'A'],
     ]);
     expect(held(flip(true))).toEqual(held(flip(false)));
     expect(parse(flip(true)).document.groups.find((g) => g.id === 'E')?.like).toBe('P');
