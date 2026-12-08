@@ -1,0 +1,120 @@
+title "gen 106 kind 4"
+node n0 "N0 " [icon: mail]
+node n1 "N1 " [icon: logic, badge: "b2"]
+group g0 "G0" [border: dashed] {
+  node n2 "N2 " [icon: webhook]
+  node n3 "N3 " [icon: mail]
+}
+group g1 like g0 "G1" {
+  node n4 "N4 " [icon: webhook]
+  node n5 "N5 " [icon: mail]
+}
+group g2 "G2" {
+  node n6 "N6 " [icon: search]
+  node n7 "N7 " [icon: server]
+  node n8 "N8 " [icon: cache]
+  node n9 "N9 long label text" [icon: user]
+  node n10 "N10 " [icon: search]
+  node n11 "N11 " [icon: browser]
+}
+group g3 "G3" [border: dashed] {
+  node n12 "N12 long label text" [icon: storage]
+  node n13 "N13 " [icon: database]
+  node n14 "N14 " [icon: function]
+  node n15 "N15 " [icon: lb]
+}
+group g4 like g3 "G4" {
+  node n16 "N16 " [icon: storage]
+  node n17 "N17 " [icon: database]
+  node n18 "N18 " [icon: function]
+  node n19 "N19 " [icon: lb]
+}
+group g5 "G5" {
+  node n20 "N20 " [icon: database]
+  node n21 "N21 long label text" [icon: cache]
+  node n22 "N22 " [icon: webhook]
+  group g6 "G6" {
+    node n23 "N23 long label text" [icon: webhook]
+    node n24 "N24 " [icon: logic]
+  }
+}
+group g7 like g5 "G7" [border: dashed] {
+  node n25 "N25 " [icon: database]
+  node n26 "N26 long label text" [icon: cache]
+  node n27 "N27 " [icon: webhook]
+  group g8 "G8" {
+    node n28 "N28 " [icon: webhook]
+    node n29 "N29 " [icon: logic]
+  }
+}
+group g9 "G9" {
+  node n30 "N30 " [icon: server]
+  node n31 "N31 long label text" [icon: webhook, sub: "sn31"]
+  node n32 "N32 long label text" [icon: monitor]
+  node n33 "N33 " [icon: queue]
+}
+group g10 like g9 "G10" {
+  node n34 "N34 " [icon: server]
+  node n35 "N35 " [icon: webhook]
+  node n36 "N36 " [icon: monitor]
+  node n37 "N37 " [icon: queue]
+}
+step "Step 0" {
+  animate n10 <-> n36 : "L0"
+  static n3 --> n3
+  static n19 ..> n5 : "L2"
+  animate n20 ..> n6
+  animate n3 <.> n32
+  animate n7 ..> n30
+  focus n16
+}
+step "Step 1" {
+  desc "step 1 description"
+  static n5 --> n31
+  static n37 ..> n24
+  static n11 ..> n30
+  animate n2 --> n33
+  animate n34 <-> n25 : "L4"
+  static n23 --> n36 : "L5"
+  animate n13 --> n37
+  animate n16 --> n18 : "L7"
+  animate n0 <-> n7 : "L8"
+}
+step "Step 2" {
+  desc "step 2 description"
+  animate n20 <.> n34 : "L0"
+  animate n30 --> n30 : "L1"
+  animate n36 <.> n20
+  animate n21 --> n33
+  animate n37 <.> n35
+  static n7 <-> n25 : "L5"
+  animate n0 ..> g7
+  animate n36 --> n10
+  static n13 <-> n20
+  focus n13
+}
+step "Step 3" {
+  desc "step 3 description"
+  animate n35 --> n3
+  static n27 --> n27
+  static n31 --> n29 : "L2"
+  static n11 --> n6 : "L3"
+  static n9 <.> n10 : "L4"
+  animate n33 <.> n16
+  animate n32 <-> n0 : "L6"
+  animate n34 <-> n33 : "L7"
+  animate n20 --> n25
+  animate n7 --> n8
+}
+step "Step 4" {
+  desc "step 4 description"
+  static n8 --> n8 : "L0"
+  animate n12 --> g1
+  static n26 <-> n4
+  animate n10 ..> n14
+  animate n18 <-> g0
+  animate n36 --> n30
+  animate n27 --> n28
+  static n2 --> n37 : "L7"
+  focus n5
+}

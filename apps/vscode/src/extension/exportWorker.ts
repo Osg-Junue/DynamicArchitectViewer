@@ -1,10 +1,16 @@
-/** The thread an export from VS Code runs on (`exportThread.ts`), built as `dist/exportWorker.cjs`. */
+/**
+ * The thread an export from VS Code runs on (`exportThread.ts`), built as `dist/exportWorker.cjs`.
+ * The layout draws the pictures it compares on threads of its own, which run this file too
+ * (`exporter/threads.ts`).
+ */
 import { parentPort } from 'node:worker_threads';
 import { exportHtml, exportSvg } from '../exporter';
+import { serveThreads, startThreads } from '../exporter/threads';
 import type { ExportAnswer, ExportJob } from './exportThread';
 
 const port = parentPort;
-if (port) {
+if (!serveThreads() && port) {
+  startThreads(__filename);
   port.on('message', async ({ id, job }: { id: number; job: ExportJob }) => {
     let answer: ExportAnswer;
     try {

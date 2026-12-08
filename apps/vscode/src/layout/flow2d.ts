@@ -22,7 +22,7 @@ import { buildModel, type Model } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
 import { polishOrder } from './flow/polish';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
-import { getQuickRailEvaluator, getRailEvaluator } from './routerHook';
+import { getQuickRailEvaluator, getRailEvaluator, getRailsElsewhere } from './routerHook';
 
 export { Engine, type EngineOptions } from './flow/engine';
 export type { Counted, FlowLayoutStats } from './flow/judge';
@@ -165,31 +165,50 @@ export function computeFlowLayout(
       lines: draw(doc, layout, flow),
       over: over(layout),
     });
-    const firstDrawn = drawn(first);
-    best = { layout: first, stats: firstStats, drawn: firstDrawn, repair: firstRes.repair };
-    judged = { first: count(firstDrawn), tried: [] };
-    for (const t of others) {
-      const apart = (t.stats.unstacked ?? 0) - (best.stats.unstacked ?? 0);
-      // A picture that cannot be taken is not drawn: one in which more groups written `like`
-      // stand apart, or one too large against the screen, whatever its lines (`drawnBetter`).
-      const size = over(t.layout);
-      if (apart > 0 || (apart === 0 && tooLarge(size, (best.drawn as Drawn).over, prm.unseen))) {
-        judged.tried.push({ what: t.what, box: t.box, taken: false });
-        continue;
+    // Where other threads can draw, the other pictures are drawn there while this one draws the
+    // first: those that are drawn as long as the first is the best (see below). A picture's lines
+    // are the same wherever they are drawn.
+    const firstOver = over(first);
+    const handed = getRailsElsewhere()?.(
+      doc,
+      others.map((t) => {
+        const apart = (t.stats.unstacked ?? 0) - (firstStats.unstacked ?? 0);
+        const refused =
+          apart > 0 || (apart === 0 && tooLarge(over(t.layout), firstOver, prm.unseen));
+        return refused ? undefined : t.layout;
+      }),
+      flow,
+    );
+    try {
+      const firstDrawn = drawn(first);
+      best = { layout: first, stats: firstStats, drawn: firstDrawn, repair: firstRes.repair };
+      judged = { first: count(firstDrawn), tried: [] };
+      for (const [i, t] of others.entries()) {
+        const apart = (t.stats.unstacked ?? 0) - (best.stats.unstacked ?? 0);
+        // A picture that cannot be taken is not drawn: one in which more groups written `like`
+        // stand apart, or one too large against the screen, whatever its lines (`drawnBetter`).
+        const size = over(t.layout);
+        if (apart > 0 || (apart === 0 && tooLarge(size, (best.drawn as Drawn).over, prm.unseen))) {
+          handed?.skip(i);
+          judged.tried.push({ what: t.what, box: t.box, taken: false });
+          continue;
+        }
+        const d: Drawn = { lines: handed?.take(i) ?? draw(doc, t.layout, flow), over: size };
+        const taken =
+          apart !== 0
+            ? apart < 0
+            : drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen, prm.bendPerCross);
+        judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
+        if (taken)
+          best = {
+            layout: t.layout,
+            stats: { ...firstStats, ...t.stats },
+            drawn: d,
+            repair: t.repair,
+          };
       }
-      const d: Drawn = { lines: draw(doc, t.layout, flow), over: size };
-      const taken =
-        apart !== 0
-          ? apart < 0
-          : drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen, prm.bendPerCross);
-      judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
-      if (taken)
-        best = {
-          layout: t.layout,
-          stats: { ...firstStats, ...t.stats },
-          drawn: d,
-          repair: t.repair,
-        };
+    } finally {
+      handed?.done();
     }
   }
   // Repair border-pin defects only on the chosen winner so candidate comparison stays unchanged
