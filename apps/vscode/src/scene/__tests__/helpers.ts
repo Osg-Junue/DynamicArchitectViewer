@@ -29,6 +29,10 @@ export const LARGE_DIAGRAMS: ReadonlyArray<readonly [string, string]> = readdirS
   .sort()
   .map((file) => [file, readFileSync(resolve(FIXTURES, file), 'utf8')] as const);
 
+/** A diagram of the gallery the owner reviews, kept here where one of its pictures was drawn wrong. */
+export const readGallery = (file: string): string =>
+  readFileSync(resolve(__dirname, 'gallery', file), 'utf8');
+
 export const buildPacket = (packet: Packet, t?: number) => buildPacketWith(packet, ICON_SHAPES, t);
 
 /** Where the name of each zone is written. */
