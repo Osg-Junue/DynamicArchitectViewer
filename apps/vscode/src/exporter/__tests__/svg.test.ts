@@ -166,9 +166,16 @@ describe('exportSvg', () => {
       if (a.calcMode === 'spline') {
         expect((a.keySplines ?? '').split(';')).toHaveLength(values.length - 1);
       }
-      if (a.calcMode === 'discrete') {
+      if (a.calcMode === 'discrete' && a.attributeName === 'display') {
         expect(values.every((v) => v === 'inline' || v === 'none')).toBe(true);
       }
+      if (a.calcMode === 'discrete' && a.attributeName === 'opacity') {
+        // Dimmed in some steps and not in others: the value of `.dav-dimmed`, or none.
+        expect(values.every((v) => v === '1' || v === '0.38')).toBe(true);
+      }
+      expect(
+        ['display', 'opacity'].includes(a.attributeName ?? '') || a.calcMode !== 'discrete',
+      ).toBe(true);
     }
   });
 
@@ -266,9 +273,9 @@ describe('exportSvg', () => {
     const svg = exportSvg(wideZone);
     // The camera does move between the two steps.
     expect(attrs(svg, 'animate').some((a) => a.attributeName === 'viewBox')).toBe(true);
-    // Each step draws both names, at the same place.
+    // Each step draws both names, at the same place: the file writes each once.
     const labels = attrs(svg, 'text').filter((a) => a.class === 'dav-group-label');
-    expect(labels).toHaveLength(4);
+    expect(labels).toHaveLength(2);
     expect(new Set(labels.map((a) => `${a.x},${a.y}`)).size).toBe(2);
     expect(svg).not.toMatch(/class="dav-group-label"[^>]*>[^<]*<animate/);
   });

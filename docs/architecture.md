@@ -154,7 +154,9 @@ Motion uses SMIL only, because `<img>` runs no script. Every animation lasts the
 
 | What changes | How |
 | :--- | :--- |
-| The step's scene, a phase's packets, flows, lit stops, emphasized labels and zone outlines | One copy per state, shown with a discrete `display` animation |
+| A phase's packets, flows, lit stops, emphasized labels and zone outlines, a step's header, a rail or badge a step draws its own way | One copy per state, shown with a discrete `display` animation |
+| The scene of the steps | Written once (`exporter/svgShare.ts`): an element the steps draw alike is one element, shown whenever one of them is on screen; a zone, station, rail or trunk keeps one element across steps and holds each version of what changes in it. The elements keep the paint order of every step |
+| A zone, zone name or station dimmed in some steps only | A discrete `opacity` animation between 1 and the value of `.dav-dimmed` (0.38); dimmed in every step, the class |
 | The camera | `viewBox` of the canvas, eased between the poses the preview's camera would head for |
 | A packet riding its rail | Positions sampled every 66 ms and at the start, middle and end of each corner of the rail, interpolated in between |
 

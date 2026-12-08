@@ -20,6 +20,12 @@ const LINEAR_SPLINE = '0 0 1 1';
 
 export type Interval = readonly [start: number, end: number];
 
+/**
+ * When a step shows the elements of its scene that it does not show whenever their parent is
+ * shown: the phases a flow is lit in, for one.
+ */
+export type Timing = Map<VElement, readonly Interval[]>;
+
 export interface PhaseSlot {
   packets: Packet[];
   start: number;
@@ -107,18 +113,29 @@ export class Clock {
       if (shown !== keys[keys.length - 1]?.[1]) keys.push([t, shown]);
     }
     if (!shownAt(0)) el.attrs.display = 'none';
-    if (keys.length > 1) {
-      el.children.push(
-        h('animate', {
-          attributeName: 'display',
-          values: keys.map(([, shown]) => (shown ? 'inline' : 'none')).join(';'),
-          keyTimes: keys.map(([t]) => this.#keyTime(t)).join(';'),
-          calcMode: 'discrete',
-          ...this.#timing(),
-        }),
-      );
-    }
+    this.switches(
+      el,
+      'display',
+      keys.map(([t, shown]) => [t, shown ? 'inline' : 'none']),
+    );
     return el;
+  }
+
+  /**
+   * Gives an attribute the values from the times on which they start, each held until the next;
+   * nothing when there is one value. The element keeps its own value for viewers without SMIL.
+   */
+  switches(el: VElement, attributeName: string, keys: ReadonlyArray<readonly [number, string]>) {
+    if (keys.length < 2) return;
+    el.children.push(
+      h('animate', {
+        attributeName,
+        values: keys.map(([, value]) => value).join(';'),
+        keyTimes: keys.map(([t]) => this.#keyTime(t)).join(';'),
+        calcMode: 'discrete',
+        ...this.#timing(),
+      }),
+    );
   }
 
   /**
