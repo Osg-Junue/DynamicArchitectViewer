@@ -16,7 +16,7 @@ case "$kind" in
     entries="$(unzip -Z1 "$file")"
     allowed='^(extension\.vsixmanifest|\[Content_Types\]\.xml)$
 ^extension/(package\.json|package\.nls(\.[a-z-]+)?\.json|readme\.md|changelog\.md|LICENSE\.txt|language-configuration\.json)$
-^extension/dist/extension\.cjs$
+^extension/dist/(extension|exportWorker)\.cjs$
 ^extension/dist/chunks/[^/]+\.cjs$
 ^extension/dist/webview/index\.html$
 ^extension/dist/webview/assets/[^/]+\.(js|css)$
@@ -28,6 +28,7 @@ extension/readme.md
 extension/changelog.md
 extension/LICENSE.txt
 extension/dist/extension.cjs
+extension/dist/exportWorker.cjs
 extension/dist/webview/index.html
 extension/dist/webview/assets/webview.js
 extension/dist/webview/assets/webview.css

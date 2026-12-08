@@ -154,7 +154,7 @@
     "package": "npm run build && vsce package --no-dependencies --baseContentUrl https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/apps/vscode --baseImagesUrl https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/apps/vscode -o dist/dynamic-architect-viewer.vsix",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build:runtime && npm run build:skill && npm run build:cli && vitest run --passWithNoTests"
+    "test": "npm run build:runtime && npm run build:skill && npm run build:cli && npm run build:extension && vitest run --passWithNoTests"
   },
   "dependencies": {
     "@lezer/common": "^1.5.5",

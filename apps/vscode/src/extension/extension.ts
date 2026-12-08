@@ -1,5 +1,12 @@
+import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { exportDocumentToHtml, exportDocumentToSvg, LANGUAGE_ID } from './documents';
+import {
+  exportDocumentToHtml,
+  exportDocumentToSvg,
+  LANGUAGE_ID,
+  useExportThread,
+} from './documents';
+import { ExportThread } from './exportThread';
 import { registerLanguageFeatures } from './languageFeatures';
 import { t, uiLocale } from './locale';
 import { CanvasPanelManager, PREVIEW_VIEW_TYPE } from './previewPanel';
@@ -9,6 +16,12 @@ const openDavFirst = (): string =>
 
 export function activate(context: vscode.ExtensionContext): void {
   registerLanguageFeatures(context);
+
+  const exportThread = new ExportThread(
+    join(context.extensionUri.fsPath, 'dist', 'exportWorker.cjs'),
+  );
+  useExportThread(exportThread);
+  context.subscriptions.push(exportThread);
 
   const panelManager = new CanvasPanelManager(context.extensionUri);
 
