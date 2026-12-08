@@ -8,7 +8,7 @@ import {
   ICON_NAMES,
   MOUNT_MODES,
 } from '../model/types';
-import { parse } from './analyze';
+import { type ParseResult, parse } from './analyze';
 import type { Locale } from './diagnostics';
 import { judgeLikes, type WrittenLike } from './likeRules';
 import {
@@ -385,12 +385,14 @@ function likeTargets(text: string, selfId: string, lineStart: number): DavGroup[
 /**
  * Computes context-aware completions at character offset `pos` in a `.dav` document.
  * Pure and editor-agnostic (used by the VS Code CompletionItemProvider and unit tests).
+ * `parsed` gives the parse of `text`, where the editor has one already.
  */
 export function computeCompletions(
   text: string,
   pos: number,
   explicit = false,
   locale: Locale = 'en',
+  parsed: () => ParseResult = () => parse(text),
 ): DslCompletionList | null {
   const ctx = scanContext(text, pos);
   if (ctx.inString || ctx.inComment || ctx.inCodeFence) return null;
@@ -470,7 +472,7 @@ export function computeCompletions(
       keys = keys.filter((key) => key.label !== 'mount');
     }
     if (owner === 'state' && around.target !== undefined) {
-      const kind = parse(text).sourceMap.elements.get(around.target)?.kind;
+      const kind = parsed().sourceMap.elements.get(around.target)?.kind;
       if (kind) keys = keys.filter((key) => STATE_ATTRIBUTES_BY_TARGET[kind].has(key.label));
     }
     return { from, to: pos, items: localized(keys, locale) };
@@ -518,7 +520,7 @@ export function computeCompletions(
   if (code.includes(':') || /^\s*(?:node|group|title|step|desc)\b/.test(code)) return null;
 
   const ids = (): DslCompletionItem[] => {
-    const { document } = parse(text);
+    const { document } = parsed();
     return [
       ...document.nodes.map(
         (n): DslCompletionItem => ({ label: n.id, kind: 'variable', detail: `node "${n.label}"` }),

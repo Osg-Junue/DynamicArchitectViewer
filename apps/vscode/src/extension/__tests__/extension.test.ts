@@ -36,6 +36,8 @@ const { freshHostState, host, makePanel } = vi.hoisted(() => {
     shown: [] as Array<{ document: unknown; column: unknown }>,
     revealed: [] as unknown[],
     activeEditorChanged: (_editor: unknown): void => {},
+    textChanged: (_e: unknown): void => {},
+    symbols: null as null | { provideDocumentSymbols(doc: unknown): unknown[] },
     filesRenamed: (_e: unknown): void => {},
   });
   const host = freshHostState();
@@ -99,6 +101,10 @@ vi.mock('vscode', () => {
     ) {}
   }
   class Selection extends Range {}
+  class DocumentSymbol {
+    readonly children: DocumentSymbol[] = [];
+    constructor(readonly name: string) {}
+  }
   class Diagnostic {
     code: unknown;
     source: unknown;
@@ -123,6 +129,8 @@ vi.mock('vscode', () => {
     CodeAction,
     WorkspaceEdit,
     CodeActionKind: { QuickFix: 'quickfix' },
+    DocumentSymbol,
+    SymbolKind: { Namespace: 2, Object: 18, Event: 23 },
     DiagnosticSeverity: { Error: 0, Warning: 1 },
     ViewColumn: { One: 1, Beside: -2 },
     Uri: {
@@ -140,7 +148,10 @@ vi.mock('vscode', () => {
       },
       registerCompletionItemProvider: () => noop,
       registerDocumentFormattingEditProvider: () => noop,
-      registerDocumentSymbolProvider: () => noop,
+      registerDocumentSymbolProvider: (_lang: string, provider: typeof host.symbols) => {
+        host.symbols = provider;
+        return noop;
+      },
     },
     workspace: {
       textDocuments: [],
@@ -153,7 +164,10 @@ vi.mock('vscode', () => {
         return host.workspaceFolders;
       },
       onDidOpenTextDocument: event,
-      onDidChangeTextDocument: event,
+      onDidChangeTextDocument: (listener: (e: unknown) => void) => {
+        host.textChanged = listener;
+        return noop;
+      },
       onDidCloseTextDocument: event,
       onDidRenameFiles: (listener: (e: unknown) => void) => {
         host.filesRenamed = listener;
@@ -933,6 +947,24 @@ describe('extension commands', () => {
       expect(host.infos).toContain(copiedNotice);
     },
   );
+
+  it('reads the text of a version once for its diagnostics and its outline, and none for a save', () => {
+    const getText = vi.fn(() => 'node a "A"\nstep "S" {}');
+    const doc = { ...fakeDocument('', 'read.dav'), getText };
+
+    // Saving, or the editor marking the text changed, changes no text.
+    host.textChanged({ document: doc, contentChanges: [] });
+    expect(getText).not.toHaveBeenCalled();
+
+    host.textChanged({ document: doc, contentChanges: [{ text: 'x' }] });
+    const symbols = host.symbols?.provideDocumentSymbols(doc) ?? [];
+    expect(symbols.map((s) => (s as { name: string }).name)).toEqual(['a', 'Step 1: S']);
+    expect(getText).toHaveBeenCalledTimes(1);
+
+    // The next version is read again.
+    host.textChanged({ document: { ...doc, version: 2 }, contentChanges: [{ text: 'y' }] });
+    expect(getText).toHaveBeenCalledTimes(2);
+  });
 
   it('offers a Quick Fix for a misspelled icon', async () => {
     const text = 'dav 1\nnode a [icon: servr]';
