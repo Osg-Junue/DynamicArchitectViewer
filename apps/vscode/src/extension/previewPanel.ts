@@ -296,17 +296,12 @@ export class CanvasPanelManager {
     if (!doc) return;
 
     switch (msg.type) {
-      case 'ready': {
-        const upToDate =
-          msg.uri !== undefined &&
-          msg.uri === doc.uri.toString() &&
-          typeof msg.version === 'number' &&
-          msg.version === doc.version;
-        if (!upToDate) {
-          this.postDocument(doc);
-        }
+      case 'ready':
+        // Posted whatever the page says it has: the URI and version cannot tell, as a file
+        // closed, changed on disk and opened again starts at version 1 again. The page decides
+        // by the text and draws nothing again for the text it has (`DocumentSession`).
+        this.postDocument(doc);
         break;
-      }
 
       case 'revealRange': {
         const editor = await vscode.window.showTextDocument(doc, vscode.ViewColumn.One, false);

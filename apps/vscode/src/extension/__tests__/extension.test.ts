@@ -1012,31 +1012,32 @@ describe('extension commands', () => {
       }
     });
 
-    it('skips redundant docChanged on ready when (uri, version) matches and posts when stale', async () => {
-      const mutableDoc = fakeDocument('dav 1\nnode a', 'sync.dav', 'dav', false, 5);
+    it('posts the document on every ready, also at the URI and version the page has', async () => {
+      const mutableDoc = fakeDocument('dav 1\nnode a', 'sync.dav', 'dav', false, 1);
       host.activeTextEditor = { document: mutableDoc };
       await run('dav.openPreview');
       expect(host.webviewPosted).toEqual([]);
 
-      // Matching URI + version: host skips posting duplicate docChanged.
-      host.receive({ type: 'ready', uri: 'file:///sync.dav', version: 5 });
-      await new Promise((r) => setTimeout(r, 0));
-      expect(host.webviewPosted).toEqual([]);
-
-      // Document edited before ready arrived: version mismatch triggers docChanged.
-      mutableDoc.version = 6;
-      host.receive({ type: 'ready', uri: 'file:///sync.dav', version: 5 });
+      // The file was closed, changed on disk and opened again: version 1 again, another text. A
+      // page loaded again says it has version 1, from the text put into it before.
+      mutableDoc.getText = () => 'dav 1\nnode b';
+      host.receive({ type: 'ready', uri: 'file:///sync.dav', version: 1 });
       await vi.waitFor(() => expect(host.webviewPosted).toHaveLength(1));
       expect(host.webviewPosted[0]).toEqual({
         type: 'docChanged',
-        dsl: 'dav 1\nnode a',
+        dsl: 'dav 1\nnode b',
         uri: 'file:///sync.dav',
-        version: 6,
+        version: 1,
       });
 
-      // Legacy ready without version still receives docChanged for devHost compatibility.
-      host.receive({ type: 'ready' });
+      // Edited before the page was ready: a later version, posted as well.
+      mutableDoc.version = 2;
+      host.receive({ type: 'ready', uri: 'file:///sync.dav', version: 1 });
       await vi.waitFor(() => expect(host.webviewPosted).toHaveLength(2));
+
+      // A ready without a version, as the development host sends, gets it too.
+      host.receive({ type: 'ready' });
+      await vi.waitFor(() => expect(host.webviewPosted).toHaveLength(3));
     });
 
     it('defers initial workspace diagnostic parsing off the synchronous activate() call', async () => {
