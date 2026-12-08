@@ -44,19 +44,36 @@ export function importContent(content: string): ImportResult {
 }
 
 /**
- * Where the first data element that is not inside an HTML comment starts, or -1: the page does
- * not read one in a comment, so a copy commented out before the real one is not imported.
+ * The start of an HTML comment, or of an element whose text a browser does not read as markup:
+ * no comment starts inside a `<style>`, a `<script>` or a `<title>`, whatever it holds.
+ */
+const SKIPPED = /<!--|<(script|style|textarea|title|xmp|iframe|noembed|noframes)(?=[\s/>])/gi;
+
+/**
+ * Where the first data element that the page reads starts, or -1: the page does not read one in
+ * a comment, so a copy commented out before the real one is not imported, nor one in the text of
+ * another element such as a `<script>`.
  */
 function dataElementStart(content: string, open: string): number {
   let at = content.indexOf(open);
   let from = 0;
   while (at >= 0) {
-    const comment = content.indexOf('<!--', from);
-    if (comment < 0 || comment > at) return at;
-    // `<!-->` and `<!--->` end where they start, as a browser reads them.
-    const end = content.indexOf('-->', comment + 2);
-    if (end < 0) return -1;
-    from = end + 3;
+    SKIPPED.lastIndex = from;
+    const skipped = SKIPPED.exec(content);
+    if (!skipped || skipped.index >= at) return at;
+    const name = skipped[1];
+    if (name) {
+      // Its text runs to its end tag, with any comment or tag in it.
+      const close = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
+      close.lastIndex = SKIPPED.lastIndex;
+      if (!close.exec(content)) return -1;
+      from = close.lastIndex;
+    } else {
+      // `<!-->` and `<!--->` end where they start, as a browser reads them.
+      const end = content.indexOf('-->', skipped.index + 2);
+      if (end < 0) return -1;
+      from = end + 3;
+    }
     if (at < from) at = content.indexOf(open, from);
   }
   return -1;
