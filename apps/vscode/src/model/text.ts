@@ -68,6 +68,8 @@ const OTHER_EM: Record<TextStyle, number> = { normal: 0.6, bold: 0.65, mono: MON
 const FULL_WIDTH_EM = 1;
 const EMOJI_EM = 1.4;
 const FIRST_EMOJI = 0x1f300;
+/** Mahjong tiles, from where the emoji font draws the blocks before `FIRST_EMOJI`. */
+const FIRST_EMOJI_BLOCKS = 0x1f000;
 const FIRST_CJK_B = 0x20000;
 /** From CJK Extension F, drawn about 2% wider than an em. */
 const FIRST_CJK_F = 0x2ceb0;
@@ -93,6 +95,11 @@ function emOf(ch: string, style: TextStyle): number {
     return 0;
   }
   if (code >= FIRST_CJK_B) return code >= FIRST_CJK_F ? CJK_F_EM : FULL_WIDTH_EM;
+  // Mahjong tiles, playing cards, enclosed letters and ideographs: drawn by the emoji font. Not
+  // the regional indicators, which a flag pairs and Windows draws as two letters.
+  if (code >= FIRST_EMOJI_BLOCKS && code < FIRST_EMOJI && (code < 0x1f1e6 || code > 0x1f1ff)) {
+    return EMOJI_EM;
+  }
   if (takesFullWidth(ch)) {
     return code >= FIRST_EMOJI || (code < 0x2c00 && EMOJI_SIGN.test(ch)) ? EMOJI_EM : FULL_WIDTH_EM;
   }
