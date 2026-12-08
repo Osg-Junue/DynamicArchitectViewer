@@ -137,14 +137,18 @@ export function placesFrame(layout: Layout, view: ResolvedView): Frame {
   return withPacketRoom([...Object.values(layout.nodes), ...Object.values(layout.groups)], view);
 }
 
-/** The rectangles of the nodes or groups some packets move between. */
+/**
+ * The rectangles of the nodes or groups some packets move between, and of the rails they move
+ * along, which can run round other boxes; none where no end is in the layout.
+ */
 function spotsOf(layout: Layout, packets: readonly Packet[]): Rect[] {
-  return packets
+  const ends = packets
     .flatMap((p) => [
       layout.nodes[p.from] ?? layout.groups[p.from],
       layout.nodes[p.to] ?? layout.groups[p.to],
     ])
     .filter((r) => r !== undefined);
+  return ends.length === 0 ? ends : [...ends, ...packets.map((p) => railBox(p.path))];
 }
 
 /** Whether a part of the diagram already shows the nodes and callouts some packets move between. */
@@ -220,6 +224,11 @@ export function stepFrame(
   ];
   if (rects.length === 0 || options.fixed) return wholeDiagramFrame(layout, view);
   rects.push(...calloutsOf(view.phases.flat()));
+  // The rails the step draws, which can run round other boxes, and the labels beside them.
+  for (const e of view.edges) {
+    rects.push(railBox(e.path));
+    if (e.label && e.labelAt) rects.push(edgeLabelArea(e.label, e.labelAt));
+  }
   const bounds = boundsOf(rects);
   if (options.follow && fitZoom(canvas, bounds) < MIN_ZONE_FRAME_ZOOM) {
     const calm = calmFrame(canvas, layout, options.follow);
