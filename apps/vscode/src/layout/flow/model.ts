@@ -43,6 +43,8 @@ export interface Model {
   isFollower: Uint8Array;
   /** 1 for a group that participates in an explicit `like` relationship. */
   inLike: Uint8Array;
+  /** The group a group is written `like`, where that `like` holds; -1 for every other box. */
+  likeOf: Int32Array;
   /** Sibling groups built the same way, with the nodes that correspond. */
   twinPairs: TwinPair[];
   /** 1 for an empty place kept in a group written `like` another that has a part this one lacks. */
@@ -53,8 +55,8 @@ export interface Model {
   mounted: Uint8Array;
   /**
    * Pairs of nodes joined by a line, and pairs of sibling boxes joined by a line that ends at a box:
-   * they keep the gap of a line between them. A leader written `like` keeps the gaps of its
-   * followers too (`shareRoom`).
+   * they keep the gap of a line between them. Groups written `like` one another keep one
+   * another's gaps too (`shareRoom`).
    */
   linked: Set<number>;
   boxLinked: Set<number>;
@@ -143,6 +145,12 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     if (ph.mount === 'border' && (parent[i] as number) > 0) mounted[i] = 1;
   }
   for (let i = 1; i < n; i++) (kids[parent[i] as number] as number[]).push(i);
+  const likeOf = new Int32Array(n).fill(-1);
+  for (const g of doc.groups) {
+    const i = index.get(g.id) as number;
+    const to = g.like !== undefined ? index.get(g.like) : undefined;
+    if (i < nGroups && to !== undefined && isGroup[to]) likeOf[i] = to;
+  }
 
   const tin = new Int32Array(n);
   const tout = new Int32Array(n);
@@ -342,7 +350,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const boxes = { n, ids, index, isGroup, parent, kids, phantom, mounted, iconOf, flowIdx };
   const alike = arrangeAlike(boxes, like, edges);
   const { followers, isFollower, inLike, twinPairs } = alike;
-  shareRoom(boxes, alike, like.likeLinks.length > 0, {
+  shareRoom(boxes, alike, {
     titleEnd,
     minW,
     loop,
@@ -434,6 +442,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     followers,
     isFollower,
     inLike,
+    likeOf,
     twinPairs,
     phantom,
     labelNeed,

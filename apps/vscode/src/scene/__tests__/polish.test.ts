@@ -630,11 +630,14 @@ step "Flow" {
 
     // Regression seeds across all 3 modes (0: auto-detected twins, 1: written like at both levels,
     // 2: outer written like + inner written like in r1) plus a deterministic sweep of seeds 1..40.
-    // Seeds 92, 98, 112 exercise mode-1 swaps when outer and inner written `like` both stack.
+    // Seeds 92, 98, 112 exercise mode-1 swaps when outer and inner written `like` both stack;
+    // seeds 89 and 123 mode-2 swaps, since a pile of written `like` is packed as its column.
     const seeds = [
+      89,
       92,
       98,
       112,
+      123,
       1041,
       1128,
       2191,

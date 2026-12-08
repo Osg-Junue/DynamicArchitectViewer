@@ -270,7 +270,7 @@ step "More" {
     expect(broken(dsl)).toEqual(NONE);
   });
 
-  it('counts two piles of one box that cannot both be columns, and a pile it cannot set in line', () => {
+  it('counts two piles of one box that cannot both be columns, and makes each one run of it', () => {
     const dsl = `
 node user "User" [icon: users]
 group a1 "A 1" {
@@ -312,6 +312,11 @@ step "Flow" {
     const layout = eng.finish();
     expect(likeBroken(document, layout).beside.length).toBeGreaterThan(0);
     expect(eng.misdrawn).toBeGreaterThan(0);
+    // each made one run of the box, in the order written: two such runs never cross
+    expect(eng.stackRuns()).toBe(true);
+    expect(eng.unstacked()).toBe(0);
+    eng.finish();
+    expect(eng.misdrawn).toBe(0);
     // the search itself keeps the two columns apart
     expect(likeBroken(document, computeLayout(document))).toEqual(NONE);
   });
@@ -458,5 +463,503 @@ step "Region B" {
         Object.entries(layout.groups).sort(([x], [y]) => (x < y ? -1 : 1)),
       ]);
     expect(sorted(computeLayout(ab))).toBe(sorted(computeLayout(ba)));
+  });
+});
+
+describe('a line that only a copy has', () => {
+  it('is tried shorter in the group the copy is arranged as', () => {
+    // Only the DR site has the lines fw2 --> bak2 and bak2 --> erpdb2. No line inside a copy was
+    // tried shorter (a copy takes the arrangement of its original): the backup stood a row below
+    // the database, apart from the firewall it is fed by.
+    const dsl = `
+node staff "Staff" [icon: users]
+group main "Main site" {
+  node fw1 "Firewall" [icon: firewall]
+  group dmz1 "DMZ" {
+    node proxy1 "Proxy" [icon: gateway]
+  }
+  group inside1 "Internal" {
+    node erp1 "ERP" [icon: server]
+    node erpdb1 "ERP DB" [icon: database]
+  }
+  node bak1 "Backup" [icon: storage]
+}
+group dr like main "DR site" {
+  node fw2 "Firewall" [icon: firewall]
+  group dmz2 "DMZ" {
+    node proxy2 "Proxy" [icon: gateway]
+  }
+  group inside2 "Internal" {
+    node erp2 "ERP" [icon: server]
+    node erpdb2 "ERP DB" [icon: database]
+  }
+  node bak2 "Backup" [icon: storage]
+}
+step "Daily work" {
+  animate staff --> fw1
+  animate fw1 --> proxy1
+  animate proxy1 --> erp1
+  animate erp1 --> erpdb1
+}
+step "Backup" {
+  animate erpdb1 --> bak1
+  static bak1 ..> bak2 : "nightly copy"
+}
+step "Restore at the DR site" {
+  animate bak2 --> erpdb2
+  animate fw2 --> bak2
+}
+`;
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(likeBroken(document, layout)).toEqual(NONE);
+    expect(layout.nodes.bak2?.y).toBe(layout.nodes.fw2?.y);
+  });
+});
+
+describe('copies inside copies are drawn alike', () => {
+  // Three generated diagrams of copies inside copies that were drawn otherwise than written.
+  it('draws a copy inside a copy alike where a pair around it is made alike after it (fuzz M 267)', () => {
+    // g2 is written like g7 and stands in g1, which g4 is written like. Tying g4 to g1 hung the
+    // parts of g2 on another variable one by one, and so loosened them from g7: no tie may
+    // loosen one made before.
+    const dsl = `
+node user "User" [icon: users]
+group g0 "Cloud" {
+  group g1 "Region 1" {
+    node n0 "n0" [icon: server]
+    group g2 like g7 "A" {
+      node n1 "n1" [icon: monitor]
+      node n2 "n2" [icon: database]
+      node n3 "n3" [icon: queue]
+    }
+    group g3 "Standby zone with a longer name" {
+      node n4 "n4" [icon: storage]
+      node n5 "n5" [icon: cache]
+    }
+  }
+  group g4 like g1 "Region 2" {
+    node n6 "n6" [icon: server]
+    group g5 like g6 "A" {
+      node n7 "n7" [icon: queue]
+      node n8 "n8" [icon: monitor]
+      node n9 "n9" [icon: database]
+    }
+    group g6 "Standby zone with a longer name" {
+      node n10 "n10" [icon: storage]
+      node n11 "n11" [icon: cache]
+      node n12 "n12" [icon: storage]
+      node n13 "n13" [icon: cache]
+    }
+  }
+}
+group g7 "Shared" {
+  node n14 "n14" [icon: monitor]
+  node n15 "n15" [icon: function]
+}
+step "Flow" {
+  animate user --> n14
+  animate n14 --> n15
+  animate user --> n0
+  animate n0 --> n1
+  animate n1 --> n2
+  animate n2 --> n3
+  static n3 ..> n4
+  animate n4 --> n5
+  animate user --> n6
+  animate n6 --> n7
+  animate n7 --> n8
+  static n8 ..> n9
+  animate n9 --> n10
+  animate n10 --> n11
+  static n11 ..> n12
+  animate n12 --> n13
+  static n2 ..> n7 : "Async replication"
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+  });
+
+  it('makes a pair alike before a pair that holds one of its groups, however deep (fuzz M 106)', () => {
+    // g2 (inside g1) is written like g8; g3 is written like g1. The pair g1, g3 stands deeper
+    // than the pair g8, g2 and was made alike first, with g2 not yet like g8.
+    const dsl = `
+node user "User" [icon: users]
+group g0 "Cloud" {
+  group g1 "Region 1" {
+    node n0 "n0" [icon: database]
+    node n1 "n1" [icon: function]
+    group g2 like g8 "A" {
+      node n2 "n2" [icon: storage]
+      node n3 "n3" [icon: queue]
+    }
+  }
+  group g3 like g1 "Region 2" {
+    node n4 "n4" [icon: database]
+    node n5 "n5" [icon: function]
+    group g4 "A" {
+      node n6 "n6" [icon: storage]
+      node n7 "n7" [icon: queue]
+    }
+  }
+}
+group g5 "Other" {
+  group g6 "Left" {
+    node n8 "n8" [icon: monitor]
+    node n9 "n9" [icon: cache]
+    node n10 "n10" [icon: storage]
+  }
+  group g7 like g6 "Right" {
+    node n11 "n11" [icon: monitor]
+    node n12 "n12" [icon: cache]
+    node n13 "n13" [icon: storage]
+    node n14 "n14" [icon: cache]
+  }
+}
+group g8 "Shared" {
+  node n15 "n15" [icon: queue]
+  group g9 "Primary zone" {
+    node n16 "n16" [icon: cache]
+  }
+  group g10 "Primary zone" {
+    node n17 "n17" [icon: cache]
+    node n18 "n18" [icon: server]
+    node n19 "n19" [icon: storage]
+  }
+}
+step "Flow" {
+  animate user --> n8
+  animate n8 --> n9
+  animate n8 --> n10
+  animate user --> n11
+  animate n11 --> n12
+  animate n12 --> n13
+  animate n13 --> n14
+  animate user --> n15
+  static n15 ..> n16
+  animate n15 --> n17
+  animate n18 --> n19
+  animate user --> n0
+  animate n0 --> n1
+  animate n1 --> n2
+  animate n2 --> n3
+  animate user --> n4
+  animate n4 --> n5
+  animate n5 --> n6
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+  });
+
+  it('gives both groups of a pair the inside of the head of their leaders (fuzz M 153)', () => {
+    // g9 leads g19 and is itself led by g16 (inside g12): g9 and g19 used to take the inside g9
+    // had before it was made like g16.
+    const dsl = `
+node user "User" [icon: users]
+group g0 "Cloud" {
+  group g1 like g8 "Region 1" {
+    group g2 "B" {
+      node n0 "n0" [icon: lb]
+      node n1 "n1" [icon: queue]
+      node n2 "n2" [icon: cache]
+      group g3 "Zone" {
+        node n3 "n3" [icon: lb]
+      }
+      group g4 like g3 "Standby zone with a longer name" {
+        node n4 "n4" [icon: server]
+        node n5 "n5" [icon: lb]
+      }
+    }
+    group g5 like g2 "Primary zone" {
+      node n6 "n6" [icon: function]
+      node n7 "n7" [icon: monitor]
+      group g6 "Standby zone with a longer name" {
+        node n8 "n8" [icon: queue]
+      }
+      group g7 "B" {
+        node n9 "n9" [icon: server]
+        node n10 "n10" [icon: queue]
+      }
+    }
+  }
+  group g8 like g1 "Region 2" {
+    node n11 "n11" [icon: queue]
+    group g9 like g19 "Primary zone" {
+      node n12 "n12" [icon: monitor]
+      group g10 "Standby zone with a longer name" {
+        node n13 "n13" [icon: queue]
+        node n14 "n14" [icon: server]
+      }
+      group g11 "B" {
+        node n15 "n15" [icon: server]
+        node n16 "n16" [icon: queue]
+        node n17 "n17" [icon: queue]
+      }
+    }
+  }
+  group g12 like g8 "Region 3" {
+    group g13 "B" {
+      node n18 "n18" [icon: lb]
+      node n19 "n19" [icon: queue]
+      node n20 "n20" [icon: cache]
+      group g14 "Zone" {
+        node n21 "n21" [icon: cache]
+        node n22 "n22" [icon: lb]
+      }
+      group g15 "Standby zone with a longer name" {
+        node n23 "n23" [icon: server]
+      }
+    }
+    group g16 like g13 "Primary zone" {
+      node n24 "n24" [icon: function]
+      node n25 "n25" [icon: monitor]
+      node n26 "n26" [icon: cache]
+      group g17 "Standby zone with a longer name" {
+        node n27 "n27" [icon: queue]
+      }
+      group g18 like g17 "B" {
+        node n28 "n28" [icon: server]
+        node n29 "n29" [icon: queue]
+        node n30 "n30" [icon: queue]
+      }
+    }
+  }
+}
+group g19 "Shared" {
+  node n31 "n31" [icon: storage]
+  node n32 "n32" [icon: monitor]
+}
+step "Flow" {
+  animate user --> n31
+  animate n31 --> n32
+  animate user --> n0
+  animate n0 --> n1
+  animate n1 --> n2
+  animate n3 --> n4
+  animate n0 --> n5
+  animate n0 --> n6
+  animate n6 --> n7
+  animate n7 --> n8
+  static n8 ..> n9
+  animate n9 --> n10
+  animate user --> n11
+  animate n11 --> n12
+  animate n12 --> n13
+  animate n16 --> n17
+  animate user --> n18
+  static n18 ..> n19
+  animate n19 --> n20
+  animate n21 --> n22
+  animate n22 --> n23
+  animate n23 --> n24
+  animate n24 --> n25
+  animate n25 --> n26
+  animate n26 --> n27
+  animate n23 --> n28
+  animate n29 --> n30
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+  });
+  it('makes no copy wider than its parts ask where a tie is made around an earlier one (rand 235)', () => {
+    // g3 is written like g2 inside g4, which g6 is written like. A tie that hung one variable
+    // on another alone left g4 and g6 alike but 876 wide, with 228 of room right of their parts
+    // and 16 left of them.
+    const dsl = `
+node user "User" [icon: users]
+group g6 like g4 "G" {
+  node n10 "database" [icon: database]
+  node n11 "api" [icon: api]
+  group g5 "G" {
+    node n12 "container" [icon: container]
+    node n13 "container" [icon: container]
+    node n14 "storage" [icon: storage]
+  }
+}
+group g0 "G" {
+  node n0 "server" [icon: server]
+}
+group g1 like g0 "G" {
+  node n1 "server" [icon: server]
+}
+group g4 "G" {
+  node n2 "database" [icon: database]
+  node n3 "api" [icon: api]
+  group g2 "G" {
+    node n4 "container" [icon: container]
+    node n5 "container" [icon: container]
+    node n6 "storage" [icon: storage]
+  }
+  group g3 like g2 "G" {
+    node n7 "container" [icon: container]
+    node n8 "container" [icon: container]
+    node n9 "storage" [icon: storage]
+  }
+}
+node ext "Ext" [icon: external]
+step "Flow" {
+  animate n10 --> n13
+  animate n12 --> n13
+  animate n13 --> n14
+  animate n2 --> n3
+  animate n2 --> n6
+  animate n2 --> n9
+  animate n4 --> n5
+  animate n5 --> n6
+  animate n7 --> n8
+  animate user --> n10
+  animate user --> n0
+  animate user --> n1
+  animate user --> n2
+  animate n2 --> n12
+  animate n10 --> n11
+  animate n10 --> n14
+  animate n8 --> n9
+}
+`;
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(likeBroken(document, layout)).toEqual(NONE);
+    for (const g of ['g4', 'g6']) {
+      const frame = layout.groups[g];
+      const parts = [
+        ...document.nodes.filter((n) => n.parentId === g).map((n) => layout.nodes[n.id]),
+        ...document.groups.filter((k) => k.parentId === g).map((k) => layout.groups[k.id]),
+      ];
+      expect(frame && parts.every((r) => r)).toBe(true);
+      if (!frame) continue;
+      const left = Math.min(...parts.map((r) => (r?.x ?? 0) - frame.x));
+      const right = Math.min(
+        ...parts.map((r) => frame.x + frame.width - (r?.x ?? 0) - (r?.width ?? 0)),
+      );
+      expect(right, g).toBe(left);
+    }
+  });
+
+  it('lets a line inside a copy give way where the inside the copy takes points it back (fuzz M 162)', () => {
+    // With the inside of the head of its leaders, a line of g1's own failed the tie of g1 to g19,
+    // and g1 was drawn 1198 wide against 1084.
+    const dsl = `
+node user "User" [icon: users]
+group g0 "Region 1" {
+  node n0 "n0" [icon: server]
+  group g1 like g19 "Standby zone with a longer name" {
+    node n1 "n1" [icon: cache]
+    group g2 "Data tier" {
+      node n2 "n2" [icon: queue]
+    }
+    group g3 like g2 "Standby zone with a longer name" {
+      node n3 "n3" [icon: database]
+      node n4 "n4" [icon: storage]
+    }
+  }
+  group g4 like g1 "A" {
+    node n5 "n5" [icon: function]
+    node n6 "n6" [icon: storage]
+    node n7 "n7" [icon: function]
+  }
+}
+group g5 like g0 "Region 2" {
+  node n8 "n8" [icon: server]
+  node n9 "n9" [icon: function]
+  group g6 like g9 "Standby zone with a longer name" {
+    node n10 "n10" [icon: cache]
+    node n11 "n11" [icon: database]
+    group g7 "Data tier" {
+      node n12 "n12" [icon: queue]
+    }
+    group g8 "Standby zone with a longer name" {
+      node n13 "n13" [icon: storage]
+    }
+  }
+  group g9 "A" {
+    node n14 "n14" [icon: function]
+    node n15 "n15" [icon: storage]
+  }
+}
+group g10 like g0 "Region 3" {
+  node n16 "n16" [icon: server]
+  group g11 like g13 "Standby zone with a longer name" {
+    node n17 "n17" [icon: cache]
+    group g12 "Standby zone with a longer name" {
+      node n18 "n18" [icon: database]
+    }
+  }
+  group g13 "A" {
+    node n19 "n19" [icon: function]
+    node n20 "n20" [icon: storage]
+    node n21 "n21" [icon: function]
+  }
+}
+group g14 "Other" {
+  group g15 "Left" {
+    node n22 "n22" [icon: cache]
+    node n23 "n23" [icon: queue]
+    node n24 "n24" [icon: storage]
+  }
+  group g16 like g15 "Right" {
+    node n25 "n25" [icon: cache]
+    node n26 "n26" [icon: queue]
+  }
+}
+group g17 "Twin 1" {
+  node n27 "n27" [icon: lb]
+  node n28 "n28" [icon: server]
+}
+group g18 "Twin 2" {
+  node n29 "n29" [icon: lb]
+  node n30 "n30" [icon: server]
+}
+group g19 "Shared" {
+  node n31 "n31" [icon: function]
+  node n32 "n32" [icon: queue]
+  node n33 "n33" [icon: monitor]
+  group g20 "B" {
+    node n34 "n34" [icon: database]
+  }
+  group g21 "Standby zone with a longer name" {
+    node n35 "n35" [icon: monitor]
+    node n36 "n36" [icon: database]
+  }
+}
+step "Flow" {
+  animate user --> n22
+  animate n22 --> n23
+  static n23 ..> n24
+  animate user --> n25
+  animate n25 --> n26
+  animate user --> n27
+  animate n27 --> n28
+  animate user --> n29
+  animate n29 --> n30
+  animate user --> n31
+  animate n31 --> n32
+  animate n33 --> n34
+  animate n34 --> n35
+  animate n34 --> n36
+  static n36 ..> n31 : "Replication to the start"
+  animate user --> n0
+  animate n1 --> n2
+  static n2 ..> n3
+  animate n3 --> n4
+  animate n4 --> n5
+  animate n6 --> n7
+  animate user --> n8
+  animate n8 --> n9
+  animate n9 --> n10
+  animate n10 --> n11
+  animate n9 --> n12
+  animate n12 --> n13
+  static n13 ..> n14
+  animate user --> n16
+  animate n17 --> n18
+  animate n17 --> n19
+  animate n19 --> n20
+  animate n20 --> n21
+  static n21 ..> n16 : "Replication to the start"
+  static n2 ..> n13 : "Async replication"
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
   });
 });

@@ -640,88 +640,67 @@ function followTwins(boxes: Boxes, alike: Alike, piece: Int32Array): void {
 }
 
 /**
- * Groups drawn alike get the same room: for their names, and, for a leader written `like`, for
- * the loops and the labels of its followers. `written` says whether the document has a `like`.
+ * Groups drawn alike get the same room: for their names, and, for groups written `like` one
+ * another, for their loops and labels.
  */
 export function shareRoom(
   boxes: Pick<Boxes, 'n' | 'isGroup' | 'kids'>,
   alike: Pick<Alike, 'followers' | 'inLike'>,
-  written: boolean,
   room: Room,
 ): void {
   shareNameRoom(alike.followers, room);
-  if (written) shareNameRoomAlongRows(boxes.n, alike.followers, room);
   growLeaders(boxes, alike, room);
 }
 
-/** Groups drawn alike share the room their names ask for, so that their frames can be the same. */
+/**
+ * Groups drawn alike share the room their names ask for, so that their frames can be the same:
+ * each leader with its followers. Where a `like` is written among them, every group drawn like
+ * the head of their leaders shares it, however they follow one another: that one's inside is
+ * the one they all take (`Engine.finish`).
+ */
 function shareNameRoom(followers: Alike['followers'], room: Room): void {
   const { titleEnd, minW } = room;
-  for (const [a, list] of followers) {
-    let end = titleEnd[a] as number;
-    let wide = minW[a] as number;
-    for (const f of list) {
-      end = Math.max(end, titleEnd[f.target] as number);
-      wide = Math.max(wide, minW[f.target] as number);
-    }
-    titleEnd[a] = end;
-    minW[a] = wide;
-    for (const f of list) {
-      titleEnd[f.target] = end;
-      minW[f.target] = wide;
-    }
-  }
-}
-
-/**
- * Groups written `like` one another in a row (a follower that leads others in its turn, as
- * inside a group that is itself drawn like another) are all drawn like the first: every group
- * of the row takes its widest room. A leader with its own followers only is done by
- * `shareNameRoom`.
- */
-function shareNameRoomAlongRows(n: number, followers: Alike['followers'], room: Room): void {
-  const { titleEnd, minW } = room;
-  const row = new Int32Array(n);
-  for (let i = 0; i < n; i++) row[i] = i;
-  const rowOf = (x: number): number => {
-    while (row[x] !== x) {
-      row[x] = row[row[x] as number] as number;
-      x = row[x] as number;
-    }
+  const leadOf = new Map<number, number>();
+  for (const [a, list] of followers) for (const f of list) leadOf.set(f.target, a);
+  const rootOf = (b: number): number => {
+    let x = b;
+    for (let up = leadOf.get(x); up !== undefined; up = leadOf.get(x)) x = up;
     return x;
   };
-  const leads = new Uint8Array(n);
-  const follows = new Uint8Array(n);
+  const classes = new Map<number, { members: number[]; written: boolean }>();
   for (const [a, list] of followers) {
+    const root = rootOf(a);
+    const cls = classes.get(root) ?? { members: [root], written: false };
     for (const f of list) {
-      if (!f.written) continue;
-      leads[a] = 1;
-      follows[f.target] = 1;
-      row[rowOf(f.target)] = rowOf(a);
+      cls.members.push(f.target);
+      if (f.written) cls.written = true;
     }
+    classes.set(root, cls);
   }
-  const long = new Uint8Array(n);
-  for (let i = 1; i < n; i++) if (leads[i] && follows[i]) long[rowOf(i)] = 1;
-  const end = new Float64Array(n);
-  const wide = new Float64Array(n);
-  for (let i = 1; i < n; i++) {
-    const r = rowOf(i);
-    if (!long[r] || !(leads[i] || follows[i])) continue;
-    end[r] = Math.max(end[r] as number, titleEnd[i] as number);
-    wide[r] = Math.max(wide[r] as number, minW[i] as number);
+  const share = (members: readonly number[]): void => {
+    let end = Number.NEGATIVE_INFINITY;
+    let wide = Number.NEGATIVE_INFINITY;
+    for (const b of members) {
+      end = Math.max(end, titleEnd[b] as number);
+      wide = Math.max(wide, minW[b] as number);
+    }
+    for (const b of members) {
+      titleEnd[b] = end;
+      minW[b] = wide;
+    }
+  };
+  for (const [a, list] of followers) {
+    if (!(classes.get(rootOf(a)) as { written: boolean }).written)
+      share([a, ...list.map((f) => f.target)]);
   }
-  for (let i = 1; i < n; i++) {
-    const r = rowOf(i);
-    if (!long[r] || !(leads[i] || follows[i])) continue;
-    titleEnd[i] = end[r] as number;
-    minW[i] = wide[r] as number;
-  }
+  for (const cls of classes.values()) if (cls.written) share(cls.members);
 }
 
 /**
- * A leader written `like` takes the loop and static-label room of its written followers, and the
- * gap of a line between two of its children where a follower has that line; the followers take
- * the leader's places in `finish`.
+ * A leader written `like` and its written followers share the room of their loops and of the
+ * labels of their static lines, and the gap of a line between two children where one of them has
+ * that line: each keeps the most any of them asks. So the search packs them at one size, and the
+ * followers take the leader's places in `finish`.
  */
 function growLeaders(
   boxes: Pick<Boxes, 'n' | 'isGroup' | 'kids'>,
@@ -742,14 +721,15 @@ function growLeaders(
       for (const ka of kids[a] as number[]) {
         for (const f of list) {
           const kb = f.map.get(ka);
-          if (kb !== undefined && (loop[kb] as number) > (loop[ka] as number)) {
-            loop[ka] = loop[kb] as number;
-            grown = true;
-          }
+          if (kb === undefined || loop[kb] === loop[ka]) continue;
+          const most = Math.max(loop[ka] as number, loop[kb] as number);
+          loop[ka] = most;
+          loop[kb] = most;
+          grown = true;
         }
       }
-      // the gap two children keep depends on whether a line runs between them: the leader keeps
-      // the gap its followers need
+      // the gap two children keep depends on whether a line runs between them: each keeps the
+      // gap the others need
       const allKids = kids[a] as number[];
       for (let i = 0; i < allKids.length; i++) {
         const u = allKids[i] as number;
@@ -761,12 +741,10 @@ function growLeaders(
             const fv = f.map.get(v);
             if (fu === undefined || fv === undefined) continue;
             const kf = pairKey(fu, fv);
-            if (linked.has(kf) && !linked.has(k)) {
-              linked.add(k);
-              grown = true;
-            }
-            if (boxLinked.has(kf) && !boxLinked.has(k)) {
-              boxLinked.add(k);
+            for (const set of [linked, boxLinked]) {
+              if (set.has(kf) === set.has(k)) continue;
+              set.add(k);
+              set.add(kf);
               grown = true;
             }
           }
@@ -783,10 +761,11 @@ function growLeaders(
             const fv = f.map.get(v);
             if (fu === undefined || fv === undefined) continue;
             const need = labelNeed.get(pairKey(fu, fv)) ?? 0;
-            if (need > (labelNeed.get(pairKey(u, v)) ?? 0)) {
-              labelNeed.set(pairKey(u, v), need);
-              grown = true;
-            }
+            const own = labelNeed.get(pairKey(u, v)) ?? 0;
+            if (need === own) continue;
+            labelNeed.set(pairKey(u, v), Math.max(need, own));
+            labelNeed.set(pairKey(fu, fv), Math.max(need, own));
+            grown = true;
           }
         }
       }

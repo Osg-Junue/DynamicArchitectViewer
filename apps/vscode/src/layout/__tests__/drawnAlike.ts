@@ -30,8 +30,10 @@ export interface LikeBroken {
   notAlike: string[];
   /**
    * Of the groups joined by likes that stand under one parent, the pairs (`first>second`, in the
-   * order written) of which the second does not stand below the first. Pairs that are two stages
-   * of a pipeline are left out: one follows the other in the flow, and no sibling feeds both.
+   * order written) of which the second does not stand below the first. Where every two of them
+   * are stages of a pipeline (one follows the other in the flow, and no sibling feeds both), under
+   * that parent and under each group drawn like it that has both, they may stand in a row: then
+   * none is counted.
    */
   apart: string[];
   /** The pairs that stand in order, but not in one column of one width. */
@@ -170,9 +172,11 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
   };
   const apart: string[] = [];
   const beside: string[] = [];
-  for (const members of sets.values()) {
-    if (members.length < 2) continue;
-    const p = parentOf.get(members[0] as string) as string;
+  /**
+   * Whether every two of `members`, children of p, are stages of a pipeline under p: one follows
+   * the other in the flow, and no child of p feeds both.
+   */
+  const pipelines = (p: string, members: readonly string[]): boolean => {
     const flow = new Map<string, Set<string>>();
     const into = new Map<string, Set<string>>();
     const add = (map: Map<string, Set<string>>, k: string, v: string): void => {
@@ -214,13 +218,76 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
       for (const c of into.get(a) ?? []) if (c !== b && ib.has(c)) return false;
       return reach(a, b) || reach(b, a);
     };
+    return members.every((a, i) => members.every((b, j) => j <= i || pipeline(a, b)));
+  };
+  const inside = (id: string, g: string): boolean => {
+    for (let x: string | undefined = id; x !== undefined && x !== ''; x = parentOf.get(x)) {
+      if (x === g) return true;
+    }
+    return false;
+  };
+  /** The groups drawn like g: those joined to it by likes, and its match in those of its parents. */
+  const drawnLike = (g: string): string[] => {
+    const out: string[] = [];
+    const rg = rect(g);
+    for (let x: string | undefined = g; rg && x !== undefined && x !== ''; x = parentOf.get(x)) {
+      const rx = rect(x);
+      if (!rx || !inLike.has(x)) continue;
+      for (const y of inLike) {
+        const ry = rect(y);
+        if (y === x || !ry || find(y) !== find(x)) continue;
+        const at = (r: Rect): boolean =>
+          Math.abs(r.x - ry.x - (rg.x - rx.x)) < EPS &&
+          Math.abs(r.y - ry.y - (rg.y - rx.y)) < EPS &&
+          Math.abs(r.width - rg.width) < EPS &&
+          Math.abs(r.height - rg.height) < EPS;
+        const match = doc.groups.find(
+          (h) => inside(h.id, y) && rect(h.id) && at(rect(h.id) as Rect),
+        );
+        if (match && match.id !== g) out.push(match.id);
+      }
+    }
+    return out;
+  };
+  for (const members of sets.values()) {
+    if (members.length < 2) continue;
+    const p = parentOf.get(members[0] as string) as string;
+    // a row where every two are stages of a pipeline under p and under each group drawn like p
+    let row = pipelines(p, members);
+    const rp = p === '' ? undefined : rect(p);
+    for (const q of row && rp ? drawnLike(p) : []) {
+      const rq = rect(q) as Rect;
+      const from = rp as Rect;
+      const there = members.map(
+        (a) =>
+          doc.groups.find((h) => {
+            const ra = rect(a);
+            const rh = rect(h.id);
+            return (
+              h.parentId === q &&
+              ra !== undefined &&
+              rh !== undefined &&
+              Math.abs(rh.x - rq.x - (ra.x - from.x)) < EPS &&
+              Math.abs(rh.y - rq.y - (ra.y - from.y)) < EPS
+            );
+          })?.id,
+      );
+      // a group drawn like p that lacks one of two asks nothing of those two
+      for (let i = 0; i < there.length; i++) {
+        for (let j = i + 1; j < there.length; j++) {
+          const a = there[i];
+          const b = there[j];
+          if (a !== undefined && b !== undefined && !pipelines(q, [a, b])) row = false;
+        }
+      }
+    }
     for (let i = 0; i < members.length; i++) {
       for (let j = i + 1; j < members.length; j++) {
         const x = members[i] as string;
         const y = members[j] as string;
         const rx = rect(x);
         const ry = rect(y);
-        if (!rx || !ry || pipeline(x, y)) continue;
+        if (!rx || !ry || row) continue;
         if (!(rx.y + rx.height <= ry.y + EPS)) apart.push(`${x}>${y}`);
         else if (Math.abs(rx.x - ry.x) >= EPS || Math.abs(rx.width - ry.width) >= EPS)
           beside.push(`${x}>${y}`);

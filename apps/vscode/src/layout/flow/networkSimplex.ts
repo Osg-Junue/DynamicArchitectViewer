@@ -2,7 +2,8 @@
 
 /**
  * Minimizes sum(weight * (x[head] - x[tail])) subject to x[head] - x[tail] >= len on a connected
- * acyclic constraint graph (Gansner et al., network simplex). Returns the positions.
+ * constraint graph (Gansner et al., network simplex). Returns the positions, or nothing where the
+ * rules cannot hold together: they turn in a circle longer than 0.
  */
 export function networkSimplex(
   nv: number,
@@ -11,7 +12,7 @@ export function networkSimplex(
   len: number[],
   weight: number[],
   maxIter: number,
-): Float64Array {
+): Float64Array | null {
   const m = tail.length;
   const start = new Int32Array(nv + 1);
   for (let e = 0; e < m; e++) {
@@ -48,6 +49,23 @@ export function networkSimplex(
         if (cand > (x[h] as number)) x[h] = cand;
         indeg[h] = (indeg[h] as number) - 1;
         if (indeg[h] === 0) q.push(h);
+      }
+    }
+    if (q.length < nv) {
+      // Rules in a circle (parts of a box set at fixed places): the longest path, in rounds. A
+      // circle longer than 0 never settles.
+      x.fill(0);
+      for (let round = 0; ; round++) {
+        let changed = false;
+        for (let e = 0; e < m; e++) {
+          const cand = (x[tail[e] as number] as number) + (len[e] as number);
+          if (cand > (x[head[e] as number] as number) + 1e-6) {
+            x[head[e] as number] = cand;
+            changed = true;
+          }
+        }
+        if (!changed) break;
+        if (round >= nv) return null;
       }
     }
   }
