@@ -46,7 +46,9 @@ export function unescapeString(raw: string): { value: string; invalid: InvalidEs
       value += ch;
       continue;
     }
-    const next = body[i + 1];
+    // A whole character: an emoji after the backslash is two code units of UTF-16.
+    const at = body.codePointAt(i + 1);
+    const next = at === undefined ? undefined : String.fromCodePoint(at);
     switch (next) {
       case '"':
         value += '"';
@@ -64,7 +66,7 @@ export function unescapeString(raw: string): { value: string; invalid: InvalidEs
         invalid.push({ offset: i + 1, sequence: `\\${next ?? ''}` });
         value += `\\${next ?? ''}`;
     }
-    i++;
+    i += next?.length ?? 1;
   }
   return { value, invalid };
 }

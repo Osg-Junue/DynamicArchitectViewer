@@ -103,6 +103,23 @@ describe('color values', () => {
   it('completes color names', () => {
     expect(labels('node a [color: ')).toContain('yellow');
   });
+
+  it('suggests none for a misspelling of it in a state, where none is a color', () => {
+    const [inState] = parse('node a\nstep "s" {\n  state a [color: nnoe]\n}').diagnostics;
+    expect(inState?.args.suggestion).toBe('none');
+    const [declared] = parse('node a [color: nnoe]\nstep "s" {}').diagnostics;
+    expect(declared?.args.suggestion).not.toBe('none');
+  });
+});
+
+describe('string escapes', () => {
+  it('reports an escape it does not know before an emoji with the whole emoji', () => {
+    const text = 'title "hi \\😀"\nstep "s" {}';
+    const [invalid] = parse(text).diagnostics.filter((d) => d.code === 'invalid-escape');
+    expect(text.slice(invalid?.from, invalid?.to)).toBe('\\😀');
+    expect(invalid?.args.sequence).toBe('\\😀');
+    expect(parse(text).document.title).toBe('hi \\😀');
+  });
 });
 
 describe('icon values', () => {

@@ -603,8 +603,11 @@ describe('the language as docs/specification.md describes it', () => {
     expect(parse('// c\rnode a\rstep "s" {}\r').document.nodes).toEqual([]);
     // A string that is not read is not checked.
     expect(codes(`node a [foo: "\\q"]${foot}`)).toEqual(['unknown-attribute']);
+    // `none` is suggested only where it is a color, in a state.
     const [none] = parse(`node a\nstep "s" {\n  state a [color: non]\n}\n`).diagnostics;
-    expect(none && formatDiagnostic(none)).not.toContain('did you mean');
+    expect(none && formatDiagnostic(none)).toContain('did you mean "none"');
+    const [declared] = parse(`node a [color: non]${foot}`).diagnostics;
+    expect(declared && formatDiagnostic(declared)).not.toContain('did you mean');
     expect(
       codes(`node a\nnode b\nstep "s" {\n  animate a --> b [code: "q", code: "r"]\n}\n`),
     ).toEqual(['duplicate-attribute']);
