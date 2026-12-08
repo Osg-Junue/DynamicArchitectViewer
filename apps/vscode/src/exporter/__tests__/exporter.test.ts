@@ -1,5 +1,5 @@
 import { gzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parse } from '../../dsl';
 import { escapeJsonForHtml } from '../../model/text';
 import runtimeScript from '../../runtime/generated/player.js?raw';
@@ -43,6 +43,17 @@ describe('exportHtml', () => {
     const style = extract(html, /<style>([\s\S]*?)<\/style>/);
     expect(csp).toContain(`'sha256-${await sha256Base64(script)}'`);
     expect(csp).toContain(`'sha256-${await sha256Base64(style)}'`);
+  });
+
+  it('works out the hashes of the player and its styles once, not for every export', async () => {
+    const first = await exportHtml(SAMPLE);
+    const digest = vi.spyOn(crypto.subtle, 'digest');
+    try {
+      expect(await exportHtml(SAMPLE)).toBe(first);
+      expect(digest).not.toHaveBeenCalled();
+    } finally {
+      digest.mockRestore();
+    }
   });
 
   it('embeds hostile DSL text without breaking out of the data element', async () => {
