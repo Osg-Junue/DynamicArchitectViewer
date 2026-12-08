@@ -388,6 +388,79 @@ step "Flow" {
     expect(eng.misdrawn).toBe(0);
   });
 
+  it('draws every box with a size where columns turn in a circle all the same', () => {
+    // A defect that lets every column through: the rules across turn in a circle. The boxes are
+    // drawn without the columns, and the rule is counted broken.
+    const eng = inRing();
+    const inner = eng as unknown as { columnLive: Uint8Array; liveColumns: () => boolean };
+    inner.liveColumns = () => {
+      inner.columnLive.fill(1);
+      return true;
+    };
+    expect(unsized(eng.finish())).toEqual([]);
+    expect(eng.misdrawn).toBeGreaterThan(0);
+  });
+
+  it('counts no group drawn with no size as drawn alike or in a column', () => {
+    const eng = inRing();
+    eng.stackRuns();
+    eng.finish();
+    expect(eng.misdrawn).toBe(0);
+    const none = new Float64Array(eng.m.n);
+    const inner = eng as unknown as {
+      misdrawnAlike: (l: Float64Array, r: Float64Array, t: Float64Array, b: Float64Array) => number;
+    };
+    // three copies not drawn alike, three pairs not in one column
+    expect(inner.misdrawnAlike(none, none, none, none)).toBe(6);
+  });
+
+  it('draws a picture where columns in a circle meet the rules of the flow', () => {
+    // A defect that lets every pile through (`leftRing` blind): the columns of c0 cross. The rules
+    // of the flow were raised round their circle without end, before the first solve could fail:
+    // an error after seconds. The boxes are drawn without the columns instead.
+    const dsl = `
+group c0 "c0" {
+  group a0 "A0" {
+  }
+  group a1 like a0 "A1" {
+    node n9 "n9" [icon: function]
+  }
+  group b0 "B0" {
+  }
+  group b1 like b0 "B1" {
+    node n12 "n12" [icon: storage]
+    node n13 "n13" [icon: server]
+  }
+}
+group d0 "d0" {
+  group e0 "E0" {
+  }
+  group e1 like e0 "E1" {
+    node n20 "n20" [icon: queue]
+  }
+  group f0 "F0" {
+  }
+  group f1 like f0 "F1" {
+  }
+}
+step "S0" {
+  animate n13 --> n9
+  animate n20 --> n12
+}
+`;
+    const inner = Engine.prototype as unknown as { leftRing: () => undefined };
+    const keep = inner.leftRing;
+    inner.leftRing = () => undefined;
+    try {
+      const stats: { unstacked?: number } = {};
+      const layout = computeFlowLayout(parse(dsl).document, {}, stats);
+      expect(unsized(layout)).toEqual([]);
+      expect(stats.unstacked).toBeGreaterThan(0);
+    } finally {
+      inner.leftRing = keep;
+    }
+  });
+
   it.each([
     ['three piles of one box', ring],
     [

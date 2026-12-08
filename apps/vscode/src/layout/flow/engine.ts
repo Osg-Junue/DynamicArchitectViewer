@@ -2382,14 +2382,15 @@ export class Engine {
    * rules of the arrangement: a line coming down into a group passes to the right of the group's
    * name, and a line between two boxes standing one above the other does not end to the left of
    * its start (the lines of the flow are asked first, then the static ones). A rule of the last
-   * kind that cannot hold together with the others is left out.
+   * kind that cannot hold together with the others is left out. `circle` where the variables made
+   * one (`pinRep`) turn the rules in a circle: the rules are then not worked out to the end.
    */
   rulesX(
     s: number,
     list: number[],
     repairGroups?: ReadonlySet<number>,
     pinRep?: Int32Array,
-  ): { cons: Cons; x: Float64Array } {
+  ): { cons: Cons; x: Float64Array; circle?: true } {
     const m = this.m;
     const c = this.consX(list, repairGroups);
     const lean = this.lean;
@@ -2615,6 +2616,7 @@ export class Engine {
           extra.length = 0;
         }
       }
+      let budget = pinRep ? 4 * (nv + 1) * (nv + c.tail.length + 1) : Number.POSITIVE_INFINITY;
       for (const ei of flow) {
         const e = m.edges[ei] as Edge;
         const a = rep(2 * e.u);
@@ -2632,7 +2634,10 @@ export class Engine {
         l.push(b);
         if ((x[b] as number) < (x[a] as number)) {
           x[b] = x[a] as number;
-          raise(b);
+          budget = raise(b, budget);
+          // Variables made one (`pinRep`: the columns of `finish`) whose rules across turn in a
+          // circle would be raised without end: `finish` solves again without the columns.
+          if (budget < 0) return { cons: c, x, circle: true };
         }
       }
     }
@@ -4584,7 +4589,8 @@ export class Engine {
    * How many times the finished rectangles break the rule of groups written `like`, whatever the
    * ties of `finish` were meant to make: a pair written `like` not drawn at one size, or with a
    * part of the copy elsewhere in it than its counterpart in the original; a pair that is to stand
-   * one above the other and does, but not in one column (a pair out of order is `unstacked`).
+   * one above the other and does, but not in one column (a pair out of order is `unstacked`). A
+   * group drawn with no size (rules that could not be solved) is drawn like no other.
    */
   private misdrawnAlike(
     left: Float64Array,
@@ -4594,13 +4600,14 @@ export class Engine {
   ): number {
     const m = this.m;
     const near = (x: number, y: number): boolean => Math.abs(x - y) < 0.5;
+    const w = (g: number): number => (right[g] as number) - (left[g] as number);
+    const h = (g: number): number => (bottom[g] as number) - (top[g] as number);
+    const drawn = (g: number): boolean => w(g) >= 0.5 && h(g) >= 0.5;
     let broken = 0;
     for (const tp of m.twinPairs) {
       const { a, b } = tp;
       if (!tp.written || !this.has(a) || !this.has(b)) continue;
-      const w = (g: number): number => (right[g] as number) - (left[g] as number);
-      const h = (g: number): number => (bottom[g] as number) - (top[g] as number);
-      let same = near(w(a), w(b)) && near(h(a), h(b));
+      let same = drawn(a) && drawn(b) && near(w(a), w(b)) && near(h(a), h(b));
       const walk = (ga: number, gb: number): void => {
         const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
         if (!entry) return;
@@ -4629,7 +4636,10 @@ export class Engine {
     for (const [a, b] of this.alike) {
       if (!this.has(a) || !this.has(b) || this.rel(a, b) !== ABOVE) continue;
       const inColumn =
-        near(left[a] as number, left[b] as number) && near(right[a] as number, right[b] as number);
+        drawn(a) &&
+        drawn(b) &&
+        near(left[a] as number, left[b] as number) &&
+        near(right[a] as number, right[b] as number);
       if (!inColumn || (bottom[a] as number) > (top[b] as number) + 0.5) broken++;
     }
     return broken;
@@ -4706,6 +4716,7 @@ export class Engine {
 
     const solveOnce = (
       repairGroups?: ReadonlySet<number>,
+      noColumns = false,
     ): {
       left: Float64Array;
       right: Float64Array;
@@ -4734,7 +4745,7 @@ export class Engine {
         }
       }
       // Each pile that stands as one column is one: its variables across are one from the start.
-      const rep = this.columnRep(pinRep);
+      const rep = noColumns ? pinRep : this.columnRep(pinRep);
       let ancX = rep ? rep.slice() : self();
       let offX = new Float64Array(2 * n);
       let ancY = self();
@@ -4744,7 +4755,9 @@ export class Engine {
       const top = new Float64Array(n);
       const bottom = new Float64Array(n);
       this.withLabels = true;
-      const cx = this.rulesX(0, list, repairGroups, rep).cons;
+      const rx = this.rulesX(0, list, repairGroups, rep);
+      if (rx.circle && !noColumns && rep !== pinRep) return solveOnce(repairGroups, true);
+      const cx = rx.cons;
       /** rulesX has marked the lines that turn from the end of a row to the start of the next. */
       const turnStamp = this.sweepStamp;
       /** The soft rules of cx that were given up for groups drawn alike. */
@@ -4901,7 +4914,11 @@ export class Engine {
         }
         return true;
       };
-      solveBoth(ancX, offX, ancY, offY);
+      // Columns that `liveColumns` let through and whose rules turn in a circle all the same would
+      // leave every rectangle at the origin with no size: drawn without the columns instead.
+      if (!solveBoth(ancX, offX, ancY, offY) && !noColumns && rep !== pinRep) {
+        return solveOnce(repairGroups, true);
+      }
 
       /**
        * Tries `hold` again with soft rules given up for groups written `like` one another: a line
