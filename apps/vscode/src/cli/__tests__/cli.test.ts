@@ -126,6 +126,19 @@ describe('dav', () => {
     expect(status).toBe(2);
   });
 
+  it.each(['-o', '--out', '--out-dir'])(
+    'takes an empty name after %s for misuse',
+    async (option) => {
+      const { status, stderr } = await dav('export', option, '', fileWith(DIAGRAM));
+
+      expect(status).toBe(2);
+      expect(stderr).toContain(
+        `dav export: ${option === '--out-dir' ? '--out-dir' : '--out'} takes`,
+      );
+      expect(existsSync(join(dir, 'checkout.svg'))).toBe(false);
+    },
+  );
+
   it('names the option it does not know, its version, and where the help is', async () => {
     const { stderr } = await dav('export', '--bogus', 'a.dav');
     expect(stderr).toBe(
@@ -423,6 +436,16 @@ describe('dav export', () => {
       expect(read('checkout.svg')).toBe(written);
     });
 
+    it('fails with 2 for a target it cannot read, which is no file that is missing', async () => {
+      const file = fileWith(DIAGRAM);
+      mkdirSync(join(dir, 'checkout.svg'));
+      const { status, stderr } = await dav('export', '--check', file);
+
+      expect(status).toBe(2);
+      expect(stderr).toContain('checkout.svg cannot be read');
+      expect(stderr).not.toContain('missing');
+    });
+
     it('fails for a file that is not there', async () => {
       const { status, stderr } = await dav('export', '--check', fileWith(DIAGRAM));
 
@@ -535,6 +558,21 @@ describe('dav check and dav outline', () => {
     expect(stdout).toContain('map: no zones, 3 columns x 1 row');
     expect(stdout).toContain('map: browser --> api: right, level');
     expect((await dav('check', '--help')).stdout).toContain('[--map]');
+  });
+
+  it('read their options as the other commands do: -- ends them', async () => {
+    const file = fileWith(DIAGRAM);
+    expect((await dav('check', '--', file)).status).toBe(0);
+    expect((await dav('outline', '--json', '--', file)).status).toBe(0);
+    // After --, -h is the name of a file, and no call for help.
+    const named = await dav('check', '--', '-h');
+    expect(named.status).toBe(2);
+    expect(named.stdout).toBe('');
+    expect(named.stderr).toMatch(/^-h: /);
+    // An option they do not have is named, as the other commands name it.
+    expect((await dav('outline', '--bogus', file)).stderr).toBe(
+      'dav outline: Unknown option \'--bogus\'\nRun "dav outline --help" for the options of version 9.9.9.',
+    );
   });
 
   it('outline prints what the diagram says, as text or as JSON', async () => {

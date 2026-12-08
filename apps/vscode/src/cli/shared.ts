@@ -1,4 +1,6 @@
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync } from 'node:fs';
+
+export { isOptionError, readDav } from '../skill/lines';
 
 export const EXIT_OK = 0;
 /** Something was reported: a diagnostic, or a file that is missing or out of date. */
@@ -8,11 +10,6 @@ export const EXIT_USAGE = 2;
 
 /** The command line asks for something that cannot be done; the message says what. */
 export class UsageError extends Error {}
-
-/** Reads a `.dav` file as the editor does: VS Code ignores a byte order mark, and some shells write one. */
-export function readDav(file: string): string {
-  return readFileSync(file, 'utf8').replace(/^﻿/, '');
-}
 
 /**
  * The files the arguments name. PowerShell and cmd.exe hand `docs/*.dav` over as it is, where
