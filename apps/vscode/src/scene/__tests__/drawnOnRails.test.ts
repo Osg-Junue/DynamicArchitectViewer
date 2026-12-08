@@ -2,7 +2,7 @@
 // loop of a group. None of it may change the layout or the routes.
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeLayout, type Rect } from '../../layout';
+import { computeLayout, type Layout, type Rect } from '../../layout';
 import { unorderedPairKey } from '../../model/connections';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { type Point, pointAt, type Rail } from '../geometry';
@@ -399,6 +399,86 @@ step "L" {
         else if (other !== id && !(parent && other === 'cloud')) {
           expect(inside(p, r), `point ${i} in ${other}`).toBe(false);
         }
+      }
+    }
+  });
+
+  it('keeps clear of the loops of neighbouring groups', () => {
+    // The two subgroups of g0 stand one beside the other, 32 apart: both loops took the gap
+    // between them and crossed, their heads facing. The rectangles are given, as the layout laid
+    // them out then, so that the loops are tested whichever picture the layout takes.
+    const doc = parse(`group g0 "Zone g0" {
+  node n0 "Node n0" [icon: server]
+  group g0s0 "Sub g0s0" {
+    node n1 "Node n1" [icon: queue]
+    node n2 "Node n2" [icon: storage]
+  }
+  group g0s1 "Sub g0s1" {
+    node n3 "Node n3" [icon: server]
+    node n4 "Node n4" [icon: cdn]
+  }
+}
+group g1 "Zone g1" {
+  node n5 "Node n5" [icon: users]
+  node n6 "Node n6" [icon: server]
+  group g1s0 "Sub g1s0" {
+    node n7 "Node n7" [icon: queue]
+  }
+}
+step "Step 1" {
+  animate n4 --> g0s1 : "call 0"
+  animate n5 --> n7 : "call 1"
+  animate n6 --> n0 : "call 2"
+  animate g0 ..> g0 : "retry g0"
+}
+step "Step 2" {
+  animate n7 --> g0 : "call 0"
+  animate n1 --> g1s0 : "call 1"
+  animate g1 --> g1 : "retry g1"
+}
+step "Step 3" {
+  animate n1 --> n7 : "call 0"
+  animate n4 --> n7 : "call 1"
+  animate n1 --> n6 : "call 2"
+  animate n2 --> n5 : "call 3"
+  animate g0s0 --> g0s0 : "retry g0s0"
+  animate g0s1 ..> g0s1 : "retry g0s1"
+  animate g1 ..> g1 : "retry g1"
+}
+`).document;
+    const at = (x: number, y: number, width = 176, height = 118): Rect => ({ x, y, width, height });
+    const layout: Layout = {
+      groups: {
+        g0: at(40, 70, 480, 530),
+        g0s0: at(296, 134, 208, 300),
+        g0s1: at(56, 134, 208, 300),
+        g1: at(584, 82, 240, 518),
+        g1s0: at(600, 266, 208, 168),
+      },
+      nodes: {
+        n0: at(328, 466),
+        n1: at(312, 300),
+        n2: at(312, 168),
+        n3: at(72, 168),
+        n4: at(72, 300),
+        n5: at(600, 116),
+        n6: at(600, 466),
+        n7: at(616, 300),
+      },
+    };
+    const loops = resolveView(doc, layout, null)
+      .edges.filter((e) => e.from === e.to && layout.groups[e.from])
+      .map((e) => ({
+        id: e.from,
+        at: Array.from({ length: 201 }, (_, i) => pointAt(e.path, i / 200)),
+      }));
+    expect(loops.map((l) => l.id).sort()).toEqual(['g0', 'g0s0', 'g0s1', 'g1']);
+    for (const [i, a] of loops.entries()) {
+      for (const b of loops.slice(i + 1)) {
+        const near = Math.min(
+          ...a.at.flatMap((p) => b.at.map((q) => Math.hypot(p.x - q.x, p.y - q.y))),
+        );
+        expect(near, `${a.id} and ${b.id}`).toBeGreaterThan(4);
       }
     }
   });

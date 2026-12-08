@@ -85,8 +85,9 @@ const GROUP_LOOP_REACHES = [84, 56, 40];
 
 /**
  * The loop of each group that has one: round the first corner of its frame, upper right first,
- * where it stays inside the frame of the group's parent and off other zones, nodes and zone
- * names; smaller where none has room for the full loop. Upper right where none has room at all.
+ * where it stays inside the frame of the group's parent and off other zones, nodes, zone names
+ * and the loops placed before it; smaller where none has room for the full loop. Upper right
+ * where none has room at all.
  */
 function groupLoops(
   ids: ReadonlySet<string>,
@@ -96,6 +97,8 @@ function groupLoops(
   names: readonly Rect[],
 ): Map<string, Bezier> {
   const loops = new Map<string, Bezier>();
+  /** Points along the loops already placed, which a later loop keeps clear of. */
+  const placed: Point[] = [];
   for (const id of ids) {
     const rect = groupRectById.get(id);
     if (!rect) continue;
@@ -129,7 +132,8 @@ function groupLoops(
             (p) =>
               p.x > b.x - 4 && p.x < b.x + b.width + 4 && p.y > b.y - 4 && p.y < b.y + b.height + 4,
           ),
-        )
+        ) &&
+        !outside.some((p) => placed.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 8))
       );
     };
     const tries = GROUP_LOOP_REACHES.flatMap((reach) =>
@@ -140,7 +144,9 @@ function groupLoops(
         [false, false],
       ].map(([right, up]) => groupLoop(rect, right, up, reach)),
     );
-    loops.set(id, tries.find(fits) ?? groupLoop(rect));
+    const loop = tries.find(fits) ?? groupLoop(rect);
+    loops.set(id, loop);
+    for (let i = 0; i <= 24; i++) placed.push(pointAt(loop, i / 24));
   }
   return loops;
 }
