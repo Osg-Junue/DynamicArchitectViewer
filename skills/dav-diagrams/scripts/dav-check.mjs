@@ -4323,7 +4323,7 @@ var hr = Kt.width, gr = Kt.height, _r = 16, vr = 16 + Kt.width / 2, yr = {
 	staticRule: 1,
 	peerCost: 12,
 	usePeers: 0,
-	likeStack: 1e3,
+	likeStack: 1e6,
 	likeLate: 1,
 	likeOff: 0,
 	shared: 1e3,
@@ -10356,22 +10356,22 @@ function Nc(e, t, n, r, i) {
 			...[...t].flatMap(([e, t]) => l.has(e) ? [] : [t]),
 			...r.map((e) => Ac(e)),
 			...i
-		], d = Mc.flatMap((t) => [
+		], d = (t, n = !0) => {
+			let r = Array.from({ length: 25 }, (e, n) => gi(t, n / 24)), i = r.map((e) => e.x), a = r.map((e) => e.y), s = Math.min(...i) - 4, l = Math.min(...a) - 4, d = {
+				x: s,
+				y: l,
+				width: Math.max(...i) + 4 - s,
+				height: Math.max(...a) + 4 - l
+			}, f = r.filter((t) => t.x < e.x || t.x > e.x + e.width || t.y < e.y || t.y > e.y + e.height);
+			return (!c || !n || d.x >= c.x && d.y >= c.y && d.x + d.width <= c.x + c.width && d.y + d.height <= c.y + c.height) && !u.some((e) => f.some((t) => t.x > e.x - 4 && t.x < e.x + e.width + 4 && t.y > e.y - 4 && t.y < e.y + e.height + 4)) && !f.some((e) => o.some((t) => Math.hypot(e.x - t.x, e.y - t.y) < 8));
+		}, f = Mc.flatMap((t) => [
 			[!0, !0],
 			[!1, !0],
 			[!0, !1],
 			[!1, !1]
-		].map(([n, r]) => ri(e, n, r, t))).find((t) => {
-			let n = Array.from({ length: 25 }, (e, n) => gi(t, n / 24)), r = n.map((e) => e.x), i = n.map((e) => e.y), a = Math.min(...r) - 4, s = Math.min(...i) - 4, l = {
-				x: a,
-				y: s,
-				width: Math.max(...r) + 4 - a,
-				height: Math.max(...i) + 4 - s
-			}, d = n.filter((t) => t.x < e.x || t.x > e.x + e.width || t.y < e.y || t.y > e.y + e.height);
-			return (!c || l.x >= c.x && l.y >= c.y && l.x + l.width <= c.x + c.width && l.y + l.height <= c.y + c.height) && !u.some((e) => d.some((t) => t.x > e.x - 4 && t.x < e.x + e.width + 4 && t.y > e.y - 4 && t.y < e.y + e.height + 4)) && !d.some((e) => o.some((t) => Math.hypot(e.x - t.x, e.y - t.y) < 8));
-		}) ?? ri(e);
-		a.set(s, d);
-		for (let e = 0; e <= 24; e++) o.push(gi(d, e / 24));
+		].map(([n, r]) => ri(e, n, r, t))), p = f.find((e) => d(e)) ?? f.find((e) => d(e, !1)) ?? ri(e);
+		a.set(s, p);
+		for (let e = 0; e <= 24; e++) o.push(gi(p, e / 24));
 	}
 	return a;
 }
@@ -10969,17 +10969,17 @@ var Dl = class {
 		let n = this.#e.rails.get(Bt(e.id, t.id));
 		return n ? n.canonFrom === e.id ? n.route : mi(n.route) : Hc(e, t);
 	}
-	attachLabels(e, t, n = []) {
+	attachLabels(e, t, n = [], r = []) {
 		if (!e.some((e) => e.label)) return;
-		let r = new Map(t.map((e) => [e.id, e])), i = [], a = [], o = e.map((e) => {
+		let i = new Map(t.map((e) => [e.id, e])), a = [], o = [], s = e.map((e) => {
 			if (e.from === e.to) {
 				if (e.label) {
-					let t = r.get(e.from), n = t ? ti($t(t.rect, t.icon), 0) : this.#e.groupLoops.get(e.from);
-					n && (e.labelAt = jc(n), a.push(Zc(e.label, e.labelAt)));
+					let t = i.get(e.from), n = t ? ti($t(t.rect, t.icon), 0) : this.#e.groupLoops.get(e.from);
+					n && (e.labelAt = jc(n), o.push(Zc(e.label, e.labelAt)));
 				}
 				return;
 			}
-			if (!("points" in e.path) || (i.push(e.path), !e.label)) return;
+			if (!("points" in e.path) || (a.push(e.path), !e.label)) return;
 			let t = this.#e.rails.get(Bt(e.from, e.to)), n = t ? t.canonFrom === e.from ? t.shared : [...t.shared].reverse() : [];
 			return {
 				label: e.label,
@@ -11028,10 +11028,11 @@ var Dl = class {
 				];
 			}), delete this.#e.le;
 		}
-		for (let e of t) e.visible && e.badge && a.push(...Yc(e));
-		let s = this.#e.sw ?? [], c = dl(o, a.length > 0 ? [...s, ...a] : s, i, this.#e.gb ?? [], n);
+		for (let e of t) e.visible && e.badge && o.push(...Yc(e));
+		o.push(...r);
+		let c = this.#e.sw ?? [], l = dl(s, o.length > 0 ? [...c, ...o] : c, a, this.#e.gb ?? [], n);
 		e.forEach((e, t) => {
-			let n = c[t];
+			let n = l[t];
 			n && (e.labelAt = n);
 		});
 	}
