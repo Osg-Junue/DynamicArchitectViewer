@@ -4341,16 +4341,39 @@ export class Engine {
     const px = NW + prm.gapFlowX;
     const py = NH + prm.gapFlowY;
     const lines: Array<{ a: number; b: number; u: number; v: number; g: number; len: number }> = [];
+    /** For a copy: the box at the head of its leaders, and the box of that one for each of its own. */
+    const leadsOf = new Map<number, { root: number; back: Map<number, number> }>();
     for (const e of m.edges) {
-      const g = e.lca;
-      if (e.kind === 1 || e.cu === e.cv || this.layered[g] || !this.arranges(g)) continue;
+      if (e.kind === 1 || e.cu === e.cv || this.layered[e.lca]) continue;
       if (m.isGroup[e.u] || m.isGroup[e.v] || m.phantom[e.u] || m.phantom[e.v]) continue;
       // the places of another piece are those of its last layout, not of this one
       if (!this.has(e.u) || !this.has(e.v)) continue;
       const dx = (this.gx[e.v] as number) - (this.gx[e.u] as number);
       const dy = (this.gy[e.v] as number) - (this.gy[e.u] as number);
       const len = e.w * (Math.abs(dx) / px + (prm.mu * Math.abs(dy)) / py);
-      lines.push({ a: e.cu, b: e.cv, u: e.u, v: e.v, g, len });
+      if (this.arranges(e.lca)) {
+        lines.push({ a: e.cu, b: e.cv, u: e.u, v: e.v, g: e.lca, len });
+        continue;
+      }
+      // A line inside a copy is tried in the box its copy is arranged as: what moves there moves
+      // in every copy of it.
+      let lead = leadsOf.get(e.lca);
+      if (!lead) {
+        const { root, parts } = this.partsOf(e.lca);
+        lead = { root, back: new Map([...parts].map(([r, x]) => [x, r])) };
+        leadsOf.set(e.lca, lead);
+      }
+      const [a, b, u, v] = [e.cu, e.cv, e.u, e.v].map((x) => lead.back.get(x) ?? -1) as number[];
+      if ((a as number) < 0 || (b as number) < 0 || (u as number) < 0 || (v as number) < 0)
+        continue;
+      lines.push({
+        a: a as number,
+        b: b as number,
+        u: u as number,
+        v: v as number,
+        g: lead.root,
+        len,
+      });
     }
     lines.sort((p, q) => q.len - p.len);
     const seen = new Set<number>();

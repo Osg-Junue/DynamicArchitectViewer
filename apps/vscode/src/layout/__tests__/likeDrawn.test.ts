@@ -465,3 +465,54 @@ step "Region B" {
     expect(sorted(computeLayout(ab))).toBe(sorted(computeLayout(ba)));
   });
 });
+
+describe('a line that only a copy has', () => {
+  it('is tried shorter in the group the copy is arranged as', () => {
+    // Only the DR site has the lines fw2 --> bak2 and bak2 --> erpdb2. No line inside a copy was
+    // tried shorter (a copy takes the arrangement of its original): the backup stood a row below
+    // the database, apart from the firewall it is fed by.
+    const dsl = `
+node staff "Staff" [icon: users]
+group main "Main site" {
+  node fw1 "Firewall" [icon: firewall]
+  group dmz1 "DMZ" {
+    node proxy1 "Proxy" [icon: gateway]
+  }
+  group inside1 "Internal" {
+    node erp1 "ERP" [icon: server]
+    node erpdb1 "ERP DB" [icon: database]
+  }
+  node bak1 "Backup" [icon: storage]
+}
+group dr like main "DR site" {
+  node fw2 "Firewall" [icon: firewall]
+  group dmz2 "DMZ" {
+    node proxy2 "Proxy" [icon: gateway]
+  }
+  group inside2 "Internal" {
+    node erp2 "ERP" [icon: server]
+    node erpdb2 "ERP DB" [icon: database]
+  }
+  node bak2 "Backup" [icon: storage]
+}
+step "Daily work" {
+  animate staff --> fw1
+  animate fw1 --> proxy1
+  animate proxy1 --> erp1
+  animate erp1 --> erpdb1
+}
+step "Backup" {
+  animate erpdb1 --> bak1
+  static bak1 ..> bak2 : "nightly copy"
+}
+step "Restore at the DR site" {
+  animate bak2 --> erpdb2
+  animate fw2 --> bak2
+}
+`;
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(likeBroken(document, layout)).toEqual(NONE);
+    expect(layout.nodes.bak2?.y).toBe(layout.nodes.fw2?.y);
+  });
+});
