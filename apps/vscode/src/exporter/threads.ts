@@ -1,13 +1,13 @@
 /**
  * Other threads of a Node process, to draw on: while the layout draws the first of the pictures
- * it compares, the others are drawn on them (`RailsElsewhere`). Only the command line and the
- * thread an export from VS Code runs on start them; the preview and the player never load this
- * module.
+ * it compares, the others are drawn on them (`RailsElsewhere`), and the `dav` command exports
+ * several diagrams on them at once. Only the command line and the thread an export from VS Code
+ * runs on start them; the preview and the player never load this module.
  *
  * Each thread runs the file that started them (`startThreads`), which finds out from
- * `serveThreads` that it is one of them. A picture's lines are the same wherever they are drawn:
- * the router remembers results only by everything it is given. Where no thread can be started,
- * or one fails, the work is done here, as before.
+ * `serveThreads` that it is one of them. A picture's lines, and an export, are the same wherever
+ * they are worked out: the layout and the router remember results only by everything they are
+ * given. Where no thread can be started, or one fails, the work is done here, as before.
  */
 import { availableParallelism } from 'node:os';
 import {
@@ -80,11 +80,19 @@ interface Drawing {
   routing?: Routing | undefined;
 }
 
+interface Task {
+  name: string;
+  payload: unknown;
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+}
+
 interface Member {
   worker: Worker;
   /** This side of the channel the thread answers drawings on. */
   port: MessagePort;
   alive: boolean;
+  task: Task | undefined;
 }
 
 /** The threads of this process: started on first use, and never keeping it from exiting. */
@@ -97,6 +105,7 @@ export class Threads {
   #members: Member[] | undefined;
   readonly #signal = new Int32Array(new SharedArrayBuffer(4));
   #batch = 0;
+  readonly #queue: Task[] = [];
   /** Pictures drawn by another thread and taken: for tests. */
   drawnElsewhere = 0;
 
@@ -124,7 +133,10 @@ export class Threads {
         port1.close();
         continue;
       }
-      const member: Member = { worker, port: port1, alive: true };
+      const member: Member = { worker, port: port1, alive: true, task: undefined };
+      worker.on('message', (reply: { value?: unknown; error?: string }) =>
+        this.#answered(member, reply),
+      );
       worker.on('error', () => this.#lost(member));
       worker.on('exit', () => this.#lost(member));
       // After the listeners: one added later holds the process open again.
@@ -146,7 +158,7 @@ export class Threads {
     flow: ReadonlyArray<readonly [string, string]>,
   ): RailsHandedOver | undefined {
     if (doc.nodes.length < this.#from || !layouts.some(Boolean)) return undefined;
-    const free = this.#start().filter((m) => m.alive);
+    const free = this.#start().filter((m) => m.alive && !m.task);
     if (free.length === 0) return undefined;
     const batch = ++this.#batch;
     const claims = new Int32Array(new SharedArrayBuffer(4 * layouts.length));
@@ -197,8 +209,49 @@ export class Threads {
     };
   }
 
+  /**
+   * Runs `name` of the tasks `serveThreads` was given on a free thread, with `payload`. Fails
+   * where the thread fails or no thread can run it: the caller then does it itself.
+   */
+  run(name: string, payload: unknown): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      this.#queue.push({ name, payload, resolve, reject });
+      this.#next();
+    });
+  }
+
+  #next(): void {
+    const members = this.#start().filter((m) => m.alive);
+    if (members.length === 0) {
+      for (const task of this.#queue.splice(0)) task.reject(new Error('No thread to run on'));
+      return;
+    }
+    for (const m of members) {
+      if (m.task) continue;
+      const task = this.#queue.shift();
+      if (!task) return;
+      m.task = task;
+      // A thread at work keeps the process waiting for its answer.
+      m.worker.ref();
+      m.worker.postMessage({ name: task.name, payload: task.payload });
+    }
+  }
+
+  #answered(m: Member, reply: { value?: unknown; error?: string }): void {
+    const task = m.task;
+    m.task = undefined;
+    m.worker.unref();
+    if (reply.error !== undefined) task?.reject(new Error(reply.error));
+    else task?.resolve(reply.value);
+    this.#next();
+  }
+
   #lost(m: Member): void {
+    if (!m.alive) return;
     m.alive = false;
+    m.task?.reject(new Error('The thread stopped'));
+    m.task = undefined;
+    this.#next();
   }
 }
 
@@ -208,9 +261,11 @@ let started: Threads | undefined;
  * Lets this process draw on other threads, which run `entry`: once, the first time it is called,
  * if the machine has more than one core. The threads themselves start when they are first used.
  */
-export function startThreads(entry: string | URL): Threads | undefined {
+export function startThreads(
+  entry: string | URL,
+  size = Math.min(MAX_THREADS, availableParallelism() - 1),
+): Threads | undefined {
   if (started) return started;
-  const size = Math.min(MAX_THREADS, availableParallelism() - 1);
   if (size < 1) return undefined;
   const threads = new Threads(entry, size);
   started = threads;
@@ -218,13 +273,21 @@ export function startThreads(entry: string | URL): Threads | undefined {
   return threads;
 }
 
+/** The threads `startThreads` started, if any. */
+export function startedThreads(): Threads | undefined {
+  return started;
+}
+
 /**
- * In one of the threads `startThreads` starts: draws the pictures it is handed until the process
- * ends. Gives `false` anywhere else.
+ * In one of the threads `startThreads` starts: draws the pictures it is handed, and runs the
+ * tasks it is asked for by name, until the process ends. Gives `false` anywhere else.
  */
-export function serveThreads(): boolean {
+export function serveThreads(
+  tasks: Readonly<Record<string, (payload: never) => unknown>> = {},
+): boolean {
   const data = (workerData as Record<string, ThreadData> | null)?.[MARK];
-  if (!data || !parentPort) return false;
+  const parent = parentPort;
+  if (!data || !parent) return false;
   const { port, index } = data;
   const signal = new Int32Array(data.signal);
   const draw = getRailEvaluator();
@@ -246,6 +309,15 @@ export function serveThreads(): boolean {
       port.postMessage(answer);
       Atomics.add(signal, 0, 1);
       Atomics.notify(signal, 0);
+    }
+  });
+  parent.on('message', async ({ name, payload }: { name: string; payload: never }) => {
+    try {
+      const run = Object.hasOwn(tasks, name) ? tasks[name] : undefined;
+      if (!run) throw new Error(`No task "${name}"`);
+      parent.postMessage({ value: await run(payload) });
+    } catch (error) {
+      parent.postMessage({ error: error instanceof Error ? error.message : String(error) });
     }
   });
   return true;

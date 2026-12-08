@@ -223,7 +223,7 @@ The generated files are committed, because the marketplace and the `skills` CLI 
 
 | Command | What runs |
 | :--- | :--- |
-| `dav export` | `exportSvg` and `exportHtml`, the exporters behind the Export menu. `--check` compares with the file there is instead of writing |
+| `dav export` | `exportSvg` and `exportHtml`, the exporters behind the Export menu. `--check` compares with the file there is instead of writing. Several diagrams are exported at once on the command's threads, and each is reported and written in its turn |
 | `dav check` | `runCheck` of `skill/check.ts`, as `dav-check` does |
 | `dav format` | `format` of `dsl/` |
 | `dav outline` | `runOutline` of `skill/outline.ts`, as `dav-outline` does |
