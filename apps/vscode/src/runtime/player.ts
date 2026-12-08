@@ -398,7 +398,8 @@ export class Player {
    * Plays a mode chosen in the menu. A playback under way carries on from where it is in the new
    * mode; a paused one resumes. The play button itself always plays the current step.
    */
-  #playIn(mode: PlayMode): void {
+  #playIn(chosen: PlayMode): void {
+    const mode = this.#modeOf(chosen);
     if (this.isPlaying()) {
       this.#setPlayback(mode, false);
       this.#ensureLoop();
@@ -412,8 +413,9 @@ export class Player {
    * `mode` from where it stopped. The overview has nothing to resume: there `mode` starts from
    * the first step, frozen or not.
    */
-  #togglePlayback(mode: PlayMode): void {
+  #togglePlayback(chosen: PlayMode): void {
     if (this.#data.document.steps.length === 0) return;
+    const mode = this.#modeOf(chosen);
     this.#setMotionOff(false);
     if (this.isPlaying()) {
       this.#setPlayback(this.#playMode, true);
@@ -430,6 +432,14 @@ export class Player {
       }
     }
     this.#ensureLoop();
+  }
+
+  /**
+   * With motion reduced nothing of a step moves, so playing a step shows nothing: every playback
+   * shows the steps one after another, as Play all does.
+   */
+  #modeOf(mode: PlayMode): PlayMode {
+    return this.#reducedMotion ? 'all' : mode;
   }
 
   selectNodeAnimation(nodeId: string): void {
@@ -728,7 +738,12 @@ export class Player {
 
   #updatePlayButton(): void {
     this.#zoneHud.classList.toggle('is-paused', this.#paused);
-    showPlayback(this.#controls, this.#strings, this.isPlaying());
+    const playing = this.isPlaying();
+    showPlayback(this.#controls, this.#strings, playing);
+    // The button says what it plays.
+    if (this.#reducedMotion && !playing) {
+      setButtonPressed(this.#controls.playBtn, false, this.#strings.playAll);
+    }
   }
 
   // ---------------------------------------------------------------------------

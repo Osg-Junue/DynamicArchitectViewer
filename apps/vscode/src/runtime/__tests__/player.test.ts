@@ -598,6 +598,43 @@ step "Ends far apart, then close" {
     }
   });
 
+  it('plays the steps one after another with reduced motion, and pauses and resumes them', () => {
+    (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    });
+    const frames: Array<(now: number) => void> = [];
+    (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: (now: number) => void) =>
+      frames.push(cb);
+    let now = performance.now();
+    /** Runs the frames for `ms`, 50 ms apart. */
+    const run = (ms: number) => {
+      for (let t = 0; t < ms && frames.length > 0; t += 50) {
+        now += 50;
+        frames.shift()?.(now);
+      }
+    };
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const play = byTestId(container, 'btn-play');
+      expect([play.disabled, play.title]).toEqual([false, 'Play all steps']);
+      play.dispatch('click');
+      expect(player.isPlaying()).toBe(true);
+      run(1500);
+      expect(player.getStepIndex()).toBe(1);
+      // Paused, it stays on its step; resumed, it goes on to the next.
+      play.dispatch('click');
+      expect(player.isPlaying()).toBe(false);
+      run(3000);
+      expect(player.getStepIndex()).toBe(1);
+      play.dispatch('click');
+      expect(player.isPlaying()).toBe(true);
+      run(800);
+      expect(player.getStepIndex()).toBe(2);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('ends Play all on a node click with reduced motion, and the button says so', () => {
     (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)',
