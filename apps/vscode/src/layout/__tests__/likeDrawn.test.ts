@@ -1198,4 +1198,118 @@ step "Flow" {
 `;
     expect(broken(dsl)).toEqual(NONE);
   });
+
+  /**
+   * `az2` is written like `az1`, and Region B like Region A: `az1` is in two classes. It lacks the
+   * cache (`part`, a node or a group) that `az2` and its counterpart `bz1` have, and was given an
+   * empty place for each class: two places, so every zone kept room for two caches.
+   */
+  const lacking = (part: (n: string) => string, line: (n: string) => string): string => `
+node users "Users" [icon: users]
+group region_a "Region A" {
+  group az1 "AZ 1" {
+    node a1web "Web" [icon: server]
+    node a1db "DB" [icon: database]
+    ${part('a1')}
+  }
+  group az2 like az1 "AZ 2" {
+    node a2web "Web" [icon: server]
+    node a2db "DB" [icon: database]
+    ${part('a2')}
+  }
+}
+group region_b like region_a "Region B" {
+  group bz1 "AZ 1" {
+    node b1web "Web" [icon: server]
+    node b1db "DB" [icon: database]
+    ${part('b1')}
+  }
+  group bz2 "AZ 2" {
+    node b2web "Web" [icon: server]
+    node b2db "DB" [icon: database]
+    ${part('b2')}
+  }
+}
+step "Requests" {
+  animate users --> a1web
+  animate a1web --> a1db
+  ${line('a1')}
+  animate users --> a2web
+  animate a2web --> a2db
+  ${line('a2')}
+  animate users --> b1web
+  animate b1web --> b1db
+  ${line('b1')}
+  animate users --> b2web
+  animate b2web --> b2db
+  ${line('b2')}
+}
+`;
+
+  it.each([
+    ['a node', (n: string) => `node ${n}cache "Cache" [icon: cache]`],
+    [
+      'a group',
+      (n: string) => `group ${n}tier "Cache tier" { node ${n}cache "Cache" [icon: cache] }`,
+    ],
+  ])('keeps one empty place for %s that a group in two classes lacks', (_, part) => {
+    const line = (n: string) => `animate ${n}db --> ${n}cache`;
+    const without = (make: (n: string) => string) => (n: string) => (n === 'a1' ? '' : make(n));
+    const drawn = (dsl: string) => {
+      const { document, diagnostics } = parse(dsl);
+      expect(diagnostics).toEqual([]);
+      return computeLayout(document);
+    };
+    const asWritten = drawn(lacking(without(part), without(line)));
+    // Drawn as if az1 had the cache: the empty place stands where it would.
+    const whole = drawn(lacking(part, line));
+    expect(asWritten.groups).toEqual(
+      Object.fromEntries(Object.keys(asWritten.groups).map((id) => [id, whole.groups[id]])),
+    );
+    expect(asWritten.nodes).toEqual(
+      Object.fromEntries(Object.keys(asWritten.nodes).map((id) => [id, whole.nodes[id]])),
+    );
+  });
+
+  it('keeps one empty place where a group and the sibling written like it both lack the part', () => {
+    // R0_Z1 is written like R0_Z0, and R1 like R0; the zones of R0 lack the queue that the
+    // zones of R1 have. The region's class gave each zone of R0 a place, kin of the queue of
+    // another zone of R1, and each zone was given a place for the other queue too: 300 high
+    // instead of 168 (a generated case, 308).
+    const regions = (queue: boolean): string => {
+      const zone = (r: number, z: number, has: boolean, like?: string) =>
+        `  group R${r}_Z${z}${like ? ` like ${like}` : ''} "Z" {
+    node R${r}_Z${z}_n0 "database" [icon: database]
+${has ? `    node R${r}_Z${z}_n1 "queue" [icon: queue]\n` : ''}  }`;
+      const line = (r: number, z: number, has: boolean) =>
+        `  animate users --> R${r}_Z${z}_n0${has ? `\n  animate R${r}_Z${z}_n0 --> R${r}_Z${z}_n1` : ''}`;
+      return `node users "Users" [icon: users]
+group R0 "R0" {
+${zone(0, 0, queue)}
+${zone(0, 1, queue, 'R0_Z0')}
+}
+group R1 like R0 "R1" {
+${zone(1, 0, true)}
+${zone(1, 1, true)}
+}
+step "Run" {
+${line(0, 0, queue)}
+${line(0, 1, queue)}
+${line(1, 0, true)}
+${line(1, 1, true)}
+}
+`;
+    };
+    const drawn = (dsl: string) => {
+      const { document, diagnostics } = parse(dsl);
+      expect(diagnostics).toEqual([]);
+      return computeLayout(document);
+    };
+    const asWritten = drawn(regions(false));
+    const whole = drawn(regions(true));
+    expect(asWritten.groups).toEqual(whole.groups);
+    expect(asWritten.nodes).toEqual(
+      Object.fromEntries(Object.keys(asWritten.nodes).map((id) => [id, whole.nodes[id]])),
+    );
+  });
 });
