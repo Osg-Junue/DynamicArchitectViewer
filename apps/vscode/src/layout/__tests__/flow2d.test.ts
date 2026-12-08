@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { ABOVE } from '../flow/params';
@@ -343,6 +345,22 @@ step "Train" {
       expect(upper.y + upper.height, `store${i} above store${i + 1}`).toBeLessThanOrEqual(lower.y);
       expect(lower.x, `store${i + 1} in line`).toBe(upper.x);
     }
+  });
+
+  it('stand so on a large diagram whose lines would gain by breaking the rule', () => {
+    // 70 nodes, five piles of four groups in bx and three copies of bx. Breaking the rule cost
+    // 1000 a pair, less than the lines gained: the passes after the piles were stood right put bc2
+    // beside bc1 again, and five pairs apart in all.
+    const dsl = readFileSync(resolve(__dirname, 'fixtures/like-piles-traded.dav'), 'utf8');
+    const stats: FlowLayoutStats = {};
+    const layout = computeFlowLayout(parse(dsl).document, {}, stats);
+    expect(stats.unstacked).toBe(0);
+    const [upper, ...lower] = ['bx', 'bc1', 'bc2', 'bc3'].map((id) => layout.groups[id]);
+    lower.reduce((above, below) => {
+      expect(below?.x).toBe(above?.x);
+      expect(below?.y).toBeGreaterThanOrEqual((above?.y ?? 0) + (above?.height ?? 0));
+      return below;
+    }, upper);
   });
 
   // Three groups written alike, of which the second only follows the first in the flow while the

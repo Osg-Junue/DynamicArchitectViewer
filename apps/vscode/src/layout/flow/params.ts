@@ -86,8 +86,9 @@ export interface FlowParams {
   /**
    * Sibling groups written `like` one another stand one above the other, in the order they are
    * written: the writer has said they are to be drawn alike, so this is a rule and is not
-   * weighed against the lines (it costs this much to break it, more than any diagram's lines).
-   * 0 treats them like groups found to be copies.
+   * weighed against the lines (it costs this much to break it, a hundred times what the lines of
+   * a diagram of 130 nodes cost at most, so that no change of the lines pays for it; at 1000 the
+   * passes traded piles for lines on such diagrams). 0 treats them like groups found to be copies.
    */
   likeStack: number;
   /**
@@ -190,7 +191,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   staticRule: 1,
   peerCost: 12,
   usePeers: 0,
-  likeStack: 1000,
+  likeStack: 1_000_000,
   likeLate: 1,
   likeOff: 0,
   shared: 1000,
