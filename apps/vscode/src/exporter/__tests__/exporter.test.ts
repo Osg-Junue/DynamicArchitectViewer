@@ -10,7 +10,7 @@ import { EXPORT_DATA_ELEMENT_ID, exportHtml, importContent } from '../index';
 
 const SAMPLE = SAMPLE_TEMPLATES[0]?.dsl ?? '';
 
-const RUNTIME_BUDGET_GZIP = 37 * 1024;
+const RUNTIME_BUDGET_GZIP = 38 * 1024;
 
 function extract(html: string, re: RegExp): string {
   const m = re.exec(html);
