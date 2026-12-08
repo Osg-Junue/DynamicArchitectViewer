@@ -47,6 +47,31 @@ export function selfLoop(station: Rect, ordinal = 0): Bezier {
   };
 }
 
+/** How far from the corner a group's loop leaves its top and comes back into its right side. */
+const GROUP_LOOP_FOOT = 22;
+
+/**
+ * A loop round a corner of a group, outside its frame, as a node's loop goes round its station:
+ * out of its top or bottom and back into its right or left side, by default round the upper right
+ * corner (`right`, `up`). A loop drawn from the group's middle would cross the nodes inside it.
+ */
+export function groupLoop(group: Rect, right = true, up = true, reach = SELF_LOOP_REACH): Bezier {
+  const sx = right ? 1 : -1;
+  const sy = up ? -1 : 1;
+  const corner = {
+    x: right ? group.x + group.width : group.x,
+    y: up ? group.y : group.y + group.height,
+  };
+  const p0 = { x: corner.x - sx * GROUP_LOOP_FOOT, y: corner.y };
+  const p3 = { x: corner.x, y: corner.y - sy * GROUP_LOOP_FOOT };
+  return {
+    p0,
+    p1: { x: p0.x, y: p0.y + sy * reach },
+    p2: { x: p3.x + sx * reach, y: p3.y },
+    p3,
+  };
+}
+
 /** Where a ray from a station's center leaves its outline (circle if square, else its box). */
 function onOutline(station: Rect, center: Point, unit: Point, sign: number): Point {
   const reach =

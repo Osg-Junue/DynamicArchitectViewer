@@ -24,6 +24,7 @@ import {
   CANVAS_HEIGHT,
   cameraKeys,
   paceForCamera,
+  placesAcrossSteps,
   planCamera,
   WIDTH,
   wholeAcrossSteps,
@@ -281,16 +282,16 @@ function animatedSvg(
     t,
     visibleWorld(canvas, pose),
   ]);
-  const whole = wholeRect;
   const start = events[0]?.[1];
-  const startWorld = start ? visibleWorld(canvas, start) : whole;
-  // The minimap only helps when the camera ever shows less than the whole diagram.
+  const startWorld = start ? visibleWorld(canvas, start) : wholeRect;
+  // The minimap only helps when the camera ever leaves out a place a reader finds their way by.
+  const places = placesAcrossSteps(doc, layout, steps);
   const zoomedIn = camera.some(
     ([, r]) =>
-      r.x > whole.x + 1 ||
-      r.y > whole.y + 1 ||
-      r.x + r.width < whole.x + whole.width - 1 ||
-      r.y + r.height < whole.y + whole.height - 1,
+      r.x > places.x + 1 ||
+      r.y > places.y + 1 ||
+      r.x + r.width < places.x + places.width - 1 ||
+      r.y + r.height < places.y + places.height - 1,
   );
   const mapFrame = cameraMode === 'follow' && zoomedIn ? minimapFrame(doc, layout) : null;
 

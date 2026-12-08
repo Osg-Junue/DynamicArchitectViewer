@@ -5,7 +5,7 @@ import { type Point, type Route, round, routePieces, svgPath } from './geometry'
 import type { IconShapes } from './icons';
 import { buildPacket, iconGlyph, stopTextFill } from './packet';
 import { activeLabelFill, paint, THEME_COLOR } from './paint';
-import { stopPlacements } from './rails';
+import { badgeArea } from './rails';
 import {
   DEFAULT_FLOW_COLOR,
   type Packet,
@@ -306,6 +306,8 @@ const CROSSING_END_TOL = 1.5;
 const CROSSING_ARROW_CLEAR = 11;
 const CROSSING_PORT_CLEAR = 3;
 const CROSSING_CORNER_CLEAR = 0.5;
+/** How far back from its tip an arrowhead reaches along its rail (`buildDefs`). */
+const HEAD_LENGTH = 14;
 
 type CrossingGaps = ReadonlyMap<string, readonly number[]>;
 
@@ -712,6 +714,18 @@ function computeCrossingGaps(
     }
   }
 
+  // Whether a component's rail ends in an arrowhead on the line `fixed` that reaches back over
+  // `along`: the rail crossing there passes under it, or the head reads as an arrow into that rail.
+  const headAt = (compId: number, upright: boolean, fixed: number, along: number): boolean =>
+    (comps.get(compId) ?? []).some(({ arrows }) =>
+      arrows.some(({ tip, dir }) => {
+        const d = upright ? dir[1] : dir[0];
+        if (d === 0 || Math.abs((upright ? tip.x : tip.y) - fixed) > 0.1) return false;
+        const back = ((upright ? tip.y : tip.x) - along) * d;
+        return back >= -1 && back <= HEAD_LENGTH;
+      }),
+    );
+
   const gaps = new Map<string, number[]>();
   const addGap = (key: string, coord: number) => {
     let list = gaps.get(key);
@@ -739,7 +753,8 @@ function computeCrossingGaps(
       ) {
         continue;
       }
-      if (hOver) {
+      const vHead = headAt(vSeg.compId, true, cx, cy);
+      if (vHead !== headAt(hSeg.compId, false, cy, cx) ? !vHead : hOver) {
         addGap(crossingGapKey(vSeg.emphasized, vSeg.style, 'v', vSeg.fixedKey), cy);
       } else {
         addGap(crossingGapKey(hSeg.emphasized, hSeg.style, 'h', hSeg.fixedKey), cx);
@@ -1340,7 +1355,7 @@ function edgeLabelElement(e: ResolvedEdge): VElement | null {
 
 /** Numbered stops showing the order of a step's animation phases. */
 function stopElements(view: ResolvedView): VElement[] {
-  return stopPlacements(view.phases).map(({ packet, phase, at }) => stopElement(packet, phase, at));
+  return (view.stops ?? []).map(({ packet, phase, at }) => stopElement(packet, phase, at));
 }
 
 function stopElement(packet: Packet, phase: number, { x, y }: Point): VElement {
@@ -1480,7 +1495,7 @@ function nodeElement(n: ResolvedNode, icons: IconShapes): VElement {
           fitText(n.sub, NODE_SUB_SIZE, width),
         )
       : null,
-    n.badge ? badge(cx, station.y, n.badge, strokeColor) : null,
+    n.badge ? badge(badgeMiddle(n), station.y, n.badge, strokeColor) : null,
   );
 }
 
@@ -1503,6 +1518,12 @@ function windowBar(station: Rect, stroke: string): VElement {
       }),
     ),
   );
+}
+
+/** The middle of a node's badge: above its station, or beside it (`badgeArea`). */
+function badgeMiddle(n: ResolvedNode): number {
+  const [area] = badgeArea(n);
+  return area ? area.x + area.width / 2 : 0;
 }
 
 function badge(cx: number, stationTop: number, text: string, color: string): VElement {
