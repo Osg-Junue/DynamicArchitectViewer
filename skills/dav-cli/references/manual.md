@@ -184,7 +184,7 @@ Formats each file in place, as the editor's formatter does. Comments are kept.
 dav outline [--json] <file.dav>
 ```
 
-Prints what one diagram says, as Markdown. The source gives IDs, nesting and attributes that last from step to step; the outline has them worked out, by the parser of the editor:
+Prints what one diagram says, as Markdown. The source gives IDs and nesting, and the `state` of a step changes attributes for that step only; the outline has them worked out, by the parser of the editor:
 
 ```
 # Checkout
