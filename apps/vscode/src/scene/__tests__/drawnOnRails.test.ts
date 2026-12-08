@@ -1,0 +1,405 @@
+// What is drawn on the rails once they are routed: numbered stops, arrowheads, badges and the
+// loop of a group. None of it may change the layout or the routes.
+import { describe, expect, it } from 'vitest';
+import { parse } from '../../dsl';
+import { computeLayout, type Rect } from '../../layout';
+import { unorderedPairKey } from '../../model/connections';
+import { SAMPLE_TEMPLATES } from '../../samples';
+import { type Point, pointAt, type Rail } from '../geometry';
+import { ICON_SHAPES } from '../icons';
+import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
+import { nodeBody } from '../rails';
+import { findAll, LARGE_DIAGRAMS, readExample } from './helpers';
+
+const STOP_RADIUS = 11;
+
+const views = (dsl: string) => {
+  const doc = parse(dsl).document;
+  const layout = computeLayout(doc);
+  return [null, ...doc.steps.map((_, i) => i)].map((step) => resolveView(doc, layout, step));
+};
+
+/** The numbered stops as drawn, each with the packet whose number it shows. */
+function drawnStops(view: ResolvedView): Array<{ packet: Packet; at: Point }> {
+  const packets = view.phases.flat();
+  return findAll(buildScene(view, ICON_SHAPES), (e) => e.attrs.class === 'dav-stop').flatMap(
+    (g) => {
+      const [circle, text] = g.children as VElement[];
+      const packet = packets.find((p) => p.stopLabel === text?.children[0]);
+      const at = { x: Number(circle?.attrs.cx), y: Number(circle?.attrs.cy) };
+      return packet ? [{ packet, at }] : [];
+    },
+  );
+}
+
+/** The badges as drawn: each node's rectangle and text. */
+function drawnBadges(view: ResolvedView): Map<string, { rect: Rect; text: string }> {
+  const out = new Map<string, { rect: Rect; text: string }>();
+  const scene = buildScene(view, ICON_SHAPES);
+  for (const node of findAll(scene, (e) => String(e.attrs.class).split(' ').includes('dav-node'))) {
+    const badge = node.children.find(
+      (c): c is VElement => typeof c !== 'string' && c.attrs.class === 'dav-badge',
+    );
+    const [box, text] = (badge?.children ?? []) as VElement[];
+    if (!box) continue;
+    const { x, y, width, height } = box.attrs as Record<string, number>;
+    out.set(String(node.attrs['data-id']), {
+      rect: { x, y, width, height } as Rect,
+      text: String(text?.children[0] ?? ''),
+    });
+  }
+  return out;
+}
+
+const distanceToRect = (p: Point, r: Rect): number =>
+  Math.hypot(
+    Math.max(r.x - p.x, 0, p.x - r.x - r.width),
+    Math.max(r.y - p.y, 0, p.y - r.y - r.height),
+  );
+
+const DIAGRAMS = [
+  ...SAMPLE_TEMPLATES.map((s) => [s.id, s.dsl] as const),
+  ...LARGE_DIAGRAMS,
+  // Rails side by side, run in opposite directions, in one row of stops (step 3).
+  [
+    'side by side',
+    `group z0 "Zone 1" {
+  node n00 "Node 1.1" [icon: server]
+  node n01 "Node 1.2" [icon: server]
+}
+group z1 "Zone 2" {
+  node n10 "Node 2.1" [icon: server]
+  node n11 "Node 2.2" [icon: server]
+}
+group z2 "Zone 3" {
+  node n20 "Node 3.1" [icon: server]
+  node n21 "Node 3.2" [icon: server]
+}
+step "Step 1" {
+  animate n00 --> n10 : "m0"
+  animate n10 --> n20 : "m1"
+  animate n10 --> n11 : "m2"
+  animate n10 --> n21 : "m3"
+}
+step "Step 2" {
+  animate n01 --> n00 : "m0"
+  animate n01 --> n11 : "m1"
+  animate n11 --> n21 : "m2"
+  animate n11 --> n20 : "m3"
+  animate n11 --> n10 : "m4"
+  animate n10 --> n21 : "m5"
+}
+`,
+  ] as const,
+];
+
+describe('numbered stops', () => {
+  it.each(DIAGRAMS)('%s: no two stops cover each other', (_, dsl) => {
+    for (const view of views(dsl)) {
+      const stops = drawnStops(view);
+      for (const [i, a] of stops.entries()) {
+        for (const b of stops.slice(i + 1)) {
+          expect(
+            Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y),
+            `step ${view.stepIndex}: ${a.packet.stopLabel} and ${b.packet.stopLabel}`,
+          ).toBeGreaterThanOrEqual(2 * STOP_RADIUS);
+        }
+      }
+    }
+  });
+
+  it.each(DIAGRAMS)('%s: a stop keeps off stations, labels and badges', (_, dsl) => {
+    for (const view of views(dsl)) {
+      for (const { packet, at } of drawnStops(view)) {
+        const where = `step ${view.stepIndex}: stop ${packet.stopLabel}`;
+        // A loop's stops sit under its own node's badge by design.
+        const own = packet.from === packet.to ? packet.from : undefined;
+        const badges = drawnBadges(view);
+        for (const n of view.nodes) {
+          const badge = n.id === own ? undefined : badges.get(n.id)?.rect;
+          for (const r of [...nodeBody(n), ...(badge ? [badge] : [])]) {
+            // The rim may graze it; the number stays clear.
+            expect(distanceToRect(at, r), `${where} on ${n.id}`).toBeGreaterThan(STOP_RADIUS - 4);
+          }
+        }
+      }
+    }
+  });
+
+  it.each(DIAGRAMS)(
+    "%s: a stop is not on another rail's crossing, corner or junction",
+    (_, dsl) => {
+      for (const view of views(dsl)) {
+        for (const { packet, at } of drawnStops(view)) {
+          if (!('points' in packet.path)) continue;
+          const mine = packet.path.points;
+          // The stretch of its own rail the stop is on.
+          let level = true;
+          let nearest = Number.POSITIVE_INFINITY;
+          for (let i = 0; i + 1 < mine.length; i++) {
+            const a = mine[i] as Point;
+            const b = mine[i + 1] as Point;
+            const d =
+              Math.abs(a.y - b.y) < 0.5
+                ? Math.abs(at.y - a.y) +
+                  Math.max(0, Math.min(a.x, b.x) - at.x, at.x - Math.max(a.x, b.x))
+                : Math.abs(at.x - a.x) +
+                  Math.max(0, Math.min(a.y, b.y) - at.y, at.y - Math.max(a.y, b.y));
+            if (d < nearest) {
+              nearest = d;
+              level = Math.abs(a.y - b.y) < 0.5;
+            }
+          }
+          const pair = unorderedPairKey(packet.from, packet.to);
+          for (const e of view.edges) {
+            if (unorderedPairKey(e.from, e.to) === pair || !('points' in e.path)) continue;
+            const pts = e.path.points;
+            for (const [i, p] of pts.entries()) {
+              const corner = i > 0 && i < pts.length - 1;
+              if (corner) {
+                expect(
+                  Math.hypot(p.x - at.x, p.y - at.y),
+                  `${e.id} turns under stop ${packet.stopLabel}`,
+                ).toBeGreaterThanOrEqual(STOP_RADIUS);
+              }
+              const q = pts[i + 1];
+              if (!q || Math.abs(p.y - q.y) < 0.5 === level) continue;
+              // A stretch across the stop's own: where it crosses, it may not be under the disc.
+              const across = level
+                ? Math.abs(p.x - at.x) < STOP_RADIUS &&
+                  Math.min(p.y, q.y) < at.y - 1.5 &&
+                  Math.max(p.y, q.y) > at.y + 1.5
+                : Math.abs(p.y - at.y) < STOP_RADIUS &&
+                  Math.min(p.x, q.x) < at.x - 1.5 &&
+                  Math.max(p.x, q.x) > at.x + 1.5;
+              expect(across, `${e.id} crosses under stop ${packet.stopLabel}`).toBe(false);
+            }
+          }
+        }
+      }
+    },
+  );
+});
+
+/** Points spread over the arrowheads drawn at the ends of a rail (tip 2.8 past the end, 14 long and wide). */
+function heads(path: Rail, bothEnds: boolean): Point[][] {
+  const pts = 'points' in path ? path.points : [path.p0, path.p1, path.p2, path.p3];
+  const head = (from: Point, end: Point): Point[] => {
+    const d = Math.hypot(end.x - from.x, end.y - from.y);
+    const u = { x: (end.x - from.x) / d, y: (end.y - from.y) / d };
+    const out: Point[] = [];
+    for (let i = 0; i <= 10; i++) {
+      for (let j = -5; j <= 5; j++) {
+        const back = (14 * i) / 10;
+        const across = (7 * back * j) / 14 / 5;
+        out.push({
+          x: end.x + u.x * (2.8 - back) - u.y * across,
+          y: end.y + u.y * (2.8 - back) + u.x * across,
+        });
+      }
+    }
+    return out;
+  };
+  const out = [head(pts[pts.length - 2] as Point, pts[pts.length - 1] as Point)];
+  if (bothEnds) out.push(head(pts[1] as Point, pts[0] as Point));
+  return out;
+}
+
+const share = (points: readonly Point[], inside: (p: Point) => boolean): number =>
+  points.filter(inside).length / points.length;
+
+describe('arrowheads under badges and stops', () => {
+  // On a short rail between stacked nodes, a badge that stays on the rail leaves the stops no
+  // room but the heads.
+  it.each(DIAGRAMS)('%s: no numbered stop covers half an arrowhead', (_, dsl) => {
+    for (const view of views(dsl)) {
+      for (const { packet, at } of drawnStops(view)) {
+        for (const e of view.edges) {
+          for (const head of heads(e.path, e.direction === 'bidirectional')) {
+            const under = share(head, (p) => Math.hypot(p.x - at.x, p.y - at.y) < STOP_RADIUS);
+            expect(
+              under,
+              `step ${view.stepIndex}: stop ${packet.stopLabel} over the head of ${e.id}`,
+            ).toBeLessThan(0.5);
+          }
+        }
+      }
+    }
+  });
+
+  it.each(DIAGRAMS)('%s: no badge covers half an arrowhead', (_, dsl) => {
+    for (const view of views(dsl)) {
+      const badges = drawnBadges(view);
+      for (const e of view.edges) {
+        // A loop's head under its own node's badge is drawn so by design.
+        if (e.from === e.to) continue;
+        for (const head of heads(e.path, e.direction === 'bidirectional')) {
+          for (const [id, { rect: r }] of badges) {
+            const under = share(head, (p) => distanceToRect(p, r) === 0);
+            expect(under, `step ${view.stepIndex}: head of ${e.id} under ${id}`).toBeLessThan(0.5);
+          }
+        }
+      }
+    }
+  });
+
+  it.each(DIAGRAMS)('%s: a badge stands at one place in every view', (_, dsl) => {
+    const seen = new Map<string, Rect>();
+    const middle = (r: Rect) => r.x + r.width / 2;
+    for (const view of views(dsl)) {
+      for (const [id, { rect }] of drawnBadges(view)) {
+        const first = seen.get(id) ?? rect;
+        seen.set(id, first);
+        // The same middle above the station, or beside it the same inner edge, whatever the text.
+        const same =
+          Math.abs(middle(rect) - middle(first)) < 0.01 ||
+          Math.abs(rect.x - first.x) < 0.01 ||
+          Math.abs(rect.x + rect.width - first.x - first.width) < 0.01;
+        expect(same && rect.y === first.y, `${id} in step ${view.stepIndex}`).toBe(true);
+      }
+    }
+  });
+
+  it('ends a rail from above over the badge where it comes straight down far enough', () => {
+    // Example 06, step 6: the rail from the UTM comes 72 units straight down into the LTE router.
+    const all = views(readExample('06-lan-office-network.dav'));
+    const step = all[6];
+    const edge = step?.edges.find((e) => e.id === 'utm->lte');
+    const badge = step ? drawnBadges(step).get('lte')?.rect : undefined;
+    if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into a badge');
+    const end = edge.path.points[edge.path.points.length - 1] as Point;
+    expect(end.y).toBe(badge.y - 2);
+    // Above the station, in the middle.
+    expect(badge.x + badge.width / 2).toBe(end.x);
+    // The packet still rides the whole rail, into the station.
+    const whole = step?.phases.flat().find((p) => p.from === 'utm' && p.to === 'lte')?.path;
+    expect(whole && 'points' in whole ? (whole.points[1] as Point).y : 0).toBe(end.y + 25);
+  });
+
+  it('moves the badge aside where the rail turns too close above it', () => {
+    // Example 01: the dotted rail into the standby database turns 31 units above its station.
+    const [overview] = views(readExample('01-infra-ha-failover.dav'));
+    const edge = overview?.edges.find((e) => e.to === 'db_sby');
+    const badge = overview ? drawnBadges(overview).get('db_sby')?.rect : undefined;
+    if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into db_sby');
+    const end = edge.path.points[edge.path.points.length - 1] as Point;
+    expect(badge.x >= end.x + 7 || badge.x + badge.width <= end.x - 7).toBe(true);
+  });
+});
+
+describe('a loop on a group', () => {
+  const rows = ['a', 'b', 'c', 'd']
+    .map((r) => [1, 2, 3].map((c) => `  node ${r}${c} [icon: server]`).join('\n'))
+    .join('\n');
+  const dsl = `node client [icon: user]\ngroup vpc "VPC" {\n${rows}\n}\nstep "Flow" {\n${[
+    'a',
+    'b',
+    'c',
+    'd',
+  ]
+    .map((r) => `  animate client --> ${r}1\n  animate ${r}1 --> ${r}2\n  animate ${r}2 --> ${r}3`)
+    .join('\n')}\n}\nstep "Rebalance" {\n  animate vpc --> vpc : "rebalance"\n}\n`;
+
+  it('goes round the corner of its frame, outside it, over none of its nodes', () => {
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    const view = resolveView(doc, layout, 1, { showLabels: true });
+    const loop = view.edges.find((e) => e.from === 'vpc' && e.to === 'vpc');
+    const g = layout.groups.vpc as Rect;
+    if (!loop) throw new Error('no loop');
+    for (let i = 1; i < 100; i++) {
+      const p = pointAt(loop.path, i / 100);
+      const inside = p.x > g.x && p.x < g.x + g.width && p.y > g.y && p.y < g.y + g.height;
+      expect(inside, `point ${i} of the loop`).toBe(false);
+    }
+    // It leaves the top of the frame and comes back into its right side, near the corner.
+    const { p0, p3 } = loop.path as { p0: Point; p3: Point };
+    expect(p0.y).toBe(g.y);
+    expect(p3.x).toBe(g.x + g.width);
+    expect(g.x + g.width - p0.x).toBeLessThan(30);
+    expect(p3.y - g.y).toBeLessThan(30);
+    // Its label above the curve, outside the group.
+    expect(loop.labelAt && loop.labelAt.y < g.y).toBe(true);
+  });
+
+  it.each([
+    // The subnet's right side stands 16 inside the VPC's: its loop goes round another corner.
+    [
+      'nested',
+      `node user [icon: user]
+group cloud {
+  group vpc {
+    group app {
+      node a1 [icon: server]
+      node a2 [icon: server]
+      node a3 [icon: server]
+      node a4 [icon: server]
+    }
+    node lb [icon: server]
+  }
+  node s3 [icon: storage]
+}
+step "S" {
+  animate user --> lb
+  animate lb --> a1
+  animate lb --> a3 [parallel: true]
+  animate a1 --> a2
+  animate a3 --> a4
+  animate a2 --> s3
+}
+step "L" {
+  animate app --> app : "scale out"
+}
+`,
+      'app',
+    ],
+    // A zone 32 to the right of the API tier.
+    [
+      'beside a zone',
+      `node client [icon: user]
+group api {
+  node gw [icon: server]
+  node auth [icon: server]
+}
+group workers {
+  node w1 [icon: server]
+  node w2 [icon: server]
+  node w3 [icon: server]
+}
+group store {
+  node db [icon: database]
+  node cache [icon: database]
+}
+step "S" {
+  animate client --> gw
+  animate gw --> auth
+  animate auth --> w1
+  animate w1 --> db
+  animate w2 --> cache
+  animate w3 --> db
+}
+step "L" {
+  animate api --> api
+}
+`,
+      'api',
+    ],
+  ])('%s: stays inside the frame of its parent and off other zones', (_, text, id) => {
+    const doc = parse(text).document;
+    const layout = computeLayout(doc);
+    const loop = resolveView(doc, layout, 1).edges.find((e) => e.from === id && e.to === id);
+    if (!loop) throw new Error('no loop');
+    const parent = doc.groups.find((g) => g.id === id)?.parentId;
+    const inside = (p: Point, r: Rect) =>
+      p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height;
+    for (let i = 0; i <= 100; i++) {
+      const p = pointAt(loop.path, i / 100);
+      for (const [other, r] of Object.entries(layout.groups)) {
+        if (other === parent) expect(inside(p, r), `point ${i} in ${other}`).toBe(true);
+        else if (other !== id && !(parent && other === 'cloud')) {
+          expect(inside(p, r), `point ${i} in ${other}`).toBe(false);
+        }
+      }
+    }
+  });
+});

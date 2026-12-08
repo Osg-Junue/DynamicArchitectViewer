@@ -10,6 +10,7 @@ import {
   expandRect,
   type Point,
   pointAt,
+  type Rail,
   type Route,
   railEnds,
   railLength,
@@ -832,10 +833,27 @@ step "Sync" {
           const before = overview.get(edge.id);
           // A connection whose endpoint was hidden in overview has no overview rail to compare with.
           if (!before) continue;
+          // The same corners and ends; an end coming down may stop short, above a badge one of the
+          // two views gives its node: by the badge's rise (25) and 2 at most.
+          const sameCourse = (a: Rail, b: Rail): boolean =>
+            'points' in a && 'points' in b
+              ? a.points.length === b.points.length &&
+                a.points.every((p, i) => {
+                  const q = b.points[i] as Point;
+                  if (p.x === q.x && p.y === q.y) return true;
+                  if (i !== 0 && i !== a.points.length - 1) return false;
+                  const prev = a.points[i === 0 ? 1 : i - 1] as Point;
+                  return (
+                    p.x === q.x &&
+                    p.x === prev.x &&
+                    prev.y < Math.min(p.y, q.y) &&
+                    Math.abs(q.y - p.y) <= 27
+                  );
+                })
+              : JSON.stringify(a) === JSON.stringify(b);
           const same =
-            JSON.stringify(edge.path) === JSON.stringify(before) ||
-            ('points' in before &&
-              JSON.stringify(edge.path) === JSON.stringify(reverse(before as Route)));
+            sameCourse(edge.path, before) ||
+            ('points' in before && sameCourse(edge.path, reverse(before as Route)));
           expect(same, `step ${index} edge ${edge.id}`).toBe(true);
         }
       });
