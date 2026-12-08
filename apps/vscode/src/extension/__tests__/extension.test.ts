@@ -35,6 +35,8 @@ const { freshHostState, host, makePanel } = vi.hoisted(() => {
     visibleTextEditors: [] as Array<{ document: unknown; viewColumn: number }>,
     shown: [] as Array<{ document: unknown; column: unknown }>,
     revealed: [] as unknown[],
+    activeEditorChanged: (_editor: unknown): void => {},
+    filesRenamed: (_e: unknown): void => {},
   });
   const host = freshHostState();
   // A panel as VS Code hands it out, for `createWebviewPanel` and for restored panels.
@@ -153,6 +155,10 @@ vi.mock('vscode', () => {
       onDidOpenTextDocument: event,
       onDidChangeTextDocument: event,
       onDidCloseTextDocument: event,
+      onDidRenameFiles: (listener: (e: unknown) => void) => {
+        host.filesRenamed = listener;
+        return noop;
+      },
       fs: {
         // As VS Code answers: true or false where a provider is there, undefined where none is.
         isWritableFileSystem: (scheme: string) =>
@@ -202,7 +208,10 @@ vi.mock('vscode', () => {
         };
       },
       onDidChangeTextEditorSelection: event,
-      onDidChangeActiveTextEditor: event,
+      onDidChangeActiveTextEditor: (listener: (editor: unknown) => void) => {
+        host.activeEditorChanged = listener;
+        return noop;
+      },
       showInformationMessage: async (msg: string) => {
         host.infos.push(msg);
         return undefined;
@@ -444,6 +453,51 @@ describe('extension commands', () => {
       { document: docA, column: 1 },
     ]);
     expect(host.revealed).toHaveLength(2);
+  });
+
+  it('follows the previewed file to its new name, also where its editor is not in front', async () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const lastUri = () => (host.webviewPosted.at(-1) as { uri?: string } | undefined)?.uri;
+    const docP = fakeDocument('dav 1\ntitle "Doc P"\nnode p', 'proj/p.dav');
+    host.activeTextEditor = { document: docP };
+    await run('dav.openPreview');
+    host.activeTextEditor = { document: docB };
+    const uri = (value: string) => ({ toString: () => value });
+
+    // The file itself, renamed in the explorer while another editor is in front.
+    const renamed = fakeDocument('dav 1\ntitle "Doc P"\nnode p', 'proj/q.dav');
+    host.openable.set('file:///proj/q.dav', renamed);
+    host.filesRenamed({
+      files: [{ oldUri: uri('file:///proj/p.dav'), newUri: uri('file:///proj/q.dav') }],
+    });
+    await flush();
+    expect(lastUri()).toBe('file:///proj/q.dav');
+
+    // The folder that holds it.
+    const moved = fakeDocument('dav 1\ntitle "Doc P"\nnode p', 'work/q.dav');
+    host.openable.set('file:///work/q.dav', moved);
+    host.filesRenamed({ files: [{ oldUri: uri('file:///proj'), newUri: uri('file:///work') }] });
+    await flush();
+    expect(lastUri()).toBe('file:///work/q.dav');
+
+    // An export from the preview is suggested next to the file at its new name.
+    host.receive({ type: 'exportHtml', dsl: moved.getText() });
+    await vi.waitFor(() => expect(host.written).toHaveLength(1));
+    expect(host.saveDefaultUri).toBe('work/q.html');
+  });
+
+  it('takes a .dav file in another language mode for a diagram everywhere', async () => {
+    host.activeTextEditor = { document: docA };
+    await run('dav.openPreview');
+    const plain = fakeDocument('dav 1\ntitle "Doc C"\nnode c', 'c.dav', 'plaintext');
+
+    // Brought to the front, it is previewed, as Open Preview and the title bar's buttons take it.
+    host.activeTextEditor = { document: plain };
+    host.activeEditorChanged({ document: plain });
+    expect((host.webviewPosted.at(-1) as { uri?: string }).uri).toBe('file:///c.dav');
+    // And the export button of its title bar exports it, not the diagram previewed before.
+    await run('dav.exportHtml');
+    expect(host.written.at(-1)).toContain('<title>Doc C</title>');
   });
 
   it('does not open a preview for a non-dav editor', async () => {

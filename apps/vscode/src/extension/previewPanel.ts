@@ -9,7 +9,7 @@ import {
   serializeInitialDoc,
   type WebviewToHostMessage,
 } from '../protocol/messages';
-import { exportDocumentToHtml, exportDocumentToSvg, LANGUAGE_ID, toRange } from './documents';
+import { exportDocumentToHtml, exportDocumentToSvg, isDavDocument, toRange } from './documents';
 import { t, uiLocale } from './locale';
 
 const previewTitle = (doc: vscode.TextDocument): string =>
@@ -264,11 +264,40 @@ export class CanvasPanelManager {
         }
       }),
       vscode.window.onDidChangeActiveTextEditor((editor) => {
-        if (editor && editor.document.languageId === LANGUAGE_ID) {
+        if (editor && isDavDocument(editor.document)) {
           this.showDocument(editor.document);
         }
       }),
+      vscode.workspace.onDidRenameFiles((e) => {
+        void this.followRename(e.files);
+      }),
     );
+  }
+
+  /**
+   * Previews the file at its new name after it, or a folder that holds it, is renamed, whether or
+   * not its editor is the one in front: the title, the place an export is suggested at and the
+   * text a double click shows follow it.
+   */
+  private async followRename(
+    files: readonly { readonly oldUri: vscode.Uri; readonly newUri: vscode.Uri }[],
+  ): Promise<void> {
+    const shown = this.activeDocument?.uri.toString();
+    if (shown === undefined) return;
+    for (const { oldUri, newUri } of files) {
+      const from = oldUri.toString();
+      if (shown !== from && !shown.startsWith(`${from}/`)) continue;
+      const uri =
+        shown === from ? newUri : vscode.Uri.parse(newUri.toString() + shown.slice(from.length));
+      try {
+        const doc = await vscode.workspace.openTextDocument(uri);
+        // Unless another document was previewed meanwhile.
+        if (this.activeDocument?.uri.toString() === shown) this.showDocument(doc);
+      } catch {
+        // Gone again: the preview keeps what it shows.
+      }
+      return;
+    }
   }
 
   private showDocument(doc: vscode.TextDocument, reveal = false): void {

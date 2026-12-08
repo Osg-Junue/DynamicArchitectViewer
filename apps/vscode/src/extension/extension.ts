@@ -3,6 +3,7 @@ import * as vscode from 'vscode';
 import {
   exportDocumentToHtml,
   exportDocumentToSvg,
+  isDavDocument,
   LANGUAGE_ID,
   useExportThread,
 } from './documents';
@@ -28,7 +29,7 @@ export function activate(context: vscode.ExtensionContext): void {
   /** The `.dav` document a command applies to: the focused editor, else the previewed one. */
   const commandTargetDocument = (): vscode.TextDocument | undefined => {
     const active = vscode.window.activeTextEditor?.document;
-    if (active?.languageId === LANGUAGE_ID) return active;
+    if (active && isDavDocument(active)) return active;
     const previewed = panelManager.activeDocument;
     return previewed && !previewed.isClosed ? previewed : undefined;
   };
@@ -57,7 +58,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.commands.registerCommand('dav.openPreview', () => {
       const doc = vscode.window.activeTextEditor?.document;
-      if (!doc || (doc.languageId !== LANGUAGE_ID && !doc.uri.fsPath.endsWith('.dav'))) {
+      if (!doc || !isDavDocument(doc)) {
         void vscode.window.showInformationMessage(openDavFirst());
         return;
       }

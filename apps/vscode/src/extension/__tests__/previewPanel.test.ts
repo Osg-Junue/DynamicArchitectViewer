@@ -41,6 +41,7 @@ vi.mock('vscode', () => {
         mockState.onDidChangeTextDocument = listener;
         return noop;
       },
+      onDidRenameFiles: () => noop,
     },
     window: {
       onDidChangeTextEditorSelection: (listener: (e: unknown) => void) => {
