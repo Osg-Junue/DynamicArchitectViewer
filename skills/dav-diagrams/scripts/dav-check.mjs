@@ -7324,48 +7324,52 @@ function Fr(e, t = {}, n, r) {
 	if (h.length > 0) {
 		let t = [];
 		for (let e of a.edges) e.kind === 0 && t.push([a.ids[e.u], a.ids[e.v]]);
-		let n = ((n) => ({
+		let n = (n) => ({
 			lines: l(e, n, t),
 			over: o(n)
-		}))(p);
-		_ = {
-			layout: p,
-			stats: u,
-			drawn: n,
-			repair: f.repair
-		}, v = {
-			first: g(n),
-			tried: []
-		};
-		for (let n of h) {
-			let r = (n.stats.unstacked ?? 0) - (_.stats.unstacked ?? 0), a = o(n.layout);
-			if (r > 0 || r === 0 && Ar(a, _.drawn.over, i.unseen)) {
+		});
+		o(p);
+		try {
+			let r = n(p);
+			_ = {
+				layout: p,
+				stats: u,
+				drawn: r,
+				repair: f.repair
+			}, v = {
+				first: g(r),
+				tried: []
+			};
+			for (let [n, r] of h.entries()) {
+				let n = (r.stats.unstacked ?? 0) - (_.stats.unstacked ?? 0), a = o(r.layout);
+				if (n > 0 || n === 0 && Ar(a, _.drawn.over, i.unseen)) {
+					v.tried.push({
+						what: r.what,
+						box: r.box,
+						taken: !1
+					});
+					continue;
+				}
+				let s = {
+					lines: l(e, r.layout, t),
+					over: a
+				}, c = n === 0 ? jr(s, _.drawn, i.bendFor, i.unseen, i.bendPerCross) : n < 0;
 				v.tried.push({
-					what: n.what,
-					box: n.box,
-					taken: !1
+					what: r.what,
+					box: r.box,
+					counted: g(s),
+					taken: c
+				}), c && (_ = {
+					layout: r.layout,
+					stats: {
+						...u,
+						...r.stats
+					},
+					drawn: s,
+					repair: r.repair
 				});
-				continue;
 			}
-			let s = {
-				lines: l(e, n.layout, t),
-				over: a
-			}, c = r === 0 ? jr(s, _.drawn, i.bendFor, i.unseen, i.bendPerCross) : r < 0;
-			v.tried.push({
-				what: n.what,
-				box: n.box,
-				counted: g(s),
-				taken: c
-			}), c && (_ = {
-				layout: n.layout,
-				stats: {
-					...u,
-					...n.stats
-				},
-				drawn: s,
-				repair: n.repair
-			});
-		}
+		} finally {}
 	}
 	_.repair && (_ = {
 		..._,
