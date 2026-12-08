@@ -216,6 +216,24 @@ function focusOf(step: DavStep | undefined): Set<string> {
   return focus;
 }
 
+/** What the view of `step` (the overview where undefined) is resolved by. */
+function stepContext(
+  base: Pick<StepContext, 'doc' | 'layout' | 'groupParent' | 'nodeParent'>,
+  step: DavStep | undefined,
+): StepContext {
+  const focus = focusOf(step);
+  return {
+    doc: base.doc,
+    layout: base.layout,
+    step,
+    overrides: stepOverrides(step),
+    focus,
+    filtering: step !== undefined && focus.size > 0,
+    groupParent: base.groupParent,
+    nodeParent: base.nodeParent,
+  };
+}
+
 /** A focused group keeps its whole subtree undimmed. */
 function inFocusedGroup(ctx: StepContext, parentId: string | undefined): boolean {
   return ancestorIds(ctx.groupParent, parentId).some((g) => ctx.focus.has(g));
@@ -590,22 +608,27 @@ function stopsByPair(animations: ReadonlyArray<{ from: string; to: string; paral
  * A badge is written above its station, where a rail from above ends, and would hide the rail's
  * arrowhead. Such a rail ends above the badge in a view where it comes straight down far enough
  * for its head and its stops, and no other rail touches the head there (`placeBadges`). Where
- * that does not hold for every view, the badge moves aside, left or right of every rail into the
- * top of the station, the shorter way that covers no rail, node or zone name and does not cross a
- * zone's border. That is decided once for the whole diagram, so that a badge stands at one place
- * in every view: with the widest text any view gives it, every rail of the diagram, and the most
- * stops a step puts on each. Where neither way is free, it stays.
+ * that does not hold in some view that shows the badge, judged with the rails and stops that view
+ * draws (a rail of another view is not there), the badge moves aside, left or right of every rail
+ * into the top of the station, the shorter way that covers no rail, node or zone name and does
+ * not cross a zone's border. That is decided once for the whole diagram, so that a badge stands
+ * at one place in every view: with the widest text any view gives it, clear of every rail of the
+ * diagram. Where neither way is free, it stays. `current` is the view being resolved, with its
+ * nodes and rails, which is not resolved again.
  * Returns, for each badge moved aside, how far right (left if less than 0) of its station's
  * middle its inner edge is.
  */
 function planBadges(
-  doc: DavDocument,
+  current: StepContext,
   rails: RailRouter,
   overview: ReturnType<typeof docConnections>,
+  canonicalIds: ReadonlyMap<string, string>,
   nodes: readonly ResolvedNode[],
+  edges: readonly ResolvedEdge[],
   groups: readonly ResolvedGroup[],
   zoneNames: readonly Rect[],
 ): Map<string, number> {
+  const { doc } = current;
   const beside = new Map<string, number>();
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const widest = new Map<string, Rect>();
@@ -617,12 +640,45 @@ function planBadges(
   for (const n of doc.nodes) say(n.id, n.badge);
   for (const step of doc.steps) for (const st of step.states) say(st.target, st.badge);
   if (widest.size === 0) return beside;
-  const stops = new Map<string, number>();
-  for (const step of doc.steps) {
-    for (const [pk, n] of stopsByPair(step.animations)) {
-      stops.set(pk, Math.max(stops.get(pk) ?? 0, n));
+  // The badges a head under which cannot end above them in a view that shows them. A view shows
+  // the badges declared, and a step those it gives as well.
+  const blocked = new Set<string>();
+  const declared = doc.nodes.some((n) => n.badge);
+  for (const step of [undefined, ...doc.steps]) {
+    if (!declared && !step?.states.some((st) => st.badge)) continue;
+    let shown = nodes;
+    let drawn = edges;
+    if (step !== current.step) {
+      const view = stepContext(current, step);
+      shown = resolveNodes(view);
+      const byId = new Map(shown.map((n) => [n.id, n]));
+      const zones = new Map(resolveGroups(view, shown).map((g) => [g.id, g]));
+      drawn = resolveEdges(view, byId, zones, rails, new Map(), overview, canonicalIds, false);
+    }
+    const byId = new Map(shown.map((n) => [n.id, n]));
+    const stops = stopsByPair(step?.animations ?? []);
+    let lines: Array<readonly [Point, Point]> | undefined;
+    for (const e of drawn) {
+      if (!('points' in e.path)) continue;
+      const heads = e.direction === 'bidirectional' ? 2 : 1;
+      for (const atEnd of [true, false]) {
+        if (!atEnd && heads === 1) continue;
+        const node = byId.get(atEnd ? e.to : e.from);
+        const [badge] = node?.visible ? badgeArea(node) : [];
+        const head = badge && headUnder(e.path.points, atEnd, badge);
+        if (!node || !badge || !head || blocked.has(node.id)) continue;
+        lines ??= stretchesOf(drawn.map((d) => d.path));
+        const pk = unorderedPairKey(e.from, e.to);
+        if (
+          !fitsAbove(e.path.points, head, badge, heads, stops.get(pk) ?? 0) ||
+          !headClear(head.end.x, badge, lines)
+        ) {
+          blocked.add(node.id);
+        }
+      }
     }
   }
+  if (blocked.size === 0) return beside;
   const endpoint = (id: string): RailEndpoint | undefined => {
     const g = groups.find((group) => group.id === id);
     return nodeById.get(id) ?? (g && { id, rect: g.rect });
@@ -634,30 +690,17 @@ function planBadges(
   });
   const stretches = stretchesOf(all.map(({ path }) => path));
   for (const [id, badge] of widest) {
-    // The heads under the badge, and whether each can end above it in every view; and where
-    // each rail, with a head or none, comes into the top of the station under it.
-    const under: Array<{ x: number; fits: boolean }> = [];
+    if (!blocked.has(id)) continue;
+    // Where each rail of the diagram, with a head or none, comes into the top of the station.
     const tops: number[] = [];
     for (const { conn, path } of all) {
       if (!('points' in path)) continue;
-      const heads = conn.direction === 'bidirectional' ? 2 : 1;
       for (const atEnd of [true, false]) {
-        if (atEnd ? conn.to !== id : conn.from !== id) continue;
-        const pts = path.points;
-        const head = headUnder(pts, atEnd, badge);
-        if (!head) continue;
-        tops.push(head.end.x);
-        if (!atEnd && heads === 1) continue;
-        const pk = unorderedPairKey(conn.from, conn.to);
-        under.push({
-          x: head.end.x,
-          fits:
-            fitsAbove(pts, head, badge, heads, stops.get(pk) ?? 0) &&
-            headClear(head.end.x, badge, stretches),
-        });
+        const head = (atEnd ? conn.to : conn.from) === id && headUnder(path.points, atEnd, badge);
+        if (head) tops.push(head.end.x);
       }
     }
-    if (under.every((u) => u.fits)) continue;
+    if (tops.length === 0) continue;
     const others = [
       ...nodes.flatMap((n) => (n.id === id ? [] : nodeBody(n))),
       ...[...widest].flatMap(([other, r]) => {
@@ -780,17 +823,10 @@ export function resolveView(
       ? doc.steps[stepIndex]
       : undefined;
   const index = step !== undefined && stepIndex !== null ? stepIndex : null;
-  const focus = focusOf(step);
-  const ctx: StepContext = {
-    doc,
-    layout,
+  const ctx = stepContext(
+    { doc, layout, groupParent: parentMap(doc.groups), nodeParent: parentMap(doc.nodes) },
     step,
-    overrides: stepOverrides(step),
-    focus,
-    filtering: step !== undefined && focus.size > 0,
-    groupParent: parentMap(doc.groups),
-    nodeParent: parentMap(doc.nodes),
-  };
+  );
 
   const nodes = resolveNodes(ctx);
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
@@ -823,7 +859,7 @@ export function resolveView(
   // The stops see the rails as drawn; the labels are placed along the whole rails.
   let beside = badgePlans.get(rails);
   if (!beside) {
-    beside = planBadges(doc, rails, overview, nodes, groups, zoneNames);
+    beside = planBadges(ctx, rails, overview, canonicalIds, nodes, edges, groups, zoneNames);
     badgePlans.set(rails, beside);
   }
   const drawn = placeBadges(beside, edges, nodeById, step);

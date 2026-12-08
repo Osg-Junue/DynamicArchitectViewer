@@ -385,6 +385,53 @@ step "Deliver" {
     const all = views(readGallery('2-factory-large.dav'));
     expect(all.flatMap(headsTouched)).toEqual([]);
   });
+
+  it.each([
+    [
+      'a rail beside the head',
+      `node eb "Event Bus" [icon: router]
+node sf "Workflow" [icon: server]
+node sns "Alert Topic" [icon: queue]
+node db "Store" [icon: database]
+step "Run" {
+  animate eb --> sf
+  animate sf --> sns
+}
+step "Stuck" {
+  state sf [badge: "RUNNING"]
+  animate sf --> db
+}
+`,
+      {
+        groups: {},
+        nodes: { eb: at(40, 40), sf: at(252, 260), sns: at(464, 40), db: at(464, 260) },
+      },
+    ],
+    [
+      'a rail that turns too close above the badge',
+      `node eb "Event Bus" [icon: router]
+node sf "Workflow" [icon: server]
+node db "Store" [icon: database]
+step "Run" {
+  animate eb --> sf
+}
+step "Stuck" {
+  state sf [badge: "RUNNING"]
+  animate sf --> db
+}
+`,
+      { groups: {}, nodes: { eb: at(40, 200), sf: at(252, 260), db: at(464, 260) } },
+    ],
+  ] as const)(
+    'keeps a badge above its station for %s drawn only where the badge is not',
+    (_, dsl, layout) => {
+      // The badge shows in step 2 only, where only sf -> db is drawn: the rails of step 1 that keep
+      // a head from ending above the badge are not there. The badge was moved aside for them.
+      const doc = parse(dsl).document;
+      const stuck = resolveView(doc, layout as Layout, 1);
+      expect(stuck.nodes.find((n) => n.id === 'sf')?.badgeBeside).toBeUndefined();
+    },
+  );
 });
 
 describe('a loop on a group', () => {
