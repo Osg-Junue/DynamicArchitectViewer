@@ -86,8 +86,9 @@ const GROUP_LOOP_REACHES = [84, 56, 40];
 /**
  * The loop of each group that has one: round the first corner of its frame, upper right first,
  * where it stays inside the frame of the group's parent and off other zones, nodes, zone names
- * and the loops placed before it; smaller where none has room for the full loop. Upper right
- * where none has room at all.
+ * and the loops placed before it; smaller where none has room for the full loop. Where no corner
+ * has room inside the parent, the first that keeps off the rest, outside the parent; upper right
+ * where none does.
  */
 function groupLoops(
   ids: ReadonlySet<string>,
@@ -109,7 +110,7 @@ function groupLoops(
       ...nodes.map((n) => stationArea(n)),
       ...names,
     ];
-    const fits = (curve: Bezier): boolean => {
+    const fits = (curve: Bezier, inParent = true): boolean => {
       const pts = Array.from({ length: 25 }, (_, i) => pointAt(curve, i / 24));
       const xs = pts.map((p) => p.x);
       const ys = pts.map((p) => p.y);
@@ -123,6 +124,7 @@ function groupLoops(
       );
       return (
         (!parent ||
+          !inParent ||
           (box.x >= parent.x &&
             box.y >= parent.y &&
             box.x + box.width <= parent.x + parent.width &&
@@ -144,7 +146,8 @@ function groupLoops(
         [false, false],
       ].map(([right, up]) => groupLoop(rect, right, up, reach)),
     );
-    const loop = tries.find(fits) ?? groupLoop(rect);
+    // A loop with no room inside its parent may stick out of it, but not across another loop.
+    const loop = tries.find((c) => fits(c)) ?? tries.find((c) => fits(c, false)) ?? groupLoop(rect);
     loops.set(id, loop);
     for (let i = 0; i <= 24; i++) placed.push(pointAt(loop, i / 24));
   }

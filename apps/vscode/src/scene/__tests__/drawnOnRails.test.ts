@@ -482,4 +482,74 @@ step "Step 3" {
       }
     }
   });
+
+  it('keeps clear of the loops placed before it where no corner has room in its parent', () => {
+    // G11 and G12 stand 32 apart in G9. G12's loop takes the gap between them; G11's has no
+    // corner with room inside G9 and fell back to the upper right, across G12's loop. It now goes
+    // round a corner clear of it, a little out of G9. Rectangles as laid out then.
+    const doc = parse(`group g1 "G1" {
+  group g9 "G9" {
+    group g10 "G10" {
+      node n7 "N7" [icon: api]
+    }
+    group g11 "G11" {
+      node n8 "N8" [icon: queue]
+    }
+    group g12 "G12" {
+      node n9 "N9" [icon: server]
+    }
+    group g13 "G13" {
+      node n10 "N10" [icon: queue]
+    }
+  }
+  group g17 "G17" {
+    node n13 "N13" [icon: server]
+  }
+}
+step "loops" {
+  animate g12 --> g12
+  animate n13 --> n10
+}
+step "static" {
+  static g10 ..> g10
+  static g11 ..> g11
+}
+`).document;
+    const at = (x: number, y: number, width = 176, height = 118): Rect => ({ x, y, width, height });
+    const layout: Layout = {
+      groups: {
+        g1: at(40, 40, 1232, 298),
+        g17: at(56, 108, 208, 168),
+        g9: at(296, 74, 960, 248),
+        g13: at(312, 108, 208, 168),
+        g12: at(1032, 138, 208, 168),
+        g11: at(792, 138, 208, 168),
+        g10: at(552, 138, 208, 168),
+      },
+      nodes: {
+        n13: at(72, 142),
+        n10: at(328, 142),
+        n9: at(1048, 172),
+        n8: at(808, 172),
+        n7: at(568, 172),
+      },
+    };
+    const loops = [0, 1].flatMap((step) =>
+      resolveView(doc, layout, step)
+        .edges.filter((e) => e.from === e.to)
+        .map((e) => ({
+          id: e.from,
+          at: Array.from({ length: 201 }, (_, i) => pointAt(e.path, i / 200)),
+        })),
+    );
+    expect(loops.map((l) => l.id).sort()).toEqual(['g10', 'g11', 'g12']);
+    for (const [i, a] of loops.entries()) {
+      for (const b of loops.slice(i + 1)) {
+        const near = Math.min(
+          ...a.at.flatMap((p) => b.at.map((q) => Math.hypot(p.x - q.x, p.y - q.y))),
+        );
+        expect(near, `${a.id} and ${b.id}`).toBeGreaterThan(4);
+      }
+    }
+  });
 });
