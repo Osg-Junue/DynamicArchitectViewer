@@ -32,6 +32,9 @@ const { freshHostState, host, makePanel } = vi.hoisted(() => {
     restorePanel: null as null | ((panel: unknown, state: unknown) => Promise<void> | void),
     webviewPosted: [] as unknown[],
     receive: (_msg: unknown): void => {},
+    visibleTextEditors: [] as Array<{ document: unknown; viewColumn: number }>,
+    shown: [] as Array<{ document: unknown; column: unknown }>,
+    revealed: [] as unknown[],
   });
   const host = freshHostState();
   // A panel as VS Code hands it out, for `createWebviewPanel` and for restored panels.
@@ -93,6 +96,7 @@ vi.mock('vscode', () => {
       readonly end: Position,
     ) {}
   }
+  class Selection extends Range {}
   class Diagnostic {
     code: unknown;
     source: unknown;
@@ -111,6 +115,8 @@ vi.mock('vscode', () => {
   return {
     Position,
     Range,
+    Selection,
+    TextEditorRevealType: { InCenter: 2 },
     Diagnostic,
     CodeAction,
     WorkspaceEdit,
@@ -183,6 +189,17 @@ vi.mock('vscode', () => {
     window: {
       get activeTextEditor() {
         return host.activeTextEditor;
+      },
+      get visibleTextEditors() {
+        return host.visibleTextEditors;
+      },
+      showTextDocument: async (document: unknown, column: unknown) => {
+        host.shown.push({ document, column });
+        return {
+          document,
+          selection: undefined,
+          revealRange: (range: unknown) => host.revealed.push(range),
+        };
       },
       onDidChangeTextEditorSelection: event,
       onDidChangeActiveTextEditor: event,
@@ -405,6 +422,28 @@ describe('extension commands', () => {
     await run('dav.exportHtml');
 
     expect(host.written).toEqual([]);
+  });
+
+  it('shows a part double-clicked in the preview in the column that shows its text', async () => {
+    host.activeTextEditor = { document: docA };
+    await run('dav.openPreview');
+
+    // The text in the second column: there, not again in the first.
+    host.visibleTextEditors = [
+      { document: docB, viewColumn: 1 },
+      { document: docA, viewColumn: 3 },
+    ];
+    host.receive({ type: 'revealRange', from: 2, to: 5 });
+    // Shown nowhere: in the first column.
+    host.visibleTextEditors = [{ document: docB, viewColumn: 1 }];
+    host.receive({ type: 'revealRange', from: 2, to: 5 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.shown).toEqual([
+      { document: docA, column: 3 },
+      { document: docA, column: 1 },
+    ]);
+    expect(host.revealed).toHaveLength(2);
   });
 
   it('does not open a preview for a non-dav editor', async () => {

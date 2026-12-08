@@ -304,8 +304,14 @@ export class CanvasPanelManager {
         break;
 
       case 'revealRange': {
-        const editor = await vscode.window.showTextDocument(doc, vscode.ViewColumn.One, false);
-        const range = toRange(doc, msg.from, msg.to);
+        // In the column that shows the text, so that no other editor is covered by a second
+        // copy of it; in the first column where none does.
+        const shown = vscode.window.visibleTextEditors.find(
+          (e) => e.document.uri.toString() === doc.uri.toString(),
+        );
+        const column = shown?.viewColumn ?? vscode.ViewColumn.One;
+        const editor = await vscode.window.showTextDocument(doc, column, false);
+        const range = toRange(editor.document, msg.from, msg.to);
         editor.selection = new vscode.Selection(range.start, range.end);
         editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
         break;
