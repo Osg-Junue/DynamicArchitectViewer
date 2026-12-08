@@ -3,10 +3,11 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout } from '../../layout';
+import { likeBroken } from '../../layout/__tests__/drawnAlike';
 import { buildModel } from '../../layout/flow/model';
 import { DEFAULT_FLOW_PARAMS } from '../../layout/flow/params';
 import { polishOrder } from '../../layout/flow/polish';
-import { computeFlowLayout, flowLines } from '../../layout/flow2d';
+import { computeFlowLayout, type FlowLayoutStats, flowLines } from '../../layout/flow2d';
 import {
   type RouteEdge,
   type RouteNode,
@@ -33,6 +34,26 @@ describe('the order inside a group, judged on the drawn lines', () => {
       .map(([id]) => id)
       .sort();
     expect(top).toEqual(['p_order', 'p_pay']);
+  });
+
+  it('swaps the same two publishers where a copy of the group keeps an empty place for one', () => {
+    // The copy has no user API: an empty place stands for it, which is in no layout, so the swap
+    // was refused, in the original too, and a crossing stayed.
+    const base = LARGE_DIAGRAMS.find(([id]) => id === '04-event-bus.dav')?.[1] as string;
+    const copy = [
+      'group producers_copy like producers "Publishers (spare)" [color: teal] {',
+      '  node pc_order "Order API" [icon: api, sub: "REST"]',
+      '  node pc_pay "Payment API" [icon: payment, sub: "REST"]',
+      '  node pc_stock "Stock batch" [icon: schedule, sub: "hourly"]',
+      '  node pc_click "Click log" [icon: browser, sub: "SDK"]',
+      '}',
+    ].join('\n');
+    const doc = parse(`${base}\n${copy}\n`).document;
+    const stats: FlowLayoutStats = {};
+    const layout = computeFlowLayout(doc, {}, stats);
+    expect(stats.polished?.swaps).toContain('p_pay|p_user');
+    // the copy stands as its original does: its payment API where its empty place stood
+    expect(likeBroken(doc, layout)).toEqual({ notAlike: [], apart: [], beside: [] });
   });
 
   it('does not swap a self-loop node across rows with a node lacking loop headroom', () => {

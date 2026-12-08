@@ -24,8 +24,11 @@ export interface FlowLayoutStats {
   /** How many pairs of sibling groups are written `like` one another and stand one above the other. */
   alike?: number;
   /**
-   * How many of those pairs do not stand so in the picture. The search can end with one (it looks
-   * at a limited number of places), and a box laid in stages cannot be put right afterwards.
+   * How many times the rule of groups written `like` is broken in the picture: a pair that does
+   * not stand so, two piles of one box that cannot both be columns, and, read on the finished
+   * rectangles, a pair not in one column or not drawn the same (`Engine.misdrawn`). The search
+   * can end with one (it looks at a limited number of places), and a box laid in stages cannot be
+   * put right afterwards.
    */
   unstacked?: number;
   /**

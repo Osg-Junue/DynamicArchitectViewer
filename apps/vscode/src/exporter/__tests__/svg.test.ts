@@ -411,13 +411,17 @@ describe("exportSvg with camera: 'whole'", () => {
   });
 
   it('fits every node of a >6400px wide diagram without clamping zoom or showing a minimap', () => {
+    // A line that branches is not folded into rows, and stays wider than the screen. (A single
+    // line of 65 nodes is folded, and drawn at the width it is folded to.)
     const veryWide = [
       'group z "Zone" {',
       ...Array.from({ length: 65 }, (_, i) => `  node n${i} "Node ${i}"`),
+      '  node b "Branch"',
       '}',
       'step "Traverse" {',
       '  animate n0 --> n1 : "Hop"',
       ...Array.from({ length: 63 }, (_, i) => `  static n${i + 1} --> n${i + 2}`),
+      '  static n0 --> b',
       '}',
     ].join('\n');
 

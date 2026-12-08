@@ -6,7 +6,8 @@
  *   shared boxes, peers, nodes on borders, and the switches of the fast packing).
  * - The arrangement: `reindex` (the one way a box's two orders become places `pp`/`pm`),
  *   `setLayered`, `setVariant`, `flatten`, `keep` (note and bring back), `usePiece`, `rel`,
- *   `unstacked`, `stackLike` (groups written `like` that the search left beside one another),
+ *   `unstacked`, `crossed`, `stackLike` (groups written `like` that the search left beside one
+ *   another),
  *   `inside`, `alikePairs`, `hasPin`, `kidsOf`, `coreKids`, `boxesOf`, `setMembers`, `has`.
  * - Packing the fast way, from caches kept per box: `fillBoxes`, `setActive`, `verifyBoxes`,
  *   `updateX`, `rulesXFast`, `updateY`, `dirtyYGroup`, `ensureXCap`; the full rules it stands for:
@@ -174,11 +175,31 @@ export class Engine {
   readonly copies: Array<[number, number]> = [];
   /** Pairs of sibling groups written `like` one another, the one written first named first. */
   readonly alike: Array<[number, number]> = [];
+  /**
+   * The pairs of `alike` that are copies of one original standing in another box: no pair of
+   * twins sets them in line (`finish`).
+   */
+  readonly alikeApart: Array<[number, number]> = [];
+  /**
+   * The groups written `like` one another under one parent of which every pair is in `alike`, in
+   * the order written: each pile is to stand as one column.
+   */
+  readonly piles: number[][] = [];
+  /** Two piles of one box (indexes into `piles`): their columns must not cross (`crossed`). */
+  private readonly pilePairs: Array<[number, number]> = [];
+  /**
+   * How many times the last `finish` drew the rule of groups written `like` broken, read on its
+   * rectangles (`misdrawnAlike`): a pair not drawn at one size with the same inside, a pair that
+   * stands one above the other out of one column. `flow2d.ts` counts it with `unstacked`.
+   */
+  misdrawn = 0;
   /** The boxes shared by sibling groups drawn alike, each with the groups that share it. */
   readonly sharedBoxes: Array<{ box: number; users: number[] }> = [];
   /** For a shared box, and for each line between it and one of its groups: its number, from 1. */
   readonly isShared: Int32Array;
   readonly sharedLine: Int32Array;
+  /** The group each follower follows (`Model.followers`); -1 for a box that follows none. */
+  readonly leadOf: Int32Array;
   /** For a group drawn alike with others: each of the others, and which child stands for which. */
   readonly peers = new Map<
     number,
@@ -287,6 +308,11 @@ export class Engine {
   nodeStamp = 0;
   /** True while a solution is only searched for: rules are then written without what `finish` reads. */
   lean = false;
+  /**
+   * While `finish` runs: for each pair of groups written `like` that it will make the same, the
+   * box of the original that each box of the copy takes the place of (`shareRules`).
+   */
+  private copyMaps: Array<Map<number, number>> | undefined;
   evals = 0;
 
   constructor(m: Model, prm: FlowParams, options?: EngineOptions) {
@@ -315,6 +341,8 @@ export class Engine {
       if (e.kind === 0 && e.cu === e.u && e.cv === e.v && !m.isGroup[e.u] && !m.isGroup[e.v])
         this.hasInnerFlow[e.lca] = 1;
     }
+    this.leadOf = new Int32Array(n).fill(-1);
+    for (const [a, list] of m.followers) for (const f of list) this.leadOf[f.target] = a;
     for (const [a, list] of m.followers) {
       const members = [
         { box: a, fromLead: new Map((m.kids[a] as number[]).map((k) => [k, k])), written: true },
@@ -391,10 +419,25 @@ export class Engine {
         classes.set(tp.a, members);
         if (tp.written) written.add(tp.a);
       }
+      // Copies of one original that stand under one parent, the original elsewhere, stand there as
+      // copies of one another do: they are a class of their own in that parent.
+      const apart = new Map<string, number[]>();
+      for (const tp of m.twinPairs) {
+        if (tp.siblings || !tp.written) continue;
+        const key = `${tp.a} ${m.parent[tp.b]}`;
+        apart.set(key, [...(apart.get(key) ?? []), tp.b]);
+      }
+      for (const list of apart.values()) {
+        if (list.length < 2) continue;
+        const key = -1 - (list[0] as number);
+        classes.set(key, list);
+        written.add(key);
+      }
       for (const [lead, members] of classes) {
         // in the order they are written: the first stands on top
         members.sort((a, b) => a - b);
         let drawnAlike = false;
+        let pile = written.has(lead) && prm.likeStack > 0;
         for (let i = 0; i < members.length; i++) {
           for (let j = i + 1; j < members.length; j++) {
             const a = members[i] as number;
@@ -406,13 +449,18 @@ export class Engine {
             const serial = !shared && (follows(a, b) || follows(b, a));
             if (written.has(lead) && prm.likeStack > 0 && !serial) {
               this.alike.push([a, b]);
+              if (lead < 0) this.alikeApart.push([a, b]);
               drawnAlike = true;
-            } else if (shared || depth(a) === depth(b)) {
-              this.copies.push([a, b]);
-              drawnAlike = true;
+            } else {
+              pile = false;
+              if (shared || depth(a) === depth(b)) {
+                this.copies.push([a, b]);
+                drawnAlike = true;
+              }
             }
           }
         }
+        if (pile) this.piles.push(members.slice());
         if (!drawnAlike || prm.shared <= 0) continue;
         // A sibling that two or more of them have lines with, and that feeds none of them.
         const inClass = new Set(members);
@@ -452,6 +500,13 @@ export class Engine {
         this.sharedBoxes.push({ box: f.box, users: f.users });
         this.isShared[f.box] = this.sharedBoxes.length;
         for (const ei of f.lines) this.sharedLine[ei] = this.sharedBoxes.length;
+      }
+    }
+    for (let i = 0; i < this.piles.length; i++) {
+      for (let j = i + 1; j < this.piles.length; j++) {
+        const pi = this.piles[i] as number[];
+        const pj = this.piles[j] as number[];
+        if (m.parent[pi[0] as number] === m.parent[pj[0] as number]) this.pilePairs.push([i, j]);
       }
     }
     this.bandOf = new Int32Array(n);
@@ -1242,7 +1297,27 @@ export class Engine {
     return { l, r, lefts, rights };
   }
 
+  /**
+   * Whether the passes arrange the inside of box g: a follower is never arranged, it takes the
+   * arrangement of its leader (`reindex`).
+   */
+  arranges(g: number): boolean {
+    return this.leadOf[g] === -1;
+  }
+
+  /**
+   * Writes the places `pp`/`pm` of the children of g from its two orders, and hands them to the
+   * groups that follow g. A follower takes its arrangement from its leader whatever a pass wrote
+   * into its own orders: it is indexed from the leader of its leader, so no pass can draw a copy
+   * otherwise than its original.
+   */
   reindex(g: number): void {
+    let lead = g;
+    while ((this.leadOf[lead] as number) >= 0) lead = this.leadOf[lead] as number;
+    this.index(lead);
+  }
+
+  private index(g: number): void {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
     const pins = this.pinsOf[g];
@@ -1297,7 +1372,7 @@ export class Engine {
       this.ranks[f.target] = (this.ranks[g] as number[][]).map((r) => r.map(to));
       this.P[f.target] = P.map(to);
       this.M[f.target] = M.map(to);
-      this.reindex(f.target);
+      this.index(f.target);
     }
   }
 
@@ -1358,8 +1433,9 @@ export class Engine {
 
   /**
    * How many pairs of groups written `like` one another, among the boxes being laid out, do not
-   * stand one above the other. Breaking that rule costs more than any diagram's lines
-   * (`likeStack`), but the search looks at a limited number of places: it can end with such a pair.
+   * stand one above the other, and how many pairs of piles of one box cannot both be columns
+   * (`crossed`). Breaking that rule costs more than any diagram's lines (`likeStack`), but the
+   * search looks at a limited number of places: it can end so.
    */
   unstacked(): number {
     if (this.alike.length === 0) return 0;
@@ -1368,7 +1444,51 @@ export class Engine {
     for (const [a, b] of this.alike) {
       if (placed.has(a) && placed.has(b) && this.rel(a, b) !== ABOVE) apart++;
     }
-    return apart;
+    return apart + this.crossed((b) => placed.has(b));
+  }
+
+  /** Whether the groups of a pile that are present stand one above the other in the order written. */
+  private inOrder(pile: readonly number[], present: (b: number) => boolean): boolean {
+    let last = -1;
+    for (const x of pile) {
+      if (!present(x)) continue;
+      if (last >= 0 && this.rel(last, x) !== ABOVE) return false;
+      last = x;
+    }
+    return true;
+  }
+
+  /**
+   * Whether two piles of one box, each in order, cannot both be columns: each has a group that
+   * stands left of a group of the other. Each pair of them is in order, so nothing else tells.
+   */
+  private crosses(
+    pi: readonly number[],
+    pj: readonly number[],
+    present: (b: number) => boolean,
+  ): boolean {
+    if (!this.inOrder(pi, present) || !this.inOrder(pj, present)) return false;
+    let ij = false;
+    let ji = false;
+    for (const a of pi) {
+      if (!present(a)) continue;
+      for (const b of pj) {
+        if (!present(b)) continue;
+        const r = this.rel(a, b);
+        if (r === LEFT) ij = true;
+        else if (r === RIGHT) ji = true;
+      }
+    }
+    return ij && ji;
+  }
+
+  /** How many pairs of piles of one box, among the boxes present, cannot both be columns. */
+  crossed(present: (b: number) => boolean): number {
+    let count = 0;
+    for (const [i, j] of this.pilePairs) {
+      if (this.crosses(this.piles[i] as number[], this.piles[j] as number[], present)) count++;
+    }
+    return count;
   }
 
   /**
@@ -1394,7 +1514,7 @@ export class Engine {
       const above = before.get(b) as number[];
       if (above.every((a) => this.rel(a, b) === ABOVE)) continue;
       const g = m.parent[b] as number;
-      if (this.layered[g] || m.isFollower[g]) continue;
+      if (this.layered[g] || !this.arranges(g)) continue;
       const P = this.P[g] as number[];
       const M = this.M[g] as number[];
       const oi = P.indexOf(b);
@@ -1568,6 +1688,88 @@ export class Engine {
     return list;
   }
 
+  /**
+   * A copy takes the places of its original (`finish`), so the original must keep every rule of
+   * its copies: each hard rule between two boxes of a copy is asked of the original's boxes too,
+   * whatever it comes from (a gap for a line, a loop, a label, a name to clear, a width). A rule
+   * so added is passed on in turn, as where an original is itself inside a copy. Where the added
+   * rules cannot hold together with the others, none is added.
+   */
+  private shareRules(c: Cons): void {
+    const maps = this.copyMaps;
+    if (!maps || maps.length === 0 || this.lean) return;
+    const nv = 2 * this.m.n;
+    const before = c.tail.length;
+    const most = new Map<number, number>();
+    for (let e = 0; e < before; e++) {
+      if (c.soft[e]) continue;
+      const key = (c.tail[e] as number) * nv + (c.head[e] as number);
+      const l = c.len[e] as number;
+      if (l > (most.get(key) ?? Number.NEGATIVE_INFINITY)) most.set(key, l);
+    }
+    for (let e = 0; e < c.tail.length; e++) {
+      if (c.soft[e]) continue;
+      const t = c.tail[e] as number;
+      const h = c.head[e] as number;
+      const l = c.len[e] as number;
+      for (const map of maps) {
+        const bt = map.get(t >> 1);
+        const bh = map.get(h >> 1);
+        if (bt === undefined || bh === undefined) continue;
+        const t2 = 2 * bt + (t & 1);
+        const h2 = 2 * bh + (h & 1);
+        const key = t2 * nv + h2;
+        if ((most.get(key) ?? Number.NEGATIVE_INFINITY) >= l) continue;
+        most.set(key, l);
+        c.tail.push(t2);
+        c.head.push(h2);
+        c.len.push(l);
+        c.nearBorder.push(0);
+        c.extent.push(0);
+        c.soft.push(0);
+      }
+    }
+    if (c.tail.length === before) return;
+    // the hard rules must still not turn in a circle
+    const indeg = new Int32Array(nv);
+    const outs: number[][] = [];
+    let used = 0;
+    const seen = new Uint8Array(nv);
+    for (let e = 0; e < c.tail.length; e++) {
+      if (c.soft[e]) continue;
+      const t = c.tail[e] as number;
+      const h = c.head[e] as number;
+      if (t === h) continue;
+      indeg[h] = (indeg[h] as number) + 1;
+      const o = outs[t];
+      if (o) o.push(h);
+      else outs[t] = [h];
+      if (!seen[t]) {
+        seen[t] = 1;
+        used++;
+      }
+      if (!seen[h]) {
+        seen[h] = 1;
+        used++;
+      }
+    }
+    const q: number[] = [];
+    for (let v = 0; v < nv; v++) if (seen[v] && indeg[v] === 0) q.push(v);
+    for (let hq = 0; hq < q.length; hq++) {
+      for (const y of outs[q[hq] as number] ?? []) {
+        indeg[y] = (indeg[y] as number) - 1;
+        if (indeg[y] === 0) q.push(y);
+      }
+    }
+    if (q.length === used) return;
+    c.tail.length = before;
+    c.head.length = before;
+    c.len.length = before;
+    c.nearBorder.length = before;
+    c.extent.length = before;
+    c.soft.length = before;
+  }
+
   consX(list: number[], repairGroups?: ReadonlySet<number>): Cons {
     const m = this.m;
     const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
@@ -1714,6 +1916,7 @@ export class Engine {
         }
       }
     }
+    if (this.withLabels) this.shareRules(c);
     return c;
   }
 
@@ -1797,6 +2000,7 @@ export class Engine {
     }
     this.curHasSweepTurn = hasTurn;
     for (const ei of still) flow.push(ei);
+    if (this.withLabels) this.shareRules(c);
     // Pack to the left, then add the flow rules one by one, keeping the packing up to date.
     const nv = 2 * m.n;
     const nBase = c.tail.length;
@@ -2607,6 +2811,10 @@ export class Engine {
       else if (prm.likeStack > 0)
         total += Math.abs((this.gx[a] as number) - (this.gx[b] as number)) / px;
     }
+    // Two piles of one box that cannot both be columns break the rule as well.
+    if (this.pilePairs.length > 0 && prm.likeOff <= 0 && prm.likeStack > 0) {
+      total += prm.likeStack * this.crossed((b) => this.has(b));
+    }
     // The shared box that is being tried stands between two of the groups that share it.
     const sb = prm.useShared > 0 ? this.sharedBoxes[prm.useShared - 1] : undefined;
     if (sb && this.has(sb.box)) {
@@ -2887,8 +3095,7 @@ export class Engine {
 
   /** The two directions of a layered child are tried where it is placed. A folded box keeps its rows. */
   variants(c: number): number[] {
-    if (this.m.isFollower[c] || this.rowsOfGroups[c] || (this.orient[c] as number) >= 2)
-      return [-1];
+    if (!this.arranges(c) || this.rowsOfGroups[c] || (this.orient[c] as number) >= 2) return [-1];
     return this.layered[c] && this.mayTurn(c) ? [0, 1] : [-1];
   }
 
@@ -3334,24 +3541,31 @@ export class Engine {
     }
   }
 
+  /**
+   * Arranges every box, the inside first, in the order written; the leader of a follower before
+   * the box that holds the follower, which is arranged with the follower at the size its leader
+   * gives it: so the picture does not depend on which of two boxes is written first.
+   */
   arrangeAll(): void {
     const m = this.m;
-    const order: number[] = [];
+    const seen = new Uint8Array(m.n);
     const walk = (g: number): void => {
+      if (seen[g]) return;
+      seen[g] = 1;
       for (const c of m.kids[g] as number[]) if (m.isGroup[c]) walk(c);
-      order.push(g);
-    };
-    walk(0);
-    for (const g of order) {
+      if (!this.arranges(g)) {
+        walk(this.leadOf[g] as number);
+        return;
+      }
       const ks = this.coreKids(g);
-      if (m.isFollower[g]) continue;
       if (ks.length === 0) {
         this.reindex(g);
-        continue;
+        return;
       }
       if (ks.every((c) => !m.isGroup[c])) this.arrangeLayered(g);
       else this.arrangeFree(g);
-    }
+    };
+    walk(0);
   }
 
   /** Takes each child out and puts it back where the whole diagram is best. */
@@ -3529,7 +3743,7 @@ export class Engine {
     const q = [0];
     for (let h = 0; h < q.length; h++) {
       const g = q[h] as number;
-      if (this.kidsOf(g).length > 0 && !m.isFollower[g] && (!only || only.has(g))) order.push(g);
+      if (this.kidsOf(g).length > 0 && this.arranges(g) && (!only || only.has(g))) order.push(g);
       for (const c of this.kidsOf(g)) if (m.isGroup[c]) q.push(c);
     }
     for (let round = 0; round < most; round++) {
@@ -3562,7 +3776,7 @@ export class Engine {
     way.reverse();
     let box = b;
     for (const c of way) {
-      if (m.isFollower[box]) break;
+      if (!this.arranges(box)) break;
       if (!this.layered[box]) {
         const P = this.P[box] as number[];
         const M = this.M[box] as number[];
@@ -3660,8 +3874,10 @@ export class Engine {
     const lines: Array<{ a: number; b: number; u: number; v: number; g: number; len: number }> = [];
     for (const e of m.edges) {
       const g = e.lca;
-      if (e.kind === 1 || e.cu === e.cv || this.layered[g]) continue;
+      if (e.kind === 1 || e.cu === e.cv || this.layered[g] || !this.arranges(g)) continue;
       if (m.isGroup[e.u] || m.isGroup[e.v] || m.phantom[e.u] || m.phantom[e.v]) continue;
+      // the places of another piece are those of its last layout, not of this one
+      if (!this.has(e.u) || !this.has(e.v)) continue;
       const dx = (this.gx[e.v] as number) - (this.gx[e.u] as number);
       const dy = (this.gy[e.v] as number) - (this.gy[e.u] as number);
       const len = e.w * (Math.abs(dx) / px + (prm.mu * Math.abs(dy)) / py);
@@ -3831,6 +4047,61 @@ export class Engine {
   }
 
   /**
+   * How many times the finished rectangles break the rule of groups written `like`, whatever the
+   * ties of `finish` were meant to make: a pair written `like` not drawn at one size, or with a
+   * part of the copy elsewhere in it than its counterpart in the original; a pair that is to stand
+   * one above the other and does, but not in one column (a pair out of order is `unstacked`).
+   */
+  private misdrawnAlike(
+    left: Float64Array,
+    right: Float64Array,
+    top: Float64Array,
+    bottom: Float64Array,
+  ): number {
+    const m = this.m;
+    const near = (x: number, y: number): boolean => Math.abs(x - y) < 0.5;
+    let broken = 0;
+    for (const tp of m.twinPairs) {
+      const { a, b } = tp;
+      if (!tp.written || !this.has(a) || !this.has(b)) continue;
+      const w = (g: number): number => (right[g] as number) - (left[g] as number);
+      const h = (g: number): number => (bottom[g] as number) - (top[g] as number);
+      let same = near(w(a), w(b)) && near(h(a), h(b));
+      const walk = (ga: number, gb: number): void => {
+        const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
+        if (!entry) return;
+        for (const ka of m.kids[ga] as number[]) {
+          const kb = entry.map.get(ka);
+          // an empty place is drawn nowhere: only what both draw is compared
+          if (kb === undefined || !this.has(ka) || !this.has(kb)) continue;
+          if (m.isGroup[ka]) walk(ka, kb);
+          if (m.phantom[ka] || m.phantom[kb]) continue;
+          same &&=
+            near(
+              (left[ka] as number) - (left[a] as number),
+              (left[kb] as number) - (left[b] as number),
+            ) &&
+            near(
+              (top[ka] as number) - (top[a] as number),
+              (top[kb] as number) - (top[b] as number),
+            ) &&
+            near(w(ka), w(kb)) &&
+            near(h(ka), h(kb));
+        }
+      };
+      walk(a, b);
+      if (!same) broken++;
+    }
+    for (const [a, b] of this.alike) {
+      if (!this.has(a) || !this.has(b) || this.rel(a, b) !== ABOVE) continue;
+      const inColumn =
+        near(left[a] as number, left[b] as number) && near(right[a] as number, right[b] as number);
+      if (!inColumn || (bottom[a] as number) > (top[b] as number) + 0.5) broken++;
+    }
+    return broken;
+  }
+
+  /**
    * The final coordinates: the same rules, with the total length of the lines made minimal. Then
    * groups built the same way are given exactly the same inside, deepest first.
    *
@@ -3849,7 +4120,20 @@ export class Engine {
     const WROOT = 5;
     const WNEAR = 1;
     const WTWIN = 60;
-    const extra = m.edges.length + m.twinPairs.reduce((sum, tp) => sum + tp.nodes.length, 0);
+    /**
+     * A box folded into rows was folded to fit the screen: across, it keeps the width it was
+     * folded to, whatever its lines would gain by drawing the rows apart.
+     */
+    const WFOLD = 1e7;
+    const foldedBox = new Uint8Array(n);
+    for (const b of list) {
+      if (b === 0 || (this.bandOf[b] as number) === 0) continue;
+      const g = m.parent[b] as number;
+      if (this.layered[g] && (this.orient[g] as number) >= 2) foldedBox[g] = 1;
+    }
+    /** The lines inside copies, as lines between the boxes of their originals: [u, v, weight]. */
+    const copyLines: Array<[number, number, number]> = [];
+    let extra = m.edges.length + m.twinPairs.reduce((sum, tp) => sum + tp.nodes.length, 0);
     const self = (): Int32Array => {
       const a = new Int32Array(2 * n);
       for (let v = 0; v < 2 * n; v++) a[v] = v;
@@ -3904,6 +4188,8 @@ export class Engine {
       const bottom = new Float64Array(n);
       this.withLabels = true;
       const cx = this.rulesX(0, list, repairGroups, pinRep).cons;
+      /** rulesX has marked the lines that turn from the end of a row to the start of the next. */
+      const turnStamp = this.sweepStamp;
       /** The soft rules of cx that were given up for groups drawn alike. */
       const dropped = new Uint8Array(cx.tail.length);
       /** anchor[v], off[v]: variable v stands at a fixed distance from another variable. */
@@ -3937,13 +4223,26 @@ export class Engine {
         };
         for (let e = 0; e < c.tail.length; e++) {
           if (c.soft[e] && dropped[e]) continue;
-          const w = c.extent[e] ? (c.tail[e] === 0 ? WROOT : WBOX) : c.nearBorder[e] ? WNEAR : 0;
+          const w = c.extent[e]
+            ? !vertical && foldedBox[(c.tail[e] as number) >> 1]
+              ? WFOLD
+              : c.tail[e] === 0
+                ? WROOT
+                : WBOX
+            : c.nearBorder[e]
+              ? WNEAR
+              : 0;
           push(c.tail[e] as number, c.head[e] as number, c.len[e] as number, w);
         }
         let aux = 2 * n;
-        for (const e of m.edges) {
+        for (let ei = 0; ei < m.edges.length; ei++) {
+          const e = m.edges[ei] as Edge;
           aux++;
           if (!this.has(e.u) || !this.has(e.v)) continue;
+          // In a folded line of nodes the turn leads back to the start of the next row (the eye
+          // jumps there): across, it does not draw that row towards the end of this one.
+          if (!vertical && this.sweepTurnMark[ei] === turnStamp && !this.rowsOfGroups[e.lca])
+            continue;
           const w = e.kind === 0 ? (e.main ? WMAIN : WF) : WO;
           push(aux - 1, 2 * e.u, 0, w);
           push(aux - 1, 2 * e.v, 0, w);
@@ -3958,6 +4257,11 @@ export class Engine {
             push(aux, 2 * nb, 0, WTWIN);
             aux++;
           }
+        }
+        for (const [u, v, w] of copyLines) {
+          push(aux, 2 * u, 0, w);
+          push(aux, 2 * v, 0, w);
+          aux++;
         }
         if (broken) return null;
         const used = new Int32Array(2 * n + extra).fill(-1);
@@ -4025,6 +4329,37 @@ export class Engine {
       };
       solveBoth(ancX, offX, ancY, offY);
 
+      /**
+       * Tries `hold` again with soft rules given up for groups written `like`: a line that touches
+       * the two need not keep its end from standing left of its start; where that is not enough,
+       * nor one that touches a group set in line with them before (the column of a pile is one: a
+       * line held by a member set in line earlier blocks the next as well). Standing in line comes
+       * before that. Groups that are only found to be copies give no rule up. The rules given up
+       * stay so where it holds; `given` is the last set tried.
+       */
+      const giveUpFor = (
+        a: number,
+        b: number,
+        written: boolean,
+        hold: () => boolean,
+      ): { held: boolean; given: number[] } => {
+        const inPair = (v: number): boolean => this.inside(v >> 1, a) || this.inside(v >> 1, b);
+        const inColumn = (v: number): boolean =>
+          inPair(v) || ancX[v] === ancX[2 * a] || ancX[v] === ancX[2 * b];
+        let given: number[] = [];
+        for (const touches of [inPair, inColumn]) {
+          given = [];
+          for (let e = 0; written && e < cx.tail.length; e++) {
+            if (!cx.soft[e] || dropped[e]) continue;
+            if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
+          }
+          if (given.length === 0) continue;
+          for (const e of given) dropped[e] = 1;
+          if (hold()) return { held: true, given };
+          for (const e of given) dropped[e] = 0;
+        }
+        return { held: false, given };
+      };
       // Groups built the same way: the follower takes the inside of its leader, deepest pairs first.
       const pairs = m.twinPairs
         .filter((tp) => this.has(tp.a) && this.has(tp.b))
@@ -4074,30 +4409,46 @@ export class Engine {
           return true;
         };
         if (!attempt(true)) {
-          // Groups written `like` come first: a line that touches them need not keep its end from
-          // standing left of its start. Standing in line comes before that too. Groups that are
-          // only found to be copies give no rule up.
-          const touches = (v: number): boolean =>
-            this.inside(v >> 1, tp.a) || this.inside(v >> 1, tp.b);
-          const given: number[] = [];
-          for (let e = 0; tp.written && e < cx.tail.length; e++) {
-            if (!cx.soft[e] || dropped[e]) continue;
-            if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
-          }
-          const give = (on: number): void => {
-            for (const e of given) dropped[e] = on;
-          };
-          give(1);
-          if (given.length === 0 || !attempt(true)) {
-            give(0);
-            if (!attempt(false)) {
-              give(1);
-              // Given up: a failed attempt writes nothing, so `left`, `right`, `top` and `bottom`
-              // still hold the last solve that held, of the anchors and rules in force again.
-              if (given.length === 0 || !attempt(false)) give(0);
+          const { held, given } = giveUpFor(tp.a, tp.b, tp.written, () => attempt(true));
+          // Not in line: where the two are to stand one above the other, the rule is broken, and
+          // the check on the rectangles counts it (`misdrawnAlike`).
+          if (!held && !attempt(false)) {
+            for (const e of given) dropped[e] = 1;
+            // Given up: a failed attempt writes nothing, so `left`, `right`, `top` and `bottom`
+            // still hold the last solve that held, of the anchors and rules in force again. A
+            // group written `like` another is then not drawn as it: the rule is broken.
+            if (given.length === 0 || !attempt(false)) {
+              for (const e of given) dropped[e] = 0;
             }
           }
         }
+      }
+      // Copies of one original under one parent, the original elsewhere, are each made the same
+      // as the original above: of those that are to stand one above the other, the frames are
+      // set in line here, with everything that hangs on them.
+      for (const [a, b] of this.alikeApart) {
+        if (!this.has(a) || !this.has(b)) continue;
+        // a pair out of order is counted as such (`unstacked`)
+        const r = this.rel(a, b);
+        if (r !== ABOVE && r !== BELOW) continue;
+        const lineUp = (): boolean => {
+          const from = ancX[2 * b] as number;
+          const to = ancX[2 * a] as number;
+          const d = (offX[2 * a] as number) - (offX[2 * b] as number);
+          if (from === to) return Math.abs(d) < 1e-6;
+          const aX = ancX.slice();
+          const oX = offX.slice();
+          for (let v = 0; v < 2 * n; v++) {
+            if (aX[v] !== from) continue;
+            aX[v] = to;
+            oX[v] = (oX[v] as number) + d;
+          }
+          if (!solveBoth(aX, oX, ancY, offY)) return false;
+          ancX = aX;
+          offX = oX;
+          return true;
+        };
+        if (!lineUp()) giveUpFor(a, b, true, lineUp);
       }
       this.withLabels = false;
       // A node on a border: the nodes of one side stand in line, and the side is drawn through the
@@ -4134,6 +4485,44 @@ export class Engine {
       return { left, right, top, bottom };
     };
 
+    // Each copy's boxes against its original's, as the pairs are made the same below.
+    this.setMembers(list);
+    this.copyMaps = [];
+    for (const tp of m.twinPairs) {
+      if (!tp.written || !this.has(tp.a) || !this.has(tp.b)) continue;
+      const map = new Map<number, number>([[tp.b, tp.a]]);
+      const walk = (ga: number, gb: number): void => {
+        const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
+        if (!entry) return;
+        for (const ka of m.kids[ga] as number[]) {
+          const kb = entry.map.get(ka);
+          if (kb === undefined) continue;
+          map.set(kb, ka);
+          if (m.isGroup[ka]) walk(ka, kb);
+        }
+      };
+      walk(tp.a, tp.b);
+      this.copyMaps.push(map);
+    }
+    // A copy takes the places of its original, so its own lines pull on the original's boxes as
+    // well, and on those of the original's original in turn.
+    for (const e of m.edges) {
+      if (!this.has(e.u) || !this.has(e.v)) continue;
+      copyLines.push([e.u, e.v, e.kind === 0 ? (e.main ? WMAIN : WF) : WO]);
+    }
+    {
+      const own = copyLines.length;
+      for (let i = 0; i < copyLines.length && copyLines.length < 64 * (own + 1); i++) {
+        const [u, v, w] = copyLines[i] as [number, number, number];
+        for (const map of this.copyMaps) {
+          const u2 = map.get(u);
+          const v2 = map.get(v);
+          if (u2 !== undefined && v2 !== undefined) copyLines.push([u2, v2, w]);
+        }
+      }
+      copyLines.splice(0, own);
+      extra += copyLines.length;
+    }
     let solved = solveOnce();
     if (repairPins) {
       const repairGroups = new Set<number>();
@@ -4166,7 +4555,9 @@ export class Engine {
         solved = solveOnce(repairGroups);
       }
     }
+    this.copyMaps = undefined;
     const { left, right, top, bottom } = solved;
+    this.misdrawn = this.misdrawnAlike(left, right, top, bottom);
     const nodes = rectRecord();
     const groups = rectRecord();
     for (const b of list) {

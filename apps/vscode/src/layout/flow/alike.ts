@@ -92,6 +92,9 @@ export interface Room {
   minW: Float64Array;
   loop: Float64Array;
   labelNeed: Map<number, number>;
+  /** Pairs of boxes that keep the gap of a line between them (`Model.linked`, `Model.boxLinked`). */
+  linked: Set<number>;
+  boxLinked: Set<number>;
 }
 
 /** The boxes that stand in the same slot, kept as sets that grow together. */
@@ -716,8 +719,9 @@ function shareNameRoomAlongRows(n: number, followers: Alike['followers'], room: 
 }
 
 /**
- * A leader written `like` takes the loop and static-label room of its written followers; the
- * followers take the leader's places in `finish` and need nothing more.
+ * A leader written `like` takes the loop and static-label room of its written followers, and the
+ * gap of a line between two of its children where a follower has that line; the followers take
+ * the leader's places in `finish`.
  */
 function growLeaders(
   boxes: Pick<Boxes, 'n' | 'isGroup' | 'kids'>,
@@ -726,7 +730,7 @@ function growLeaders(
 ): void {
   const { n, isGroup, kids } = boxes;
   const { followers, inLike } = alike;
-  const { loop, labelNeed } = room;
+  const { loop, labelNeed, linked, boxLinked } = room;
   const pairKey = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
   let grown = true;
   while (grown) {
@@ -741,6 +745,30 @@ function growLeaders(
           if (kb !== undefined && (loop[kb] as number) > (loop[ka] as number)) {
             loop[ka] = loop[kb] as number;
             grown = true;
+          }
+        }
+      }
+      // the gap two children keep depends on whether a line runs between them: the leader keeps
+      // the gap its followers need
+      const allKids = kids[a] as number[];
+      for (let i = 0; i < allKids.length; i++) {
+        const u = allKids[i] as number;
+        for (let j = i + 1; j < allKids.length; j++) {
+          const v = allKids[j] as number;
+          const k = pairKey(u, v);
+          for (const f of list) {
+            const fu = f.map.get(u);
+            const fv = f.map.get(v);
+            if (fu === undefined || fv === undefined) continue;
+            const kf = pairKey(fu, fv);
+            if (linked.has(kf) && !linked.has(k)) {
+              linked.add(k);
+              grown = true;
+            }
+            if (boxLinked.has(kf) && !boxLinked.has(k)) {
+              boxLinked.add(k);
+              grown = true;
+            }
           }
         }
       }

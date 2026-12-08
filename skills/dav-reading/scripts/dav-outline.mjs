@@ -2059,8 +2059,7 @@ function qe(e, t) {
 			for (let t of o.get(e) ?? []) i.push(t);
 		}
 		return !1;
-	};
-	return t.map((e) => {
+	}, l = () => (s.clear(), t.map((e) => {
 		if (r(e)) return { reason: "relation" };
 		let t = a(e.id);
 		if (t !== void 0) return {
@@ -2074,7 +2073,15 @@ function qe(e, t) {
 		};
 		if (c(e.target, e.id)) return { reason: "circle" };
 		s.set(e.id, e.target);
-	});
+	})), u = (e, t) => [...e].every((e) => t.has(e)), d = i, f = [], p = l();
+	for (let e = 0;; e++) {
+		let n = new Set(s.keys());
+		if (n.size === i.size && u(n, i)) return p;
+		if (f.push(i), e >= t.length) break;
+		i = n, p = l();
+	}
+	for (let e of [...f].sort((e, t) => t.size - e.size)) if (i = e, p = l(), u(new Set(s.keys()), i)) return p;
+	return i = d, l();
 }
 // src/dsl/sourceMap.ts
 function Q(e) {
@@ -2524,14 +2531,14 @@ var tt = {
 }, nt = {
 	ja: {
 		relation: "自分自身・親・子孫は指定不可",
-		"inside-copy": "like を持つ \"{copy}\" の中には書けません。\"{copy}\" の中は、like 先の中に書かれた like も含めて、like 先と同じ並びになります",
-		"target-in-copy": "\"{target}\" は like を持つ \"{copy}\" の中にあります。\"{copy}\" の like 先の中の、対応するグループを指定してください",
+		"inside-copy": "like が効いている \"{copy}\" の中には書けません。\"{copy}\" の中は、like 先の中に書かれた like も含めて、like 先と同じ並びになります",
+		"target-in-copy": "\"{target}\" は like が効いている \"{copy}\" の中にあります。\"{copy}\" の like 先の中の、対応するグループを指定してください",
 		circle: "like をたどると元のグループに戻ってしまいます"
 	},
 	en: {
 		relation: "cannot reference itself, an ancestor, or a descendant",
-		"inside-copy": "it is inside \"{copy}\", which is written like another group and takes the whole inside of that group, its likes included",
-		"target-in-copy": "\"{target}\" is inside \"{copy}\", which is written like another group: name the matching group of the original instead",
+		"inside-copy": "it is inside \"{copy}\", which is drawn like another group and takes the whole inside of that group, its likes included",
+		"target-in-copy": "\"{target}\" is inside \"{copy}\", which is drawn like another group: name the matching group of the original instead",
 		circle: "the likes would turn in a circle"
 	}
 }, rt = {

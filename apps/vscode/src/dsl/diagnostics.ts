@@ -85,17 +85,17 @@ const LIKE_REASONS: Record<Locale, Record<string, string>> = {
   ja: {
     relation: '自分自身・親・子孫は指定不可',
     'inside-copy':
-      'like を持つ "{copy}" の中には書けません。"{copy}" の中は、like 先の中に書かれた like も含めて、like 先と同じ並びになります',
+      'like が効いている "{copy}" の中には書けません。"{copy}" の中は、like 先の中に書かれた like も含めて、like 先と同じ並びになります',
     'target-in-copy':
-      '"{target}" は like を持つ "{copy}" の中にあります。"{copy}" の like 先の中の、対応するグループを指定してください',
+      '"{target}" は like が効いている "{copy}" の中にあります。"{copy}" の like 先の中の、対応するグループを指定してください',
     circle: 'like をたどると元のグループに戻ってしまいます',
   },
   en: {
     relation: 'cannot reference itself, an ancestor, or a descendant',
     'inside-copy':
-      'it is inside "{copy}", which is written like another group and takes the whole inside of that group, its likes included',
+      'it is inside "{copy}", which is drawn like another group and takes the whole inside of that group, its likes included',
     'target-in-copy':
-      '"{target}" is inside "{copy}", which is written like another group: name the matching group of the original instead',
+      '"{target}" is inside "{copy}", which is drawn like another group: name the matching group of the original instead',
     circle: 'the likes would turn in a circle',
   },
 };

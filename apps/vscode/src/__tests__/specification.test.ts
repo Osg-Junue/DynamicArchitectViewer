@@ -11,6 +11,7 @@ import {
   STATE_ATTRIBUTES_BY_TARGET,
 } from '../dsl/schema';
 import { computeLayout } from '../layout';
+import { likeBroken } from '../layout/__tests__/drawnAlike';
 import { COLOR_NAMES, ICON_NAMES, KEYWORD_NAMES } from '../model/types';
 import { resolveView } from '../scene';
 
@@ -267,6 +268,51 @@ describe('the language as docs/specification.md describes it', () => {
     expect(
       codes(`group a like b { node x }\ngroup b {\n  group c like a { node y }\n}${foot}`),
     ).toEqual(['invalid-like']);
+  });
+
+  it('stands groups written like one another as the like section says', () => {
+    // Siblings stand one above the other in the order they are written, with the same outer size;
+    // so do siblings drawn like one another by way of groups under another parent: written `like`
+    // the same group, or `like` groups that are themselves joined by likes.
+    const sites = (spelling: 'star' | 'row' | 'kin'): string => {
+      const region = (id: string, like: string, label: string): string =>
+        `  group ${id}${like} "${label}" {\n    node ${id}_app "App" [icon: server]\n    node ${id}_db "DB" [icon: database]\n  }`;
+      return [
+        'node user "User" [icon: users]',
+        'group east "East" {',
+        region('e1', '', 'Zone 1'),
+        region('e2', ' like e1', 'Zone 2'),
+        '}',
+        'group west "West" {',
+        region('w1', ' like e1', 'Zone 1'),
+        region('w2', { star: ' like e1', row: ' like w1', kin: ' like e2' }[spelling], 'Zone 2'),
+        region('w3', ' like e1', 'Zone 3'),
+        '}',
+        'step "Flow" {',
+        ...['e1', 'e2', 'w1', 'w2', 'w3'].flatMap((z) => [
+          `  animate user --> ${z}_app`,
+          `  animate ${z}_app --> ${z}_db`,
+        ]),
+        '}',
+      ].join('\n');
+    };
+    for (const spelling of ['star', 'row', 'kin'] as const) {
+      const { document, diagnostics } = parse(sites(spelling));
+      expect(diagnostics).toEqual([]);
+      const layout = computeLayout(document);
+      expect(likeBroken(document, layout), spelling).toEqual({
+        notAlike: [],
+        apart: [],
+        beside: [],
+      });
+      // the three zones of West in one column, in the order written
+      const [w1, w2, w3] = ['w1', 'w2', 'w3'].map((id) => layout.groups[id]);
+      expect(w1 && w2 && w3).toBeTruthy();
+      if (!w1 || !w2 || !w3) continue;
+      expect([w2.x, w3.x]).toEqual([w1.x, w1.x]);
+      expect(w1.y + w1.height).toBeLessThanOrEqual(w2.y);
+      expect(w2.y + w2.height).toBeLessThanOrEqual(w3.y);
+    }
   });
 
   it('reads animate and code as their sections say', () => {
