@@ -20,6 +20,7 @@ import {
   type Size,
   stepFrame,
   stillDiagramFrame,
+  textWidth,
   visibleWorld,
   wholeDiagramFrame,
 } from '../../scene';
@@ -520,6 +521,57 @@ describe('exportSvg with step', () => {
     // The ruler numbers every step from 01.
     expect(exportSvg(STEPPED)).toMatch(/class="dav-mono" font-size="10.5"[^>]*>01</);
     expect(one).not.toMatch(/font-size="10.5"/);
+  });
+
+  it('fits the zone strip of a phase with many moves to the canvas, the count of the rest included', () => {
+    const zones = [
+      'Order intake and validation services',
+      'Payment authorization and settlement',
+      'Inventory reservation and fulfilment',
+      'Customer notification and messaging',
+      'Fraud screening and risk evaluation',
+      'Analytics ingestion and warehousing',
+      'Shipping label and carrier booking',
+      'Loyalty points and rewards ledger',
+    ];
+    const dsl = [
+      'title "Strip"',
+      ...zones.map((name, i) => `group z${i + 1} "${name}" { node a${i + 1} "A${i + 1}" }`),
+      'step "All at once" {',
+      '  animate a1 --> a2',
+      '  animate a3 --> a4 [parallel: true]',
+      '  animate a5 --> a6 [parallel: true]',
+      '  animate a7 --> a8 [parallel: true]',
+      '}',
+    ].join('\n');
+    const texts = [
+      ...exportSvg(dsl).matchAll(
+        /<text x="([\d.]+)" y="\d+"(?: text-anchor="(start|end)")? font-size="14"( font-weight="600")? fill="[^"]*">(<tspan[^>]*>● <\/tspan>)?([^<]*)<\/text>/g,
+      ),
+    ].map(([, x, anchor, bold, dot, text]) => {
+      const width = textWidth(`${dot ? '● ' : ''}${text}`, 14, bold ? 'bold' : 'normal');
+      const at = Number(x);
+      return {
+        text,
+        left: anchor === 'end' ? at - width : at,
+        right: anchor === 'end' ? at : at + width,
+      };
+    });
+
+    // Three moves of two names each, and the fourth counted.
+    expect(texts.map((t) => (t.text ?? '').slice(0, 5))).toEqual([
+      'Order',
+      'Payme',
+      'Inven',
+      'Custo',
+      'Fraud',
+      'Analy',
+      '+1',
+    ]);
+    const left = Math.min(...texts.map((t) => t.left));
+    const right = Math.max(...texts.map((t) => t.right));
+    expect(right).toBeLessThanOrEqual(960 - 16);
+    expect(Math.abs(left + right - 960)).toBeLessThan(1);
   });
 
   it('omits the 36px zone strip when a step only animates between ungrouped nodes', () => {

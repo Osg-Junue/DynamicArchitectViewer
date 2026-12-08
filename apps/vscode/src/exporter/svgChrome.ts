@@ -187,13 +187,20 @@ const ZONE_LINE = 72;
 const ZONE_PAIR_GAP = 10;
 const ZONE_MOVE_GAP = 24;
 const ZONE_NAME_MAX = 220;
+const ZONE_DOT = '● ';
+/**
+ * The names of a strip are cut to fit the canvas by their estimated width, and a font wider than
+ * the estimate (DejaVu Sans) draws bold text up to about a tenth wider: they keep that much room.
+ */
+const ZONE_NAME_SLACK = 1.1;
 
 /**
- * A zone's name after a dot of its color. Names are anchored at the end that touches the line,
- * so that an estimated text width only moves the whole strip, never the gaps.
+ * A zone's name after a dot of its color, cut to `max`. Names are anchored at the end that touches
+ * the line, so that an estimated text width only moves the whole strip, never the gaps.
  */
 function zoneName(
   place: ZoneMove[number],
+  max: number,
   x: number,
   y: number,
   anchor: 'start' | 'end',
@@ -202,14 +209,30 @@ function zoneName(
   return h(
     'text',
     { x: num(x), y, 'text-anchor': anchor, 'font-size': ZONE_SIZE, 'font-weight': 600, fill },
-    h('tspan', { fill: zoneColor(place.color) }, '● '),
-    fitText(place.label, ZONE_SIZE, ZONE_NAME_MAX, 'bold'),
+    h('tspan', { fill: zoneColor(place.color) }, ZONE_DOT),
+    fitText(place.label, ZONE_SIZE, max, 'bold'),
   );
 }
 
 /**
+ * The widest a name may be for names of the full widths `widths` to take no more than `room`
+ * together: a name narrower than its share keeps its width, and the others share what is left.
+ */
+function nameCap(widths: readonly number[], room: number): number {
+  const sorted = [...widths].sort((a, b) => a - b);
+  let left = room;
+  for (const [i, width] of sorted.entries()) {
+    const share = left / (sorted.length - i);
+    if (width > share) return Math.min(share, ZONE_NAME_MAX);
+    left -= width;
+  }
+  return ZONE_NAME_MAX;
+}
+
+/**
  * Names the zones of the running phase, as the chip over the preview's canvas does: a move inside
- * one zone shows that zone's name alone.
+ * one zone shows that zone's name alone. The moves past the first three are counted (`+N`), and
+ * the names are cut so that the whole strip fits the canvas.
  */
 export function zoneStrip(steps: readonly StepSlot[], top: number, clock: Clock): VElement | null {
   const y = top + ZONE_STRIP_HEIGHT / 2 + 5;
@@ -219,29 +242,46 @@ export function zoneStrip(steps: readonly StepSlot[], top: number, clock: Clock)
     {},
     h('rect', { x: 0, y: top, width: WIDTH, height: ZONE_STRIP_HEIGHT, fill: THEME_COLOR.bg }),
   );
-  const nameWidth = (place: ZoneMove[number]) =>
-    textWidth(`● ${fitText(place.label, ZONE_SIZE, ZONE_NAME_MAX, 'bold')}`, ZONE_SIZE, 'bold');
+  const dot = textWidth(ZONE_DOT, ZONE_SIZE, 'bold');
 
   for (const step of steps) {
     for (const phase of step.phases) {
       const allMoves = zoneMoves(step.view, phase.packets);
       const moves = allMoves.slice(0, MAX_ZONE_MOVES);
       if (moves.length === 0) continue;
+      const more = allMoves.length - MAX_ZONE_MOVES;
+      const moreText = `+${more}`;
+      const names = moves.flatMap(([from, to]) => (from === to ? [from] : [from, to]));
+      // The lines between names, the gaps between moves and the count of the rest keep their
+      // width; the names share the remaining room.
+      const fixed =
+        (names.length - moves.length) * (ZONE_PAIR_GAP * 2 + ZONE_LINE) +
+        ZONE_MOVE_GAP * (moves.length - 1) +
+        (more > 0 ? ZONE_MOVE_GAP + textWidth(moreText, ZONE_SIZE) : 0);
+      const cap = nameCap(
+        names.map((place) => textWidth(place.label, ZONE_SIZE, 'bold')),
+        (WIDTH - 2 * PAD_X - fixed) / ZONE_NAME_SLACK - names.length * dot,
+      );
+      const nameWidth = (place: ZoneMove[number]) =>
+        textWidth(`${ZONE_DOT}${fitText(place.label, ZONE_SIZE, cap, 'bold')}`, ZONE_SIZE, 'bold');
       const widths = moves.map(([from, to]) =>
         from === to
           ? nameWidth(from)
           : nameWidth(from) + ZONE_PAIR_GAP * 2 + ZONE_LINE + nameWidth(to),
       );
-      const total = widths.reduce((sum, w) => sum + w, 0) + ZONE_MOVE_GAP * (moves.length - 1);
+      const total =
+        widths.reduce((sum, w) => sum + w, 0) +
+        ZONE_MOVE_GAP * (moves.length - 1) +
+        (more > 0 ? ZONE_MOVE_GAP + textWidth(moreText, ZONE_SIZE) : 0);
       let x = Math.max(PAD_X, (WIDTH - total) / 2);
       const parts: VElement[] = [];
       moves.forEach(([from, to], i) => {
         if (from === to) {
-          parts.push(zoneName(from, x, y, 'start', THEME_COLOR.fg));
+          parts.push(zoneName(from, cap, x, y, 'start', THEME_COLOR.fg));
         } else {
           const lineX = x + nameWidth(from) + ZONE_PAIR_GAP;
           parts.push(
-            zoneName(from, lineX - ZONE_PAIR_GAP, y, 'end', THEME_COLOR.muted),
+            zoneName(from, cap, lineX - ZONE_PAIR_GAP, y, 'end', THEME_COLOR.muted),
             h('rect', {
               x: num(lineX),
               y: lineY,
@@ -262,15 +302,14 @@ export function zoneStrip(steps: readonly StepSlot[], top: number, clock: Clock)
                 [phase.start + phase.durationMs, String(ZONE_LINE)],
               ]),
             ),
-            zoneName(to, lineX + ZONE_LINE + ZONE_PAIR_GAP, y, 'start', THEME_COLOR.fg),
+            zoneName(to, cap, lineX + ZONE_LINE + ZONE_PAIR_GAP, y, 'start', THEME_COLOR.fg),
           );
         }
         x += (widths[i] ?? 0) + ZONE_MOVE_GAP;
       });
-      const more = allMoves.length - MAX_ZONE_MOVES;
       if (more > 0) {
         parts.push(
-          h('text', { x: num(x), y, 'font-size': ZONE_SIZE, fill: THEME_COLOR.muted }, `+${more}`),
+          h('text', { x: num(x), y, 'font-size': ZONE_SIZE, fill: THEME_COLOR.muted }, moreText),
         );
       }
       el.children.push(clock.showDuring(h('g', {}, ...parts), [[phase.start, phase.end]]));
