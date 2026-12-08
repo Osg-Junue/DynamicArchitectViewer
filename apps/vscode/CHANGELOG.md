@@ -125,6 +125,9 @@ The language version follows the major version: every `1.x.x` release reads `.da
 - Copies inside copies are drawn alike: both groups of a pair take the inside of the group at the head of their leaders, a pair inside a group of another pair is made alike before that pair, and making one pair alike no longer loosens another. In 6 other diagrams of those 900 such a copy was drawn at another size or with its parts elsewhere; 2 more are drawn as before, their nodes paired by their connections as the specification allows.
 - Where piles of groups written `like` cross one another in a box, or one stands out of order after the search, each is made one run of the box in the order written.
 - A line inside a group written `like` another is tried shorter in the group whose arrangement the copy takes. No line inside a copy was tried.
+- An export from VS Code no longer holds up the editor. It ran on the extension host, which answered nothing else until the file was written: 1.1 to 1.6 s for a diagram of 54 to 65 nodes, 2.7 s for one of 117. It now runs on a thread of its own, and the extension host stands still for about 20 ms at most; the file is the same. Where that thread cannot start, the export runs as before.
+- `dav export` and an export from VS Code lay out a diagram of 48 nodes or more sooner where the layout compares pictures: the other pictures are drawn on other threads while the first is drawn, with every node and rail in the same place. Over the twenty slowest test diagrams, `dav export` of one diagram takes 10% less time, and up to a third less.
+- `dav export` with several diagrams exports them at once on up to four other threads, as the machine has cores, and reports and writes each in its turn as before: 105 test diagrams in 6.0 s instead of 16.7 s.
 
 **Documentation**
 

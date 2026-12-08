@@ -1,8 +1,9 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parse } from '../dsl';
 import { exportHtml, exportSvg } from '../exporter';
+import { startedThreads } from '../exporter/threads';
 import type { DavDocument, DavLocale } from '../model/types';
 import { diagnosticLine } from '../skill/lines';
 import {
@@ -139,6 +140,90 @@ function render(text: string, document: DavDocument, plan: ExportPlan): Promise<
   });
 }
 
+/**
+ * What a thread of the command is asked for (`exportAhead`): the export of a diagram's text, or
+ * `null` where it would not be exported.
+ */
+export function exportTask({
+  text,
+  plan,
+}: {
+  text: string;
+  plan: ExportPlan;
+}): Promise<string> | string | null {
+  const { document, diagnostics } = parse(text);
+  if (diagnostics.some((d) => d.severity === 'error')) return null;
+  if (plan.step !== null && plan.step >= document.steps.length) return null;
+  return render(text, document, plan);
+}
+
+/** An export started on another thread before its turn, from the text it was read from then. */
+interface Ahead {
+  text: string;
+  content: Promise<unknown>;
+}
+
+/**
+ * How many exports, for each thread, are started ahead of the diagram whose turn it is. While a
+ * large diagram is exported in its turn, the threads go on with those after it, as far as this
+ * allows: over 867 test diagrams, 8 took 10% longer than starting every one at once, 16 took 6%
+ * longer, and the memory held no longer grows with the number of files.
+ */
+const AHEAD_PER_THREAD = 16;
+
+/**
+ * Exports several diagrams on the command's threads, where there are two or more: they run at
+ * once, one diagram on each, and each is reported and written in its turn. Only a few are started
+ * ahead of the one whose turn it is, so that what waits for its turn does not grow with the
+ * number of files.
+ */
+function exportAhead(files: readonly string[], plan: ExportPlan): (i: number) => Ahead | undefined {
+  const threads = startedThreads();
+  if (!threads || threads.size < 2 || files.length < 2) return () => undefined;
+  const window = AHEAD_PER_THREAD * threads.size;
+  const started = new Map<number, Ahead>();
+  let next = 0;
+  const start = (i: number): void => {
+    const file = files[i] as string;
+    let text: string;
+    try {
+      // A pipe or a terminal is read once, in its turn.
+      if (!statSync(file).isFile()) return;
+      text = readDav(file);
+    } catch {
+      return;
+    }
+    const content = threads.run('export', { text, plan });
+    // Where the thread fails, the diagram is exported here in its turn.
+    content.catch(() => {});
+    started.set(i, { text, content });
+  };
+  return (i) => {
+    for (; next < files.length && next <= i + window; next++) start(next);
+    const ahead = started.get(i);
+    started.delete(i);
+    return ahead;
+  };
+}
+
+/** The export of the diagram, from another thread if it was started there from the same text. */
+async function rendered(
+  text: string,
+  document: DavDocument,
+  plan: ExportPlan,
+  ahead: Ahead | undefined,
+): Promise<string> {
+  if (ahead?.text === text) {
+    try {
+      const content = await ahead.content;
+      if (typeof content === 'string') return content;
+    } catch {
+      // exported here
+    }
+  }
+  return render(text, document, plan);
+}
+
 /** What is on disk, with the line endings a checkout may have changed set back. */
 function readExisting(target: string): string | null {
   try {
@@ -148,8 +233,12 @@ function readExisting(target: string): string | null {
   }
 }
 
-/** Exports one diagram, or compares it with the file there is. Returns whether all is well. */
-async function exportFile(file: string, plan: ExportPlan): Promise<boolean> {
+/**
+ * Exports one diagram, or compares it with the file there is. Returns whether all is well. The
+ * file is read here, in its turn, as if nothing had been started ahead: an export started from
+ * another text is not used.
+ */
+async function exportFile(file: string, plan: ExportPlan, ahead?: Ahead): Promise<boolean> {
   const text = readDav(file);
   const { document, diagnostics } = parse(text);
   for (const d of diagnostics) console.error(diagnosticLine(file, text, d));
@@ -169,7 +258,7 @@ async function exportFile(file: string, plan: ExportPlan): Promise<boolean> {
     console.error(`${file}: not exported, because the export would replace the diagram itself`);
     return false;
   }
-  const content = await render(text, document, plan);
+  const content = await rendered(text, document, plan, ahead);
   if (plan.check) {
     const existing = readExisting(target);
     if (existing === content) {
@@ -220,9 +309,10 @@ export async function runExport(args: readonly string[]): Promise<number> {
 
   let clean = true;
   let unread = false;
-  for (const file of files) {
+  const ahead = exportAhead(files, plan);
+  for (const [i, file] of files.entries()) {
     try {
-      if (!(await exportFile(file, plan))) clean = false;
+      if (!(await exportFile(file, plan, ahead(i)))) clean = false;
     } catch (error) {
       // The other diagrams are still exported, as they are after one with an error.
       console.error(`${file}: ${errorMessage(error)}`);

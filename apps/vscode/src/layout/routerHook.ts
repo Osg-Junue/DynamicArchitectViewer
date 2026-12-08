@@ -61,6 +61,42 @@ export function getRailEvaluator(): RailEvaluator | undefined {
   return railEvaluator;
 }
 
+/** The pictures `RailsElsewhere` was handed, as their lines are drawn on other threads. */
+export interface RailsHandedOver {
+  /**
+   * The measure of picture `i`, the same as the rail evaluator gives here, waiting for it while
+   * another thread draws it; `undefined` where no other thread has started it or one failed,
+   * and it is then drawn here. Pinned, the router here keeps the routing made there.
+   */
+  take(i: number): RailMeasure | undefined;
+  /** Picture `i` will not be asked for: no other thread starts it. */
+  skip(i: number): void;
+  /** Nothing more will be asked for: no other thread starts what it has not started. */
+  done(): void;
+}
+
+/**
+ * Hands the other pictures a layout compares to other threads before the first is drawn here,
+ * or gives `undefined` where no other thread can draw. `undefined` in place of a picture that is
+ * not to be drawn unless a picture taken before it makes it worth drawing: it is drawn here if
+ * it is. Only Node has one (`exporter/threads.ts`).
+ */
+export type RailsElsewhere = (
+  doc: DavDocument,
+  layouts: ReadonlyArray<Layout | undefined>,
+  flow: ReadonlyArray<readonly [string, string]>,
+) => RailsHandedOver | undefined;
+
+let railsElsewhere: RailsElsewhere | undefined;
+
+export function registerRailsElsewhere(handOver: RailsElsewhere | undefined): void {
+  railsElsewhere = handOver;
+}
+
+export function getRailsElsewhere(): RailsElsewhere | undefined {
+  return railsElsewhere;
+}
+
 /**
  * Measures a layout quickly, against the layout last measured in full by the rail evaluator:
  * only the links at the `moved` nodes are routed again.

@@ -2,9 +2,21 @@ import { homedir } from 'node:os';
 import * as vscode from 'vscode';
 import { hasFatalError, type ParseResult, parse } from '../dsl';
 import type { SvgCamera } from '../protocol/messages';
+import { type ExportJob, type ExportThread, exportHere } from './exportThread';
 import { t, uiLocale } from './locale';
 
 export const LANGUAGE_ID = 'dav';
+
+/** Where exports run: on their own thread once the extension is active, else here. */
+let exportThread: ExportThread | undefined;
+
+export function useExportThread(thread: ExportThread | undefined): void {
+  exportThread = thread;
+}
+
+function exported(job: ExportJob): Promise<string> {
+  return exportThread ? exportThread.export(job) : exportHere(job);
+}
 
 export interface PickedSvgExport {
   dsl: string;
@@ -83,8 +95,11 @@ export async function exportDocumentToHtml(
 ): Promise<void> {
   const dsl = overrideDsl ?? doc.getText();
   if (refuseFatal(parse(dsl))) return;
-  const { exportHtml } = await import('../exporter');
-  const html = await exportHtml(dsl, { locale: uiLocale(), ...(labels ? { labels: true } : {}) });
+  const html = await exported({
+    kind: 'html',
+    dsl,
+    options: { locale: uiLocale(), ...(labels ? { labels: true } : {}) },
+  });
   await saveExportedFile(
     defaultExportUri(doc, 'html'),
     { [t('スタンドアロン HTML', 'Standalone HTML')]: ['html'] },
@@ -133,7 +148,8 @@ export async function exportDocumentToSvg(
   doc: vscode.TextDocument,
   picked?: PickedSvgExport,
 ): Promise<void> {
-  const parsed = parse(picked?.dsl ?? doc.getText());
+  const dsl = picked?.dsl ?? doc.getText();
+  const parsed = parse(dsl);
   if (refuseFatal(parsed)) return;
   const { document } = parsed;
   let options: SvgKindOption = {
@@ -155,12 +171,15 @@ export async function exportDocumentToSvg(
     );
     return;
   }
-  const { exportSvg } = await import('../exporter');
-  const svg = exportSvg(document, {
-    locale: uiLocale(),
-    ...options,
-    ...(step === null ? {} : { step }),
-    ...(!options.animate && picked?.labels ? { labels: true } : {}),
+  const svg = await exported({
+    kind: 'svg',
+    dsl,
+    options: {
+      locale: uiLocale(),
+      ...options,
+      ...(step === null ? {} : { step }),
+      ...(!options.animate && picked?.labels ? { labels: true } : {}),
+    },
   });
   await saveExportedFile(
     defaultExportUri(doc, 'svg', step === null ? '' : `-step${step + 1}`),

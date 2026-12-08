@@ -10,3 +10,4 @@ const none = (): never => {
 export const routeEdges = none;
 export const routeEdgesKeeping = none;
 export const routesOnGrid = none;
+export const keepRoutesOnGrid = none;

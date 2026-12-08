@@ -231,6 +231,14 @@ export function routesOnGrid(
   return gridCornersOf.get(found);
 }
 
+/** Gives routes found elsewhere (`routesOnGrid` there) their places on the grid here. */
+export function keepRoutesOnGrid(
+  found: Map<string, RoutedRail>,
+  onGrid: ReadonlyMap<string, GridCorners>,
+): void {
+  gridCornersOf.set(found, new Map(onGrid));
+}
+
 function withGridCorners(
   found: Map<string, RoutedRail>,
   paths: ReadonlyMap<string, number[]>,

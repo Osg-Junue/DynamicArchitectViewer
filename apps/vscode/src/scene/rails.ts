@@ -25,6 +25,8 @@ import {
 } from './geometry';
 import type { ResolvedEdge, ResolvedNode } from './resolve';
 import {
+  type GridCorners,
+  keepRoutesOnGrid,
   type RoutedRail,
   type RouteEdge,
   routeEdges,
@@ -1467,6 +1469,32 @@ export function snapshotRouteCaches(): RouteCacheSnapshot {
 export function restoreRouteCaches(snapshot: RouteCacheSnapshot): void {
   lastFound = snapshot.found;
   seeded = snapshot.seeded;
+}
+
+/**
+ * The last routing, with the routes as they were found on the grid, to be kept by the router of
+ * another thread (`keepRouting`): what a structured clone carries. `undefined` after rails
+ * routed elsewhere were read.
+ */
+export interface Routing {
+  key: string;
+  found: Map<string, RoutedRail>;
+  onGrid: ReadonlyMap<string, GridCorners> | undefined;
+}
+
+export function lastRouting(): Routing | undefined {
+  if (!lastFound || lastFound.fromSeed) return undefined;
+  return { key: lastFound.key, found: lastFound.found, onGrid: routesOnGrid(lastFound.found) };
+}
+
+/**
+ * Keeps a routing made by the same router on another thread, as if it had been made here: the
+ * next routing of everything it was given reads it, and a quick routing starts from it.
+ */
+export function keepRouting(routing: Routing): void {
+  if (routing.onGrid) keepRoutesOnGrid(routing.found, routing.onGrid);
+  lastFound = { key: routing.key, found: routing.found };
+  seeded = undefined;
 }
 
 /**
