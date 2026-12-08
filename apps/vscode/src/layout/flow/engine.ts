@@ -7,8 +7,9 @@
  * - The arrangement: `reindex` (the one way a box's two orders become places `pp`/`pm`),
  *   `partsOf` (which box of a copy stands for which of the head of its leaders), `setLayered`,
  *   `setVariant`, `flatten`, `keep` (note and bring back), `usePiece`, `rel`, `unstacked`,
- *   `crossed`, `stackLike` and `stackRuns` (groups written `like` that the search left beside one
- *   another, piles that cross), `liveColumns` (the piles that stand as the one column each is),
+ *   `leftRing`, `crossed`, `stackLike` and `stackRuns` (groups written `like` that the search left
+ *   beside one another, piles that cross or stand in a ring), `liveColumns` (the piles that stand
+ *   as the one column each is),
  *   `inside`, `alikePairs`, `hasPin`, `kidsOf`, `coreKids`, `boxesOf`, `setMembers`, `has`.
  * - Packing the fast way, from caches kept per box: `fillBoxes`, `setActive`, `verifyBoxes`,
  *   `updateX`, `rulesXFast` (with `tieColumns`: a pile packed as one column), `updateY`,
@@ -1644,42 +1645,92 @@ export class Engine {
   }
 
   /**
-   * Whether two piles of one box, each in order, cannot both be columns: each has a group that
-   * stands left of a group of the other. Each pair of them is in order, so nothing else tells.
+   * Which of the piles `lists` that stand in order (`ordered`), two of one box paired in `pairs`,
+   * cannot all be columns. A pile leads to another where one of its groups stands left of one of
+   * the other's: as columns it would stand left of the other. Piles that lead to one another,
+   * straight (two that cross) or round a ring of three or more, would each stand left of itself:
+   * their rules across would turn in a circle. Returns `reach`, with `reach[i * k + j]` 1 where
+   * pile i leads to pile j, straight or through others; undefined where no pile leads back to
+   * itself, as in every arrangement that keeps the rule.
    */
-  private crosses(
-    pi: readonly number[],
-    pj: readonly number[],
+  private leftRing(
+    lists: readonly (readonly number[])[],
+    pairs: ReadonlyArray<readonly [number, number]>,
+    ordered: ArrayLike<number | boolean>,
     present: (b: number) => boolean,
-  ): boolean {
-    if (!this.inOrder(pi, present) || !this.inOrder(pj, present)) return false;
-    let ij = false;
-    let ji = false;
-    for (const a of pi) {
-      if (!present(a)) continue;
-      for (const b of pj) {
-        if (!present(b)) continue;
-        const r = this.rel(a, b);
-        if (r === LEFT) ij = true;
-        else if (r === RIGHT) ji = true;
+  ): Uint8Array | undefined {
+    const k = lists.length;
+    const next: Array<number[] | undefined> = [];
+    const into = new Int32Array(k);
+    let leads = 0;
+    const lead = (from: number, to: number): void => {
+      const list = next[from];
+      if (list) list.push(to);
+      else next[from] = [to];
+      into[to] = (into[to] as number) + 1;
+      leads++;
+    };
+    for (const [i, j] of pairs) {
+      if (!ordered[i] || !ordered[j]) continue;
+      let ij = false;
+      let ji = false;
+      for (const a of lists[i] as readonly number[]) {
+        if (!present(a)) continue;
+        for (const b of lists[j] as readonly number[]) {
+          if (!present(b)) continue;
+          const r = this.rel(a, b);
+          if (r === LEFT) ij = true;
+          else if (r === RIGHT) ji = true;
+        }
+        if (ij && ji) break;
+      }
+      if (ij) lead(i, j);
+      if (ji) lead(j, i);
+    }
+    if (leads < 2) return undefined;
+    // piles that nothing leads to, taken away one by one: all go where none leads back to itself
+    const free: number[] = [];
+    for (let i = 0; i < k; i++) if (into[i] === 0) free.push(i);
+    for (let f = 0; f < free.length; f++) {
+      for (const j of next[free[f] as number] ?? []) {
+        into[j] = (into[j] as number) - 1;
+        if (into[j] === 0) free.push(j);
       }
     }
-    return ij && ji;
+    if (free.length === k) return undefined;
+    const reach = new Uint8Array(k * k);
+    for (let s = 0; s < k; s++) {
+      const stack = [...(next[s] ?? [])];
+      while (stack.length > 0) {
+        const v = stack.pop() as number;
+        if (reach[s * k + v]) continue;
+        reach[s * k + v] = 1;
+        for (const w of next[v] ?? []) stack.push(w);
+      }
+    }
+    return reach;
   }
 
-  /** How many pairs of piles of one box, among the boxes present, cannot both be columns. */
+  /**
+   * How many pairs of piles of one box, among the boxes present, cannot both be columns: they lead
+   * to one another (`leftRing`), straight or round a ring of piles.
+   */
   crossed(present: (b: number) => boolean): number {
+    if (this.pilePairs.length === 0) return 0;
+    const ordered = this.piles.map((p) => this.inOrder(p, present));
+    const reach = this.leftRing(this.piles, this.pilePairs, ordered, present);
+    if (!reach) return 0;
+    const k = this.piles.length;
     let count = 0;
-    for (const [i, j] of this.pilePairs) {
-      if (this.crosses(this.piles[i] as number[], this.piles[j] as number[], present)) count++;
-    }
+    for (const [i, j] of this.pilePairs) if (reach[i * k + j] && reach[j * k + i]) count++;
     return count;
   }
 
   /**
    * Which columns stand as one column in the arrangement at hand (`columnLive`), among the boxes
    * for which `present` holds: the members present stand one above the other in the order written,
-   * and no other column of the box keeps it from being one (`crosses`). Returns whether any does.
+   * and the column does not lead back to itself through other columns of the box (`leftRing`).
+   * Returns whether any does.
    */
   private liveColumns(present: (b: number) => boolean): boolean {
     const live = this.columnLive;
@@ -1689,19 +1740,18 @@ export class Engine {
       live[i] = present(c.box) && this.inOrder(c.members, present) ? 1 : 0;
       if (live[i]) any = true;
     }
-    if (!any) return false;
-    for (const [i, j] of this.columnPairs) {
-      if (!live[i] || !live[j]) continue;
-      const ci = this.columns[i] as Column;
-      const cj = this.columns[j] as Column;
-      if (this.crosses(ci.members, cj.members, present)) {
-        live[i] = 2;
-        live[j] = 2;
-      }
-    }
+    if (!any || this.columnPairs.length === 0) return any;
+    const reach = this.leftRing(
+      this.columns.map((c) => c.members),
+      this.columnPairs,
+      live,
+      present,
+    );
+    if (!reach) return true;
+    const k = this.columns.length;
     any = false;
-    for (let i = 0; i < live.length; i++) {
-      if (live[i] === 2) live[i] = 0;
+    for (let i = 0; i < k; i++) {
+      if (reach[i * k + i]) live[i] = 0;
       if (live[i]) any = true;
     }
     return any;
@@ -1899,8 +1949,8 @@ export class Engine {
   }
 
   /**
-   * Makes each pile that does not stand as one column (a pair out of order, or another pile of
-   * its box that keeps it from being one: `crosses`) one run of the box, in the order written,
+   * Makes each pile that does not stand as one column (a pair out of order, or other piles of its
+   * box that keep it from being one: `leftRing`) one run of the box, in the order written,
    * where its first member stands: every other child then stands on one side of the whole pile,
    * and two such runs never cross. A box laid in stages, and a copy, are left as they are.
    * Returns whether a group was moved.
@@ -1911,13 +1961,11 @@ export class Engine {
     const placed = new Set(this.boxesOf(0));
     const present = (b: number): boolean => placed.has(b);
     const runs = new Set<number>();
-    for (let i = 0; i < this.piles.length; i++) {
-      if (!this.inOrder(this.piles[i] as number[], present)) runs.add(i);
-    }
-    for (const [i, j] of this.pilePairs) {
-      if (!this.crosses(this.piles[i] as number[], this.piles[j] as number[], present)) continue;
-      runs.add(i);
-      runs.add(j);
+    const k = this.piles.length;
+    const ordered = this.piles.map((p) => this.inOrder(p, present));
+    const reach = this.leftRing(this.piles, this.pilePairs, ordered, present);
+    for (let i = 0; i < k; i++) {
+      if (!ordered[i] || reach?.[i * k + i]) runs.add(i);
     }
     let moved = false;
     for (const i of [...runs].sort((x, y) => x - y)) {
