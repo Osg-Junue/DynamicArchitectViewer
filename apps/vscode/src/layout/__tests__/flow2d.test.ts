@@ -426,4 +426,68 @@ describe('a line folded into rows', () => {
     // eight nodes and seven gaps a row
     expect(width).toBeLessThanOrEqual(8 * 176 + 7 * 36 + 1);
   });
+
+  // Site t holds a line of six members, too long for the screen; site p holds six members written
+  // `like` one another, built as t's are, so p follows t. Folding t into rows folded p as well:
+  // the six stood in a grid of three by two. The fold was judged on t alone. With a line of 40
+  // more nodes beside, the whole picture was then laid out unfolded, the 40 in one row.
+  it.each([0, 40])(
+    'keeps groups written like in one column where a box they follow is folded (%i nodes more)',
+    (more) => {
+      const site = (s: string, like: boolean): string[] => [
+        `group ${s} "Site ${s}" {`,
+        `  node ${s}gw "GW" [icon: gateway]`,
+        ...Array.from({ length: 6 }, (_, i) => [
+          `  group ${s}m${i}${like && i > 0 ? ` like ${s}m0` : ''} "Member ${i + 1}" {`,
+          `    node ${s}m${i}_0 "q" [icon: queue]`,
+          `    node ${s}m${i}_1 "s" [icon: server]`,
+          '  }',
+        ]).flat(),
+        '}',
+      ];
+      const lines = [
+        'user --> tgw',
+        'tgw --> tm0_0',
+        ...Array.from({ length: 5 }, (_, i) => `tm${i}_1 --> tm${i + 1}_0`),
+        ...Array.from({ length: 6 }, (_, i) => `tm${i}_0 --> tm${i}_1`),
+        ...Array.from({ length: 6 }, (_, i) => `pm${i}_0 --> pm${i}_1`),
+        'user --> pgw',
+        ...Array.from({ length: 6 }, (_, i) => `pgw --> pm${i}_0`),
+        ...Array.from({ length: more }, (_, i) =>
+          i === 0 ? 'user --> l0' : `l${i - 1} --> l${i}`,
+        ),
+      ];
+      const dsl = [
+        'node user "User" [icon: users]',
+        ...site('t', false),
+        ...site('p', true),
+        ...(more > 0
+          ? [
+              'group L "Long pipeline" {',
+              ...Array.from(
+                { length: more },
+                (_, i) => `  node l${i} "Stage ${i}" [icon: function]`,
+              ),
+              '}',
+            ]
+          : []),
+        'step "Flow" {',
+        ...lines.map((l) => `  animate ${l}`),
+        '}',
+      ].join('\n');
+      const { document } = parse(dsl);
+      const stats: FlowLayoutStats = {};
+      const layout = computeFlowLayout(document, {}, stats);
+      expect(stats.unstacked).toBe(0);
+      const members = Array.from({ length: 6 }, (_, i) => layout.groups[`pm${i}`]);
+      expect(new Set(members.map((r) => r?.x)).size).toBe(1);
+      // folded to fit the screen all the same: t into rows, and the 40 into rows
+      const rects = [...Object.values(layout.groups), ...Object.values(layout.nodes)];
+      const width =
+        Math.max(...rects.map((r) => r.x + r.width)) - Math.min(...rects.map((r) => r.x));
+      const height =
+        Math.max(...rects.map((r) => r.y + r.height)) - Math.min(...rects.map((r) => r.y));
+      expect(Math.max(width / 2400, height / 1500)).toBeLessThan(more > 0 ? 1.5 : 1.1);
+    },
+  );
 });

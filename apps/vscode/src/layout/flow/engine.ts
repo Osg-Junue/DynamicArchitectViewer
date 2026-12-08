@@ -3619,16 +3619,19 @@ export class Engine {
    * Folds a single line of children into rows where the subtree of s then fits the screen better
    * than `over` and, with not fitting counted in, reads better than `plain`: into the number of
    * rows that does so best. Returns false, and changes nothing, when no number of rows will do.
+   * A box that follows g outside the subtree of s is folded with it: the groups written `like` in
+   * it that its fold leaves out of their column count as well (`apartInFollowers`).
    */
   foldToFit(g: number, s: number, over: number, plain: number): boolean {
     const was = this.orient[g] as number;
     const stages = (this.ranks[g] as number[][]).length;
+    const followers = this.followersOutside(g, s);
     let code = -1;
-    let least = plain + this.prm.fit * over;
+    let least = plain + this.apartInFollowers(followers) + this.prm.fit * over;
     for (let k = 1; k <= Math.min(stages, 12); k++) {
       this.orient[g] = k === 1 ? 0 : k;
       this.setLayered(g);
-      const cost = this.evaluate(s);
+      const cost = this.evaluate(s) + this.apartInFollowers(followers);
       const o = this.over(s);
       if (o < over - 1e-6 && cost + this.prm.fit * o < least - 1e-6) {
         least = cost + this.prm.fit * o;
@@ -3638,6 +3641,41 @@ export class Engine {
     this.orient[g] = code >= 0 ? code : was;
     this.setLayered(g);
     return code >= 0;
+  }
+
+  /**
+   * The boxes that take their arrangement from g, also by way of others (`reindex`), outside the
+   * subtree of s and holding groups written `like` one another; undefined where there are none.
+   */
+  private followersOutside(g: number, s: number): Set<number> | undefined {
+    if (this.alike.length === 0 || !this.m.followers.has(g)) return undefined;
+    const out = new Set<number>();
+    const todo = [g];
+    while (todo.length > 0) {
+      for (const f of this.m.followers.get(todo.pop() as number) ?? []) {
+        if (out.has(f.target)) continue;
+        out.add(f.target);
+        todo.push(f.target);
+      }
+    }
+    for (const b of out) if (this.inside(b, s)) out.delete(b);
+    const parent = this.m.parent;
+    return this.alike.some(([a]) => out.has(parent[a] as number)) ? out : undefined;
+  }
+
+  /**
+   * What breaking the rule of groups written `like` costs in the boxes `inside` (`cost`, which
+   * sees only the subtree it judges): pairs that do not stand one above the other, and pairs of
+   * piles that cannot both be columns.
+   */
+  private apartInFollowers(inside: Set<number> | undefined): number {
+    const prm = this.prm;
+    if (!inside || prm.likeOff > 0 || prm.likeStack <= 0) return 0;
+    const parent = this.m.parent;
+    const present = (b: number): boolean => inside.has(parent[b] as number);
+    let apart = 0;
+    for (const [a, b] of this.alike) if (present(a) && this.rel(a, b) !== ABOVE) apart++;
+    return prm.likeStack * (apart + this.crossed(present));
   }
 
   /**
