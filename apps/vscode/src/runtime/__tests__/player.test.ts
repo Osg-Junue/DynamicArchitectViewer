@@ -507,6 +507,53 @@ step "Three" {
     }
   });
 
+  it('closes in again on a phase it shows too small to read, as the exported SVG does', () => {
+    const frames: Array<(now: number) => void> = [];
+    (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: (now: number) => void) =>
+      frames.push(cb);
+    /** Runs frames 100 ms apart until the camera has long settled. */
+    const settle = () => {
+      let now = performance.now();
+      for (let i = 0; i < 100 && frames.length > 0; i++) {
+        now += 100;
+        frames.shift()?.(now);
+      }
+    };
+    const dsl = `title "Row"
+${Array.from({ length: 10 }, (_, i) => `node a${i + 1} "N${i + 1}"`).join('\n')}
+step "Chain" {
+${Array.from({ length: 9 }, (_, i) => `  static a${i + 1} --> a${i + 2}`).join('\n')}
+}
+step "Ends far apart, then close" {
+  animate a1 --> a2
+  animate a1 --> a2
+  animate a9 --> a10 [parallel: true]
+  animate a5 --> a6
+}
+`;
+    const { player } = mountPlayer(dsl);
+    try {
+      const world = player.getWorldElement() as unknown as FakeElement;
+      const zoom = () =>
+        Number(/scale\(([\d.]+)\)/.exec(world.getAttribute('transform') ?? '')?.[1]);
+      player.goTo(1);
+      player.selectPhase(1);
+      settle();
+      expect(zoom()).toBeLessThan(0.6);
+
+      player.selectPhase(2);
+      settle();
+      const { layout } = makeData(dsl);
+      const canvas = { width: 960, height: 600 };
+      const own = scene.calmFrame(canvas, layout, player.getView().phases[2] ?? []);
+      if (!own) throw new Error('no frame');
+      expect(zoom()).toBeCloseTo(scene.framePose(canvas, own).zoom, 3);
+      expect(zoom()).toBeGreaterThanOrEqual(0.6);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('ends Play all on a node click with reduced motion, and the button says so', () => {
     (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)',

@@ -4,7 +4,7 @@ import {
   automaticPoses,
   buildDefs,
   buildScene,
-  calmFrame,
+  calmMove,
   clamp,
   followFrame,
   HOLD_MS,
@@ -14,7 +14,6 @@ import {
   PHASE_MS,
   paceView,
   pacingZoom,
-  packetsOnScreen,
   type ResolvedView,
   resolveView,
   stepFrame,
@@ -590,14 +589,14 @@ export class Player {
     }
     syncPhaseHighlights(this.#targets, phases, this.#phase, stopped, this.#pinned);
     if (this.#followAnim) this.#focusCurrentPhase(!stopped);
-    else if (
-      !stopped &&
-      !this.#userMoved &&
-      !this.#holdFrame &&
-      !this.#fixedFrame &&
-      !this.#packetsOnScreen()
-    ) {
-      this.#calmFocus(true);
+    else if (!stopped && !this.#userMoved && !this.#holdFrame && !this.#fixedFrame) {
+      const frame = calmMove(
+        this.#camera.viewSize,
+        this.#data.layout,
+        this.#currentPackets(),
+        this.#camera.destination,
+      );
+      if (frame) this.#camera.frame(frame, true);
     }
     this.#updateZoneHud();
   }
@@ -671,18 +670,6 @@ export class Player {
     const world = this.#camera.visibleWorld();
     if (!world) return;
     this.#minimap.setCamera(world);
-  }
-
-  /** Whether the camera, where it is heading, already shows the current phase. */
-  #packetsOnScreen(): boolean {
-    const world = this.#camera.destinationWorld();
-    return !world || packetsOnScreen(this.#data.layout, this.#currentPackets(), world);
-  }
-
-  /** Frames the whole zones of the current phase, so that the reader keeps their bearings. */
-  #calmFocus(smooth: boolean): void {
-    const frame = calmFrame(this.#camera.viewSize, this.#data.layout, this.#currentPackets());
-    if (frame) this.#camera.frame(frame, smooth);
   }
 
   #stepLabel(index: number): string {

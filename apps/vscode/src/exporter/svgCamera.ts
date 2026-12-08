@@ -4,10 +4,12 @@ import {
   automaticPoses,
   boundsOf,
   clamp,
+  type Frame,
   framePose,
   MAX_FIT_ZOOM,
   type Pose,
   paceView,
+  placesFrame,
   type ResolvedView,
   resolveView,
   type Size,
@@ -104,10 +106,29 @@ export function wholeAcrossSteps(
   );
 }
 
-function wholeOfViews(doc: DavDocument, layout: Layout, views: readonly ResolvedView[]): Rect {
+/** The places of every step a reader finds their way by (see `placesFrame`): what the minimap is for. */
+export function placesAcrossSteps(
+  doc: DavDocument,
+  layout: Layout,
+  steps: readonly StepSlot[],
+): Rect {
+  return wholeOfViews(
+    doc,
+    layout,
+    steps.map((s) => s.view),
+    placesFrame,
+  );
+}
+
+function wholeOfViews(
+  doc: DavDocument,
+  layout: Layout,
+  views: readonly ResolvedView[],
+  frameOf: (layout: Layout, view: ResolvedView) => Frame = wholeDiagramFrame,
+): Rect {
   const shown = views.length > 0 ? views : [resolveView(doc, layout, null)];
   return boundsOf(
-    shown.map((view) => wholeDiagramFrame(layout, view).rect),
+    shown.map((view) => frameOf(layout, view).rect),
     0,
     0,
   );
