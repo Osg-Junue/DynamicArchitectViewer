@@ -350,7 +350,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const boxes = { n, ids, index, isGroup, parent, kids, phantom, mounted, iconOf, flowIdx };
   const alike = arrangeAlike(boxes, like, edges);
   const { followers, isFollower, inLike, twinPairs } = alike;
-  shareRoom(boxes, alike, like.likeLinks.length > 0, {
+  shareRoom(boxes, alike, {
     titleEnd,
     minW,
     loop,

@@ -194,11 +194,6 @@ export class Engine {
   /** Pairs of sibling groups written `like` one another, the one written first named first. */
   readonly alike: Array<[number, number]> = [];
   /**
-   * The pairs of `alike` that are copies of one original standing in another box: no pair of
-   * twins sets them in line (`finish`).
-   */
-  readonly alikeApart: Array<[number, number]> = [];
-  /**
    * The groups written `like` one another under one parent of which every pair is in `alike`, in
    * the order written: each pile is to stand as one column.
    */
@@ -552,7 +547,6 @@ export class Engine {
             const b = members[j] as number;
             if (pile) {
               this.alike.push([a, b]);
-              if (lead < 0) this.alikeApart.push([a, b]);
               drawnAlike = true;
             } else {
               const shared = [...(sources[a] as Set<number>)].some(
@@ -4862,35 +4856,28 @@ export class Engine {
       solveBoth(ancX, offX, ancY, offY);
 
       /**
-       * Tries `hold` again with soft rules given up for groups written `like`: a line that touches
-       * the two need not keep its end from standing left of its start; where that is not enough,
-       * nor one that touches a group set in line with them before (the column of a pile is one: a
-       * line held by a member set in line earlier blocks the next as well). Standing in line comes
-       * before that. Groups that are only found to be copies give no rule up. The rules given up
-       * stay so where it holds; `given` is the last set tried.
+       * Tries `hold` again with soft rules given up for groups written `like` one another: a line
+       * that touches the two need not keep its end from standing left of its start; where that is
+       * not enough, nor one that touches a group set in line with them before. A copy's parts
+       * stand where the inside it takes puts them, and a line between one of them and a box
+       * outside can then not hold with the rest. The rules given up stay so where it holds.
        */
-      const giveUpFor = (
-        a: number,
-        b: number,
-        written: boolean,
-        hold: () => boolean,
-      ): { held: boolean; given: number[] } => {
+      const giveUpFor = (a: number, b: number, hold: () => boolean): boolean => {
         const inPair = (v: number): boolean => this.inside(v >> 1, a) || this.inside(v >> 1, b);
         const inColumn = (v: number): boolean =>
           inPair(v) || ancX[v] === ancX[2 * a] || ancX[v] === ancX[2 * b];
-        let given: number[] = [];
         for (const touches of [inPair, inColumn]) {
-          given = [];
-          for (let e = 0; written && e < cx.tail.length; e++) {
+          const given: number[] = [];
+          for (let e = 0; e < cx.tail.length; e++) {
             if (!cx.soft[e] || dropped[e]) continue;
             if (touches(cx.tail[e] as number) || touches(cx.head[e] as number)) given.push(e);
           }
           if (given.length === 0) continue;
           for (const e of given) dropped[e] = 1;
-          if (hold()) return { held: true, given };
+          if (hold()) return true;
           for (const e of given) dropped[e] = 0;
         }
-        return { held: false, given };
+        return false;
       };
       // Groups built the same way: both take the inside of the box at the head of the leaders of
       // the one that leads (`partsOf`), which every group drawn like them takes. Deepest pairs
@@ -5011,54 +4998,11 @@ export class Engine {
           offY = oY;
           return true;
         };
-        if (tp.written) {
-          // A pile stands in line as the one column it is (`columnRep`); the frames of other
-          // groups written `like` line up where they can, and are made the same in any case.
-          if (attempt(true) || attempt(false)) continue;
-          giveUpFor(tp.a, tp.b, true, () => attempt(false));
-          continue;
-        }
-        if (!attempt(true)) {
-          const { held, given } = giveUpFor(tp.a, tp.b, tp.written, () => attempt(true));
-          // Not in line: where the two are to stand one above the other, the rule is broken, and
-          // the check on the rectangles counts it (`misdrawnAlike`).
-          if (!held && !attempt(false)) {
-            for (const e of given) dropped[e] = 1;
-            // Given up: a failed attempt writes nothing, so `left`, `right`, `top` and `bottom`
-            // still hold the last solve that held, of the anchors and rules in force again. A
-            // group written `like` another is then not drawn as it: the rule is broken.
-            if (given.length === 0 || !attempt(false)) {
-              for (const e of given) dropped[e] = 0;
-            }
-          }
-        }
-      }
-      // Copies of one original under one parent, the original elsewhere, are each made the same
-      // as the original above: of those that are to stand one above the other, the frames are
-      // set in line here, with everything that hangs on them.
-      for (const [a, b] of this.alikeApart) {
-        if (!this.has(a) || !this.has(b)) continue;
-        // a pair out of order is counted as such (`unstacked`)
-        const r = this.rel(a, b);
-        if (r !== ABOVE && r !== BELOW) continue;
-        const lineUp = (): boolean => {
-          const from = ancX[2 * b] as number;
-          const to = ancX[2 * a] as number;
-          const d = (offX[2 * a] as number) - (offX[2 * b] as number);
-          if (from === to) return Math.abs(d) < 1e-6;
-          const aX = ancX.slice();
-          const oX = offX.slice();
-          for (let v = 0; v < 2 * n; v++) {
-            if (aX[v] !== from) continue;
-            aX[v] = to;
-            oX[v] = (oX[v] as number) + d;
-          }
-          if (!solveBoth(aX, oX, ancY, offY)) return false;
-          ancX = aX;
-          offX = oX;
-          return true;
-        };
-        if (!lineUp()) giveUpFor(a, b, true, lineUp);
+        // A pile stands in line as the one column it is (`columnRep`); the frames of other twins
+        // line up where they can, and are made the same in any case.
+        if (attempt(true)) continue;
+        if (attempt(false)) continue;
+        if (tp.written) giveUpFor(tp.a, tp.b, () => attempt(false));
       }
       this.withLabels = false;
       // A node on a border: the nodes of one side stand in line, and the side is drawn through the
