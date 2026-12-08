@@ -85,6 +85,52 @@ describe('the fast packing of the search', () => {
     },
   );
 
+  // A pile of groups written `like` is packed as the one column it is drawn as, the fast way
+  // (`tieColumns`) as by the full rules (`rulesX`); the fixtures and examples hold no pile.
+  it('packs a pile of groups written like as the full rules do', () => {
+    const doc = parse(`
+node user "Users" [icon: users]
+group dr like prim "DR site" {
+  node d_lb "LB" [icon: lb]
+  group d_c2 "Cluster B" {
+    node d_c2a "App" [icon: container]
+    node d_c2d "Cache" [icon: cache]
+  }
+  node d_vault "Backup vault" [icon: storage]
+  node d_mon "Monitor" [icon: monitor]
+}
+group prim "Primary site" {
+  node p_lb "LB" [icon: lb]
+  group p_c1 "Cluster A" {
+    node p_c1a "App" [icon: container]
+    node p_c1d "Cache" [icon: cache]
+  }
+  group p_c2 like p_c1 "Cluster B" {
+    node p_c2a "App" [icon: container]
+    node p_c2d "Cache" [icon: cache]
+  }
+}
+step "Serve" {
+  animate user --> p_lb
+  animate p_lb --> p_c1a
+  animate p_lb --> p_c2a
+  animate p_c1a --> p_c1d
+  animate p_c2a --> p_c2d
+}
+step "Failover" {
+  animate user --> d_lb
+  animate d_lb --> d_c2a
+  animate d_c2a --> d_c2d
+  animate d_c2d --> d_vault : "snapshot"
+  static d_mon ..> d_c2a
+}
+`).document;
+    const fast = runFullSearch(doc);
+    const full = runFullSearch(doc, { fastX: false, intGapY: false });
+    expect(full.layout).toEqual(fast.layout);
+    expect(full.candidates).toEqual(fast.candidates);
+  });
+
   // `fillBoxes` keeps the boxes of the last fast solve while no box was set aside or taken back
   // (`setActive`), and `cost` adds the unused room up from them. With `verifyCaches` both are worked
   // out again each time and the engine throws where they differ: a write of `active` that the

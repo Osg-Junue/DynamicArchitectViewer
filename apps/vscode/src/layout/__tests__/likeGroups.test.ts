@@ -1070,7 +1070,7 @@ step "Requests" {
     expect(layout.groups.s1a?.width).toBeLessThan(layout.groups.s2b?.width ?? 0);
   });
 
-  it('does not push leader self-loop or static-label room down to written like followers', () => {
+  it('gives groups written like one another the loop and static-label room any of them asks', () => {
     const loopDsl = `
 node user "User" [icon: users]
 group a "Zone A" {
@@ -1091,8 +1091,9 @@ step "Requests" {
 `;
     const loopDoc = parse(loopDsl).document;
     const loopModel = buildModel(loopDoc, DEFAULT_FLOW_PARAMS);
+    // one size in the search as in the picture: the copy keeps the room its original's loop asks
     expect(loopModel.loop[loopModel.ids.indexOf('a_app')]).toBe(30);
-    expect(loopModel.loop[loopModel.ids.indexOf('b_app')]).toBe(0);
+    expect(loopModel.loop[loopModel.ids.indexOf('b_app')]).toBe(30);
 
     const loopLayout = computeLayout(loopDoc);
     expect(checkStructure(loopDoc, loopLayout)).toEqual([]);
@@ -1125,7 +1126,7 @@ step "Requests" {
     const aKey = pairKey(labelModel.ids.indexOf('a_app'), labelModel.ids.indexOf('a_db'));
     const bKey = pairKey(labelModel.ids.indexOf('b_app'), labelModel.ids.indexOf('b_db'));
     expect(labelModel.labelNeed.get(aKey)).toBeGreaterThan(0);
-    expect(labelModel.labelNeed.get(bKey)).toBeUndefined();
+    expect(labelModel.labelNeed.get(bKey)).toBe(labelModel.labelNeed.get(aKey));
 
     const labelLayout = computeLayout(labelDoc);
     expect(checkStructure(labelDoc, labelLayout)).toEqual([]);

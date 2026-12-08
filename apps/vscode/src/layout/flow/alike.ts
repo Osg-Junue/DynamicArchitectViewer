@@ -640,8 +640,8 @@ function followTwins(boxes: Boxes, alike: Alike, piece: Int32Array): void {
 }
 
 /**
- * Groups drawn alike get the same room: for their names, and, for a leader written `like`, for
- * the loops and the labels of its followers. `written` says whether the document has a `like`.
+ * Groups drawn alike get the same room: for their names, and, for groups written `like` one
+ * another, for their loops and labels. `written` says whether the document has a `like`.
  */
 export function shareRoom(
   boxes: Pick<Boxes, 'n' | 'isGroup' | 'kids'>,
@@ -719,9 +719,10 @@ function shareNameRoomAlongRows(n: number, followers: Alike['followers'], room: 
 }
 
 /**
- * A leader written `like` takes the loop and static-label room of its written followers, and the
- * gap of a line between two of its children where a follower has that line; the followers take
- * the leader's places in `finish`.
+ * A leader written `like` and its written followers share the room of their loops and of the
+ * labels of their static lines, and the gap of a line between two children where one of them has
+ * that line: each keeps the most any of them asks. So the search packs them at one size, and the
+ * followers take the leader's places in `finish`.
  */
 function growLeaders(
   boxes: Pick<Boxes, 'n' | 'isGroup' | 'kids'>,
@@ -742,14 +743,15 @@ function growLeaders(
       for (const ka of kids[a] as number[]) {
         for (const f of list) {
           const kb = f.map.get(ka);
-          if (kb !== undefined && (loop[kb] as number) > (loop[ka] as number)) {
-            loop[ka] = loop[kb] as number;
-            grown = true;
-          }
+          if (kb === undefined || loop[kb] === loop[ka]) continue;
+          const most = Math.max(loop[ka] as number, loop[kb] as number);
+          loop[ka] = most;
+          loop[kb] = most;
+          grown = true;
         }
       }
-      // the gap two children keep depends on whether a line runs between them: the leader keeps
-      // the gap its followers need
+      // the gap two children keep depends on whether a line runs between them: each keeps the
+      // gap the others need
       const allKids = kids[a] as number[];
       for (let i = 0; i < allKids.length; i++) {
         const u = allKids[i] as number;
@@ -761,12 +763,10 @@ function growLeaders(
             const fv = f.map.get(v);
             if (fu === undefined || fv === undefined) continue;
             const kf = pairKey(fu, fv);
-            if (linked.has(kf) && !linked.has(k)) {
-              linked.add(k);
-              grown = true;
-            }
-            if (boxLinked.has(kf) && !boxLinked.has(k)) {
-              boxLinked.add(k);
+            for (const set of [linked, boxLinked]) {
+              if (set.has(kf) === set.has(k)) continue;
+              set.add(k);
+              set.add(kf);
               grown = true;
             }
           }
@@ -783,10 +783,11 @@ function growLeaders(
             const fv = f.map.get(v);
             if (fu === undefined || fv === undefined) continue;
             const need = labelNeed.get(pairKey(fu, fv)) ?? 0;
-            if (need > (labelNeed.get(pairKey(u, v)) ?? 0)) {
-              labelNeed.set(pairKey(u, v), need);
-              grown = true;
-            }
+            const own = labelNeed.get(pairKey(u, v)) ?? 0;
+            if (need === own) continue;
+            labelNeed.set(pairKey(u, v), Math.max(need, own));
+            labelNeed.set(pairKey(fu, fv), Math.max(need, own));
+            grown = true;
           }
         }
       }

@@ -345,8 +345,9 @@ step "Train" {
     }
   });
 
-  // Three groups written alike, of which the second only follows the first in the flow: those two
-  // stay in a line, and the third is to stand below both.
+  // Three groups written alike, of which the second only follows the first in the flow while the
+  // third is fed on its own: not every two of them are stages of a pipeline, so all three stand
+  // one above the other in the order written, the pipeline as well.
   const pipelineAndTwin = `
 node user "User" [icon: users]
 group a "A" {
@@ -380,6 +381,7 @@ step "Flow" {
     const b = model.ids.indexOf('b');
     const c = model.ids.indexOf('c');
     expect(eng.alike).toEqual([
+      [a, b],
       [a, c],
       [b, c],
     ]);
@@ -393,6 +395,7 @@ step "Flow" {
     eng.reindex(0);
     expect(eng.unstacked()).toBe(2);
     expect(eng.stackLike()).toBe(true);
+    expect(eng.rel(a, b)).toBe(ABOVE);
     expect(eng.rel(a, c)).toBe(ABOVE);
     expect(eng.rel(b, c)).toBe(ABOVE);
     expect(eng.unstacked()).toBe(0);

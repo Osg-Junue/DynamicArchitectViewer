@@ -315,6 +315,204 @@ describe('the language as docs/specification.md describes it', () => {
     }
   });
 
+  it('stands groups written like one another in a row only where the like section says', () => {
+    // They stand in a row only where every two of them are stages of a pipeline, in every group
+    // drawn like their parent as well; otherwise all of them stand one above the other in the
+    // order written where their likes are written.
+    const layoutOf = (dsl: string) => {
+      const { document, diagnostics } = parse(dsl);
+      expect(diagnostics).toEqual([]);
+      const layout = computeLayout(document);
+      expect(likeBroken(document, layout)).toEqual({ notAlike: [], apart: [], beside: [] });
+      return layout;
+    };
+    const column = (layout: ReturnType<typeof computeLayout>, ids: string[]): void => {
+      const rects = ids.map((id) => layout.groups[id]);
+      for (let i = 1; i < rects.length; i++) {
+        const upper = rects[i - 1];
+        const lower = rects[i];
+        expect(upper && lower, ids.join(' ')).toBeTruthy();
+        if (!upper || !lower) return;
+        expect(lower.x, `${ids[i]} under ${ids[i - 1]}`).toBe(upper.x);
+        expect(upper.y + upper.height).toBeLessThanOrEqual(lower.y);
+      }
+    };
+    const zone = (id: string, like: string, nodes: string[]): string =>
+      `  group ${id}${like ? ` like ${like}` : ''} "${id}" {\n${nodes.map((n) => `    node ${n}`).join('\n')}\n  }`;
+    // One stage feeds two: not every two of the three are stages of a pipeline.
+    column(
+      layoutOf(
+        [
+          'node user "User" [icon: users]',
+          'group plant "Plant" {',
+          zone('ingest', '', ['i_worker [icon: server]', 'i_queue [icon: queue]']),
+          zone('orders', 'ingest', ['o_worker [icon: server]', 'o_queue [icon: queue]']),
+          zone('billing', 'ingest', ['b_worker [icon: server]', 'b_queue [icon: queue]']),
+          '}',
+          'step "Run" {',
+          ...['user --> i_worker', 'i_worker --> i_queue', 'i_queue --> o_worker']
+            .concat(['i_queue --> b_worker', 'o_worker --> o_queue', 'b_worker --> b_queue'])
+            .map((l) => `  animate ${l}`),
+          '}',
+        ].join('\n'),
+      ),
+      ['ingest', 'orders', 'billing'],
+    );
+    // Two zones fed alike in Tokyo, stages of a pipeline in Osaka, the copy that leads (one node
+    // more): not a pipeline in every parent, so one above the other in both, as written.
+    const sites = (osakaLines: string[]): string =>
+      [
+        'node app "App" [icon: server]',
+        'group tokyo "Tokyo" {',
+        zone('t_a', '', ['t_a_db [icon: database]']),
+        zone('t_b', 't_a', ['t_b_db [icon: database]']),
+        '}',
+        'group osaka like tokyo "Osaka" {',
+        zone('o_a', '', ['o_a_db [icon: database]', 'o_a_log [icon: storage]']),
+        zone('o_b', '', ['o_b_db [icon: database]']),
+        '}',
+        'step "Write" {',
+        '  animate app --> t_a_db',
+        '  animate app --> t_b_db',
+        ...osakaLines.map((l) => `  animate ${l}`),
+        '}',
+      ].join('\n');
+    const pipedInCopy = layoutOf(sites(['o_a_db --> o_a_log', 'o_a_log --> o_b_db']));
+    column(pipedInCopy, ['t_a', 't_b']);
+    column(pipedInCopy, ['o_a', 'o_b']);
+    // Stages of a pipeline in both parents stand in a row.
+    const staged = layoutOf(
+      [
+        'node app "App" [icon: server]',
+        'group tokyo "Tokyo" {',
+        zone('t_a', '', ['t_a_job [icon: function]']),
+        zone('t_b', 't_a', ['t_b_job [icon: function]']),
+        '}',
+        'group osaka like tokyo "Osaka" {',
+        zone('o_a', '', ['o_a_job [icon: function]']),
+        zone('o_b', '', ['o_b_job [icon: function]']),
+        '}',
+        'step "Run" {',
+        ...['app --> t_a_job', 't_a_job --> t_b_job', 'app --> o_a_job', 'o_a_job --> o_b_job'].map(
+          (l) => `  animate ${l}`,
+        ),
+        '}',
+      ].join('\n'),
+    );
+    const [a, b] = ['t_a', 't_b'].map((id) => staged.groups[id]);
+    expect(a && b && a.x + a.width <= b.x && a.y === b.y).toBe(true);
+    // A group built alike without `like` is no copy: the lines of West, which feed its two zones
+    // from outside, keep the stages of East in a row.
+    const twin = layoutOf(
+      [
+        'node src "Sources" [icon: users]',
+        'group east "East" {',
+        zone('e_b', '', ['e_bj [icon: function]']),
+        zone('e_s', 'e_b', ['e_sj [icon: function]']),
+        '}',
+        'group west "West" {',
+        zone('w_b', '', ['w_bj [icon: function]']),
+        zone('w_s', '', ['w_sj [icon: function]']),
+        '}',
+        'step "Load" {',
+        ...['src --> e_bj', 'e_bj --> e_sj', 'src --> w_bj', 'src --> w_sj'].map(
+          (l) => `  animate ${l}`,
+        ),
+        '}',
+      ].join('\n'),
+    );
+    const [eb, es] = ['e_b', 'e_s'].map((id) => twin.groups[id]);
+    expect(eb && es && eb.x + eb.width <= es.x && eb.y === es.y).toBe(true);
+    // A copy that leads (more parts) and lacks the first of two zones fed alike keeps an empty
+    // place on top: the order is that of the group where the like is written.
+    const order = layoutOf(
+      [
+        'node user "User" [icon: users]',
+        'group tokyo "Tokyo" {',
+        zone('t_primary', '', ['t_db [icon: database]']),
+        zone('t_standby', 't_primary', ['t_db2 [icon: database]', 't_cache [icon: cache]']),
+        '}',
+        'group osaka like tokyo "Osaka" {',
+        zone('o_standby', '', [
+          'o_db2 [icon: database]',
+          'o_cache [icon: cache]',
+          'o_queue [icon: queue]',
+          'o_log [icon: storage]',
+        ]),
+        '}',
+        'step "Flow" {',
+        ...['user --> t_db', 'user --> t_db2', 't_db2 --> t_cache'].map((l) => `  animate ${l}`),
+        '  animate o_queue --> o_log',
+        ...['user --> o_db2', 'o_db2 --> o_cache', 'o_cache --> o_queue'].map(
+          (l) => `  animate ${l}`,
+        ),
+        '}',
+      ].join('\n'),
+    );
+    column(order, ['t_primary', 't_standby']);
+    // A copy that lacks a stage asks nothing of it: three stages of a pipeline in Primary stand in
+    // a row though DR, written like Primary, has no Gold.
+    const lacking = layoutOf(
+      [
+        'node src "Sources" [icon: users]',
+        'group prim "Primary" {',
+        zone('p_b', '', ['p_bj [icon: function]']),
+        zone('p_s', 'p_b', ['p_sj [icon: function]']),
+        zone('p_g', 'p_b', ['p_gj [icon: function]']),
+        '}',
+        'group dr like prim "DR" {',
+        zone('d_b', '', ['d_bj [icon: function]']),
+        zone('d_s', '', ['d_sj [icon: function]']),
+        '}',
+        'step "Load" {',
+        ...['src --> p_bj', 'p_bj --> p_sj', 'p_sj --> p_gj', 'src --> d_bj', 'd_bj --> d_sj'].map(
+          (l) => `  animate ${l}`,
+        ),
+        '}',
+      ].join('\n'),
+    );
+    const [pb, ps, pg] = ['p_b', 'p_s', 'p_g'].map((id) => lacking.groups[id]);
+    expect(pb && ps && pg).toBeTruthy();
+    if (pb && ps && pg) {
+      expect(pb.x + pb.width <= ps.x && ps.x + ps.width <= pg.x).toBe(true);
+      expect([ps.y, pg.y]).toEqual([pb.y, pb.y]);
+    }
+    // A copy that leads (written first, more parts) and writes the two the other way round: both
+    // piles stand in the order written in Tokyo, where the like is written.
+    const reversed = layoutOf(
+      [
+        'node user "User" [icon: users]',
+        'group osaka like tokyo "Osaka" {',
+        '  node olb "LB" [icon: lb]',
+        zone('o_b', '', [
+          'o_b_db [icon: database]',
+          'o_b_cache [icon: cache]',
+          'o_b_q [icon: queue]',
+        ]),
+        zone('o_a', '', ['o_a_db [icon: database]']),
+        '  node obk "Backup" [icon: storage]',
+        '}',
+        'group tokyo "Tokyo" {',
+        '  node tlb "LB" [icon: lb]',
+        zone('t_a', '', ['t_a_db [icon: database]']),
+        zone('t_b', 't_a', ['t_b_db [icon: database]', 't_b_cache [icon: cache]']),
+        '}',
+        'step "Flow" {',
+        ...['user --> tlb', 'tlb --> t_a_db', 'tlb --> t_b_db', 't_b_db --> t_b_cache'].map(
+          (l) => `  animate ${l}`,
+        ),
+        ...['user --> olb', 'olb --> o_a_db', 'olb --> o_b_db', 'o_b_db --> o_b_cache'].map(
+          (l) => `  animate ${l}`,
+        ),
+        '  animate o_b_cache --> o_b_q',
+        '  static o_b_q ..> obk',
+        '}',
+      ].join('\n'),
+    );
+    column(reversed, ['t_a', 't_b']);
+    column(reversed, ['o_a', 'o_b']);
+  });
+
   it('reads animate and code as their sections say', () => {
     // Code of whitespace only, as the language counts it, is empty; U+FEFF is not whitespace.
     const codeOf = (second: string) =>

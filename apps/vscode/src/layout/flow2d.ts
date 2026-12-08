@@ -302,6 +302,8 @@ function layoutWith(
     first();
     if (!late) {
       if (eng.stackLike()) eng.improveAll();
+      // Piles that the passes leave crossing one another are each made one run of their box.
+      if (eng.unstacked() > 0 && eng.stackRuns()) eng.improveAll();
       return;
     }
     eng.prm.likeOff = 0;

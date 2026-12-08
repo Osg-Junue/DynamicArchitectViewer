@@ -270,7 +270,7 @@ step "More" {
     expect(broken(dsl)).toEqual(NONE);
   });
 
-  it('counts two piles of one box that cannot both be columns, and a pile it cannot set in line', () => {
+  it('counts two piles of one box that cannot both be columns, and makes each one run of it', () => {
     const dsl = `
 node user "User" [icon: users]
 group a1 "A 1" {
@@ -312,6 +312,11 @@ step "Flow" {
     const layout = eng.finish();
     expect(likeBroken(document, layout).beside.length).toBeGreaterThan(0);
     expect(eng.misdrawn).toBeGreaterThan(0);
+    // each made one run of the box, in the order written: two such runs never cross
+    expect(eng.stackRuns()).toBe(true);
+    expect(eng.unstacked()).toBe(0);
+    eng.finish();
+    expect(eng.misdrawn).toBe(0);
     // the search itself keeps the two columns apart
     expect(likeBroken(document, computeLayout(document))).toEqual(NONE);
   });
