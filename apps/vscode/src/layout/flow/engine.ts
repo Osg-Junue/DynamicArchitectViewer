@@ -7,8 +7,9 @@
  * - The arrangement: `reindex` (the one way a box's two orders become places `pp`/`pm`),
  *   `partsOf` (which box of a copy stands for which of the head of its leaders), `setLayered`,
  *   `setVariant`, `flatten`, `keep` (note and bring back), `usePiece`, `rel`, `unstacked`,
- *   `crossed`, `stackLike` and `stackRuns` (groups written `like` that the search left beside one
- *   another, piles that cross), `liveColumns` (the piles that stand as the one column each is),
+ *   `leftRing`, `crossed`, `stackLike` and `stackRuns` (groups written `like` that the search left
+ *   beside one another, piles that cross or stand in a ring), `liveColumns` (the piles that stand
+ *   as the one column each is),
  *   `inside`, `alikePairs`, `hasPin`, `kidsOf`, `coreKids`, `boxesOf`, `setMembers`, `has`.
  * - Packing the fast way, from caches kept per box: `fillBoxes`, `setActive`, `verifyBoxes`,
  *   `updateX`, `rulesXFast` (with `tieColumns`: a pile packed as one column), `updateY`,
@@ -1644,42 +1645,92 @@ export class Engine {
   }
 
   /**
-   * Whether two piles of one box, each in order, cannot both be columns: each has a group that
-   * stands left of a group of the other. Each pair of them is in order, so nothing else tells.
+   * Which of the piles `lists` that stand in order (`ordered`), two of one box paired in `pairs`,
+   * cannot all be columns. A pile leads to another where one of its groups stands left of one of
+   * the other's: as columns it would stand left of the other. Piles that lead to one another,
+   * straight (two that cross) or round a ring of three or more, would each stand left of itself:
+   * their rules across would turn in a circle. Returns `reach`, with `reach[i * k + j]` 1 where
+   * pile i leads to pile j, straight or through others; undefined where no pile leads back to
+   * itself, as in every arrangement that keeps the rule.
    */
-  private crosses(
-    pi: readonly number[],
-    pj: readonly number[],
+  private leftRing(
+    lists: readonly (readonly number[])[],
+    pairs: ReadonlyArray<readonly [number, number]>,
+    ordered: ArrayLike<number | boolean>,
     present: (b: number) => boolean,
-  ): boolean {
-    if (!this.inOrder(pi, present) || !this.inOrder(pj, present)) return false;
-    let ij = false;
-    let ji = false;
-    for (const a of pi) {
-      if (!present(a)) continue;
-      for (const b of pj) {
-        if (!present(b)) continue;
-        const r = this.rel(a, b);
-        if (r === LEFT) ij = true;
-        else if (r === RIGHT) ji = true;
+  ): Uint8Array | undefined {
+    const k = lists.length;
+    const next: Array<number[] | undefined> = [];
+    const into = new Int32Array(k);
+    let leads = 0;
+    const lead = (from: number, to: number): void => {
+      const list = next[from];
+      if (list) list.push(to);
+      else next[from] = [to];
+      into[to] = (into[to] as number) + 1;
+      leads++;
+    };
+    for (const [i, j] of pairs) {
+      if (!ordered[i] || !ordered[j]) continue;
+      let ij = false;
+      let ji = false;
+      for (const a of lists[i] as readonly number[]) {
+        if (!present(a)) continue;
+        for (const b of lists[j] as readonly number[]) {
+          if (!present(b)) continue;
+          const r = this.rel(a, b);
+          if (r === LEFT) ij = true;
+          else if (r === RIGHT) ji = true;
+        }
+        if (ij && ji) break;
+      }
+      if (ij) lead(i, j);
+      if (ji) lead(j, i);
+    }
+    if (leads < 2) return undefined;
+    // piles that nothing leads to, taken away one by one: all go where none leads back to itself
+    const free: number[] = [];
+    for (let i = 0; i < k; i++) if (into[i] === 0) free.push(i);
+    for (let f = 0; f < free.length; f++) {
+      for (const j of next[free[f] as number] ?? []) {
+        into[j] = (into[j] as number) - 1;
+        if (into[j] === 0) free.push(j);
       }
     }
-    return ij && ji;
+    if (free.length === k) return undefined;
+    const reach = new Uint8Array(k * k);
+    for (let s = 0; s < k; s++) {
+      const stack = [...(next[s] ?? [])];
+      while (stack.length > 0) {
+        const v = stack.pop() as number;
+        if (reach[s * k + v]) continue;
+        reach[s * k + v] = 1;
+        for (const w of next[v] ?? []) stack.push(w);
+      }
+    }
+    return reach;
   }
 
-  /** How many pairs of piles of one box, among the boxes present, cannot both be columns. */
+  /**
+   * How many pairs of piles of one box, among the boxes present, cannot both be columns: they lead
+   * to one another (`leftRing`), straight or round a ring of piles.
+   */
   crossed(present: (b: number) => boolean): number {
+    if (this.pilePairs.length === 0) return 0;
+    const ordered = this.piles.map((p) => this.inOrder(p, present));
+    const reach = this.leftRing(this.piles, this.pilePairs, ordered, present);
+    if (!reach) return 0;
+    const k = this.piles.length;
     let count = 0;
-    for (const [i, j] of this.pilePairs) {
-      if (this.crosses(this.piles[i] as number[], this.piles[j] as number[], present)) count++;
-    }
+    for (const [i, j] of this.pilePairs) if (reach[i * k + j] && reach[j * k + i]) count++;
     return count;
   }
 
   /**
    * Which columns stand as one column in the arrangement at hand (`columnLive`), among the boxes
    * for which `present` holds: the members present stand one above the other in the order written,
-   * and no other column of the box keeps it from being one (`crosses`). Returns whether any does.
+   * and the column does not lead back to itself through other columns of the box (`leftRing`).
+   * Returns whether any does.
    */
   private liveColumns(present: (b: number) => boolean): boolean {
     const live = this.columnLive;
@@ -1689,19 +1740,18 @@ export class Engine {
       live[i] = present(c.box) && this.inOrder(c.members, present) ? 1 : 0;
       if (live[i]) any = true;
     }
-    if (!any) return false;
-    for (const [i, j] of this.columnPairs) {
-      if (!live[i] || !live[j]) continue;
-      const ci = this.columns[i] as Column;
-      const cj = this.columns[j] as Column;
-      if (this.crosses(ci.members, cj.members, present)) {
-        live[i] = 2;
-        live[j] = 2;
-      }
-    }
+    if (!any || this.columnPairs.length === 0) return any;
+    const reach = this.leftRing(
+      this.columns.map((c) => c.members),
+      this.columnPairs,
+      live,
+      present,
+    );
+    if (!reach) return true;
+    const k = this.columns.length;
     any = false;
-    for (let i = 0; i < live.length; i++) {
-      if (live[i] === 2) live[i] = 0;
+    for (let i = 0; i < k; i++) {
+      if (reach[i * k + i]) live[i] = 0;
       if (live[i]) any = true;
     }
     return any;
@@ -1899,8 +1949,8 @@ export class Engine {
   }
 
   /**
-   * Makes each pile that does not stand as one column (a pair out of order, or another pile of
-   * its box that keeps it from being one: `crosses`) one run of the box, in the order written,
+   * Makes each pile that does not stand as one column (a pair out of order, or other piles of its
+   * box that keep it from being one: `leftRing`) one run of the box, in the order written,
    * where its first member stands: every other child then stands on one side of the whole pile,
    * and two such runs never cross. A box laid in stages, and a copy, are left as they are.
    * Returns whether a group was moved.
@@ -1911,13 +1961,11 @@ export class Engine {
     const placed = new Set(this.boxesOf(0));
     const present = (b: number): boolean => placed.has(b);
     const runs = new Set<number>();
-    for (let i = 0; i < this.piles.length; i++) {
-      if (!this.inOrder(this.piles[i] as number[], present)) runs.add(i);
-    }
-    for (const [i, j] of this.pilePairs) {
-      if (!this.crosses(this.piles[i] as number[], this.piles[j] as number[], present)) continue;
-      runs.add(i);
-      runs.add(j);
+    const k = this.piles.length;
+    const ordered = this.piles.map((p) => this.inOrder(p, present));
+    const reach = this.leftRing(this.piles, this.pilePairs, ordered, present);
+    for (let i = 0; i < k; i++) {
+      if (!ordered[i] || reach?.[i * k + i]) runs.add(i);
     }
     let moved = false;
     for (const i of [...runs].sort((x, y) => x - y)) {
@@ -2334,14 +2382,15 @@ export class Engine {
    * rules of the arrangement: a line coming down into a group passes to the right of the group's
    * name, and a line between two boxes standing one above the other does not end to the left of
    * its start (the lines of the flow are asked first, then the static ones). A rule of the last
-   * kind that cannot hold together with the others is left out.
+   * kind that cannot hold together with the others is left out. `circle` where the variables made
+   * one (`pinRep`) turn the rules in a circle: the rules are then not worked out to the end.
    */
   rulesX(
     s: number,
     list: number[],
     repairGroups?: ReadonlySet<number>,
     pinRep?: Int32Array,
-  ): { cons: Cons; x: Float64Array } {
+  ): { cons: Cons; x: Float64Array; circle?: true } {
     const m = this.m;
     const c = this.consX(list, repairGroups);
     const lean = this.lean;
@@ -2567,6 +2616,7 @@ export class Engine {
           extra.length = 0;
         }
       }
+      let budget = pinRep ? 4 * (nv + 1) * (nv + c.tail.length + 1) : Number.POSITIVE_INFINITY;
       for (const ei of flow) {
         const e = m.edges[ei] as Edge;
         const a = rep(2 * e.u);
@@ -2584,7 +2634,10 @@ export class Engine {
         l.push(b);
         if ((x[b] as number) < (x[a] as number)) {
           x[b] = x[a] as number;
-          raise(b);
+          budget = raise(b, budget);
+          // Variables made one (`pinRep`: the columns of `finish`) whose rules across turn in a
+          // circle would be raised without end: `finish` solves again without the columns.
+          if (budget < 0) return { cons: c, x, circle: true };
         }
       }
     }
@@ -3566,16 +3619,19 @@ export class Engine {
    * Folds a single line of children into rows where the subtree of s then fits the screen better
    * than `over` and, with not fitting counted in, reads better than `plain`: into the number of
    * rows that does so best. Returns false, and changes nothing, when no number of rows will do.
+   * A box that follows g outside the subtree of s is folded with it: the groups written `like` in
+   * it that its fold leaves out of their column count as well (`apartInFollowers`).
    */
   foldToFit(g: number, s: number, over: number, plain: number): boolean {
     const was = this.orient[g] as number;
     const stages = (this.ranks[g] as number[][]).length;
+    const followers = this.followersOutside(g, s);
     let code = -1;
-    let least = plain + this.prm.fit * over;
+    let least = plain + this.apartInFollowers(followers) + this.prm.fit * over;
     for (let k = 1; k <= Math.min(stages, 12); k++) {
       this.orient[g] = k === 1 ? 0 : k;
       this.setLayered(g);
-      const cost = this.evaluate(s);
+      const cost = this.evaluate(s) + this.apartInFollowers(followers);
       const o = this.over(s);
       if (o < over - 1e-6 && cost + this.prm.fit * o < least - 1e-6) {
         least = cost + this.prm.fit * o;
@@ -3585,6 +3641,41 @@ export class Engine {
     this.orient[g] = code >= 0 ? code : was;
     this.setLayered(g);
     return code >= 0;
+  }
+
+  /**
+   * The boxes that take their arrangement from g, also by way of others (`reindex`), outside the
+   * subtree of s and holding groups written `like` one another; undefined where there are none.
+   */
+  private followersOutside(g: number, s: number): Set<number> | undefined {
+    if (this.alike.length === 0 || !this.m.followers.has(g)) return undefined;
+    const out = new Set<number>();
+    const todo = [g];
+    while (todo.length > 0) {
+      for (const f of this.m.followers.get(todo.pop() as number) ?? []) {
+        if (out.has(f.target)) continue;
+        out.add(f.target);
+        todo.push(f.target);
+      }
+    }
+    for (const b of out) if (this.inside(b, s)) out.delete(b);
+    const parent = this.m.parent;
+    return this.alike.some(([a]) => out.has(parent[a] as number)) ? out : undefined;
+  }
+
+  /**
+   * What breaking the rule of groups written `like` costs in the boxes `inside` (`cost`, which
+   * sees only the subtree it judges): pairs that do not stand one above the other, and pairs of
+   * piles that cannot both be columns.
+   */
+  private apartInFollowers(inside: Set<number> | undefined): number {
+    const prm = this.prm;
+    if (!inside || prm.likeOff > 0 || prm.likeStack <= 0) return 0;
+    const parent = this.m.parent;
+    const present = (b: number): boolean => inside.has(parent[b] as number);
+    let apart = 0;
+    for (const [a, b] of this.alike) if (present(a) && this.rel(a, b) !== ABOVE) apart++;
+    return prm.likeStack * (apart + this.crossed(present));
   }
 
   /**
@@ -4536,7 +4627,8 @@ export class Engine {
    * How many times the finished rectangles break the rule of groups written `like`, whatever the
    * ties of `finish` were meant to make: a pair written `like` not drawn at one size, or with a
    * part of the copy elsewhere in it than its counterpart in the original; a pair that is to stand
-   * one above the other and does, but not in one column (a pair out of order is `unstacked`).
+   * one above the other and does, but not in one column (a pair out of order is `unstacked`). A
+   * group drawn with no size (rules that could not be solved) is drawn like no other.
    */
   private misdrawnAlike(
     left: Float64Array,
@@ -4546,13 +4638,14 @@ export class Engine {
   ): number {
     const m = this.m;
     const near = (x: number, y: number): boolean => Math.abs(x - y) < 0.5;
+    const w = (g: number): number => (right[g] as number) - (left[g] as number);
+    const h = (g: number): number => (bottom[g] as number) - (top[g] as number);
+    const drawn = (g: number): boolean => w(g) >= 0.5 && h(g) >= 0.5;
     let broken = 0;
     for (const tp of m.twinPairs) {
       const { a, b } = tp;
       if (!tp.written || !this.has(a) || !this.has(b)) continue;
-      const w = (g: number): number => (right[g] as number) - (left[g] as number);
-      const h = (g: number): number => (bottom[g] as number) - (top[g] as number);
-      let same = near(w(a), w(b)) && near(h(a), h(b));
+      let same = drawn(a) && drawn(b) && near(w(a), w(b)) && near(h(a), h(b));
       const walk = (ga: number, gb: number): void => {
         const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
         if (!entry) return;
@@ -4581,7 +4674,10 @@ export class Engine {
     for (const [a, b] of this.alike) {
       if (!this.has(a) || !this.has(b) || this.rel(a, b) !== ABOVE) continue;
       const inColumn =
-        near(left[a] as number, left[b] as number) && near(right[a] as number, right[b] as number);
+        drawn(a) &&
+        drawn(b) &&
+        near(left[a] as number, left[b] as number) &&
+        near(right[a] as number, right[b] as number);
       if (!inColumn || (bottom[a] as number) > (top[b] as number) + 0.5) broken++;
     }
     return broken;
@@ -4658,6 +4754,7 @@ export class Engine {
 
     const solveOnce = (
       repairGroups?: ReadonlySet<number>,
+      noColumns = false,
     ): {
       left: Float64Array;
       right: Float64Array;
@@ -4686,7 +4783,7 @@ export class Engine {
         }
       }
       // Each pile that stands as one column is one: its variables across are one from the start.
-      const rep = this.columnRep(pinRep);
+      const rep = noColumns ? pinRep : this.columnRep(pinRep);
       let ancX = rep ? rep.slice() : self();
       let offX = new Float64Array(2 * n);
       let ancY = self();
@@ -4696,7 +4793,9 @@ export class Engine {
       const top = new Float64Array(n);
       const bottom = new Float64Array(n);
       this.withLabels = true;
-      const cx = this.rulesX(0, list, repairGroups, rep).cons;
+      const rx = this.rulesX(0, list, repairGroups, rep);
+      if (rx.circle && !noColumns && rep !== pinRep) return solveOnce(repairGroups, true);
+      const cx = rx.cons;
       /** rulesX has marked the lines that turn from the end of a row to the start of the next. */
       const turnStamp = this.sweepStamp;
       /** The soft rules of cx that were given up for groups drawn alike. */
@@ -4853,7 +4952,11 @@ export class Engine {
         }
         return true;
       };
-      solveBoth(ancX, offX, ancY, offY);
+      // Columns that `liveColumns` let through and whose rules turn in a circle all the same would
+      // leave every rectangle at the origin with no size: drawn without the columns instead.
+      if (!solveBoth(ancX, offX, ancY, offY) && !noColumns && rep !== pinRep) {
+        return solveOnce(repairGroups, true);
+      }
 
       /**
        * Tries `hold` again with soft rules given up for groups written `like` one another: a line

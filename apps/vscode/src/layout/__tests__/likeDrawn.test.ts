@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { buildModel, DEFAULT_FLOW_PARAMS, Engine } from '../flow2d';
-import { computeLayout } from '../index';
+import { buildModel, computeFlowLayout, DEFAULT_FLOW_PARAMS, Engine } from '../flow2d';
+import { computeLayout, type Layout } from '../index';
 import { likeBroken } from './drawnAlike';
 
 /** Lays a diagram out and states the rules of `like` on its rectangles (`likeBroken`). */
@@ -10,6 +10,12 @@ function broken(dsl: string): ReturnType<typeof likeBroken> {
   expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
   return likeBroken(document, computeLayout(document));
 }
+
+/** The groups and nodes of a layout drawn with no width or no height. */
+const unsized = (layout: Layout): string[] =>
+  Object.entries({ ...layout.groups, ...layout.nodes })
+    .filter(([, r]) => r.width < 0.5 || r.height < 0.5)
+    .map(([id]) => id);
 
 const NONE = { notAlike: [], apart: [], beside: [] };
 
@@ -319,6 +325,236 @@ step "Flow" {
     expect(eng.misdrawn).toBe(0);
     // the search itself keeps the two columns apart
     expect(likeBroken(document, computeLayout(document))).toEqual(NONE);
+  });
+
+  // Three piles of one box, each pair standing one way only: d1 left of q0, q1 left of w0, w1 left
+  // of d0. As columns each would stand left of itself. Only two piles that cross were seen: the
+  // three columns were made one each, the rules across turned in a circle, and every rectangle
+  // was left at the origin with no size, counted as drawn alike.
+  const ring = `
+node user "User" [icon: users]
+group box "Box" {
+  group d0 "D 0" {
+    node d0_n "d0" [icon: database]
+  }
+  group d1 like d0 "D 1" {
+    node d1_n "d1" [icon: database]
+  }
+  group q0 "Q 0" {
+    node q0_n "q0" [icon: queue]
+  }
+  group q1 like q0 "Q 1" {
+    node q1_n "q1" [icon: queue]
+  }
+  group w0 "W 0" {
+    node w0_n "w0" [icon: server]
+  }
+  group w1 like w0 "W 1" {
+    node w1_n "w1" [icon: server]
+  }
+}
+step "Flow" {
+  animate user --> d0_n
+  animate user --> q0_n
+  animate user --> w0_n
+  animate d1_n --> q1_n
+  animate q1_n --> w0_n
+  animate w0_n --> d1_n
+}
+`;
+
+  /** The engine of `ring`, its box arranged by hand with the three piles in a ring. */
+  const inRing = (): Engine => {
+    const model = buildModel(parse(ring).document, DEFAULT_FLOW_PARAMS);
+    const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
+    eng.arrangeAll();
+    const box = model.ids.indexOf('box');
+    const order = (ids: string): number[] => ids.split(' ').map((id) => model.ids.indexOf(id));
+    eng.P[box] = order('q0 d0 d1 w0 w1 q1');
+    eng.M[box] = order('w1 q1 d1 w0 q0 d0');
+    eng.reindex(box);
+    return eng;
+  };
+
+  it('counts three piles of one box that stand in a ring, and makes each one run of it', () => {
+    const eng = inRing();
+    expect(eng.unstacked()).toBe(3);
+    const layout = eng.finish();
+    expect(unsized(layout)).toEqual([]);
+    expect(eng.misdrawn).toBeGreaterThan(0);
+    expect(eng.stackRuns()).toBe(true);
+    expect(eng.unstacked()).toBe(0);
+    expect(unsized(eng.finish())).toEqual([]);
+    expect(eng.misdrawn).toBe(0);
+  });
+
+  it('draws every box with a size where columns turn in a circle all the same', () => {
+    // A defect that lets every column through: the rules across turn in a circle. The boxes are
+    // drawn without the columns, and the rule is counted broken.
+    const eng = inRing();
+    const inner = eng as unknown as { columnLive: Uint8Array; liveColumns: () => boolean };
+    inner.liveColumns = () => {
+      inner.columnLive.fill(1);
+      return true;
+    };
+    expect(unsized(eng.finish())).toEqual([]);
+    expect(eng.misdrawn).toBeGreaterThan(0);
+  });
+
+  it('counts no group drawn with no size as drawn alike or in a column', () => {
+    const eng = inRing();
+    eng.stackRuns();
+    eng.finish();
+    expect(eng.misdrawn).toBe(0);
+    const none = new Float64Array(eng.m.n);
+    const inner = eng as unknown as {
+      misdrawnAlike: (l: Float64Array, r: Float64Array, t: Float64Array, b: Float64Array) => number;
+    };
+    // three copies not drawn alike, three pairs not in one column
+    expect(inner.misdrawnAlike(none, none, none, none)).toBe(6);
+  });
+
+  it('draws a picture where columns in a circle meet the rules of the flow', () => {
+    // A defect that lets every pile through (`leftRing` blind): the columns of c0 cross. The rules
+    // of the flow were raised round their circle without end, before the first solve could fail:
+    // an error after seconds. The boxes are drawn without the columns instead.
+    const dsl = `
+group c0 "c0" {
+  group a0 "A0" {
+  }
+  group a1 like a0 "A1" {
+    node n9 "n9" [icon: function]
+  }
+  group b0 "B0" {
+  }
+  group b1 like b0 "B1" {
+    node n12 "n12" [icon: storage]
+    node n13 "n13" [icon: server]
+  }
+}
+group d0 "d0" {
+  group e0 "E0" {
+  }
+  group e1 like e0 "E1" {
+    node n20 "n20" [icon: queue]
+  }
+  group f0 "F0" {
+  }
+  group f1 like f0 "F1" {
+  }
+}
+step "S0" {
+  animate n13 --> n9
+  animate n20 --> n12
+}
+`;
+    const inner = Engine.prototype as unknown as { leftRing: () => undefined };
+    const keep = inner.leftRing;
+    inner.leftRing = () => undefined;
+    try {
+      const stats: { unstacked?: number } = {};
+      const layout = computeFlowLayout(parse(dsl).document, {}, stats);
+      expect(unsized(layout)).toEqual([]);
+      expect(stats.unstacked).toBeGreaterThan(0);
+    } finally {
+      inner.leftRing = keep;
+    }
+  });
+
+  it.each([
+    ['three piles of one box', ring],
+    [
+      'piles in a box and in its copy',
+      `
+node user "User" [icon: users]
+group c0 "Cloud" {
+  group ag0 "Zone 1" {
+    node an0 "an0" [icon: storage]
+    node an1 "an1" [icon: database]
+    group ag1 "Inner" {
+      node an2 "an2" [icon: cache]
+    }
+  }
+  group ag2 like ag0 "Zone 2" {
+    node an3 "an3" [icon: storage]
+    node an4 "an4" [icon: database]
+    group ag3 "Inner" {
+      node an5 "an5" [icon: cache]
+    }
+  }
+  group ag4 "Tier 1" {
+    node an6 "an6" [icon: lb]
+    node an7 "an7" [icon: database]
+    node an8 "an8" [icon: monitor]
+  }
+  group ag5 like ag4 "Tier 2" {
+    node an9 "an9" [icon: lb]
+  }
+  group ag6 "Cell 1" {
+    node an12 "an12" [icon: storage]
+    node an13 "an13" [icon: cache]
+    node an14 "an14" [icon: cache]
+  }
+  group ag7 like ag6 "Cell 2" {
+    node an15 "an15" [icon: storage]
+  }
+  node an18 "an18" [icon: database]
+}
+group c1 like c0 "Cloud 2" {
+  group bg0 "Zone 1" {
+    node bn0 "bn0" [icon: function]
+  }
+  group bg2 "Zone 2" {
+    node bn4 "bn4" [icon: function]
+    node bn5 "bn5" [icon: monitor]
+    group bg3 "Inner" {
+      node bn7 "bn7" [icon: cache]
+    }
+  }
+  group bg4 "Tier 1" {
+    node bn8 "bn8" [icon: queue]
+    node bn9 "bn9" [icon: lb]
+  }
+  group bg5 "Tier 2" {
+    node bn10 "bn10" [icon: queue]
+    node bn11 "bn11" [icon: lb]
+  }
+  group bg6 "Tier 3" {
+    node bn12 "bn12" [icon: queue]
+    node bn13 "bn13" [icon: lb]
+  }
+}
+step "Flow" {
+  animate user --> an0
+  animate an0 --> an1
+  static an1 ..> an2
+  animate user --> an6
+  animate an6 --> an7
+  animate an7 --> an8
+  animate user --> an9
+  animate user --> an12
+  animate an12 --> an13
+  animate user --> an15
+  static an4 ..> an9
+  animate an5 --> an18
+  animate an8 --> an18
+  animate an14 --> an18
+  animate user --> bn0
+  animate user --> bn4
+  animate user --> bn10
+  animate user --> bn12
+}
+`,
+    ],
+  ])('keeps piles out of a ring of columns: %s', (_name, dsl) => {
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(unsized(layout)).toEqual([]);
+    expect(likeBroken(document, layout)).toEqual(NONE);
+    // the search packs no column that the caches would find in a ring
+    expect(computeFlowLayout(document, {}, undefined, { verifyCaches: true })).toEqual(
+      computeFlowLayout(document),
+    );
   });
 });
 

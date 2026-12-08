@@ -59,7 +59,8 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
 /**
  * Lays the diagram out for its lines alone. Only where that picture does not fit the screen is it
  * laid out again with boxes folded into rows, read like the lines of a text, wherever a box or the
- * whole then fits better. The folded picture is taken if it fits the screen better.
+ * whole then fits better. The folded picture is taken if it fits the screen better and keeps the
+ * rule of groups written `like` (below) no less.
  *
  * Where sibling groups are copies of one another at the same stage of the flow, the diagram is
  * laid out a second time with the copies one above the other; where groups drawn alike share a
@@ -106,7 +107,11 @@ export function computeFlowLayout(
     }
     const folded: FlowLayoutStats = {};
     const fitted = layoutOnce(p, folded, Boolean(others), model, options);
-    if (over(fitted.layout) >= over(plain.layout) - 1e-6) {
+    // Folding is for the screen's sake: it never breaks the rule of groups written `like` more often.
+    if (
+      (folded.unstacked ?? 0) > (into.unstacked ?? 0) ||
+      over(fitted.layout) >= over(plain.layout) - 1e-6
+    ) {
       if (others) plain.collectOthers(others);
       return { layout: plain.layout, repair: plain.repair };
     }
