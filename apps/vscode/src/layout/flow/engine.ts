@@ -62,7 +62,7 @@ import {
   rectRecord,
   zoneNeededWidth,
 } from '../metrics';
-import { topPieces } from './alike';
+import { type TwinPair, topPieces } from './alike';
 import type { Edge, Model } from './model';
 import { networkSimplex } from './networkSimplex';
 import {
@@ -4636,9 +4636,30 @@ export class Engine {
       for (let x = b; x > 0; x = m.parent[x] as number) d++;
       return d;
     };
-    const tie = (anc: Int32Array, off: Float64Array, v: number, base: number, d: number): void => {
-      anc[v] = anc[base] as number;
-      off[v] = (off[base] as number) + d;
+    /**
+     * Sets v at distance d from base, with everything that already stands at a fixed distance from
+     * v: false, and nothing changed, where v already stands at another distance from base. Each
+     * variable hangs on an anchor that hangs on none (`anc[anc[v]] === anc[v]`), so a tie never
+     * loosens one made before.
+     */
+    const tie = (
+      anc: Int32Array,
+      off: Float64Array,
+      v: number,
+      base: number,
+      d: number,
+    ): boolean => {
+      const from = anc[v] as number;
+      const to = anc[base] as number;
+      const want = (off[base] as number) + d;
+      if (from === to) return Math.abs((off[v] as number) - want) < 1e-6;
+      const shift = want - (off[v] as number);
+      for (let x = 0; x < anc.length; x++) {
+        if (anc[x] !== from) continue;
+        anc[x] = to;
+        off[x] = (off[x] as number) + shift;
+      }
+      return true;
     };
 
     const solveOnce = (
@@ -4687,18 +4708,24 @@ export class Engine {
       /** The soft rules of cx that were given up for groups drawn alike. */
       const dropped = new Uint8Array(cx.tail.length);
       /** anchor[v], off[v]: variable v stands at a fixed distance from another variable. */
-      /** anchor[v], off[v]: variable v stands at a fixed distance from another variable. */
+      /**
+       * The positions under the rules of c, with each variable v at `off[v]` from `anchor[v]`.
+       * Where `yielded` is given, a soft rule both of whose ends hang on one anchor and that does
+       * not hold there is left out and noted in it: the ties of groups written `like` come first.
+       */
       const run = (
         c: Cons,
         vertical: boolean,
         anchor: Int32Array,
         off: Float64Array,
+        yielded?: number[],
       ): Float64Array | null => {
         const tail: number[] = [];
         const head: number[] = [];
         const len: number[] = [];
         const weight: number[] = [];
         let broken = false;
+        let rule = -1;
         const push = (t: number, h: number, l: number, w: number): void => {
           const at = t < 2 * n ? (anchor[t] as number) : t;
           const ah = h < 2 * n ? (anchor[h] as number) : h;
@@ -4707,8 +4734,13 @@ export class Engine {
             if (
               (h < 2 * n ? (off[h] as number) : 0) - (t < 2 * n ? (off[t] as number) : 0) <
               l - 1e-6
-            )
+            ) {
+              if (yielded && rule >= 0 && c.soft[rule]) {
+                yielded.push(rule);
+                return;
+              }
               broken = true;
+            }
             return;
           }
           tail.push(at);
@@ -4718,6 +4750,7 @@ export class Engine {
         };
         for (let e = 0; e < c.tail.length; e++) {
           if (c.soft[e] && dropped[e]) continue;
+          rule = e;
           const w = c.extent[e]
             ? !vertical && foldedBox[(c.tail[e] as number) >> 1]
               ? WFOLD
@@ -4729,6 +4762,7 @@ export class Engine {
               : 0;
           push(c.tail[e] as number, c.head[e] as number, c.len[e] as number, w);
         }
+        rule = -1;
         let aux = 2 * n;
         for (let ei = 0; ei < m.edges.length; ei++) {
           const e = m.edges[ei] as Edge;
@@ -4784,9 +4818,11 @@ export class Engine {
               if (indeg[y] === 0) q.push(y);
             }
           }
-          if (q.length < nv) return null;
+          // Groups written `like` are rigid: rules may turn in a circle no longer than 0 there.
+          if (q.length < nv && !yielded) return null;
         }
         const x = networkSimplex(nv, t2, h2, len, weight, 4 * nv + 200);
+        if (!x) return null;
         const out = new Float64Array(2 * n);
         for (let v = 0; v < 2 * n; v++) {
           const av = anchor[v] as number;
@@ -4802,8 +4838,9 @@ export class Engine {
         oX: Float64Array,
         aY: Int32Array,
         oY: Float64Array,
+        yielded?: number[],
       ): boolean => {
-        const x = run(cx, false, aX, oX);
+        const x = run(cx, false, aX, oX, yielded);
         if (!x) return false;
         const l2 = new Float64Array(n);
         const r2 = new Float64Array(n);
@@ -4855,12 +4892,68 @@ export class Engine {
         }
         return { held: false, given };
       };
-      // Groups built the same way: the follower takes the inside of its leader, deepest pairs first.
-      const pairs = m.twinPairs
+      // Groups built the same way: both take the inside of the box at the head of the leaders of
+      // the one that leads (`partsOf`), which every group drawn like them takes. Deepest pairs
+      // first, and a pair with a group inside a group of another pair, or inside the box whose
+      // inside that pair takes, before that pair: the inside it gives is then the same already.
+      const byDepth = m.twinPairs
         .filter((tp) => this.has(tp.a) && this.has(tp.b))
         .sort((p, q) => depthOf(q.a) - depthOf(p.a));
+      const insides = new Map<TwinPair, { root: number; parts: Array<[number, number, number]> }>();
+      for (const tp of byDepth) {
+        const pa = this.partsOf(tp.a);
+        const pb = this.partsOf(tp.b);
+        const root = pa.root === pb.root ? pa.root : tp.a;
+        /** [a box of root, the box of a and the box of b that stand for it (-1: none)] */
+        const parts: Array<[number, number, number]> = [];
+        if (root === tp.a) {
+          const walk = (ga: number, gb: number): void => {
+            const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
+            if (!entry) return;
+            for (const ka of m.kids[ga] as number[]) {
+              const kb = entry.map.get(ka) ?? -1;
+              parts.push([ka, ka, kb]);
+              if (m.isGroup[ka] && kb >= 0) walk(ka, kb);
+            }
+          };
+          walk(tp.a, tp.b);
+        } else {
+          const walk = (g: number): void => {
+            for (const k of m.kids[g] as number[]) {
+              parts.push([k, pa.parts.get(k) ?? -1, pb.parts.get(k) ?? -1]);
+              if (m.isGroup[k]) walk(k);
+            }
+          };
+          walk(root);
+        }
+        insides.set(tp, { root, parts });
+      }
+      const within = (p: TwinPair, q: TwinPair): boolean => {
+        const outer = [q.a, q.b, (insides.get(q) as { root: number }).root];
+        return [p.a, p.b].some((x) => outer.some((y) => x !== y && this.inside(x, y)));
+      };
+      const pairs: TwinPair[] = [];
+      {
+        const done = new Uint8Array(byDepth.length);
+        while (pairs.length < byDepth.length) {
+          let next = -1;
+          for (let i = 0; i < byDepth.length && next < 0; i++) {
+            if (done[i]) continue;
+            const q = byDepth[i] as TwinPair;
+            if (byDepth.every((p, j) => done[j] || j === i || !within(p, q))) next = i;
+          }
+          // groups that stand inside one another both ways round cannot be: in depth order then
+          if (next < 0) next = done.indexOf(0);
+          done[next] = 1;
+          pairs.push(byDepth[next] as TwinPair);
+        }
+      }
       const piled = new Set(this.alike.map(([a, b]) => Math.min(a, b) * n + Math.max(a, b)));
       for (const tp of pairs) {
+        const { root, parts } = insides.get(tp) as {
+          root: number;
+          parts: Array<[number, number, number]>;
+        };
         const attempt = (align: boolean): boolean => {
           const aX = ancX.slice();
           const oX = offX.slice();
@@ -4868,43 +4961,63 @@ export class Engine {
           const oY = offY.slice();
           const r = tp.siblings ? this.rel(tp.a, tp.b) : LEFT;
           const stacked = r === ABOVE || r === BELOW;
+          let ok = true;
           // The frames of sibling twins line up: one above the other, or side by side. A pile
           // stands in line as the one column it is where it can (`columnRep`), and nowhere else.
           if (align && tp.siblings && !piled.has(Math.min(tp.a, tp.b) * n + Math.max(tp.a, tp.b))) {
-            if (stacked) tie(aX, oX, 2 * tp.b, 2 * tp.a, 0);
-            else tie(aY, oY, 2 * tp.b, 2 * tp.a, 0);
+            if (stacked) ok &&= tie(aX, oX, 2 * tp.b, 2 * tp.a, 0);
+            else ok &&= tie(aY, oY, 2 * tp.b, 2 * tp.a, 0);
           }
-          const w = (right[tp.a] as number) - (left[tp.a] as number);
-          const h = (bottom[tp.a] as number) - (top[tp.a] as number);
-          tie(aX, oX, 2 * tp.a + 1, 2 * tp.a, w);
-          tie(aX, oX, 2 * tp.b + 1, 2 * tp.b, w);
-          tie(aY, oY, 2 * tp.a + 1, 2 * tp.a, h);
-          tie(aY, oY, 2 * tp.b + 1, 2 * tp.b, h);
-          // box (inside base) takes the place that `from` has inside the leader
+          const w = (right[root] as number) - (left[root] as number);
+          const h = (bottom[root] as number) - (top[root] as number);
+          for (const g of root === tp.a ? [tp.a, tp.b] : [root, tp.a, tp.b]) {
+            ok &&= tie(aX, oX, 2 * g + 1, 2 * g, w);
+            ok &&= tie(aY, oY, 2 * g + 1, 2 * g, h);
+          }
+          // box (inside base) takes the place that `from` has inside the root
           const fix = (box: number, base: number, from: number): void => {
-            tie(aX, oX, 2 * box, 2 * base, (left[from] as number) - (left[tp.a] as number));
-            tie(aX, oX, 2 * box + 1, 2 * base, (right[from] as number) - (left[tp.a] as number));
-            tie(aY, oY, 2 * box, 2 * base, (top[from] as number) - (top[tp.a] as number));
-            tie(aY, oY, 2 * box + 1, 2 * base, (bottom[from] as number) - (top[tp.a] as number));
+            const dx = (left[from] as number) - (left[root] as number);
+            const dy = (top[from] as number) - (top[root] as number);
+            ok &&= tie(aX, oX, 2 * box, 2 * base, dx);
+            ok &&= tie(
+              aX,
+              oX,
+              2 * box + 1,
+              2 * base,
+              (right[from] as number) - (left[root] as number),
+            );
+            ok &&= tie(aY, oY, 2 * box, 2 * base, dy);
+            ok &&= tie(
+              aY,
+              oY,
+              2 * box + 1,
+              2 * base,
+              (bottom[from] as number) - (top[root] as number),
+            );
           };
-          const walk = (ga: number, gb: number): void => {
-            const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
-            if (!entry) return;
-            for (const ka of m.kids[ga] as number[]) {
-              const kb = entry.map.get(ka) as number;
-              fix(ka, tp.a, ka);
-              fix(kb, tp.b, ka);
-              if (m.isGroup[ka]) walk(ka, kb);
-            }
-          };
-          walk(tp.a, tp.b);
-          if (!solveBoth(aX, oX, aY, oY)) return false;
+          for (const [k, ka, kb] of parts) {
+            if (root !== tp.a) fix(k, root, k);
+            if (ka >= 0) fix(ka, tp.a, k);
+            if (kb >= 0) fix(kb, tp.b, k);
+          }
+          // A line inside the two that its ends' places in the root's inside point back keeps
+          // no rule: the groups written `like` are drawn as one.
+          const yielded: number[] = [];
+          if (!ok || !solveBoth(aX, oX, aY, oY, tp.written ? yielded : undefined)) return false;
+          for (const e of yielded) dropped[e] = 1;
           ancX = aX;
           offX = oX;
           ancY = aY;
           offY = oY;
           return true;
         };
+        if (tp.written) {
+          // A pile stands in line as the one column it is (`columnRep`); the frames of other
+          // groups written `like` line up where they can, and are made the same in any case.
+          if (attempt(true) || attempt(false)) continue;
+          giveUpFor(tp.a, tp.b, true, () => attempt(false));
+          continue;
+        }
         if (!attempt(true)) {
           const { held, given } = giveUpFor(tp.a, tp.b, tp.written, () => attempt(true));
           // Not in line: where the two are to stand one above the other, the rule is broken, and
@@ -4986,7 +5099,10 @@ export class Engine {
     this.setMembers(list);
     this.copyMaps = [];
     for (const tp of m.twinPairs) {
-      if (!tp.written || !this.has(tp.a) || !this.has(tp.b)) continue;
+      // twins too where one of them is drawn like another: the head of its leaders then asks
+      // what every copy asks
+      const kin = tp.written || m.inLike[tp.a] === 1 || m.inLike[tp.b] === 1;
+      if (!kin || !this.has(tp.a) || !this.has(tp.b)) continue;
       const map = new Map<number, number>([[tp.b, tp.a]]);
       const walk = (ga: number, gb: number): void => {
         const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);

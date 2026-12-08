@@ -654,23 +654,48 @@ export function shareRoom(
   growLeaders(boxes, alike, room);
 }
 
-/** Groups drawn alike share the room their names ask for, so that their frames can be the same. */
+/**
+ * Groups drawn alike share the room their names ask for, so that their frames can be the same:
+ * each leader with its followers. Where a `like` is written among them, every group drawn like
+ * the head of their leaders shares it, however they follow one another: that one's inside is
+ * the one they all take (`Engine.finish`).
+ */
 function shareNameRoom(followers: Alike['followers'], room: Room): void {
   const { titleEnd, minW } = room;
+  const leadOf = new Map<number, number>();
+  for (const [a, list] of followers) for (const f of list) leadOf.set(f.target, a);
+  const rootOf = (b: number): number => {
+    let x = b;
+    for (let up = leadOf.get(x); up !== undefined; up = leadOf.get(x)) x = up;
+    return x;
+  };
+  const classes = new Map<number, { members: number[]; written: boolean }>();
   for (const [a, list] of followers) {
-    let end = titleEnd[a] as number;
-    let wide = minW[a] as number;
+    const root = rootOf(a);
+    const cls = classes.get(root) ?? { members: [root], written: false };
     for (const f of list) {
-      end = Math.max(end, titleEnd[f.target] as number);
-      wide = Math.max(wide, minW[f.target] as number);
+      cls.members.push(f.target);
+      if (f.written) cls.written = true;
     }
-    titleEnd[a] = end;
-    minW[a] = wide;
-    for (const f of list) {
-      titleEnd[f.target] = end;
-      minW[f.target] = wide;
-    }
+    classes.set(root, cls);
   }
+  const share = (members: readonly number[]): void => {
+    let end = Number.NEGATIVE_INFINITY;
+    let wide = Number.NEGATIVE_INFINITY;
+    for (const b of members) {
+      end = Math.max(end, titleEnd[b] as number);
+      wide = Math.max(wide, minW[b] as number);
+    }
+    for (const b of members) {
+      titleEnd[b] = end;
+      minW[b] = wide;
+    }
+  };
+  for (const [a, list] of followers) {
+    if (!(classes.get(rootOf(a)) as { written: boolean }).written)
+      share([a, ...list.map((f) => f.target)]);
+  }
+  for (const cls of classes.values()) if (cls.written) share(cls.members);
 }
 
 /**
