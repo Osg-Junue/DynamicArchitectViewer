@@ -30,6 +30,7 @@ import {
   roundRect,
   SAMPLE_MS,
   type StepSlot,
+  type Timing,
   withAttrs,
 } from './svgClock';
 
@@ -40,11 +41,17 @@ const activeLabelAttrs = (color: string) => ({
 
 /**
  * Does over time what the preview's player does for the running phase: shows its flows, bolds its
- * rail labels, lights its numbered stop and outlines the zones it moves between.
+ * rail labels, lights its numbered stop and outlines the zones it moves between. When each of
+ * those is shown goes in `timing`.
  */
-export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock): void {
+export function animateHighlights(scene: VElement, step: StepSlot, timing: Timing): void {
   const { phases, view } = step;
   if (phases.length === 0) return;
+  // Written down, not animated yet: the scenes of all the steps are merged first (`shareScenes`).
+  const showDuring = <T extends VElement>(el: T, intervals: readonly Interval[]): T => {
+    timing.set(el, intervals);
+    return el;
+  };
   const colors = phases.map((phase) => flowColors(phase.packets));
   const span: Interval = [step.start, step.end];
   const during = (phase: PhaseSlot): Interval => [phase.start, phase.end];
@@ -63,7 +70,7 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
       if (!isElement(flow)) return [];
       const byColor = edgeIntervalsByColor(String(flow.attrs['data-edge']));
       return [...byColor].map(([color, intervals]) =>
-        clock.showDuring(withAttrs(flow, { stroke: paint(color) }), intervals),
+        showDuring(withAttrs(flow, { stroke: paint(color) }), intervals),
       );
     });
   }
@@ -73,9 +80,9 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
     if (!isElement(label) || !isElement(text) || text.attrs['data-edge'] === undefined) continue;
     const byColor = edgeIntervalsByColor(String(text.attrs['data-edge']));
     label.children = [
-      clock.showDuring(withAttrs(text, {}), complement([...byColor.values()].flat(), span)),
+      showDuring(withAttrs(text, {}), complement([...byColor.values()].flat(), span)),
       ...[...byColor].map(([color, intervals]) =>
-        clock.showDuring(withAttrs(text, activeLabelAttrs(color)), intervals),
+        showDuring(withAttrs(text, activeLabelAttrs(color)), intervals),
       ),
     ];
   }
@@ -95,8 +102,8 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
         return withAttrs(child, { fill: String(stop.attrs['data-active-text']) });
       });
       return [
-        clock.showDuring(withAttrs(stop, {}), complement([during(phase)], span)),
-        clock.showDuring(current, [during(phase)]),
+        showDuring(withAttrs(stop, {}), complement([during(phase)], span)),
+        showDuring(current, [during(phase)]),
       ];
     });
   }
@@ -151,7 +158,7 @@ export function animateHighlights(scene: VElement, step: StepSlot, clock: Clock)
               ...(dash !== undefined ? { 'stroke-dasharray': dash } : {}),
               'vector-effect': 'non-scaling-stroke',
             });
-      groups.children.push(clock.showDuring(outlineEl, intervals));
+      groups.children.push(showDuring(outlineEl, intervals));
     }
   }
 }

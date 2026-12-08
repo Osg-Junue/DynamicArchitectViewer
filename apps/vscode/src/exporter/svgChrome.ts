@@ -149,16 +149,23 @@ export function timeline(
         },
         String(i + 1).padStart(2, '0'),
       ),
-      clock.showDuring(
-        h('rect', {
-          x: num(x),
-          y: fillY,
-          width: num(width),
-          height: 3,
-          fill: THEME_COLOR.borderStrong,
-        }),
-        [[step.end, total]],
-      ),
+    );
+    // Played: from the end of the step to the end of the loop, which the last step never sees.
+    if (step.end < total) {
+      el.children.push(
+        clock.showDuring(
+          h('rect', {
+            x: num(x),
+            y: fillY,
+            width: num(width),
+            height: 3,
+            fill: THEME_COLOR.borderStrong,
+          }),
+          [[step.end, total]],
+        ),
+      );
+    }
+    el.children.push(
       clock.showDuring(
         pushAll(
           h('rect', {
@@ -360,6 +367,8 @@ export function minimap(
     const shown = steps
       .filter((step) => !step.view.groups.find((g) => g.id === zone.id)?.dimmed)
       .map((step): Interval => [step.start, step.end]);
+    // A zone that every step dims is never drawn.
+    if (shown.length === 0) continue;
     inner.children.push(
       clock.showDuring(
         h('rect', {

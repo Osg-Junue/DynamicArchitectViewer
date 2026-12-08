@@ -41,8 +41,18 @@ import {
   ZONE_STRIP_HEIGHT,
   zoneStrip,
 } from './svgChrome';
-import { Clock, num, pushAll, roundRect, type StepSlot, schedule, viewBoxOf } from './svgClock';
+import {
+  Clock,
+  num,
+  pushAll,
+  roundRect,
+  type StepSlot,
+  schedule,
+  type Timing,
+  viewBoxOf,
+} from './svgClock';
 import { animatedPacket, animateHighlights, stillHighlights } from './svgScene';
+import { shareScenes } from './svgShare';
 import { toXml } from './xml';
 
 export { paceForCamera, planCamera } from './svgCamera';
@@ -91,6 +101,13 @@ const SVG_STYLES = sceneStyles
   .trim()
   // The player's page sets its font on its own elements; an exported image has only this rule.
   .concat('.dav-svg{font-family:var(--dav-font)}');
+
+/** The opacity of a dimmed element, by the stylesheet's rule: an animation dims as the class does. */
+function dimmedOpacity(): string {
+  const value = /\.dav-dimmed\{opacity:\s*([^;}]+)\}/.exec(SVG_STYLES)?.[1];
+  if (value === undefined) throw new Error('No rule for .dav-dimmed in the scene stylesheet');
+  return value.trim();
+}
 
 /** Generates an SVG file that needs no script and makes no external request. */
 export function exportSvg(source: string | DavDocument, options: SvgExportOptions = {}): string {
@@ -312,11 +329,14 @@ function animatedSvg(
       { eased: true },
     ),
   );
-  for (const step of steps) {
+  // Every step's scene, written as one: what steps draw alike is written once.
+  const timing: Timing = new Map();
+  const scenes = steps.map((step) => {
     const scene = buildScene(step.view, icons);
-    animateHighlights(scene, step, clock);
-    world.children.push(clock.showDuring(h('g', {}, scene), [[step.start, step.end]]));
-  }
+    animateHighlights(scene, step, timing);
+    return { scene, span: [step.start, step.end] as const };
+  });
+  pushAll(world, shareScenes(scenes, timing, clock, dimmedOpacity()));
   const packets = h('g', { class: 'dav-layer-packets' });
   for (const step of steps) {
     for (const phase of step.phases) {
