@@ -457,6 +457,8 @@ const HEAD_BASE = 11.2;
 const HEAD_HALF_WIDTH = 7;
 /** Half the width of a rail (`RAIL_WIDTH`). */
 const RAIL_HALF_WIDTH = 1.5;
+/** Kept between an edge label and an arrowhead, as from a rail (`placeLabels`). */
+const LABEL_HEAD_CLEARANCE = 2;
 
 /** The badges moved aside, decided once for each diagram and the router of its layout. */
 const badgePlans = new WeakMap<RailRouter, Map<string, number>>();
@@ -528,6 +530,19 @@ function boxAround(corners: readonly Point[], clear: number): Rect {
   const x = Math.min(...xs) - clear;
   const y = Math.min(...ys) - clear;
   return { x, y, width: Math.max(...xs) + clear - x, height: Math.max(...ys) + clear - y };
+}
+
+/** The room of each arrowhead of some rails as drawn, with `LABEL_HEAD_CLEARANCE` round it. */
+function headRooms(edges: readonly ResolvedEdge[]): Rect[] {
+  return edges.flatMap(({ path, direction }) => {
+    if (!('points' in path)) return [];
+    const p = path.points;
+    const ends = [[p[p.length - 2], p[p.length - 1]]];
+    if (direction === 'bidirectional') ends.push([p[1], p[0]]);
+    return ends.flatMap(([prev, end]) =>
+      prev && end ? [boxAround(headCorners(prev, end), LABEL_HEAD_CLEARANCE)] : [],
+    );
+  });
 }
 
 /** How far `p` is from the segment `a`-`b`. */
@@ -856,7 +871,8 @@ export function resolveView(
     showLabels,
   );
   const zoneNames = groups.map((g) => zoneNameArea(g.label, g.rect, Boolean(g.icon)));
-  // The stops see the rails as drawn; the labels are placed along the whole rails.
+  // The stops see the rails as drawn; the labels are placed along the whole rails, clear of the
+  // heads as drawn: a head moved above a badge has left the rail it is placed along.
   let beside = badgePlans.get(rails);
   if (!beside) {
     beside = planBadges(ctx, rails, overview, canonicalIds, nodes, edges, groups, zoneNames);
@@ -873,6 +889,7 @@ export function resolveView(
       edges,
       nodes,
       stops.map((s) => s.at),
+      headRooms(seen),
     );
   }
   for (const [e, path] of drawn) e.path = path;

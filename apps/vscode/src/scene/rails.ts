@@ -1540,11 +1540,15 @@ export class RailRouter {
     return stored.canonFrom === from.id ? stored.route : reverse(stored.route);
   }
 
-  /** Places labels for any labeled edges in the given view, avoiding rendered stop markers. */
+  /**
+   * Places labels for any labeled edges in the given view, avoiding rendered stop markers and the
+   * room of the arrowheads as drawn (`heads`).
+   */
   attachLabels(
     edges: ResolvedEdge[],
     nodes: readonly ResolvedNode[],
     stopPoints: readonly Point[] = [],
+    heads: readonly Rect[] = [],
   ): void {
     if (!edges.some((e) => e.label)) return;
     const nodeById = new Map(nodes.map((n) => [n.id, n]));
@@ -1600,6 +1604,7 @@ export class RailRouter {
     for (const n of nodes) {
       if (n.visible && n.badge) extra.push(...badgeArea(n));
     }
+    extra.push(...heads);
     const baseSolid = this.#routed.sw ?? [];
     const spots = placeLabels(
       labelInputs,

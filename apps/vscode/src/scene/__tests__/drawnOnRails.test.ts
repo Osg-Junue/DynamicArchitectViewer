@@ -8,7 +8,7 @@ import { SAMPLE_TEMPLATES } from '../../samples';
 import { type Point, pointAt, type Rail } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
-import { nodeBody } from '../rails';
+import { edgeLabelArea, nodeBody } from '../rails';
 import { findAll, LARGE_DIAGRAMS, readExample, readGallery } from './helpers';
 
 const STOP_RADIUS = 11;
@@ -432,6 +432,37 @@ step "Stuck" {
       expect(stuck.nodes.find((n) => n.id === 'sf')?.badgeBeside).toBeUndefined();
     },
   );
+});
+
+describe('edge labels', () => {
+  // Gallery 3-fintech-large, step 4: "Org Audit Log" was placed along its whole rail and then
+  // covered the head moved over the archive's badge; 2-factory-large, step 3: "Multi-AZ Sync"
+  // covered the head of its own rail at the standby database.
+  it.each<readonly [string, string]>([
+    ...DIAGRAMS,
+    ['gallery 2-factory-large', readGallery('2-factory-large.dav')],
+    ['gallery 3-fintech-large', readGallery('3-fintech-large.dav')],
+  ])('%s: no label covers an arrowhead as drawn', (_, dsl) => {
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    for (const step of [null, ...doc.steps.map((__, i) => i)]) {
+      for (const showLabels of [false, true]) {
+        const view = resolveView(doc, layout, step, { showLabels });
+        for (const e of view.edges) {
+          if (!e.label || !e.labelAt) continue;
+          const r = edgeLabelArea(e.label, e.labelAt);
+          for (const o of view.edges) {
+            for (const head of heads(o.path, o.direction === 'bidirectional')) {
+              const under = head.filter(
+                (p) => p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height,
+              );
+              expect(under, `step ${step}: "${e.label}" over the head of ${o.id}`).toEqual([]);
+            }
+          }
+        }
+      }
+    }
+  });
 });
 
 describe('a loop on a group', () => {
