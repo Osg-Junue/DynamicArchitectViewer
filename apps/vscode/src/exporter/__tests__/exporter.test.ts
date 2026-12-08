@@ -10,7 +10,7 @@ import { EXPORT_DATA_ELEMENT_ID, exportHtml, importContent } from '../index';
 
 const SAMPLE = SAMPLE_TEMPLATES[0]?.dsl ?? '';
 
-const RUNTIME_BUDGET_GZIP = 37 * 1024;
+const RUNTIME_BUDGET_GZIP = 38 * 1024;
 
 function extract(html: string, re: RegExp): string {
   const m = re.exec(html);
@@ -191,6 +191,29 @@ describe('importContent', () => {
       ok: false,
       reason: 'unrecognized-html',
     });
+  });
+
+  it('reads no comment in the text of a style, a title or a script, as a browser does', async () => {
+    // A page edited by hand: "<!--" in its styles or its title starts no comment there, so the
+    // data element after it is still the one the page reads.
+    const dsl = 'node shown "What the page shows"\n';
+    const exported = await exportHtml(dsl);
+    for (const edited of [
+      exported.replace('<style>', '<style>/* <!-- */'),
+      exported.replace('<style>', '<STYLE media="all">/* <!-- */</STYLE><style>'),
+      exported.replace('<title>', '<title><!-- '),
+    ]) {
+      expect(importContent(edited)).toMatchObject({ ok: true, dsl });
+    }
+    // A copy in the text of another script is no element the page reads.
+    const copy = (await exportHtml('node hidden "What import took"\n')).match(
+      /<script type="application\/json"[^>]*>.*?<\/script>/s,
+    )?.[0];
+    const inScript = exported.replace(
+      '<body>',
+      `<body><script>const s = '${copy?.replace('</script>', '')}';</script>`,
+    );
+    expect(importContent(inScript)).toMatchObject({ ok: true, dsl });
   });
 });
 

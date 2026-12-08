@@ -1,0 +1,133 @@
+title "Global Multi-Plant Smart Factory & Digital Twin"
+
+node plant_mgr "Plant Manager" [icon: user, sub: "Web Browser"]
+
+group onprem "On-Premises Plants" [color: gray] {
+  node plant_a "Plant A Edge" [icon: device, sub: "Greengrass A"]
+  node plant_b "Plant B Edge" [icon: device, sub: "Greengrass B"]
+  node mes_erp "On-Prem MES/ERP" [icon: server, sub: "SAP / MES"]
+  node cgw "Customer GW" [icon: router, sub: "BGP / DX", mount: border]
+}
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  group edge_iot "Edge & IoT Ingress" [color: purple] {
+    node route53 "Route 53" [icon: dns, sub: "DNS"]
+    node cloudfront "CloudFront" [icon: cdn, sub: "Web CDN"]
+    node cognito "Cognito" [icon: auth, sub: "SSO / Auth"]
+    node iot_core "IoT Core" [icon: hub, sub: "MQTT Fleet"]
+    node iot_defender "Device Defender" [icon: shield, sub: "IoT Security"]
+  }
+
+  group prod_vpc "Production VPC" [color: blue] {
+    node igw "Internet GW" [icon: router, sub: "VPC IGW", mount: border]
+    node dx_gw "Direct Connect" [icon: router, sub: "DX / VGW", mount: border]
+    node vpce "VPC Endpoints" [icon: nat, sub: "PrivateLink", mount: border]
+    node alb "Internal/Web ALB" [icon: lb, sub: "App LB"]
+
+    group az_a "Availability Zone A" [border: dashed] {
+      group priv_app_a "Private App A" [color: teal] {
+        node eks_twin_a "Digital Twin API" [icon: container, sub: "EKS Pod A"]
+      }
+      group priv_db_a "Private Data A" [color: blue] {
+        node aurora_pri "Asset DB Primary" [icon: database, sub: "Aurora Writer"]
+        node redis_pri "Cache Primary" [icon: cache, sub: "ElastiCache"]
+      }
+    }
+
+    group az_b "Availability Zone B" [border: dashed] {
+      group priv_app_b "Private App B" [color: teal] {
+        node eks_twin_b "Digital Twin API" [icon: container, sub: "EKS Pod B"]
+      }
+      group priv_db_b "Private Data B" [color: blue] {
+        node aurora_sby "Asset DB Standby" [icon: database, sub: "Aurora Reader"]
+      }
+    }
+  }
+
+  group data_ml "Streaming, Twin & ML" [color: teal] {
+    node kinesis "Telemetry Stream" [icon: stream, sub: "Kinesis Streams"]
+    node flink "Stream Analytics" [icon: logic, sub: "Managed Flink"]
+    node timestream "Telemetry DB" [icon: database, sub: "Timestream"]
+    node s3_lake "Data Lake" [icon: storage, sub: "Amazon S3"]
+    node glue_etl "Glue ETL" [icon: warehouse, sub: "Data Catalog"]
+    node twinmaker "Digital Twin" [icon: hub, sub: "IoT TwinMaker"]
+    node sagemaker "Predictive ML" [icon: ai, sub: "SageMaker"]
+  }
+
+  group ops_gov "Workflows & Governance" [color: green] {
+    node grafana "3D Twin UI" [icon: screen, sub: "Managed Grafana"]
+    node eventbridge "Event Bus" [icon: event, sub: "EventBridge"]
+    node step_fn "Maint. Workflow" [icon: logic, sub: "Step Functions"]
+    node sqs_wo "Work Order Queue" [icon: queue, sub: "Amazon SQS"]
+    node sns_alert "Alert Topic" [icon: mail, sub: "Amazon SNS"]
+    node kms_secrets "KMS & Secrets" [icon: key, sub: "Encryption"]
+    node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Metrics"]
+  }
+}
+
+node field_tech "Field Tech" [icon: mobile, sub: "Mobile App"]
+
+step "Multi-plant telemetry ingestion & Flink analytics" {
+  desc "Plant A and Plant B Greengrass hubs stream telemetry through IoT Core into Kinesis, where Managed Flink computes windowed features and archives raw data."
+  static iot_defender ..> iot_core : "Audit & Guard"
+  animate plant_a --> iot_core : "MQTT/TLS" [desc: "Plant A robotics line publishes high-frequency vibration frames"]
+  animate plant_b --> iot_core : "MQTT/TLS" [parallel: true, desc: "Plant B CNC cells stream spindle temperature telemetry"]
+  animate iot_core --> kinesis : "IoT Rule" [desc: "Routes multi-plant device payloads into partitioned Kinesis shards"]
+  animate kinesis --> flink : "Stream Window" [desc: "Flink computes 30-second sliding FFT features per machine"]
+  animate kinesis --> s3_lake : "Raw Archive" [parallel: true, desc: "Archives immutable raw sensor telemetry to S3 Data Lake"]
+  animate flink --> timestream : "Write Metrics" [desc: "Persists windowed machine health metrics for live queries"]
+}
+
+step "Anomaly scoring, workflow & MES work order sync" {
+  desc "Flink detects a bearing anomaly via SageMaker, triggers a Step Functions maintenance workflow, notifies field technicians, and syncs a work order back to on-premises SAP/MES over Direct Connect."
+  state sagemaker [badge: "ANOMALY", color: red]
+  state step_fn [badge: "RUNNING", color: orange]
+  animate flink <-> sagemaker : "Anomaly Score" [icon: ai, color: orange, desc: "Scores 30s FFT feature vector against predictive failure model"] {
+    code json "Anomaly Event" ```
+      {
+        "plant": "plant-a",
+        "asset": "robot-12",
+        "score": 0.96
+      }
+    ```
+  }
+  animate flink --> eventbridge : "Failure Alert" [color: red, desc: "Emits high-confidence failure alert onto central EventBridge bus"]
+  animate eventbridge --> step_fn : "Start Ticket" [desc: "Launches durable maintenance orchestration state machine"]
+  animate step_fn --> sqs_wo : "Enqueue WO" [desc: "Queues ERP work order message for private VPC dispatch"]
+  animate step_fn --> sns_alert : "Notify Crew" [parallel: true, color: red, desc: "Publishes urgent field inspection alert to SNS"]
+  animate sns_alert --> field_tech : "Mobile Push" [icon: mobile, color: red, desc: "Delivers work ticket and asset location to technician app"]
+  animate sqs_wo --> vpce : "Poll WO" [desc: "PrivateLink endpoint bridges SQS queue traffic into the VPC"]
+  animate vpce <-> eks_twin_a : "WO / AWS API" [desc: "EKS Digital Twin API consumes work order and updates AWS services"]
+  animate eks_twin_a --> dx_gw : "Sync MES" [desc: "Routes ERP sync payload to the Direct Connect gateway"]
+  animate dx_gw <-> cgw : "Direct Connect" [desc: "Traverses dedicated private circuit to the factory router"]
+  animate cgw <-> mes_erp : "Work Order ERP" [desc: "Creates maintenance order WO-8841 in on-premises SAP/MES"]
+}
+
+step "Plant manager API & 3D Digital Twin view" {
+  desc "The plant manager authenticates via CloudFront and Cognito to query asset state in EKS/Aurora and render the live 3D factory scene via Managed Grafana and IoT TwinMaker."
+  static aurora_pri ..> aurora_sby : "Multi-AZ Sync"
+  static alb ..> eks_twin_b : "Standby Route"
+  static eks_twin_a ..> kms_secrets : "Decrypt Keys"
+  static eks_twin_a ..> cloudwatch : "App Telemetry"
+  animate plant_mgr --> route53 : "DNS Lookup" [desc: "Resolves global twin portal hostname"]
+  animate plant_mgr --> cloudfront : "HTTPS" [desc: "Loads plant asset management SPA over CDN"]
+  animate cloudfront --> cognito : "OIDC Auth" [icon: key, desc: "Validates manager SSO token before forwarding API calls"]
+  animate cloudfront --> igw : "API Request" [desc: "Forwards authenticated REST calls to Production VPC ingress"]
+  animate igw --> alb : "TLS Forward" [desc: "Routes public HTTPS ingress to Application Load Balancer"]
+  animate alb --> eks_twin_a : "Active Route" [desc: "Dispatches request to active Digital Twin API pod in AZ-a"]
+  animate eks_twin_a --> redis_pri : "Cache Read" [desc: "Checks hot asset status in ElastiCache"]
+  animate eks_twin_a --> aurora_pri : "Asset SQL" [parallel: true, desc: "Reads and updates machine maintenance records in Aurora Primary"]
+  animate eks_twin_b --> aurora_sby : "Read Replica" [desc: "AZ-b standby pod serves read-only asset queries from Aurora Reader"]
+  animate vpce --> twinmaker : "Twin State" [desc: "Synchronizes updated maintenance status to IoT TwinMaker"]
+  animate plant_mgr --> grafana : "3D Dashboard" [desc: "Opens live 3D plant layout with highlighted failing robot"]
+  animate grafana --> twinmaker : "Render Scene" [desc: "Requests entity graph and 3D scene composition"]
+  animate twinmaker --> timestream : "Sensor Data" [desc: "Overlays live vibration series onto robot-12 twin"]
+  animate twinmaker --> s3_lake : "3D Models" [parallel: true, desc: "Loads glTF 3D factory CAD assets from S3"]
+}
+
+step "Offline Lakehouse ETL & ML retraining" {
+  desc "AWS Glue curates historical multi-plant telemetry from S3 and retrains the SageMaker predictive model."
+  state glue_etl [badge: "CURATING", color: teal]
+  animate s3_lake --> glue_etl : "Curate Data" [desc: "Cleanses and partitions raw sensor archives in Glue Catalog"]
+  animate glue_etl ..> sagemaker : "Train Model" [icon: ai, color: purple, desc: "Launches scheduled SageMaker training pipeline on curated dataset"]
+}

@@ -8,8 +8,8 @@ import { SAMPLE_TEMPLATES } from '../../samples';
 import { type Point, pointAt, type Rail } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
-import { nodeBody } from '../rails';
-import { findAll, LARGE_DIAGRAMS, readExample } from './helpers';
+import { edgeLabelArea, nodeBody } from '../rails';
+import { findAll, LARGE_DIAGRAMS, readExample, readGallery } from './helpers';
 
 const STOP_RADIUS = 11;
 
@@ -50,6 +50,15 @@ function drawnBadges(view: ResolvedView): Map<string, { rect: Rect; text: string
   }
   return out;
 }
+
+const distanceToSegment = (p: Point, a: Point, b: Point): number => {
+  const d = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+  const t =
+    d === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / d));
+  return Math.hypot(p.x - a.x - t * (b.x - a.x), p.y - a.y - t * (b.y - a.y));
+};
 
 const distanceToRect = (p: Point, r: Rect): number =>
   Math.hypot(
@@ -285,6 +294,175 @@ describe('arrowheads under badges and stops', () => {
     const end = edge.path.points[edge.path.points.length - 1] as Point;
     expect(badge.x >= end.x + 7 || badge.x + badge.width <= end.x - 7).toBe(true);
   });
+
+  /** The heads ended over a badge that another rail of the view runs across, as drawn. */
+  const headsTouched = (view: ResolvedView): string[] => {
+    const badges = drawnBadges(view);
+    const out: string[] = [];
+    for (const e of view.edges) {
+      if (!('points' in e.path)) continue;
+      const pts = e.path.points;
+      const ends = [
+        pts[pts.length - 1] as Point,
+        ...(e.direction === 'bidirectional' ? [pts[0] as Point] : []),
+      ];
+      for (const [k, head] of heads(e.path, e.direction === 'bidirectional').entries()) {
+        const end = ends[k] as Point;
+        const over = [...badges.values()].some(
+          ({ rect }) => end.y === rect.y - 2 && end.x > rect.x && end.x < rect.x + rect.width,
+        );
+        if (!over) continue;
+        for (const o of view.edges) {
+          if (o === e || !('points' in o.path)) continue;
+          const op = o.path.points;
+          const touches = op.slice(1).some((b, i) => {
+            const a = op[i] as Point;
+            // A rail on the head's own line shares its way into the station.
+            if (Math.abs(a.x - end.x) < 0.5 && Math.abs(b.x - end.x) < 0.5) return false;
+            // A rail's stroke is 3 wide.
+            return head.some((p) => distanceToSegment(p, a, b) < 1.5);
+          });
+          if (touches) out.push(`step ${view.stepIndex}: ${o.id} across the head of ${e.id}`);
+        }
+      }
+    }
+    return out;
+  };
+
+  const at = (x: number, y: number): Rect => ({ x, y, width: 176, height: 118 });
+  it.each([
+    [
+      'a rail beside it into the same station',
+      `node eb "Event Bus" [icon: router]
+node sf "Workflow" [icon: server]
+node sns "Alert Topic" [icon: queue]
+step "Run" {
+  state sf [badge: "RUNNING"]
+  animate eb --> sf
+  animate sf --> sns
+}
+`,
+      { groups: {}, nodes: { eb: at(40, 40), sf: at(252, 260), sns: at(464, 40) } },
+    ],
+    [
+      'a rail that turns off its way just above the badge',
+      `node ct "Org CloudTrail" [icon: audit]
+node la "Log Archive" [icon: storage]
+node gd "GuardDuty" [icon: shield]
+node iam "IAM" [icon: user]
+step "Deliver" {
+  state la [badge: "WORM"]
+  static ct ..> la
+  static ct ..> gd
+}
+`,
+      {
+        groups: {},
+        nodes: { ct: at(40, 40), la: at(40, 240), gd: at(252, 240), iam: at(252, 40) },
+      },
+    ],
+  ] as const)('ends a rail over the badge only where %s keeps off its head', (_, dsl, layout) => {
+    // On these rectangles the head over the badge sat on the other rail, 7 units beside it or
+    // running level through it; the badge now moves aside, past both rails.
+    const doc = parse(dsl).document;
+    const view = resolveView(doc, layout as Layout, 0);
+    expect(headsTouched(view)).toEqual([]);
+    for (const e of view.edges) {
+      for (const head of heads(e.path, false)) {
+        for (const [id, { rect }] of drawnBadges(view)) {
+          expect(
+            share(head, (p) => distanceToRect(p, rect) === 0),
+            `${e.id} under ${id}`,
+          ).toBe(0);
+        }
+      }
+    }
+  });
+
+  it('keeps every head ended over a badge in the gallery off the other rails', () => {
+    // Gallery 2-factory-large, step 2: the rail into the maintenance workflow ended over its badge
+    // with the rail to the alert topic 7 units beside it, against the side of the head.
+    const all = views(readGallery('2-factory-large.dav'));
+    expect(all.flatMap(headsTouched)).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a rail beside the head',
+      `node eb "Event Bus" [icon: router]
+node sf "Workflow" [icon: server]
+node sns "Alert Topic" [icon: queue]
+node db "Store" [icon: database]
+step "Run" {
+  animate eb --> sf
+  animate sf --> sns
+}
+step "Stuck" {
+  state sf [badge: "RUNNING"]
+  animate sf --> db
+}
+`,
+      {
+        groups: {},
+        nodes: { eb: at(40, 40), sf: at(252, 260), sns: at(464, 40), db: at(464, 260) },
+      },
+    ],
+    [
+      'a rail that turns too close above the badge',
+      `node eb "Event Bus" [icon: router]
+node sf "Workflow" [icon: server]
+node db "Store" [icon: database]
+step "Run" {
+  animate eb --> sf
+}
+step "Stuck" {
+  state sf [badge: "RUNNING"]
+  animate sf --> db
+}
+`,
+      { groups: {}, nodes: { eb: at(40, 200), sf: at(252, 260), db: at(464, 260) } },
+    ],
+  ] as const)(
+    'keeps a badge above its station for %s drawn only where the badge is not',
+    (_, dsl, layout) => {
+      // The badge shows in step 2 only, where only sf -> db is drawn: the rails of step 1 that keep
+      // a head from ending above the badge are not there. The badge was moved aside for them.
+      const doc = parse(dsl).document;
+      const stuck = resolveView(doc, layout as Layout, 1);
+      expect(stuck.nodes.find((n) => n.id === 'sf')?.badgeBeside).toBeUndefined();
+    },
+  );
+});
+
+describe('edge labels', () => {
+  // Gallery 3-fintech-large, step 4: "Org Audit Log" was placed along its whole rail and then
+  // covered the head moved over the archive's badge; 2-factory-large, step 3: "Multi-AZ Sync"
+  // covered the head of its own rail at the standby database.
+  it.each<readonly [string, string]>([
+    ...DIAGRAMS,
+    ['gallery 2-factory-large', readGallery('2-factory-large.dav')],
+    ['gallery 3-fintech-large', readGallery('3-fintech-large.dav')],
+  ])('%s: no label covers an arrowhead as drawn', (_, dsl) => {
+    const doc = parse(dsl).document;
+    const layout = computeLayout(doc);
+    for (const step of [null, ...doc.steps.map((__, i) => i)]) {
+      for (const showLabels of [false, true]) {
+        const view = resolveView(doc, layout, step, { showLabels });
+        for (const e of view.edges) {
+          if (!e.label || !e.labelAt) continue;
+          const r = edgeLabelArea(e.label, e.labelAt);
+          for (const o of view.edges) {
+            for (const head of heads(o.path, o.direction === 'bidirectional')) {
+              const under = head.filter(
+                (p) => p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height,
+              );
+              expect(under, `step ${step}: "${e.label}" over the head of ${o.id}`).toEqual([]);
+            }
+          }
+        }
+      }
+    }
+  });
 });
 
 describe('a loop on a group', () => {
@@ -473,6 +651,76 @@ step "Step 3" {
         at: Array.from({ length: 201 }, (_, i) => pointAt(e.path, i / 200)),
       }));
     expect(loops.map((l) => l.id).sort()).toEqual(['g0', 'g0s0', 'g0s1', 'g1']);
+    for (const [i, a] of loops.entries()) {
+      for (const b of loops.slice(i + 1)) {
+        const near = Math.min(
+          ...a.at.flatMap((p) => b.at.map((q) => Math.hypot(p.x - q.x, p.y - q.y))),
+        );
+        expect(near, `${a.id} and ${b.id}`).toBeGreaterThan(4);
+      }
+    }
+  });
+
+  it('keeps clear of the loops placed before it where no corner has room in its parent', () => {
+    // G11 and G12 stand 32 apart in G9. G12's loop takes the gap between them; G11's has no
+    // corner with room inside G9 and fell back to the upper right, across G12's loop. It now goes
+    // round a corner clear of it, a little out of G9. Rectangles as laid out then.
+    const doc = parse(`group g1 "G1" {
+  group g9 "G9" {
+    group g10 "G10" {
+      node n7 "N7" [icon: api]
+    }
+    group g11 "G11" {
+      node n8 "N8" [icon: queue]
+    }
+    group g12 "G12" {
+      node n9 "N9" [icon: server]
+    }
+    group g13 "G13" {
+      node n10 "N10" [icon: queue]
+    }
+  }
+  group g17 "G17" {
+    node n13 "N13" [icon: server]
+  }
+}
+step "loops" {
+  animate g12 --> g12
+  animate n13 --> n10
+}
+step "static" {
+  static g10 ..> g10
+  static g11 ..> g11
+}
+`).document;
+    const at = (x: number, y: number, width = 176, height = 118): Rect => ({ x, y, width, height });
+    const layout: Layout = {
+      groups: {
+        g1: at(40, 40, 1232, 298),
+        g17: at(56, 108, 208, 168),
+        g9: at(296, 74, 960, 248),
+        g13: at(312, 108, 208, 168),
+        g12: at(1032, 138, 208, 168),
+        g11: at(792, 138, 208, 168),
+        g10: at(552, 138, 208, 168),
+      },
+      nodes: {
+        n13: at(72, 142),
+        n10: at(328, 142),
+        n9: at(1048, 172),
+        n8: at(808, 172),
+        n7: at(568, 172),
+      },
+    };
+    const loops = [0, 1].flatMap((step) =>
+      resolveView(doc, layout, step)
+        .edges.filter((e) => e.from === e.to)
+        .map((e) => ({
+          id: e.from,
+          at: Array.from({ length: 201 }, (_, i) => pointAt(e.path, i / 200)),
+        })),
+    );
+    expect(loops.map((l) => l.id).sort()).toEqual(['g10', 'g11', 'g12']);
     for (const [i, a] of loops.entries()) {
       for (const b of loops.slice(i + 1)) {
         const near = Math.min(

@@ -1,0 +1,399 @@
+title "gen 285"
+
+// Generated: five piles of four groups written like one another in bx, and three copies of bx
+// that each lack some of them. The passes after stackLike and stackRuns traded the piles of bc2
+// back for line cost (likeStack was 1000): five pairs stood apart, bc2 beside bc1.
+node src "src" [icon: users]
+node sink "sink" [icon: storage]
+group bx "bx" {
+  group bx_p0m0 "bx_p0m0" {
+    node bx_p0m0_n0 "bx_p0m0_n0" [icon: database]
+  }
+  group bx_p0m1 like bx_p0m0 "bx_p0m1" {
+    node bx_p0m1_n0 "bx_p0m1_n0" [icon: database]
+  }
+  group bx_p0m2 like bx_p0m0 "bx_p0m2" {
+    node bx_p0m2_n0 "bx_p0m2_n0" [icon: database]
+  }
+  group bx_p0m3 like bx_p0m0 "bx_p0m3" {
+    node bx_p0m3_n0 "bx_p0m3_n0" [icon: database]
+  }
+  group bx_p1m0 "bx_p1m0" {
+    node bx_p1m0_n0 "bx_p1m0_n0" [icon: monitor]
+  }
+  group bx_p1m1 like bx_p1m0 "bx_p1m1" {
+    node bx_p1m1_n0 "bx_p1m1_n0" [icon: monitor]
+  }
+  group bx_p1m2 like bx_p1m0 "bx_p1m2" {
+    node bx_p1m2_n0 "bx_p1m2_n0" [icon: monitor]
+  }
+  group bx_p1m3 like bx_p1m0 "bx_p1m3" {
+    node bx_p1m3_n0 "bx_p1m3_n0" [icon: monitor]
+  }
+  group bx_p2m0 "bx_p2m0" {
+    node bx_p2m0_n0 "bx_p2m0_n0" [icon: container]
+  }
+  group bx_p2m1 like bx_p2m0 "bx_p2m1" {
+    node bx_p2m1_n0 "bx_p2m1_n0" [icon: container]
+  }
+  group bx_p2m2 like bx_p2m0 "bx_p2m2" {
+    node bx_p2m2_n0 "bx_p2m2_n0" [icon: container]
+  }
+  group bx_p2m3 like bx_p2m0 "bx_p2m3" {
+    node bx_p2m3_n0 "bx_p2m3_n0" [icon: container]
+  }
+  group bx_p3m0 "bx_p3m0" {
+    node bx_p3m0_n0 "bx_p3m0_n0" [icon: database]
+  }
+  group bx_p3m1 like bx_p3m0 "bx_p3m1" {
+    node bx_p3m1_n0 "bx_p3m1_n0" [icon: database]
+  }
+  group bx_p3m2 like bx_p3m0 "bx_p3m2" {
+    node bx_p3m2_n0 "bx_p3m2_n0" [icon: database]
+  }
+  group bx_p3m3 like bx_p3m0 "bx_p3m3" {
+    node bx_p3m3_n0 "bx_p3m3_n0" [icon: database]
+  }
+  group bx_p4m0 "bx_p4m0" {
+    node bx_p4m0_n0 "bx_p4m0_n0" [icon: database]
+  }
+  group bx_p4m1 like bx_p4m0 "bx_p4m1" {
+    node bx_p4m1_n0 "bx_p4m1_n0" [icon: database]
+  }
+  group bx_p4m2 like bx_p4m0 "bx_p4m2" {
+    node bx_p4m2_n0 "bx_p4m2_n0" [icon: database]
+  }
+  group bx_p4m3 like bx_p4m0 "bx_p4m3" {
+    node bx_p4m3_n0 "bx_p4m3_n0" [icon: database]
+  }
+}
+group bc1 like bx "bc1" {
+  group bc1_p0m0 "bc1_p0m0" {
+    node bc1_p0m0_n0 "bc1_p0m0_n0" [icon: database]
+  }
+  group bc1_p0m1 "bc1_p0m1" {
+    node bc1_p0m1_n0 "bc1_p0m1_n0" [icon: database]
+  }
+  group bc1_p0m2 "bc1_p0m2" {
+    node bc1_p0m2_n0 "bc1_p0m2_n0" [icon: database]
+  }
+  group bc1_p0m3 "bc1_p0m3" {
+    node bc1_p0m3_n0 "bc1_p0m3_n0" [icon: database]
+  }
+  group bc1_p1m0 "bc1_p1m0" {
+    node bc1_p1m0_n0 "bc1_p1m0_n0" [icon: monitor]
+  }
+  group bc1_p1m1 "bc1_p1m1" {
+    node bc1_p1m1_n0 "bc1_p1m1_n0" [icon: monitor]
+  }
+  group bc1_p1m2 "bc1_p1m2" {
+    node bc1_p1m2_n0 "bc1_p1m2_n0" [icon: monitor]
+  }
+  group bc1_p1m3 "bc1_p1m3" {
+    node bc1_p1m3_n0 "bc1_p1m3_n0" [icon: monitor]
+  }
+  group bc1_p2m0 "bc1_p2m0" {
+    node bc1_p2m0_n0 "bc1_p2m0_n0" [icon: container]
+  }
+  group bc1_p2m1 "bc1_p2m1" {
+    node bc1_p2m1_n0 "bc1_p2m1_n0" [icon: container]
+  }
+  group bc1_p2m2 "bc1_p2m2" {
+    node bc1_p2m2_n0 "bc1_p2m2_n0" [icon: container]
+  }
+  group bc1_p2m3 "bc1_p2m3" {
+    node bc1_p2m3_n0 "bc1_p2m3_n0" [icon: container]
+  }
+  group bc1_p3m0 "bc1_p3m0" {
+    node bc1_p3m0_n0 "bc1_p3m0_n0" [icon: database]
+  }
+  group bc1_p4m0 "bc1_p4m0" {
+    node bc1_p4m0_n0 "bc1_p4m0_n0" [icon: database]
+  }
+  group bc1_p4m2 "bc1_p4m2" {
+    node bc1_p4m2_n0 "bc1_p4m2_n0" [icon: database]
+  }
+  group bc1_p4m3 "bc1_p4m3" {
+    node bc1_p4m3_n0 "bc1_p4m3_n0" [icon: database]
+  }
+}
+group bc2 like bx "bc2" {
+  group bc2_p0m0 "bc2_p0m0" {
+    node bc2_p0m0_n0 "bc2_p0m0_n0" [icon: database]
+  }
+  group bc2_p0m1 "bc2_p0m1" {
+    node bc2_p0m1_n0 "bc2_p0m1_n0" [icon: database]
+  }
+  group bc2_p0m2 "bc2_p0m2" {
+    node bc2_p0m2_n0 "bc2_p0m2_n0" [icon: database]
+  }
+  group bc2_p0m3 "bc2_p0m3" {
+    node bc2_p0m3_n0 "bc2_p0m3_n0" [icon: database]
+  }
+  group bc2_p1m0 "bc2_p1m0" {
+    node bc2_p1m0_n0 "bc2_p1m0_n0" [icon: monitor]
+  }
+  group bc2_p1m1 "bc2_p1m1" {
+    node bc2_p1m1_n0 "bc2_p1m1_n0" [icon: monitor]
+  }
+  group bc2_p2m0 "bc2_p2m0" {
+    node bc2_p2m0_n0 "bc2_p2m0_n0" [icon: container]
+  }
+  group bc2_p2m1 "bc2_p2m1" {
+    node bc2_p2m1_n0 "bc2_p2m1_n0" [icon: container]
+  }
+  group bc2_p2m2 "bc2_p2m2" {
+    node bc2_p2m2_n0 "bc2_p2m2_n0" [icon: container]
+  }
+  group bc2_p2m3 "bc2_p2m3" {
+    node bc2_p2m3_n0 "bc2_p2m3_n0" [icon: container]
+  }
+  group bc2_p3m0 "bc2_p3m0" {
+    node bc2_p3m0_n0 "bc2_p3m0_n0" [icon: database]
+  }
+  group bc2_p3m1 "bc2_p3m1" {
+    node bc2_p3m1_n0 "bc2_p3m1_n0" [icon: database]
+  }
+  group bc2_p3m2 "bc2_p3m2" {
+    node bc2_p3m2_n0 "bc2_p3m2_n0" [icon: database]
+  }
+  group bc2_p3m3 "bc2_p3m3" {
+    node bc2_p3m3_n0 "bc2_p3m3_n0" [icon: database]
+  }
+  group bc2_p4m0 "bc2_p4m0" {
+    node bc2_p4m0_n0 "bc2_p4m0_n0" [icon: database]
+  }
+  group bc2_p4m1 "bc2_p4m1" {
+    node bc2_p4m1_n0 "bc2_p4m1_n0" [icon: database]
+  }
+  group bc2_p4m2 "bc2_p4m2" {
+    node bc2_p4m2_n0 "bc2_p4m2_n0" [icon: database]
+  }
+  group bc2_p4m3 "bc2_p4m3" {
+    node bc2_p4m3_n0 "bc2_p4m3_n0" [icon: database]
+  }
+}
+group bc3 like bx "bc3" {
+  group bc3_p0m0 "bc3_p0m0" {
+    node bc3_p0m0_n0 "bc3_p0m0_n0" [icon: database]
+  }
+  group bc3_p0m3 "bc3_p0m3" {
+    node bc3_p0m3_n0 "bc3_p0m3_n0" [icon: database]
+  }
+  group bc3_p1m0 "bc3_p1m0" {
+    node bc3_p1m0_n0 "bc3_p1m0_n0" [icon: monitor]
+  }
+  group bc3_p1m2 "bc3_p1m2" {
+    node bc3_p1m2_n0 "bc3_p1m2_n0" [icon: monitor]
+  }
+  group bc3_p1m3 "bc3_p1m3" {
+    node bc3_p1m3_n0 "bc3_p1m3_n0" [icon: monitor]
+  }
+  group bc3_p2m0 "bc3_p2m0" {
+    node bc3_p2m0_n0 "bc3_p2m0_n0" [icon: container]
+  }
+  group bc3_p2m3 "bc3_p2m3" {
+    node bc3_p2m3_n0 "bc3_p2m3_n0" [icon: container]
+  }
+  group bc3_p3m0 "bc3_p3m0" {
+    node bc3_p3m0_n0 "bc3_p3m0_n0" [icon: database]
+  }
+  group bc3_p3m1 "bc3_p3m1" {
+    node bc3_p3m1_n0 "bc3_p3m1_n0" [icon: database]
+  }
+  group bc3_p3m2 "bc3_p3m2" {
+    node bc3_p3m2_n0 "bc3_p3m2_n0" [icon: database]
+  }
+  group bc3_p4m0 "bc3_p4m0" {
+    node bc3_p4m0_n0 "bc3_p4m0_n0" [icon: database]
+  }
+  group bc3_p4m1 "bc3_p4m1" {
+    node bc3_p4m1_n0 "bc3_p4m1_n0" [icon: database]
+  }
+  group bc3_p4m2 "bc3_p4m2" {
+    node bc3_p4m2_n0 "bc3_p4m2_n0" [icon: database]
+  }
+  group bc3_p4m3 "bc3_p4m3" {
+    node bc3_p4m3_n0 "bc3_p4m3_n0" [icon: database]
+  }
+}
+step "s0" {
+  animate src --> bx_p0m0_n0
+  animate bx_p0m0_n0 --> sink
+  animate src --> bx_p0m1_n0
+  animate bx_p0m1_n0 --> sink
+  animate src --> bx_p0m2_n0
+  animate bx_p0m2_n0 --> sink
+  animate src --> bx_p0m3_n0
+  animate bx_p0m3_n0 --> sink
+  animate src --> bx_p1m0_n0
+  animate bx_p1m0_n0 --> sink
+  animate src --> bx_p1m1_n0
+  animate bx_p1m1_n0 --> sink
+}
+step "s1" {
+  animate src --> bx_p1m2_n0
+  animate bx_p1m2_n0 --> sink
+  animate src --> bx_p1m3_n0
+  animate bx_p1m3_n0 --> sink
+  animate src --> bx_p2m0_n0
+  animate bx_p2m0_n0 --> sink
+  animate src --> bx_p2m1_n0
+  animate bx_p2m1_n0 --> sink
+  animate src --> bx_p2m2_n0
+  animate bx_p2m2_n0 --> sink
+  animate src --> bx_p2m3_n0
+  animate bx_p2m3_n0 --> sink
+}
+step "s2" {
+  animate src --> bx_p3m0_n0
+  animate bx_p3m0_n0 --> sink
+  animate src --> bx_p3m1_n0
+  animate bx_p3m1_n0 --> sink
+  animate src --> bx_p3m2_n0
+  animate bx_p3m2_n0 --> sink
+  animate src --> bx_p3m3_n0
+  animate bx_p3m3_n0 --> sink
+  animate src --> bx_p4m0_n0
+  animate bx_p4m0_n0 --> sink
+  animate src --> bx_p4m1_n0
+  animate bx_p4m1_n0 --> sink
+}
+step "s3" {
+  animate src --> bx_p4m2_n0
+  animate bx_p4m2_n0 --> sink
+  animate src --> bx_p4m3_n0
+  animate bx_p4m3_n0 --> sink
+  animate bx_p0m0_n0 --> bx_p1m1_n0
+  animate bx_p1m1_n0 --> bx_p2m2_n0
+  animate bx_p2m2_n0 --> bx_p3m3_n0
+  animate bx_p3m3_n0 --> bx_p4m0_n0
+  animate bx_p4m0_n0 --> bx_p0m1_n0
+  static bx_p4m1_n0 ..> bx_p0m0_n0
+  animate src --> bc1_p0m0_n0
+  animate bc1_p0m0_n0 --> sink
+}
+step "s4" {
+  animate src --> bc1_p0m1_n0
+  animate bc1_p0m1_n0 --> sink
+  animate src --> bc1_p0m2_n0
+  animate bc1_p0m2_n0 --> sink
+  animate src --> bc1_p0m3_n0
+  animate bc1_p0m3_n0 --> sink
+  animate src --> bc1_p1m0_n0
+  animate bc1_p1m0_n0 --> sink
+  animate src --> bc1_p1m1_n0
+  animate bc1_p1m1_n0 --> sink
+  animate src --> bc1_p1m2_n0
+  animate bc1_p1m2_n0 --> sink
+}
+step "s5" {
+  animate src --> bc1_p1m3_n0
+  animate bc1_p1m3_n0 --> sink
+  animate src --> bc1_p2m0_n0
+  animate bc1_p2m0_n0 --> sink
+  animate src --> bc1_p2m1_n0
+  animate bc1_p2m1_n0 --> sink
+  animate src --> bc1_p2m2_n0
+  animate bc1_p2m2_n0 --> sink
+  animate src --> bc1_p2m3_n0
+  animate bc1_p2m3_n0 --> sink
+  animate src --> bc1_p3m0_n0
+  animate bc1_p3m0_n0 --> sink
+}
+step "s6" {
+  animate src --> bc1_p4m0_n0
+  animate bc1_p4m0_n0 --> sink
+  animate src --> bc1_p4m2_n0
+  animate bc1_p4m2_n0 --> sink
+  animate src --> bc1_p4m3_n0
+  animate bc1_p4m3_n0 --> sink
+  animate bc1_p0m0_n0 --> bc1_p1m1_n0
+  animate bc1_p1m1_n0 --> bc1_p2m2_n0
+  animate bc1_p4m0_n0 --> bc1_p0m1_n0
+  animate bc1_p0m0_n0 --> bc1_p4m3_n0
+  static bc1_p0m1_n0 ..> bc1_p0m0_n0
+  animate src --> bc2_p0m0_n0
+}
+step "s7" {
+  animate bc2_p0m0_n0 --> sink
+  animate src --> bc2_p0m1_n0
+  animate bc2_p0m1_n0 --> sink
+  animate src --> bc2_p0m2_n0
+  animate bc2_p0m2_n0 --> sink
+  animate src --> bc2_p0m3_n0
+  animate bc2_p0m3_n0 --> sink
+  animate src --> bc2_p1m0_n0
+  animate bc2_p1m0_n0 --> sink
+  animate src --> bc2_p1m1_n0
+  animate bc2_p1m1_n0 --> sink
+  animate src --> bc2_p2m0_n0
+}
+step "s8" {
+  animate bc2_p2m0_n0 --> sink
+  animate src --> bc2_p2m1_n0
+  animate bc2_p2m1_n0 --> sink
+  animate src --> bc2_p2m2_n0
+  animate bc2_p2m2_n0 --> sink
+  animate src --> bc2_p2m3_n0
+  animate bc2_p2m3_n0 --> sink
+  animate src --> bc2_p3m0_n0
+  animate bc2_p3m0_n0 --> sink
+  animate src --> bc2_p3m1_n0
+  animate bc2_p3m1_n0 --> sink
+  animate src --> bc2_p3m2_n0
+}
+step "s9" {
+  animate bc2_p3m2_n0 --> sink
+  animate src --> bc2_p3m3_n0
+  animate bc2_p3m3_n0 --> sink
+  animate src --> bc2_p4m0_n0
+  animate bc2_p4m0_n0 --> sink
+  animate src --> bc2_p4m1_n0
+  animate bc2_p4m1_n0 --> sink
+  animate src --> bc2_p4m2_n0
+  animate bc2_p4m2_n0 --> sink
+  animate src --> bc2_p4m3_n0
+  animate bc2_p4m3_n0 --> sink
+  animate bc2_p0m0_n0 --> bc2_p1m1_n0
+}
+step "s10" {
+  animate bc2_p1m1_n0 --> bc2_p2m2_n0
+  animate bc2_p2m2_n0 --> bc2_p3m3_n0
+  animate bc2_p3m3_n0 --> bc2_p4m0_n0
+  animate bc2_p4m0_n0 --> bc2_p0m1_n0
+  static bc2_p4m1_n0 ..> bc2_p0m0_n0
+  animate src --> bc3_p0m0_n0
+  animate bc3_p0m0_n0 --> sink
+  animate src --> bc3_p0m3_n0
+  animate bc3_p0m3_n0 --> sink
+  animate src --> bc3_p1m0_n0
+  animate bc3_p1m0_n0 --> sink
+  animate src --> bc3_p1m2_n0
+}
+step "s11" {
+  animate bc3_p1m2_n0 --> sink
+  animate src --> bc3_p1m3_n0
+  animate bc3_p1m3_n0 --> sink
+  animate src --> bc3_p2m0_n0
+  animate bc3_p2m0_n0 --> sink
+  animate src --> bc3_p2m3_n0
+  animate bc3_p2m3_n0 --> sink
+  animate src --> bc3_p3m0_n0
+  animate bc3_p3m0_n0 --> sink
+  animate src --> bc3_p3m1_n0
+  animate bc3_p3m1_n0 --> sink
+  animate src --> bc3_p3m2_n0
+}
+step "s12" {
+  animate bc3_p3m2_n0 --> sink
+  animate src --> bc3_p4m0_n0
+  animate bc3_p4m0_n0 --> sink
+  animate src --> bc3_p4m1_n0
+  animate bc3_p4m1_n0 --> sink
+  animate src --> bc3_p4m2_n0
+  animate bc3_p4m2_n0 --> sink
+  animate src --> bc3_p4m3_n0
+  animate bc3_p4m3_n0 --> sink
+  static bc3_p4m1_n0 ..> bc3_p0m0_n0
+}

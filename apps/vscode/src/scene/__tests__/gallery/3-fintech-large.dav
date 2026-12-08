@@ -1,0 +1,133 @@
+title "Multi-Account Hub-and-Spoke Enterprise Payment Platform"
+
+node mobile_user "Retail Mobile" [icon: mobile, sub: "Consumer App"]
+node partner_b2b "B2B Merchant API" [icon: external, sub: "Partner Gateway"]
+node card_net "Card Networks" [icon: payment, sub: "Visa / Mastercard"]
+
+group onprem "On-Premises Data Center" [color: gray] {
+  node dx_router "DX Edge Router" [icon: router, sub: "BGP Peering", mount: border]
+  node core_ledger "Core Mainframe" [icon: server, sub: "Core Banking"]
+  node aml_engine "Legacy AML Engine" [icon: shield, sub: "Sanctions Check"]
+}
+
+group aws_org "AWS Organization" [color: orange] {
+  group edge_tier "Global Edge" [color: purple, border: dashed] {
+    node route53 "Route 53" [icon: dns, sub: "Geo DNS"]
+    node waf "AWS WAF" [icon: firewall, sub: "Edge ACL"]
+    node cloudfront "CloudFront" [icon: cdn, sub: "Global Edge"]
+  }
+
+  group pay_vpc "PCI-DSS Payment VPC" [color: purple] {
+    node igw "Internet GW" [icon: router, sub: "Ingress IGW", mount: border]
+    node tgw_pay "TGW Attach" [icon: router, sub: "Spoke ENI", mount: border]
+    node alb "Application LB" [icon: lb, sub: "Multi-AZ ALB"]
+
+    group pay_aza "AZ-a" [color: teal, border: dashed] {
+      node eks_pay_a "Payment API A" [icon: container, sub: "Amazon EKS"]
+      node eks_settle_a "Settlement A" [icon: container, sub: "Amazon EKS"]
+      node redis_pri "Redis Primary" [icon: cache, sub: "ElastiCache"]
+      node aurora_pri "Aurora Primary" [icon: database, sub: "Amazon Aurora"]
+    }
+
+    group pay_azb "AZ-b" [color: teal, border: dashed] {
+      node eks_pay_b "Payment API B" [icon: container, sub: "Amazon EKS"]
+      node eks_settle_b "Settlement B" [icon: container, sub: "Amazon EKS"]
+      node redis_sby "Redis Standby" [icon: cache, sub: "ElastiCache"]
+      node aurora_sby "Aurora Standby" [icon: database, sub: "Amazon Aurora"]
+    }
+
+    node msk "Payment MSK" [icon: stream, sub: "Managed Kafka"]
+  }
+
+  group net_acct "Network Hub Account" [color: pink] {
+    node tgw "Transit Gateway" [icon: hub, sub: "Central Hub"]
+    node dxgw "Direct Connect GW" [icon: router, sub: "Hybrid Gateway"]
+
+    group inspect_vpc "Inspection & Egress VPC" [color: purple] {
+      node gwlb "Gateway LB" [icon: lb, sub: "GENEVE LB"]
+      node net_fw "Network Firewall" [icon: firewall, sub: "Deep Inspection"]
+      node egress_nat "Central NAT GW" [icon: nat, sub: "Egress IP Pool"]
+    }
+  }
+
+  group fraud_vpc "Fraud & Risk VPC" [color: blue] {
+    node tgw_fraud "TGW Attach" [icon: router, sub: "Spoke ENI", mount: border]
+    node risk_api "Risk Scoring API" [icon: api, sub: "Amazon EKS"]
+    node flink "Flink Stream" [icon: logic, sub: "Apache Flink"]
+    node sagemaker "SageMaker Fraud ML" [icon: ai, sub: "Real-Time Model"]
+    node feature_db "Feature Store" [icon: database, sub: "DynamoDB"]
+    node redshift "Risk DWH" [icon: warehouse, sub: "Amazon Redshift"]
+  }
+
+  group sec_acct "Security & Compliance Account" [color: red] {
+    node kms "AWS KMS" [icon: key, sub: "HSM Keys"]
+    node secrets "Secrets Manager" [icon: vault, sub: "Credentials"]
+    node guardduty "GuardDuty" [icon: shield, sub: "Threat Detection"]
+    node sechub "Security Hub" [icon: monitor, sub: "CSPM Aggregation"]
+    node cloudtrail "CloudTrail" [icon: audit, sub: "Org Trail"]
+    node audit_s3 "Audit Archive S3" [icon: storage, sub: "WORM Vault"]
+  }
+}
+
+step "Edge ingress into PCI-DSS Payment VPC" {
+  desc "Retail mobile and B2B partner payments pass Route 53, WAF, and CloudFront into the Multi-AZ Payment EKS cluster."
+  animate mobile_user --> route53 : "DNS" [desc: "Resolves regional payment API endpoint"]
+  animate mobile_user --> waf : "Mobile Pay" [icon: payment, desc: "Retail customer initiates instant transfer"]
+  animate partner_b2b --> waf : "B2B Charge" [parallel: true, desc: "Merchant gateway submits server-to-server charge"]
+  animate waf --> cloudfront : "Filtered" [desc: "Blocks malicious payloads before origin routing"]
+  animate cloudfront --> igw : "HTTPS" [desc: "Forwards authenticated API calls to Payment VPC"]
+  animate igw --> alb : "Ingress" [desc: "Terminates TLS at the Multi-AZ load balancer"]
+  animate alb --> eks_pay_a : "Route AZ-a" [desc: "Balances primary write requests to AZ-a"]
+  animate alb --> eks_pay_b : "Route AZ-b" [parallel: true, desc: "Balances concurrent requests to AZ-b"]
+}
+
+step "Cross-VPC fraud scoring via Transit Gateway" {
+  desc "Payment APIs fetch credentials and route risk checks through Transit Gateway to the isolated Fraud VPC."
+  animate eks_pay_a <-> kms : "Decrypt PAN" [icon: key, desc: "Unwraps card payload via cross-account KMS grant"]
+  animate eks_pay_a <-> secrets : "Get API Key" [parallel: true, desc: "Fetches acquirer signing credentials"]
+  animate eks_pay_a --> tgw_pay : "Risk Check A" [desc: "Sends private east-west fraud RPC from AZ-a"]
+  animate eks_pay_b --> tgw_pay : "Risk Check B" [parallel: true, desc: "Sends private east-west fraud RPC from AZ-b"]
+  animate tgw_pay <-> tgw : "TGW Mesh" [desc: "Transit Gateway routes between Payment and Fraud VPCs"]
+  animate tgw <-> tgw_fraud : "Forward Risk" [desc: "Delivers scoring request to Fraud VPC attachment"]
+  animate tgw_fraud <-> risk_api : "Score TX" [desc: "Invokes Risk Scoring API on EKS"]
+  animate risk_api <-> feature_db : "Load Features" [desc: "Reads real-time card velocity and device history"]
+  animate risk_api <-> sagemaker : "Fraud ML" [icon: ai, parallel: true, desc: "Runs ensemble fraud model inference"] {
+    code json "Risk Result" ```
+      { "txId": "ent_904", "score": 0.02, "action": "ALLOW" }
+    ```
+  }
+  animate risk_api --> flink : "Emit Feature" [desc: "Streams scored event for rolling window updates"]
+  animate flink --> feature_db : "Update Store" [desc: "Refreshes online feature table in DynamoDB"]
+  animate flink --> redshift : "Archive Risk" [parallel: true, desc: "Loads risk analytics into Redshift DWH"]
+}
+
+step "Inspected egress card authorization and HA commit" {
+  desc "Outbound card authorization passes through Inspection VPC firewall and central NAT while state commits to Redis and Aurora."
+  animate tgw --> gwlb : "Inspect" [desc: "Steers egress traffic through Gateway Load Balancer"]
+  animate gwlb <-> net_fw : "DPI Rules" [icon: shield, desc: "Applies domain allow-lists and IDS inspection"]
+  animate net_fw --> egress_nat : "NAT Egress" [desc: "Translates outbound traffic to allow-listed IPs"]
+  animate egress_nat <-> card_net : "Card Auth" [icon: payment, desc: "Completes card authorization with payment schemes"]
+  animate eks_pay_a <-> redis_pri : "Idempotency" [desc: "Records idempotency lock in Redis Primary"]
+  animate eks_pay_b <-> redis_sby : "Read Lock" [parallel: true, desc: "Reads replicated session state in AZ-b"]
+  animate eks_pay_a --> aurora_pri : "Commit TX" [desc: "Persists authorized payment transaction"]
+  static redis_pri ..> redis_sby : "Redis Sync"
+  static eks_pay_b ..> aurora_sby : "Read Replica"
+  static aurora_pri ..> aurora_sby : "Multi-AZ Sync"
+}
+
+step "Async settlement to on-premises mainframe and compliance audit" {
+  desc "Authorized events stream via MSK to settlement workers, posting to on-premises core banking over Direct Connect while logging compliance."
+  state audit_s3 [badge: "COMPLIANT", color: green]
+  animate eks_pay_a --> msk : "PaymentApproved" [icon: event, desc: "Publishes immutable domain event to MSK"]
+  animate msk --> eks_settle_a : "Consume A" [desc: "Dispatches settlement partition to AZ-a worker"]
+  animate msk --> eks_settle_b : "Consume B" [parallel: true, desc: "Dispatches settlement partition to AZ-b worker"]
+  animate eks_settle_a --> tgw_pay : "Clearing RPC" [desc: "Sends clearing payload toward hybrid network hub"]
+  animate tgw <-> dxgw : "Route On-Prem" [desc: "Forwards clearing traffic to Direct Connect Gateway"]
+  animate dxgw <-> dx_router : "Direct Connect" [desc: "Crosses dedicated redundant 10Gbps DX circuit"]
+  animate dx_router <-> core_ledger : "Post Core" [desc: "Commits final settlement to on-premises mainframe"]
+  animate dx_router --> aml_engine : "AML Screen" [parallel: true, desc: "Feeds transaction to legacy sanctions screening"]
+  static eks_settle_a ..> audit_s3 : "WORM Proof"
+  static guardduty ..> sechub : "Threat Findings"
+  static cloudtrail ..> sechub : "Control Checks"
+  static cloudtrail ..> audit_s3 : "Org Audit Log"
+}
