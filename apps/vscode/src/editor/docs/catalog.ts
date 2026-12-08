@@ -161,13 +161,29 @@ export function iconCatalog(t: Translate): HTMLElement {
     t('一致するアイコンはありません。', 'No matching icons.'),
   );
 
+  // The tiles of the current tint, each drawn once: a search shows those that match again.
+  const tiles = new Map<IconName, HTMLElement>();
+  const tileOf = (icon: IconName): HTMLElement => {
+    let tile = tiles.get(icon);
+    if (!tile) {
+      tile = iconTile(icon, tint, t);
+      tiles.set(icon, tile);
+    }
+    return tile;
+  };
+  const searched = new Map(
+    ICON_NAMES.map((icon) => [
+      icon,
+      `${icon} ${ICON_META[icon].description.join(' ')}`.toLowerCase(),
+    ]),
+  );
+
   const renderTiles = () => {
     clear(list);
     for (const [category, title] of categories) {
       const icons = ICON_NAMES.filter(
         (icon) =>
-          ICON_META[icon].category === category &&
-          `${icon} ${ICON_META[icon].description.join(' ')}`.toLowerCase().includes(filter),
+          ICON_META[icon].category === category && (searched.get(icon) as string).includes(filter),
       );
       if (icons.length === 0) continue;
       list.append(
@@ -175,7 +191,7 @@ export function iconCatalog(t: Translate): HTMLElement {
           'section',
           { class: 'doc-icon-section' },
           html('h3', {}, title, html('span', { class: 'doc-count' }, String(icons.length))),
-          html('div', { class: 'doc-icon-grid' }, ...icons.map((icon) => iconTile(icon, tint, t))),
+          html('div', { class: 'doc-icon-grid' }, ...icons.map(tileOf)),
         ),
       );
     }
@@ -207,6 +223,7 @@ export function iconCatalog(t: Translate): HTMLElement {
         null,
         (color) => {
           tint = color;
+          tiles.clear();
           renderTiles();
         },
         t,
