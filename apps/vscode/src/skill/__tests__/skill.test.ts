@@ -967,6 +967,18 @@ step "Show" {
     expect(stdout).toMatch(/- B \(b\): \w+; hidden until step 2\n/);
   });
 
+  it('names a node of an empty label by its id, and lists no change for an empty state', () => {
+    const text = 'node a ""\nnode b "B"\nstep "s" {\n  state a []\n  animate a --> b : "x"\n}\n';
+    const { stdout } = outline(fileWith(text));
+    expect(stdout).toContain('\n- a: server\n');
+    expect(stdout).toContain('\n- a --> B (b)\n');
+    expect(stdout).toContain('\n1. a → B (b) : "x"\n');
+    expect(stdout).not.toContain(' (a)');
+    expect(stdout).not.toContain('State in this step');
+    const json = JSON.parse(outline('--json', fileWith(text)).stdout);
+    expect(json.steps[0].changes).toEqual([]);
+  });
+
   it('leaves out a label of whitespace only, which is no label', () => {
     const text = 'node a\nnode b\nstep "S" {\n  static a ..> b : " "\n  animate b --> a : " "\n}\n';
     const { stdout } = outline(fileWith(text));

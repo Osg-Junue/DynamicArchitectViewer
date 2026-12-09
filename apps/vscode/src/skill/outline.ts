@@ -196,14 +196,15 @@ function outlineOf(doc: DavDocument): Outline {
 
   const steps = doc.steps.map((step): StepOutline => {
     const number = step.index + 1;
-    const changes = step.states.map((st) => {
+    // An empty `state a []` changes nothing, and is not listed.
+    const changes = step.states.flatMap((st) => {
       const parts: string[] = [];
       if (st.visible !== undefined) parts.push(st.visible ? 'shown' : 'hidden');
       if (st.badge !== undefined) parts.push(st.badge ? `badge "${st.badge}"` : 'badge removed');
       if (st.color !== undefined) {
         parts.push(st.color === 'none' ? 'color cleared' : `color ${st.color}`);
       }
-      return `${st.target}: ${parts.join(', ')}`;
+      return parts.length > 0 ? [`${st.target}: ${parts.join(', ')}`] : [];
     });
     const statics: StaticOutline[] = step.statics.map((st) => {
       const out: StaticOutline = { from: st.from, to: st.to, arrow: arrowOf(st) };
@@ -262,8 +263,9 @@ function outlineOf(doc: DavDocument): Outline {
 
 /** The outline as text: Markdown, so that it reads the same to a person and to a model. */
 function render(file: string, doc: DavDocument, outline: Outline): string {
+  // A node or group of an empty label goes by its id.
   const labelOf = new Map<string, string>([
-    ...doc.nodes.map((n): [string, string] => [n.id, n.label]),
+    ...doc.nodes.filter((n) => n.label.length > 0).map((n): [string, string] => [n.id, n.label]),
     ...doc.groups.filter((g) => g.label.length > 0).map((g): [string, string] => [g.id, g.label]),
   ]);
   const named = (id: string) => (labelOf.has(id) ? `${labelOf.get(id)} (${id})` : id);
@@ -288,7 +290,7 @@ function render(file: string, doc: DavDocument, outline: Outline): string {
         ? '; hidden, and no step shows it'
         : `; hidden until step ${from}`;
   const nodeLine = (n: NodeOutline, indent: string) =>
-    `${indent}- ${n.label} (${n.id}): ${n.icon}${n.sub ? `; ${n.sub}` : ''}${n.badge ? `; badge "${n.badge}"` : ''}${n.color ? `; ${n.color}` : ''}${hidden(n.shownFromStep)}`;
+    `${indent}- ${named(n.id)}: ${n.icon}${n.sub ? `; ${n.sub}` : ''}${n.badge ? `; badge "${n.badge}"` : ''}${n.color ? `; ${n.color}` : ''}${hidden(n.shownFromStep)}`;
   const zoneLines = (z: ZoneOutline, indent: string) => {
     lines.push(`${indent}- Zone "${z.label}" (${z.id})${z.color ? ` [${z.color}]` : ''}`);
     for (const child of z.zones) zoneLines(child, `${indent}  `);
