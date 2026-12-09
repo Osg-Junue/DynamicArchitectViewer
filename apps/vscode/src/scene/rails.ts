@@ -755,7 +755,7 @@ function rowSlot(path: Rail, origin: Point, leadDir: Point, leadStart: Point) {
  */
 export function stopPlacements<T extends { path: Rail }>(
   phases: ReadonlyArray<readonly T[]>,
-  around: StopSurroundings,
+  surroundings: StopSurroundings,
 ): Array<{ packet: T; phase: number; at: Point }> {
   if (phases.length < 2) return [];
   // Phases that share a rail, or ride rails that run side by side, would stack their numbers
@@ -773,6 +773,27 @@ export function stopPlacements<T extends { path: Rail }>(
     }
   });
   const taken: Point[] = [];
+  // A stop lies within its rail's box: an area a disc grown by `STOP_MARGIN` (and a unit for
+  // rounding) does not reach from there adds nothing to what it covers, and is passed over.
+  const byRail = new Map<Rail, StopSurroundings>();
+  /** The surroundings of the stops of a rail. */
+  const around = (path: Route): StopSurroundings => {
+    let cut = byRail.get(path);
+    if (!cut) {
+      const b = boundsOf(path.points);
+      const by = STOP_RADIUS + STOP_MARGIN / 2 + 1;
+      const closed = surroundings.closed.filter(
+        (r) =>
+          r.x - b.maxX < by &&
+          b.minX - r.x - r.width < by &&
+          r.y - b.maxY < by &&
+          b.minY - r.y - r.height < by,
+      );
+      cut = { ...surroundings, closed };
+      byRail.set(path, cut);
+    }
+    return cut;
+  };
   return places.flatMap(({ at: origin, stops }) => {
     const [first] = stops;
     if (!first) return [];
@@ -802,8 +823,8 @@ export function stopPlacements<T extends { path: Rail }>(
       placed.forEach(({ packet, at }, i) => {
         if ('points' in packet.path) {
           cost +=
-            stopCost(at, packet.path, around) +
-            STOP_MARGIN_WEIGHT * stopCost(at, packet.path, around, STOP_MARGIN);
+            stopCost(at, packet.path, around(packet.path)) +
+            STOP_MARGIN_WEIGHT * stopCost(at, packet.path, around(packet.path), STOP_MARGIN);
         }
         const near = (other: Point): void => {
           const d = Math.hypot(other.x - at.x, other.y - at.y);
