@@ -47,19 +47,23 @@ export function stepState(doc: DavDocument, step: DavStep | undefined): StepStat
     ends.add(line.from);
     ends.add(line.to);
   }
+  const nodes = new Set<string>();
   const shown = new Set<string>();
   const badges = new Map<string, string>();
   for (const n of doc.nodes) {
     const ov = overrides.get(n.id);
+    nodes.add(n.id);
     if (ends.has(n.id) || (ov?.visible ?? n.visible)) shown.add(n.id);
     const badge = ov?.badge !== undefined ? ov.badge : n.badge;
     if (badge) badges.set(n.id, badge);
   }
-  for (const id of step?.focus ?? []) emphasized.add(id);
+  // What the step does not show does not emphasize: a node it does not show. A group is always
+  // shown (`visible` does not apply to it).
+  const seen = (id: string): boolean => !nodes.has(id) || shown.has(id);
+  for (const id of step?.focus ?? []) if (seen(id)) emphasized.add(id);
   for (const st of step?.states ?? []) {
-    // Hiding something leaves nothing to look at, so it does not draw attention.
-    if (st.visible === false) continue;
-    emphasized.add(st.target);
+    // A statement that hides its target does not emphasize it, on a group too.
+    if (st.visible !== false && seen(st.target)) emphasized.add(st.target);
   }
   for (const id of ends) emphasized.add(id);
   return { overrides, shown, badges, emphasized };
