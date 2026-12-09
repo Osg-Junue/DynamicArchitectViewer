@@ -345,6 +345,12 @@ describe('parse: diagnostics', () => {
     }
   });
 
+  it('tells of an attribute written with no name by the syntax error alone', () => {
+    // A warning that the attribute "" is not allowed came with it, on no character.
+    const { diagnostics } = parse('node a [ : api]\nstep "s" {}\n');
+    expect(diagnostics.map((d) => d.code)).toEqual(['syntax-error']);
+  });
+
   it('reads a statement that goes on in the next line as v2, not that line as a line of v1', () => {
     // Taken for a v1 line, `a --> b ...` after `animate` alone was blanked: its error said to
     // write it in a step, where it was, and the packet was lost with the rest of the statement.

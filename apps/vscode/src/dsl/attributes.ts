@@ -86,7 +86,9 @@ export function readAttributes<O extends AttrOwner>(
     for (const attr of node.getChildren('Attribute')) {
       const nameNode = attr.getChild('AttrName');
       const valueNode = attributeValueNode(attr);
-      if (!nameNode || !valueNode) continue;
+      // A name of no width is one the parser put in where none is written (`[ : api]`): the
+      // syntax error at the colon tells of it.
+      if (!nameNode || !valueNode || nameNode.from === nameNode.to) continue;
       const name = sliceOf(text, nameNode);
 
       const type = Object.hasOwn(schema, name) ? schema[name] : undefined;
