@@ -31,6 +31,15 @@ function escapeAttr(s: string): string {
   return TO_ESCAPE.test(s) ? escapeHtml(s.replace(INVALID_XML, '')) : s;
 }
 
+/** Any character XML does not allow, looked for once (`INVALID_XML` replaces them all). */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters to look for.
+const HAS_INVALID = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u;
+
+/** A text without the characters XML does not allow, as `toXml` writes it but for escapes. */
+export function allowedInXml(s: string): string {
+  return HAS_INVALID.test(s) ? s.replace(INVALID_XML, '') : s;
+}
+
 /** The names found well-formed so far: a scene uses a few dozen of them, thousands of times. */
 const checkedNames = new Set<string>();
 
@@ -49,7 +58,7 @@ export function toXml(node: VNode): string {
   checkName(node.tag, 'element');
   let out = `<${node.tag}`;
   const { attrs, children } = node;
-  for (const name of Object.keys(attrs)) {
+  for (const name in attrs) {
     checkName(name, 'attribute');
     const value = attrs[name];
     // A number is written in digits, a point, a sign and an exponent: nothing to escape.

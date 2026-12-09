@@ -186,6 +186,19 @@ describe('the scene shared by the steps of an animated SVG', () => {
     ).toHaveLength(1);
   });
 
+  it('shares what two steps draw alike but for characters a file cannot hold', () => {
+    // Characters XML does not allow are dropped where the file is written: a label two steps
+    // write with and without one is written the same, once, as where they write it alike.
+    const head = 'node a "A"\nnode b "B"\nnode c "C"\n';
+    const step = (label: string) =>
+      `step "S" {\n  static a --> b : "${label}"\n  animate a --> c : "x"\n}\n`;
+    for (const c of ['\u0001', '\u000b', '\u001f', '\ufffe']) {
+      expect(exportSvg(`${head}${step(`s${c}t`)}${step('st')}`)).toBe(
+        exportSvg(`${head}${step('st')}${step('st')}`),
+      );
+    }
+  });
+
   it('dims with an animation of opacity at the value of the rule of the class', () => {
     const svg = exportSvg(FOCUSED);
     const rule = /\.dav-dimmed\{opacity:\s*([\d.]+)\}/.exec(svg)?.[1];

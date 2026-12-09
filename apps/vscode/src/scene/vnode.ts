@@ -15,7 +15,10 @@ export function h(
   ...children: Child[]
 ): VElement {
   const clean: Record<string, string | number> = {};
-  for (const [k, v] of Object.entries(attrs)) if (v !== undefined) clean[k] = v;
+  for (const k in attrs) {
+    const v = attrs[k];
+    if (v !== undefined) clean[k] = v;
+  }
   return {
     tag,
     attrs: clean,
