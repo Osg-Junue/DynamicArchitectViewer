@@ -575,6 +575,32 @@ step "Ends far apart, then close" {
     }
   });
 
+  it('shows a step chosen after a pause with its first phase repeating, as on opening', () => {
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const play = byTestId(container, 'btn-play');
+      const paused = () => byTestId(container, 'zone-hud').classList.contains('is-paused');
+      const state = () => [player.getStepIndex(), player.isPlaying(), paused()];
+      // Play this step, paused, then the next step: it stood still at its start.
+      play.dispatch('click');
+      play.dispatch('click');
+      expect(state()).toEqual([0, false, true]);
+      player.next();
+      expect(state()).toEqual([1, false, false]);
+      // Play all, paused, then another step: Play all does not go on by itself.
+      byTestId(container, 'play-mode-all').dispatch('click');
+      play.dispatch('click');
+      expect(state()).toEqual([1, false, true]);
+      player.goTo(0);
+      expect(state()).toEqual([0, false, false]);
+      // The play button plays the step shown.
+      play.dispatch('click');
+      expect(state()).toEqual([0, true, false]);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('plays the first step from the overview after a pause, at the first press', () => {
     const { player, container } = mountPlayer(ROW);
     try {

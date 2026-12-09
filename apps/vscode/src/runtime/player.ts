@@ -569,6 +569,9 @@ export class Player {
   #applyView(view: ResolvedView, opts: { keepPhase?: boolean } = {}): void {
     this.#view = view;
     this.#stepIndex = view.stepIndex;
+    // A step shown after a pause is shown as on opening, its first phase repeating: what was
+    // paused is left, and nothing plays on by itself.
+    if (!opts.keepPhase && this.#paused) this.#setPlayback('node', false);
     clear(this.#sceneLayer);
     let drawn = this.#scenes.get(view);
     if (!drawn) {
