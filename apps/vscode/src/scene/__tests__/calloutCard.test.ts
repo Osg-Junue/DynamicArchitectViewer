@@ -594,6 +594,20 @@ step "s" {
     expect(alone && alone.halfW * 2).toBe(Math.ceil(Math.max(...widths) + 2 + 32));
   });
 
+  it('keeps a description that fits on one line there, however its width rounds', () => {
+    // Measured 255.64000000000001 wide; with the slack of 2 added and taken away again it came
+    // out 255.64, less than itself, and the line was broken before its last word.
+    const description = 'Verifies user session tokens in cache.';
+    const w = textWidth(description, CALLOUT_DESC_SIZE);
+    expect(w + 2 - 2).toBeLessThan(w);
+    for (const packet of [
+      makePacket({ label: 'Check', description }),
+      makePacket({ description }),
+    ]) {
+      expect(computePacketCalloutBox(packet)?.descLines).toEqual([description]);
+    }
+  });
+
   it('starts the heading after the number, and what follows under the number', () => {
     const texts = (packet: Packet, cls: string) =>
       findAll(buildPacket(packet), (e) => e.attrs.class === cls).map((e) => Number(e.attrs.x));
