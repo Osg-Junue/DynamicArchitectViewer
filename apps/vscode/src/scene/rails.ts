@@ -410,9 +410,7 @@ export function badgeArea(node: ResolvedNode): Rect[] {
       x:
         beside === undefined
           ? middle - width / 2
-          : beside > 0
-            ? middle + beside
-            : middle + beside - width,
+          : middle + beside.offset - (beside.right ? 0 : width),
       y: station.y - BADGE_RISE,
       width,
       height: BADGE_HEIGHT,

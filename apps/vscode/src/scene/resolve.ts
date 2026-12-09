@@ -53,10 +53,10 @@ export interface ResolvedNode {
   icon: IconName;
   badge?: string;
   /**
-   * For a badge moved aside, clear of the arrowheads under it, how far right (left if less than 0)
-   * of the station's middle its inner edge is. The same in every view (`planBadges`).
+   * For a badge moved aside, clear of the arrowheads under it, where it stands. The same in every
+   * view (`planBadges`).
    */
-  badgeBeside?: number;
+  badgeBeside?: BadgeAside;
   /** Author-specified color; absent when the station follows the theme. */
   accent?: ColorName;
   rect: Rect;
@@ -460,8 +460,18 @@ const RAIL_HALF_WIDTH = 1.5;
 /** Kept between an edge label and an arrowhead, as from a rail (`placeLabels`). */
 const LABEL_HEAD_CLEARANCE = 2;
 
+/**
+ * Where a badge moved aside stands: on the right of its station or on the left, with its inner edge
+ * `offset` right of the station's middle (left where less than 0). The side is kept apart from the
+ * offset: the rails that push a badge right can all come in left of the middle.
+ */
+export interface BadgeAside {
+  right: boolean;
+  offset: number;
+}
+
 /** The badges moved aside, decided once for each diagram and the router of its layout. */
-const badgePlans = new WeakMap<RailRouter, Map<string, number>>();
+const badgePlans = new WeakMap<RailRouter, Map<string, BadgeAside>>();
 
 /** A rail's end that comes straight down into the top of a station under `badge`, and the point before it. */
 function headUnder(pts: readonly Point[], atEnd: boolean, badge: Rect) {
@@ -630,8 +640,7 @@ function stopsByPair(animations: ReadonlyArray<{ from: string; to: string; paral
  * at one place in every view: with the widest text any view gives it, clear of every rail of the
  * diagram. Where neither way is free, it stays. `current` is the view being resolved, with its
  * nodes and rails, which is not resolved again.
- * Returns, for each badge moved aside, how far right (left if less than 0) of its station's
- * middle its inner edge is.
+ * Returns, for each badge moved aside, where it stands.
  */
 function planBadges(
   current: StepContext,
@@ -642,9 +651,9 @@ function planBadges(
   edges: readonly ResolvedEdge[],
   groups: readonly ResolvedGroup[],
   zoneNames: readonly Rect[],
-): Map<string, number> {
+): Map<string, BadgeAside> {
   const { doc } = current;
-  const beside = new Map<string, number>();
+  const beside = new Map<string, BadgeAside>();
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
   const widest = new Map<string, Rect>();
   const say = (id: string, badge: string | undefined) => {
@@ -722,7 +731,7 @@ function planBadges(
         const at = beside.get(other);
         const m = r.x + r.width / 2;
         if (other === id) return [];
-        return [at === undefined ? r : { ...r, x: at > 0 ? m + at : m + at - r.width }];
+        return [at === undefined ? r : { ...r, x: m + at.offset - (at.right ? 0 : r.width) }];
       }),
       ...zoneNames,
     ];
@@ -746,11 +755,13 @@ function planBadges(
     const middle = badge.x + badge.width / 2;
     // Past every rail into the top, those without a head too: a badge set just past the heads
     // would cover a rail that runs beside them.
+    // Each side is tested where the badge would stand, even where every rail into the top comes in
+    // on the other side of the middle.
     const right = Math.max(...tops) + BADGE_ASIDE_GAP;
     const left = Math.min(...tops) - BADGE_ASIDE_GAP;
-    const sides = middle - left < right - middle ? [left, right] : [right, left];
-    const side = sides.find((edge) => free(edge > middle ? edge : edge - badge.width));
-    if (side !== undefined) beside.set(id, side - middle);
+    const sides = middle - left < right - middle ? [false, true] : [true, false];
+    const side = sides.find((r) => free(r ? right : left - badge.width));
+    if (side !== undefined) beside.set(id, { right: side, offset: (side ? right : left) - middle });
   }
   return beside;
 }
@@ -762,7 +773,7 @@ function planBadges(
  * not changed.
  */
 function placeBadges(
-  beside: ReadonlyMap<string, number>,
+  beside: ReadonlyMap<string, BadgeAside>,
   edges: readonly ResolvedEdge[],
   nodeById: ReadonlyMap<string, ResolvedNode>,
   step: DavStep | undefined,
