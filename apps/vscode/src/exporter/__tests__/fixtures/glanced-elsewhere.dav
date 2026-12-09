@@ -1,0 +1,133 @@
+title "Generated 36-node platform (seed 2)"
+
+group clients "Clients" {
+  node clients_0 "Gateway 1" [icon: browser, sub: "browser 1.1"]
+  node clients_1 "Notify 2" [icon: browser, sub: "browser 1.2"]
+  node clients_2 "Catalog 3" [icon: screen, sub: "screen 1.3"]
+}
+
+group edge "Edge & Security" {
+  node edge_3 "Sessions 1" [icon: cdn, sub: "cdn 1.1"]
+  node edge_4 "Gateway 2" [icon: firewall, sub: "firewall 1.2"]
+  node edge_5 "Users 3" [icon: router, sub: "router 1.3"]
+}
+
+group apps "Application Services" {
+  group apps_z0 "Application zone 1" [border: dashed] {
+    node apps_6 "Events 1" [icon: container, sub: "container 1.1"]
+    node apps_7 "Shipping 2" [icon: server, sub: "server 1.2"]
+    node apps_8 "Rules 3" [icon: api, sub: "api 1.3"]
+  }
+  group apps_z1 "Application zone 2" [border: dashed] {
+    node apps_9 "Orders 1" [icon: server, sub: "server 2.1"]
+    node apps_10 "Profiles 2" [icon: server, sub: "server 2.2"]
+    node apps_11 "Profiles 3" [icon: container, sub: "container 2.3"]
+  }
+  group apps_z2 "Application zone 3" [border: dashed] {
+    node apps_12 "Tokens 1" [icon: container, sub: "container 3.1"]
+    node apps_13 "Tokens 2" [icon: api, sub: "api 3.2"]
+    node apps_14 "Catalog 3" [icon: api, sub: "api 3.3"]
+    node apps_15 "Search 4" [icon: container, sub: "container 3.4"]
+  }
+}
+
+group async "Messaging" {
+  node async_16 "Reports 1" [icon: queue, sub: "queue 1.1"]
+  node async_17 "Gateway 2" [icon: hub, sub: "hub 1.2"]
+  node async_18 "Tokens 3" [icon: queue, sub: "queue 1.3"]
+  node async_19 "Inventory 4" [icon: hub, sub: "hub 1.4"]
+}
+
+group data "Data" {
+  group data_z0 "Data zone 1" [border: dashed] {
+    node data_20 "Reports 1" [icon: search, sub: "search 1.1"]
+    node data_21 "Ledger 2" [icon: database, sub: "database 1.2"]
+    node data_22 "Profiles 3" [icon: database, sub: "database 1.3"]
+    node data_23 "Gateway 4" [icon: storage, sub: "storage 1.4"]
+  }
+  group data_z1 "Data zone 2" [border: dashed] {
+    node data_24 "Orders 1" [icon: cache, sub: "cache 2.1"]
+    node data_25 "Notify 2" [icon: search, sub: "search 2.2"]
+    node data_26 "Billing 3" [icon: search, sub: "search 2.3"]
+    node data_27 "Orders 4" [icon: search, sub: "search 2.4"]
+  }
+}
+
+group ops "Operations" {
+  node ops_28 "Search 1" [icon: key, sub: "key 1.1"]
+  node ops_29 "Reports 2" [icon: monitor, sub: "monitor 1.2"]
+  node ops_30 "Sessions 3" [icon: logic, sub: "logic 1.3"]
+  node ops_31 "Billing 4" [icon: monitor, sub: "monitor 1.4"]
+}
+
+group ext "External Partners" {
+  node ext_32 "Search 1" [icon: external, sub: "external 1.1"]
+  node ext_33 "Search 2" [icon: mail, sub: "mail 1.2"]
+  node ext_34 "Pricing 3" [icon: payment, sub: "payment 1.3"]
+  node ext_35 "Inventory 4" [icon: payment, sub: "payment 1.4"]
+}
+
+step "Scenario 1" {
+  animate clients_2 --> edge_3 : "call 1"
+  animate edge_3 --> apps_15 : "call 2"
+  animate apps_15 --> async_19 : "call 3"
+  animate async_19 --> ops_28 : "call 4"
+  animate data_22 --> ext_33 : "call 5"
+  animate edge_3 --> apps_9 : "call 6"
+  animate async_16 --> data_23 : "call 7"
+  animate apps_14 --> async_16 : "call 8"
+}
+
+step "Scenario 2" {
+  animate clients_2 --> edge_3 : "call 1"
+  animate edge_3 --> apps_12 : "call 2"
+  animate apps_12 --> ext_32 : "call 3"
+  animate edge_5 --> apps_12 : "call 4"
+  animate async_16 --> apps_13 : "call 5"
+  static apps_9 --> async_18 : "reads"
+  animate data_23 --> ext_35 : "call 7"
+  animate data_27 --> ops_28 : "call 8"
+}
+
+step "Scenario 3" {
+  animate clients_0 --> edge_3 : "call 1"
+  animate edge_3 --> apps_15 : "call 2"
+  static apps_15 --> data_24 : "reads"
+  animate async_18 --> data_27 : "call 4"
+  animate apps_13 --> data_26 : "call 5"
+  animate data_23 --> ops_31 : "call 6"
+  animate async_16 --> data_21 : "call 7"
+  static async_19 --> ops_29 : "reads"
+}
+
+step "Scenario 4" {
+  static clients_1 --> edge_4 : "reads"
+  animate edge_4 --> apps_6 : "call 2"
+  animate apps_6 --> async_19 : "call 3"
+  static async_19 --> apps_10 : "reads"
+  animate data_21 --> ext_33 : "call 5"
+  animate edge_5 --> apps_13 : "call 6"
+  static data_24 --> ext_34 : "reads"
+  animate data_26 --> ext_35 : "call 8"
+}
+
+step "Scenario 5" {
+  animate clients_2 --> edge_3 : "call 1"
+  animate edge_3 --> apps_15 : "call 2"
+  animate apps_15 --> async_18 : "call 3"
+  animate async_18 <-> ops_28 : "sync"
+  animate apps_6 --> ext_33 : "call 5"
+  animate edge_4 --> apps_13 : "call 6"
+  animate edge_5 --> apps_9 : "call 7"
+  animate apps_7 --> data_20 : "call 8"
+}
+
+step "Scenario 6" {
+  animate clients_0 <-> edge_5 : "sync"
+  animate edge_5 --> apps_11 : "call 2"
+  animate apps_11 --> async_17 : "call 3"
+  animate async_17 --> apps_15 : "call 4"
+  animate async_16 --> apps_12 : "call 5"
+  animate edge_3 --> apps_10 : "call 6"
+  animate data_26 --> ext_34 : "call 7"
+}

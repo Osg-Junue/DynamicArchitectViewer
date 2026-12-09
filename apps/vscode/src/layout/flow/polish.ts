@@ -8,6 +8,22 @@ import { type FlowParams, PAD } from './params';
 
 type Place = Layout['nodes'][string];
 
+/** A swap to glance at: the layout with it made, and the nodes it moves. */
+export interface Swap {
+  layout: Layout;
+  moved: readonly string[];
+}
+
+/**
+ * Glances at the swaps of a round: `at(i)` gives the lines of swap `i`, asked for in turn; `done`
+ * once no more are asked for. Each is glanced at against the picture drawn last in full, so they
+ * may be glanced at in any order, or at once.
+ */
+export interface Glances {
+  at(i: number): Drawn;
+  done(): void;
+}
+
 /**
  * Swaps two nodes of one group where the drawn lines are better for it (`polish`). The places are
  * the rectangles of the nodes as laid out; two places of one group and size are tried in turn,
@@ -22,7 +38,7 @@ export function polishOrder(
   prm: FlowParams,
   layout: Layout,
   drawn: (layout: Layout) => Drawn,
-  glance: ((layout: Layout, moved: readonly string[]) => Drawn) | undefined,
+  glance: ((swaps: readonly Swap[]) => Glances) | undefined,
   model: Model,
 ): { layout: Layout; drawn: Drawn; tried: number; looked: number; taken: number; swaps: string[] } {
   const swaps: string[] = [];
@@ -324,6 +340,10 @@ export function polishOrder(
     const order = pairs.map((p) => ({ p, knot: knot(p) })).sort((x, y) => y.knot - x.knot);
     // glances may take this much of the work: the rest is kept for drawing in full
     const glanceUntil = work * 0.4;
+    // Which swaps are glanced at follows from the work alone, not from what a glance shows: they
+    // are chosen first, and then glanced at all together.
+    const looks: Array<{ p: (typeof pairs)[number]; a: string; b: string; moved: string[] }> = [];
+    const toGlance: Swap[] = [];
     for (const { p, knot: crossed } of order) {
       // only two nodes whose rails cross each other
       if (work <= glanceUntil || crossed === 0) break;
@@ -341,11 +361,20 @@ export function polishOrder(
       }
       work -= moved.reduce((sum, id) => sum + (railsAt.get(id) ?? 0), 0) + rails / 8;
       looked++;
-      const now = glance(next, moved);
-      const gain = score(cur.drawn) - score(now);
-      if (gain <= 1e-9) continue;
-      if ((now.lines.flowAgainst ?? 0) > (cur.drawn.lines.flowAgainst ?? 0) * 1.01 + 1) continue;
-      seen.push({ p, a, b, moved, gain, sure: sure(now, cur.drawn) });
+      looks.push({ p, a, b, moved });
+      toGlance.push({ layout: next, moved });
+    }
+    const glanced = glance && toGlance.length > 0 ? glance(toGlance) : undefined;
+    try {
+      for (const [i, { p, a, b, moved }] of looks.entries()) {
+        const now = (glanced as Glances).at(i);
+        const gain = score(cur.drawn) - score(now);
+        if (gain <= 1e-9) continue;
+        if ((now.lines.flowAgainst ?? 0) > (cur.drawn.lines.flowAgainst ?? 0) * 1.01 + 1) continue;
+        seen.push({ p, a, b, moved, gain, sure: sure(now, cur.drawn) });
+      }
+    } finally {
+      glanced?.done();
     }
     // the sort keeps the order of the places among equal promises
     seen.sort((x, y) => Number(y.sure) - Number(x.sure) || y.gain - x.gain);

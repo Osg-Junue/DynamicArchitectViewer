@@ -117,3 +117,35 @@ export function registerQuickRailEvaluator(evaluator: QuickRailEvaluator | undef
 export function getQuickRailEvaluator(): QuickRailEvaluator | undefined {
   return quickRailEvaluator;
 }
+
+/** The layouts `GlancesElsewhere` was handed, as they are measured quickly on other threads too. */
+export interface GlancesHandedOver {
+  /**
+   * The quick measure of layout `i`, the same as the quick rail evaluator gives here: as another
+   * thread measured it, or measured here.
+   */
+  take(i: number): RailMeasure;
+  /** Nothing more will be asked for: no other thread starts what it has not started. */
+  done(): void;
+}
+
+/**
+ * Hands the layouts polishing measures quickly, each with the nodes moved in it, to other threads
+ * as well, or gives `undefined` where no other thread can measure them. Each is measured against
+ * the layout last measured in full here. Only Node has one (`exporter/threads.ts`).
+ */
+export type GlancesElsewhere = (
+  doc: DavDocument,
+  swaps: ReadonlyArray<{ layout: Layout; moved: readonly string[] }>,
+  flow: ReadonlyArray<readonly [string, string]>,
+) => GlancesHandedOver | undefined;
+
+let glancesElsewhere: GlancesElsewhere | undefined;
+
+export function registerGlancesElsewhere(handOver: GlancesElsewhere | undefined): void {
+  glancesElsewhere = handOver;
+}
+
+export function getGlancesElsewhere(): GlancesElsewhere | undefined {
+  return glancesElsewhere;
+}
