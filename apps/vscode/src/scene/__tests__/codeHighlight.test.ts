@@ -176,6 +176,14 @@ describe('highlightCodeLine', () => {
     expect(toRuns(highlightCodeLine('"#not-a-comment"'))).toEqual([
       { kind: 'span', fill: THEME_COLOR.codeStr, text: '"#not-a-comment"' },
     ]);
+    // The slashes of an address unquoted are no comment; a comment after it is one.
+    for (const url of ['https://api.example.com/v1', 's3://forms/2026-11-21/', 'file:///tmp/a']) {
+      const line = `GET ${url} HTTP/1.1 // sent`;
+      const comments = toRuns(highlightCodeLine(line)).filter(
+        (r) => r.kind === 'span' && r.fill === THEME_COLOR.codePunc && r.text.startsWith('/'),
+      );
+      expect(comments.map((r) => r.text)).toEqual(['// sent']);
+    }
   });
 
   it('highlights unquoted keys but skips URL schemes and reserved keywords before colons', () => {

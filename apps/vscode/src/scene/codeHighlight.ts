@@ -36,7 +36,8 @@ const CODE_KEYWORDS = new Set<string>(KEYWORD_WORDS);
 
 const CODE_TOKEN_RE = new RegExp(
   [
-    String.raw`(\/\/.*$|(?<=^\s*|\s)#(?:\s.*|$))`,
+    // A comment: `//` but the slashes of an address (`https://`, `file:///`), or `#` alone.
+    String.raw`((?<![:/])\/\/.*$|(?<=^\s*|\s)#(?:\s.*|$))`,
     String.raw`("(?:\\.|[^"\\])*(?:"|…))`,
     String.raw`('(?:\\.|[^'\\])*(?:'|…))`,
     String.raw`\b(${KEYWORD_WORDS.join('|')}|HTTP\/\d(?:\.\d)?)\b`,
