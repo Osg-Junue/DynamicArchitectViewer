@@ -458,6 +458,12 @@
     display: none;
   }
 }
+/* Where the minimap has no room, neither has its button. */
+.dav-btn-minimap {
+  @media (max-width: 560px), (max-height: 420px) {
+    display: none;
+  }
+}
 
 /*
  * The timeline: one segment per step along the bar's lower edge. Its buttons reach below the
