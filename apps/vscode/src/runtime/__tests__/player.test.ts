@@ -635,6 +635,22 @@ step "Ends far apart, then close" {
     }
   });
 
+  it('hides the arrow of the play button with reduced motion, where every playback plays all', () => {
+    // Its menu offered Play this step, which played all the steps.
+    const moving = mountPlayer(ROW);
+    expect(byTestId(moving.container, 'btn-play-mode').hidden).toBe(false);
+    moving.player.destroy();
+    (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    });
+    const { player, container } = mountPlayer(ROW);
+    try {
+      expect(byTestId(container, 'btn-play-mode').hidden).toBe(true);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('ends Play all on a node click with reduced motion, and the button says so', () => {
     (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
       matches: query === '(prefers-reduced-motion: reduce)',

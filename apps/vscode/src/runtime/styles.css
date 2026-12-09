@@ -265,6 +265,10 @@
   & > .dav-btn {
     border-radius: 4px 0 0 4px;
 
+    /* Alone where the arrow is hidden (motion reduced). */
+    &:has(+ [hidden]) {
+      border-radius: 4px;
+    }
     &[aria-pressed="true"] {
       background: transparent;
     }
