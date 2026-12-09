@@ -162,4 +162,83 @@ test.describe('exported HTML', () => {
     expect(await dashedFlow.getAttribute('d')).toBe(await dashedRail.getAttribute('d'));
     await context.close();
   });
+
+  test('keeps panning with one finger where a second one taps a node', async ({
+    browser,
+  }, info) => {
+    // A second finger set down while the first panned took the pan over: the first finger's
+    // moves were dropped, and the tap selected the node under the second.
+    const file = info.outputPath('touch.html');
+    await writeExport(
+      file,
+      [
+        'title "Touch"',
+        'node web "Web"',
+        'node api "API"',
+        'node db "DB"',
+        'step "S" {',
+        '  animate web --> api : "GET"',
+        '  animate api --> db : "SELECT"',
+        '}',
+      ].join('\n'),
+    );
+    // With motion reduced, packets show only for a node selected.
+    const context = await browser.newContext({
+      viewport: { width: 1000, height: 700 },
+      hasTouch: true,
+      reducedMotion: 'reduce',
+    });
+    const viewer = await context.newPage();
+    await viewer.goto(pathToFileURL(file).href);
+    await expect(viewer.locator('.dav-node')).toHaveCount(3);
+    const cdp = await context.newCDPSession(viewer);
+    /** Sets the fingers down, moves them or lifts them: [x, y, id] for each finger. */
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: Array<[number, number, number]>,
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([x, y, id]) => ({ x, y, id })),
+      });
+    /** A point on the node itself, whose middle may be unpainted. */
+    const onNode = (id: string) =>
+      viewer.evaluate((nodeId) => {
+        const r = (
+          document.querySelector(`.dav-node[data-id="${nodeId}"]`) as Element
+        ).getBoundingClientRect();
+        for (let y = Math.ceil(r.y) + 4; y < r.bottom; y += 2) {
+          for (let x = Math.ceil(r.x) + 4; x < r.right; x += 2) {
+            const hit = document.elementFromPoint(x, y)?.closest('[data-id]');
+            if (hit?.getAttribute('data-id') === nodeId) return [x, y] as const;
+          }
+        }
+        throw new Error(`no point on ${nodeId}`);
+      }, id);
+    const world = () => viewer.locator('.dav-world').getAttribute('transform');
+    const box = await viewer.locator('.dav-viewport').boundingBox();
+    if (!box) throw new Error('no viewport');
+    const [x, y] = [box.x + 60, box.y + box.height - 80];
+    await touch('touchStart', [[x, y, 1]]);
+    await touch('touchMove', [[x + 10, y - 10, 1]]);
+    await touch('touchMove', [[x + 30, y - 30, 1]]);
+    const panned = await world();
+    const [ax, ay] = await onNode('api');
+    await touch('touchStart', [
+      [x + 30, y - 30, 1],
+      [ax, ay, 2],
+    ]);
+    // Lifts the second finger only.
+    await touch('touchEnd', [[ax, ay, 2]]);
+    await touch('touchMove', [[x + 80, y - 80, 1]]);
+    await touch('touchEnd', []);
+    expect(await world()).not.toBe(panned);
+    await expect(viewer.locator('.dav-packet')).toHaveCount(0);
+    // A tap of one finger selects.
+    const [bx, by] = await onNode('api');
+    await touch('touchStart', [[bx, by, 3]]);
+    await touch('touchEnd', []);
+    await expect(viewer.locator('.dav-packet')).not.toHaveCount(0);
+    await context.close();
+  });
 });

@@ -7,7 +7,8 @@ export interface PointerActions {
 export function bindPointer(viewport: HTMLElement, svgEl: SVGSVGElement, on: PointerActions): void {
   let drag: { id: number; x: number; y: number; captured: boolean } | null = null;
   const down = (e: PointerEvent) => {
-    if (e.button !== 0 || e.defaultPrevented) return;
+    // A second finger set down while the first pans neither takes the pan over nor selects.
+    if (!e.isPrimary || e.button !== 0 || e.defaultPrevented) return;
     if (e.target instanceof Element && e.target.closest('.dav-zoom-group, .dav-minimap')) return;
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, captured: false };
   };
