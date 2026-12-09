@@ -15,7 +15,7 @@ import {
   CALLOUT_RADIUS,
   calloutOutline,
 } from '../callout';
-import { measureCalloutCard } from '../calloutMeasure';
+import { calloutCuts, measureCalloutCard } from '../calloutMeasure';
 import { ICON_SHAPES } from '../icons';
 import {
   buildScene,
@@ -482,6 +482,38 @@ step "Three packets" {
     };
     expect(cuts(`${sentence}…`)).toEqual([]);
     expect(cuts(`${sentence}; ${sentence}…`)).toEqual(['packet-desc']);
+  });
+
+  it('tells of the texts a step draws cut, with all its statements taken together', () => {
+    // A badge that a later state replaces, and one on a node the step hides, are not drawn.
+    const states = parse(`node a "A"
+node b "B"
+step "s" {
+  state a [badge: "THIS BADGE IS FAR TOO LONG TO FIT ABOVE ANY NODE"]
+  state a [badge: "OK"]
+  state b [badge: "ANOTHER BADGE THAT IS FAR TOO LONG TO FIT", visible: false]
+}
+`).document;
+    expect(textCuts(states)).toEqual([]);
+    // In a step of two phases each callout has the number of its stop before its heading, and is
+    // measured so: told of what is cut as it is drawn.
+    const description =
+      'the payment service checks every order against the ledger and the fraud model before it settles the payment service checks every order against the ledger and the fraud model before it settles the payment service checks every order against';
+    const { document } = parse(`node a "A"
+node b "B"
+step "s" {
+  animate a --> b : "Settle the reconciled partner payment batches now and" [desc: "${description}"]
+  animate b --> a : "Done"
+}
+`);
+    const [packet] = resolveView(document, computeLayout(document), 0).phases.flat();
+    const [written] = document.steps[0]?.animations ?? [];
+    if (!packet || !written) throw new Error('no packet');
+    expect(packet.stopLabel).toBe('1');
+    const drawn = calloutCuts(packet);
+    // Measured without its number the description is cut at the fourth line; drawn, it fits.
+    expect([calloutCuts(written).description, drawn.description]).toEqual([true, false]);
+    expect(textCuts(document).map((cut) => cut.kind)).toEqual(drawn.label ? ['packet-label'] : []);
   });
 
   it('breaks Japanese between phrases, not inside a word', () => {

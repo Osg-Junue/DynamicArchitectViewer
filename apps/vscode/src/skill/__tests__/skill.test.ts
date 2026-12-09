@@ -952,6 +952,21 @@ step "Fail over" {
     expect(stdout).toContain('3. User (user) → DB (db) : "Direct"');
   });
 
+  it('takes a node for shown where the statements of a step leave it shown, the last one winning', () => {
+    const text = `node a "A"
+node b "B" [visible: false]
+step "Hide again" {
+  state b [visible: true]
+  state b [visible: false]
+}
+step "Show" {
+  animate a --> b : "Now shown"
+}
+`;
+    const { stdout } = outline(fileWith(text));
+    expect(stdout).toMatch(/- B \(b\): \w+; hidden until step 2\n/);
+  });
+
   it('leaves out a label of whitespace only, which is no label', () => {
     const text = 'node a\nnode b\nstep "S" {\n  static a ..> b : " "\n  animate b --> a : " "\n}\n';
     const { stdout } = outline(fileWith(text));

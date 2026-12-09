@@ -41,6 +41,7 @@ import {
   stopSurroundings,
   zoneNameArea,
 } from './rails';
+import { type Override, stepState } from './stepState';
 import { PHASE_MS, pacePhases } from './timing';
 
 export const DEFAULT_FLOW_COLOR = THEME_COLOR.accent;
@@ -167,18 +168,15 @@ export function flowColors(packets: readonly Packet[]): Map<string, string> {
   return colors;
 }
 
-type Override = Partial<{
-  badge: string;
-  visible: boolean;
-  color: ColorName | typeof COLOR_RESET;
-}>;
-
 /** What every stage of resolving a step needs to know. */
 interface StepContext {
   doc: DavDocument;
   layout: Layout;
   step: DavStep | undefined;
   overrides: ReadonlyMap<string, Override>;
+  /** The nodes the step shows, and the badge each node has in it (`stepState`). */
+  shown: ReadonlySet<string>;
+  badges: ReadonlyMap<string, string>;
   focus: ReadonlySet<string>;
   /** Something is focused, so everything else is dimmed. */
   filtering: boolean;
@@ -186,49 +184,21 @@ interface StepContext {
   nodeParent: ReadonlyMap<string, string | undefined>;
 }
 
-/** In v2, `state` applies to its own step only (never accumulates from earlier steps). */
-function stepOverrides(step: DavStep | undefined): Map<string, Override> {
-  const overrides = new Map<string, Override>();
-  if (!step) return overrides;
-  for (const st of step.states) {
-    overrides.set(st.target, { ...overrides.get(st.target), ...st });
-  }
-  return overrides;
-}
-
-function focusOf(step: DavStep | undefined): Set<string> {
-  const focus = new Set<string>();
-  if (!step) return focus;
-  for (const id of step.focus) focus.add(id);
-  for (const st of step.states) {
-    // Hiding something leaves nothing to look at, so it does not draw attention.
-    if (st.visible === false) continue;
-    focus.add(st.target);
-  }
-  for (const a of step.animations) {
-    focus.add(a.from);
-    focus.add(a.to);
-  }
-  for (const s of step.statics) {
-    focus.add(s.from);
-    focus.add(s.to);
-  }
-  return focus;
-}
-
 /** What the view of `step` (the overview where undefined) is resolved by. */
 function stepContext(
   base: Pick<StepContext, 'doc' | 'layout' | 'groupParent' | 'nodeParent'>,
   step: DavStep | undefined,
 ): StepContext {
-  const focus = focusOf(step);
+  const state = stepState(base.doc, step);
   return {
     doc: base.doc,
     layout: base.layout,
     step,
-    overrides: stepOverrides(step),
-    focus,
-    filtering: step !== undefined && focus.size > 0,
+    overrides: state.overrides,
+    shown: state.shown,
+    badges: state.badges,
+    focus: state.emphasized,
+    filtering: step !== undefined && state.emphasized.size > 0,
     groupParent: base.groupParent,
     nodeParent: base.nodeParent,
   };
@@ -241,10 +211,6 @@ function inFocusedGroup(ctx: StepContext, parentId: string | undefined): boolean
 
 function resolveNodes(ctx: StepContext): ResolvedNode[] {
   const { doc, layout, step, overrides, focus, filtering } = ctx;
-  const stepEndpoints = new Set([
-    ...(step?.animations.flatMap((a) => [a.from, a.to]) ?? []),
-    ...(step?.statics.flatMap((s) => [s.from, s.to]) ?? []),
-  ]);
   return doc.nodes.flatMap((n) => {
     const rect = layout.nodes[n.id];
     if (!rect) return [];
@@ -255,7 +221,7 @@ function resolveNodes(ctx: StepContext): ResolvedNode[] {
       label: n.label,
       icon: n.icon,
       rect,
-      visible: stepEndpoints.has(n.id) || (ov.visible ?? n.visible),
+      visible: ctx.shown.has(n.id),
       focused: step !== undefined && focused,
       dimmed: filtering && !focused,
     };
@@ -263,7 +229,7 @@ function resolveNodes(ctx: StepContext): ResolvedNode[] {
     if (accent) node.accent = accent;
     if (n.mount === 'border') node.mounted = true;
     if (n.sub) node.sub = n.sub;
-    const badge = ov.badge !== undefined ? ov.badge : n.badge;
+    const badge = ctx.badges.get(n.id);
     if (badge) node.badge = badge;
     return [node];
   });

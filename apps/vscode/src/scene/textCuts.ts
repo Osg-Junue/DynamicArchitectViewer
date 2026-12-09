@@ -2,6 +2,7 @@ import { type Layout, NODE_SIZE } from '../layout';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../model/text';
 import type { DavDocument } from '../model/types';
 import { calloutCuts } from './calloutMeasure';
+import { stepState, stopLabels } from './stepState';
 import {
   BADGE_MAX_WIDTH,
   BADGE_SIZE,
@@ -57,14 +58,12 @@ export function textCuts(doc: DavDocument, layout?: Layout): TextCut[] {
     }
   }
   for (const step of doc.steps) {
-    for (const state of step.states) {
-      if (state.badge && isCut(state.badge, BADGE_SIZE, BADGE_MAX_WIDTH, 'bold')) {
-        cuts.push({
-          kind: 'state-badge',
-          step: step.index,
-          target: state.target,
-          text: state.badge,
-        });
+    // The badge its `state` statements leave a node with, where the step shows the node: a badge
+    // a later statement replaces, or of a node hidden, is not drawn.
+    const { overrides, shown } = stepState(doc, step);
+    for (const [target, { badge }] of overrides) {
+      if (badge && shown.has(target) && isCut(badge, BADGE_SIZE, BADGE_MAX_WIDTH, 'bold')) {
+        cuts.push({ kind: 'state-badge', step: step.index, target, text: badge });
       }
     }
     for (const s of step.statics) {
@@ -78,9 +77,12 @@ export function textCuts(doc: DavDocument, layout?: Layout): TextCut[] {
         });
       }
     }
-    for (const a of step.animations) {
+    // A callout with the number of its stop keeps room for it.
+    const numbers = stopLabels(step.animations);
+    for (const [i, a] of step.animations.entries()) {
       const at = { step: step.index, from: a.from, to: a.to };
-      const cut = calloutCuts(a);
+      const stopLabel = numbers[i];
+      const cut = calloutCuts(stopLabel === undefined ? a : { ...a, stopLabel });
       if (cut.label && a.label) cuts.push({ kind: 'packet-label', ...at, text: a.label });
       if (cut.description && a.description) {
         cuts.push({ kind: 'packet-desc', ...at, text: a.description });

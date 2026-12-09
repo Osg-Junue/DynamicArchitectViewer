@@ -12,6 +12,7 @@ import {
   type LineStyle,
   packetNumber,
 } from '../model/types';
+import { stepState } from '../scene/stepState';
 import { diagnosticLine, oneLine, readDav } from './lines';
 
 /**
@@ -113,15 +114,12 @@ export const arrowOf = (e: { direction: Direction; style: LineStyle }): string =
       ? '..>'
       : '-->';
 
-/** The first step that makes a hidden node visible, or 0 when no step does. */
-function shownFrom(doc: DavDocument, target: string): number {
-  const step = doc.steps.find(
-    (s) =>
-      s.states.some((st) => st.target === target && st.visible) ||
-      s.animations.some((a) => a.from === target || a.to === target) ||
-      s.statics.some((st) => st.from === target || st.to === target),
-  );
-  return step ? step.index + 1 : 0;
+/**
+ * The first step that shows a hidden node, or 0 when no step does: as the viewer shows it, with all
+ * the step's statements taken together (`stepState`).
+ */
+function shownFrom(shown: ReadonlyArray<ReadonlySet<string>>, target: string): number {
+  return shown.findIndex((ids) => ids.has(target)) + 1;
 }
 
 function phasesOf(step: DavStep): Phase[] {
@@ -157,12 +155,16 @@ function phasesOf(step: DavStep): Phase[] {
 
 function outlineOf(doc: DavDocument): Outline {
   const connections: DavConnection[] = synthesizedConnections(doc);
+  let shown: Array<ReadonlySet<string>> | undefined;
   const nodeOutline = (n: DavNode): NodeOutline => {
     const out: NodeOutline = { id: n.id, label: n.label, icon: n.icon };
     if (n.sub) out.sub = n.sub;
     if (n.badge) out.badge = n.badge;
     if (n.color) out.color = n.color;
-    if (!n.visible) out.shownFromStep = shownFrom(doc, n.id);
+    if (!n.visible) {
+      shown ??= doc.steps.map((step) => stepState(doc, step).shown);
+      out.shownFromStep = shownFrom(shown, n.id);
+    }
     return out;
   };
   const zoneOutline = (id: string): ZoneOutline => {
