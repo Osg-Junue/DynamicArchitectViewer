@@ -1,6 +1,6 @@
 import type { VElement, VNode } from '../scene';
 import type { Clock, Interval, Timing } from './svgClock';
-import { toXml } from './xml';
+import { allowedInXml } from './xml';
 
 /**
  * Writes the scenes of all the steps as one scene. Each element of a step's scene is written once
@@ -77,8 +77,8 @@ export function shareScenes(
 
   const keyOf = (node: VNode): number => {
     if (typeof node === 'string') return intern(`\0${node}`);
-    if (!isMatched(node)) return intern(toXml(node));
-    return intern(`\u0001${toXml({ tag: node.tag, attrs: ownAttrs(node).attrs, children: [] })}`);
+    if (!isMatched(node)) return intern(rawKey(node));
+    return intern(`\u0001${rawKey({ tag: node.tag, attrs: ownAttrs(node).attrs, children: [] })}`);
   };
 
   const create = (el: VElement, key: number): Shared => {
@@ -103,7 +103,13 @@ export function shareScenes(
     const shown = own ? intersect(own, around) : around;
     const start = shown[0]?.[0];
     if (start === undefined) return;
-    shared.shown.push(...shown);
+    for (const [a, b] of shown) {
+      // Joined to the last one when it starts where that one runs: `union` joins them too.
+      const last = shared.shown[shared.shown.length - 1];
+      if (last && b > a && a >= last[0] && a <= last[1]) {
+        shared.shown[shared.shown.length - 1] = [last[0], Math.max(last[1], b)];
+      } else shared.shown.push([a, b]);
+    }
     if (!shared.matched) {
       el.children.forEach((child, i) => {
         const into = shared.children[i];
@@ -117,10 +123,19 @@ export function shareScenes(
     const before = shared.children;
     const incoming = el.children;
     const incomingKeys = incoming.map(keyOf);
-    const pairs = commonOrder(
-      before.map((c) => (typeof c === 'string' ? keyOf(c) : c.key)),
-      incomingKeys,
-    );
+    const beforeKeys = before.map((c) => (typeof c === 'string' ? keyOf(c) : c.key));
+    // The same children as before, in the same order: each entered into its own.
+    if (
+      beforeKeys.length === incomingKeys.length &&
+      beforeKeys.every((k, n) => k === incomingKeys[n])
+    ) {
+      before.forEach((into, n) => {
+        const child = incoming[n] as VNode;
+        if (typeof into === 'object' && typeof child === 'object') enter(into, child, shown);
+      });
+      return;
+    }
+    const pairs = commonOrder(beforeKeys, incomingKeys);
     const merged: Array<Shared | string> = [];
     let i = 0;
     let j = 0;
@@ -183,6 +198,38 @@ export function shareScenes(
     return el.tag === 'g' ? clock.showWrappedDuring([el], shown) : clock.showDuring(el, shown);
   };
   return write(root, [[0, clock.total]]);
+}
+
+/**
+ * A text the same for two elements exactly when `toXml` writes them the same, and quicker to make:
+ * names as they are (`toXml` lets only plain ones through), each value and each run of text
+ * unescaped, without what XML does not allow (as `toXml` drops it), after its length.
+ */
+function rawKey(node: VElement): string {
+  let out = node.tag;
+  for (const name in node.attrs) {
+    const value = node.attrs[name];
+    const text = typeof value === 'number' ? String(value) : allowedInXml(String(value));
+    out += ` ${name}=${text.length}"${text}`;
+  }
+  if (node.children.length === 0) return `${out}/`;
+  out += '{';
+  // Texts side by side are written as one.
+  let run = '';
+  const endRun = (): void => {
+    const text = allowedInXml(run);
+    if (text !== '') out += `${text.length}"${text}`;
+    run = '';
+  };
+  for (const child of node.children) {
+    if (typeof child === 'string') run += child;
+    else {
+      endRun();
+      out += rawKey(child);
+    }
+  }
+  endRun();
+  return `${out}}`;
 }
 
 /**

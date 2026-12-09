@@ -73,46 +73,75 @@ export function networkSimplex(
   const slack = (e: number): number =>
     (x[head[e] as number] as number) - (x[tail[e] as number] as number) - (len[e] as number);
 
-  // Tight spanning tree.
+  // Tight spanning tree, grown from node 0 along tight edges; where it stops, the tree moves by the
+  // least slack of an edge that leaves it. The edges that leave the tree are kept (`front`, some
+  // stale: both ends since taken in, dropped when met), so a round looks at them only, and the
+  // depth-first walk starts from the nodes of the tree that a tight edge leaves, in the order a
+  // walk from every node of the tree would reach them (the others add nothing).
   const inTree = new Uint8Array(nv);
   const treeEdge = new Uint8Array(m);
+  const members = new Int32Array(nv);
+  const front = new Int32Array(m);
+  const seedMark = new Int32Array(nv);
+  let nFront = 0;
   let size = 1;
   inTree[0] = 1;
-  const grow = (): void => {
-    const st: number[] = [];
-    for (let i = 0; i < nv; i++) if (inTree[i]) st.push(i);
+  members[0] = 0;
+  const st: number[] = [0];
+  /** Nodes that have put their leaving edges in `front`: each does once, when first walked. */
+  const walked = new Uint8Array(nv);
+  for (let round = 1; ; round++) {
     while (st.length > 0) {
       const v = st.pop() as number;
+      const fresh = !walked[v];
+      walked[v] = 1;
       for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
         const e = inc[k] as number;
         const o = tail[e] === v ? (head[e] as number) : (tail[e] as number);
-        if (!inTree[o] && slack(e) === 0) {
+        if (inTree[o]) continue;
+        if (slack(e) === 0) {
           inTree[o] = 1;
           treeEdge[e] = 1;
-          size++;
+          members[size++] = o;
           st.push(o);
+        } else if (fresh) {
+          front[nFront++] = e;
         }
       }
     }
-  };
-  for (;;) {
-    grow();
     if (size >= nv) break;
     let best = -1;
     let bestSlack = Number.POSITIVE_INFINITY;
-    for (let e = 0; e < m; e++) {
-      const a = inTree[tail[e] as number] as number;
-      const b = inTree[head[e] as number] as number;
-      if (a === b) continue;
+    let kept = 0;
+    for (let i = 0; i < nFront; i++) {
+      const e = front[i] as number;
+      if (inTree[tail[e] as number] === inTree[head[e] as number]) continue;
+      front[kept++] = e;
       const s = slack(e);
-      if (s < bestSlack) {
+      if (s < bestSlack || (s === bestSlack && e < best)) {
         bestSlack = s;
         best = e;
       }
     }
+    nFront = kept;
     if (best < 0) break; // not connected: leave the rest where the longest path put it
     const delta = inTree[tail[best] as number] ? bestSlack : -bestSlack;
-    for (let i = 0; i < nv; i++) if (inTree[i]) x[i] = (x[i] as number) + delta;
+    for (let i = 0; i < size; i++) {
+      const v = members[i] as number;
+      x[v] = (x[v] as number) + delta;
+    }
+    // The walk of the next round starts from each node of the tree with a tight edge leaving it.
+    const seeds: number[] = [];
+    for (let i = 0; i < nFront; i++) {
+      const e = front[i] as number;
+      if (slack(e) !== 0) continue;
+      const v = inTree[tail[e] as number] ? (tail[e] as number) : (head[e] as number);
+      if (seedMark[v] === round) continue;
+      seedMark[v] = round;
+      seeds.push(v);
+    }
+    seeds.sort((a, b) => a - b);
+    for (const v of seeds) st.push(v);
   }
   if (size < nv) return x;
 

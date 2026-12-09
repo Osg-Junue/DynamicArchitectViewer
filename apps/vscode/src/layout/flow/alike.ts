@@ -159,9 +159,13 @@ export function likePlaces(doc: DavDocument, boxCount: number): LikePlaces {
     const root = kin.of(id);
     return [id, ...[...kin.ids()].filter((x) => x !== id && kin.of(x) === root)];
   };
-  for (const cls of resolveLikeClasses(doc)) {
+  const classes = resolveLikeClasses(doc);
+  // The groups of each slot are kin before any class keeps an empty place: a place is taken by
+  // what the kin of a slot hold, which a class placed earlier must not read half joined.
+  for (const cls of classes) joinSlots(cls.mapping.rootSlot, kin);
+  for (const cls of classes) {
     placesOfClass(cls, phantomSpecs, placed, likeLinks, kin, (place, groups) =>
-      contentsAlike(contents(kinOf(place)), contents(groups)),
+      contentsAlike(contents(kinOf(place)), contents(groups.flatMap(kinOf))),
     );
   }
   if (likeLinks.length > 0) {
@@ -170,6 +174,16 @@ export function likePlaces(doc: DavDocument, boxCount: number): LikePlaces {
     );
   }
   return { phantomSpecs, likeLinks, kinOf: kin.of };
+}
+
+/** Makes the groups that stand in each slot of a class kin, at every depth. */
+function joinSlots(slot: TemplateGroupSlot, kin: Kin): void {
+  let first: string | undefined;
+  for (const id of slot.memberGroups.values()) {
+    if (first === undefined) first = id;
+    else kin.join(first, id);
+  }
+  for (const cs of slot.childGroupSlots) joinSlots(cs, kin);
 }
 
 /** The nodes each group holds at any depth, counted by icon. */
@@ -216,6 +230,35 @@ function mostAlike<T>(places: readonly T[], alike: (place: T) => AlikeInside): T
 }
 
 /**
+ * Which of `m` places each of `n` slots takes (its index, or -1 for none), by the rule `like`
+ * pairs subgroups by (`contentsAlike`), all slots at once: the most alike slot and place first,
+ * then the most alike of those left, and none apart; the first of equals. A place goes to the slot
+ * most alike to it, not to the first one that may take it.
+ */
+function matchPlaces(
+  n: number,
+  m: number,
+  alike: (slot: number, place: number) => AlikeInside,
+): number[] {
+  const pairs: Array<[score: number, slot: number, place: number]> = [];
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < m; j++) {
+      const { score, apart } = alike(i, j);
+      if (!apart) pairs.push([score, i, j]);
+    }
+  }
+  pairs.sort((p, q) => q[0] - p[0] || p[1] - q[1] || p[2] - q[2]);
+  const pick = new Array<number>(n).fill(-1);
+  const used = new Set<number>();
+  for (const [, i, j] of pairs) {
+    if (pick[i] !== -1 || used.has(j)) continue;
+    pick[i] = j;
+    used.add(j);
+  }
+  return pick;
+}
+
+/**
  * One class: an empty place in each member for every slot it leaves empty, the boxes of each
  * slot made kin, and a link from the leader to each other member.
  *
@@ -223,9 +266,9 @@ function mostAlike<T>(places: readonly T[], alike: (place: T) => AlikeInside): T
  * another. Where both leave a part of the same kind empty in it, it is one empty place: the class
  * placed later takes the place the earlier one keeps there (`placed`, by the box that holds it),
  * and so makes the parts of both classes that stand in it kin. Two places would be two parts, and
- * every kin of the group would keep room for both. A place of a group is taken by contents
- * (`alike`, `mostAlike`): the earlier place whose kin are most alike inside to the groups that
- * stand in the slot.
+ * every kin of the group would keep room for both. The places of groups are taken by contents
+ * (`alike`, `matchPlaces`): the subgroups a member lacks share the places kept in it, each to the
+ * slot whose groups are most alike inside to the kin of the place, whichever comes first.
  */
 function placesOfClass(
   cls: LikeClass,
@@ -241,25 +284,60 @@ function placesOfClass(
   const real = new Map<string, number>(members.map((mem) => [mem, 0]));
   /** The places this class has taken or made. */
   const taken = new Set<string>();
-  /** An empty place for `spec`; for a group, `groups` are the groups that stand in its slot. */
-  const emptyPlace = (spec: PhantomSpec, groups: readonly string[] = []): string => {
-    const here = placed.get(spec.parentId) ?? [];
-    const fitting = here.filter(
+  /** The places kept before in a box that a part of the kind of `spec` may take. */
+  const fitting = (spec: PhantomSpec): PhantomSpec[] =>
+    (placed.get(spec.parentId) ?? []).filter(
       (p) =>
         !taken.has(p.id) &&
         p.group === spec.group &&
         p.icon === spec.icon &&
         p.mount === spec.mount,
     );
-    const earlier = spec.group ? mostAlike(fitting, (p) => alike(p.id, groups)) : fitting[0];
+  /** An empty place for `spec`: `earlier`, a place kept before, or a new one. */
+  const emptyPlace = (spec: PhantomSpec, earlier: PhantomSpec | undefined): string => {
     const id = earlier?.id ?? spec.id;
     if (!earlier) {
       phantomSpecs.push(spec);
-      here.push(spec);
-      placed.set(spec.parentId, here);
+      const here = placed.get(spec.parentId);
+      if (here) here.push(spec);
+      else placed.set(spec.parentId, [spec]);
     }
     taken.add(id);
     return id;
+  };
+  const groupSpec = (slot: TemplateGroupSlot, mem: string, parentId: string): PhantomSpec => ({
+    id: `\u0000like:${cls.id}:${slot.slotId}:${mem}`,
+    group: true,
+    parentId,
+    icon: '',
+  });
+  /** For a slot a member leaves empty (`${slotId} ${mem}`), the place kept before it takes. */
+  const chosen = new Map<string, PhantomSpec>();
+  /**
+   * The places kept before in a member's group that the subgroups it lacks take, all at once
+   * (`matchPlaces`): a place goes to the slot most alike to it, whichever slot comes first.
+   */
+  const choose = (slot: TemplateGroupSlot, gm: ReadonlyMap<string, string>): void => {
+    for (const mem of members) {
+      const lacking = slot.childGroupSlots.filter((cs) => !cs.memberGroups.has(mem));
+      if (lacking.length === 0) continue;
+      const box = gm.get(mem) as string;
+      const places = fitting(groupSpec(slot, mem, box));
+      if (places.length === 0) continue;
+      const pick = matchPlaces(lacking.length, places.length, (i, j) =>
+        alike((places[j] as PhantomSpec).id, [
+          ...(lacking[i] as TemplateGroupSlot).memberGroups.values(),
+        ]),
+      );
+      pick.forEach((j, i) => {
+        if (j >= 0) {
+          chosen.set(
+            `${(lacking[i] as TemplateGroupSlot).slotId} ${mem}`,
+            places[j] as PhantomSpec,
+          );
+        }
+      });
+    }
   };
   const visit = (slot: TemplateGroupSlot, parentSlot: TemplateGroupSlot | undefined): void => {
     const gm = new Map<string, string>();
@@ -269,27 +347,26 @@ function placesOfClass(
         const parentId = parentSlot
           ? ((groupOf.get(parentSlot.slotId) as Map<string, string>).get(mem) as string)
           : mem;
-        id = emptyPlace(
-          { id: `\u0000like:${cls.id}:${slot.slotId}:${mem}`, group: true, parentId, icon: '' },
-          [...slot.memberGroups.values()],
-        );
+        id = emptyPlace(groupSpec(slot, mem, parentId), chosen.get(`${slot.slotId} ${mem}`));
       }
       gm.set(mem, id);
       kin.join(gm.get(members[0] as string) as string, id);
     }
     groupOf.set(slot.slotId, gm);
+    choose(slot, gm);
     for (const ns of slot.nodeSlots) {
       const nm = new Map<string, string>();
       for (const mem of members) {
         let id = ns.memberNodes.get(mem);
         if (id === undefined) {
-          id = emptyPlace({
+          const spec: PhantomSpec = {
             id: `\u0000like:${cls.id}:${ns.slotId}:${mem}`,
             group: false,
             parentId: gm.get(mem) as string,
             icon: ns.icon,
             ...(ns.mount ? { mount: ns.mount } : {}),
-          });
+          };
+          id = emptyPlace(spec, fitting(spec)[0]);
         } else {
           real.set(mem, (real.get(mem) as number) + 1);
         }

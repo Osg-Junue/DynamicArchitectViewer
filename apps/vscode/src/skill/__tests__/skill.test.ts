@@ -624,6 +624,19 @@ step "Flow" {
       ]);
     });
 
+    it('says a line between a group and what it holds runs inside the group, with no direction', () => {
+      // From the middle of a group to a node in it is no way to read: it was `left, level`, which
+      // the map says may be written the wrong way round.
+      const { status, lines } = map(
+        'group vpc "VPC" {\n  node a "A"\n  node b "B"\n}\nstep "S" {\n  animate vpc --> a\n  animate a --> b\n  static b --> vpc\n}\n',
+      );
+
+      expect(status).toBe(0);
+      expect(lines).toContain('vpc --> a: inside "VPC"');
+      expect(lines).toContain('b --> vpc: inside "VPC"');
+      expect(lines).toContain('a --> b: right, level');
+    });
+
     it('tells a link between two zones of one name from a link inside one zone', () => {
       const { lines } = map(
         'group r1 "Region" {\n  node db1 "DB 1"\n}\ngroup r2 "Region" {\n  node db2 "DB 2"\n}\nstep "S" {\n  static db1 ..> db2\n}\n',

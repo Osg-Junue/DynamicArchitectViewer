@@ -325,11 +325,10 @@ function measureCard(packet: CalloutText): MeasuredCalloutCard | null {
     // evened out, so that the callout is no wider than they need...
     const maxW = Math.max(CALLOUT_MAX_TEXT_WIDTH, fixedW - TEXT_SLACK);
     descLines = balanceCalloutLines(packet.description, maxW, DESC_MIN_WIDTH);
-    // ...and where the heading or the code is wider than those lines, they take that room.
-    descLines = fillLines(
-      packet.description,
-      Math.max(fixedW, widestOf(descLines) + TEXT_SLACK) - TEXT_SLACK,
-    );
+    // ...and where the heading or the code is wider than those lines, they take that room. The
+    // lines keep their own width as it was measured: with the slack added and taken away again,
+    // it can come out a little less and wrap a line that fits.
+    descLines = fillLines(packet.description, Math.max(fixedW - TEXT_SLACK, widestOf(descLines)));
   }
   if (!label && descLines.length === 0 && !codeSpec) return null;
 

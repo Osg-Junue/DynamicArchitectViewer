@@ -373,13 +373,41 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     let searched = 0;
     for (const limit of SEARCH_REACHES) {
       // A place no nearer than the best one costs is no better, whatever else it costs.
-      const within = best ? Math.min(limit, best.cost) : limit;
-      const tooFar = (gap: number): boolean =>
-        gap > within || (best !== undefined && gap >= best.cost);
+      let within = best ? Math.min(limit, best.cost) : limit;
       const box = expandRect(railBox(packet.path), limit);
       const heap: Candidate[] = [];
-      const xs = lattice(box.x - size.width, box.x + box.width);
-      const ys = lattice(box.y - size.height, box.y + box.height);
+      let xs = lattice(box.x - size.width, box.x + box.width);
+      let ys = lattice(box.y - size.height, box.y + box.height);
+      if (!searched) {
+        // Nor one dearer than a free place of the scan above, below or beside the middle of the
+        // rail: the scan meets that place, so the best it finds costs no more.
+        /** The value of the scan `t` nearest `v`. */
+        const at = (v: number, t: number[]): number =>
+          t[
+            Math.min(t.length - 1, Math.max(0, Math.round((v - (t[0] as number)) / SEARCH_STEP)))
+          ] as number;
+        const x = at(middle.x - size.width / 2, xs);
+        const y = at(middle.y - size.height / 2, ys);
+        const away = OWN_RAIL_GAP + SEARCH_STEP / 2;
+        for (const [px, py] of [
+          [x, at(middle.y - away - size.height, ys)],
+          [x, at(middle.y + away, ys)],
+          [at(middle.x - away - size.width, xs), y],
+          [at(middle.x + away, xs), y],
+        ] as const) {
+          const rect = { x: px, y: py, width: size.width, height: size.height };
+          const gap = nearestRun(rect, ownRuns, within + 1);
+          if (gap >= OWN_RAIL_GAP && gap <= within && freedom(rect, gap) === 'apart') {
+            within = Math.min(within, costFrom(rect, gap + fromMiddle(rect)));
+          }
+        }
+      }
+      // A row or a column of places that far from the bounds of the rail's samples is further.
+      const b = ownBounds;
+      ys = ys.filter((y) => Math.max(y - b.maxY, 0, b.minY - (y + size.height)) <= within);
+      xs = xs.filter((x) => Math.max(x - b.maxX, 0, b.minX - (x + size.width)) <= within);
+      const tooFar = (gap: number): boolean =>
+        gap > within || (best !== undefined && gap >= best.cost);
       const stride = xs.length + 1;
       const mask = buildBlockedMask(xs, ys, size, closed, taken, rails);
       for (let r = 0; r < ys.length; r++) {

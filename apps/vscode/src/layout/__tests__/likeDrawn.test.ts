@@ -1521,4 +1521,105 @@ step "Look" {
     expect(at('d2', 'r1z1')).toBe(at('d1', 'r1z0'));
     expect(groups.r1z0?.width).toBe(groups.r0z0?.width);
   });
+
+  it('keeps one empty place for a tier whichever zone is written first', () => {
+    // r0's zones are a class, and r1 is written like r0. r0z0 has no tier: it keeps one place for
+    // the tiers of the other zones, which r1's class makes kin. Where r0z0 was written first, r1's
+    // class took that place by the kin of r0z1's tier before it had joined them with r1z1's: a
+    // cache tier was apart from a DB tier, r0z0 kept a second place, and every zone stood 240
+    // units wider, with r1z0's tier out of line.
+    const write = (z1First: boolean) => {
+      const r0z0 = `  group r0z0${z1First ? ' like r0z1' : ''} "Z0" {
+    node r0z0w "Web" [icon: server]
+  }
+`;
+      const r0z1 = `  group r0z1${z1First ? '' : ' like r0z0'} "Z1" {
+    node r0z1w "Web" [icon: server]
+    group t_a "Data Tier" {
+      node na "Cache" [icon: cache]
+    }
+  }
+`;
+      const r1z0 = `  group r1z0 "Z0" {
+    node r1z0w "Web" [icon: server]
+    group t_b "Data Tier" {
+      node nb "DB" [icon: database]
+    }
+  }
+`;
+      const r1z1 = `  group r1z1 "Z1" {
+    node r1z1w "Web" [icon: server]
+    group t_c "Data Tier" {
+      node nc1 "Cache" [icon: cache]
+      node nc2 "DB" [icon: database]
+    }
+  }
+`;
+      return `group r0 "R0" {
+${z1First ? r0z1 + r0z0 : r0z0 + r0z1}}
+group r1 like r0 "R1" {
+${z1First ? r1z1 + r1z0 : r1z0 + r1z1}}
+step "Look" {
+  focus r0z0w
+}
+`;
+    };
+    const drawn = (dsl: string) => {
+      const { document, diagnostics } = parse(dsl);
+      expect(diagnostics).toEqual([]);
+      return computeLayout(document);
+    };
+    const z0First = drawn(write(false));
+    const z1First = drawn(write(true));
+    const sizes = (layout: Layout) =>
+      Object.fromEntries(
+        Object.entries(layout.groups).map(([id, r]) => [id, [r.width, r.height] as const]),
+      );
+    expect(sizes(z0First)).toEqual(sizes(z1First));
+    const zoneOf = { t_a: 'r0z1', t_b: 'r1z0', t_c: 'r1z1' };
+    for (const { groups } of [z0First, z1First]) {
+      const at = Object.entries(zoneOf).map(
+        ([id, zone]) => (groups[id]?.x ?? 0) - (groups[zone]?.x ?? 0),
+      );
+      expect(new Set(at).size).toBe(1);
+    }
+  });
+
+  it('gives the place a zone keeps to the tier most alike to it, whichever comes first', () => {
+    // Region B's zones hold a Data tier (a DB and its backup) and a Cache tier (Redis and its
+    // snapshots), both with storage; in region A only Zone 2 holds a tier, the cache. Zone 1 keeps
+    // a place for it, which B's Data tier, coming first and sharing the storage, took: Data and
+    // Cache stood in each other's place in B's zones, every zone 1536 units wide instead of 688.
+    // So at ce07b72 with Zone 2 written first, and in either order where the first tier not apart
+    // from a place takes it, once the kin of each slot are joined before.
+    const tierOf = (zone: string, kind: 'd' | 'c') =>
+      kind === 'd'
+        ? `    group ${zone}d "Data" {\n      node ${zone}d1 "DB" [icon: database]\n      node ${zone}d2 "Backup" [icon: storage]\n    }\n`
+        : `    group ${zone}c "Cache" {\n      node ${zone}c1 "Redis" [icon: cache]\n      node ${zone}c2 "Snapshots" [icon: storage]\n    }\n`;
+    const write = (z2First: boolean) => {
+      const z1 = `  group r0z0${z2First ? ' like r0z1' : ''} "Zone 1" {\n    node r0z0w "Web" [icon: server]\n  }\n`;
+      const z2 = `  group r0z1${z2First ? '' : ' like r0z0'} "Zone 2" {\n    node r0z1w "Web" [icon: server]\n    group r0z1c "Cache" {\n      node r0z1c1 "Redis" [icon: cache]\n    }\n  }\n`;
+      const b = (z: string, name: string) =>
+        `  group ${z} "${name}" {\n    node ${z}w "Web" [icon: server]\n${tierOf(z, 'd')}${tierOf(z, 'c')}  }\n`;
+      return `group r0 "Region A" {\n${z2First ? z2 + z1 : z1 + z2}}\ngroup r1 like r0 "Region B" {\n${b('r1z0', 'Zone 1')}${b('r1z1', 'Zone 2')}}\nstep "Look" {\n  focus r0z0w\n}\n`;
+    };
+    const drawn = (dsl: string) => {
+      const { document, diagnostics } = parse(dsl);
+      expect(diagnostics).toEqual([]);
+      return computeLayout(document);
+    };
+    const z1First = drawn(write(false));
+    const z2First = drawn(write(true));
+    const sizes = (layout: Layout) =>
+      Object.fromEntries(
+        Object.entries(layout.groups).map(([id, r]) => [id, [r.width, r.height] as const]),
+      );
+    expect(sizes(z1First)).toEqual(sizes(z2First));
+    for (const { groups } of [z1First, z2First]) {
+      const at = (ids: string[]) =>
+        new Set(ids.map((id) => (groups[id]?.x ?? 0) - (groups[id.slice(0, 4)]?.x ?? 0)));
+      expect(at(['r0z1c', 'r1z0c', 'r1z1c']).size).toBe(1);
+      expect(at(['r1z0d', 'r1z1d']).size).toBe(1);
+    }
+  });
 });
