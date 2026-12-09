@@ -85,14 +85,18 @@ function versionOneLines(text: string, diagnostics: readonly Diagnostic[]) {
     .sort((a, b) => a - b);
   let next = 0;
   let start = 0;
+  /** The last line with something written ends with `animate` or `static`: this one goes on. */
+  let goesOn = false;
   for (const raw of text.split('\n')) {
     const end = start + raw.length;
     const line = raw.replace(/\r$/, '');
     const header = V1_HEADER.test(line);
-    const written = header ? null : V1_EDGE.exec(line);
+    const written = header || goesOn ? null : V1_EDGE.exec(line);
     // A keyword is no name: `animate --> db` is a v2 statement with its first name left out.
     // Read as a v1 line, it was named a v1 connection and blanked, its body's lines with it.
     const edge = written && !KEYWORDS.has(written[1] ?? '') ? written : null;
+    const code = line.replace(/\/\/.*$/, '').trim();
+    if (code) goesOn = /(?:^|\s)(?:animate|static)$/.test(code);
     while (next < rejectedAt.length && (rejectedAt[next] as number) < start) next++;
     const rejected = next < rejectedAt.length && (rejectedAt[next] as number) <= end;
     if ((header || edge) && rejected) {

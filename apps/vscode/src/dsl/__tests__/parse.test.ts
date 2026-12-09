@@ -345,6 +345,22 @@ describe('parse: diagnostics', () => {
     }
   });
 
+  it('reads a statement that goes on in the next line as v2, not that line as a line of v1', () => {
+    // Taken for a v1 line, `a --> b ...` after `animate` alone was blanked: its error said to
+    // write it in a step, where it was, and the packet was lost with the rest of the statement.
+    for (const keyword of ['animate', 'static']) {
+      const text = `node a\nnode b\nstep "s" {\n  ${keyword} // the call\n    a --> b [color: ]\n}\n`;
+      const { diagnostics, document } = parse(text);
+      expect(diagnostics.map((d) => [d.code, text.slice(d.from, d.to)])).toEqual([
+        ['syntax-error', ']'],
+      ]);
+      const [step] = document.steps;
+      expect([...(step?.animations ?? []), ...(step?.statics ?? [])].map((l) => l.to)).toEqual([
+        'b',
+      ]);
+    }
+  });
+
   it('suggests the closest icon', () => {
     const [d] = parse('node a [icon: databse]\nstep "s" {}').diagnostics;
     expect(d && formatDiagnostic(d, 'en')).toBe(
