@@ -375,14 +375,26 @@ export function layoutMap(doc: DavDocument): string[] {
     const zone = zid !== undefined ? doc.groups.find((g) => g.id === zid) : undefined;
     return zone ? called(zone) : undefined;
   };
+  const groupParent = parentMap(doc.groups);
+  const nodeParent = parentMap(doc.nodes);
+  /** Of two endpoints, the group that holds the other at any depth, if one does. */
+  const holding = (a: string, b: string): DavGroup | undefined => {
+    const around = (id: string) =>
+      ancestorIds(groupParent, groupParent.has(id) ? groupParent.get(id) : nodeParent.get(id));
+    const holder = around(b).includes(a) ? a : around(a).includes(b) ? b : undefined;
+    return holder === undefined ? undefined : doc.groups.find((g) => g.id === holder);
+  };
   for (const edge of synthesizedConnections(doc)) {
     const [segment] = segmentsOf([[edge.from, edge.to]], layout);
     if (edge.from === edge.to || !segment) continue;
     const across = Math.round(segment.bx - segment.ax);
     const down = Math.round(segment.by - segment.ay);
     const sideways = across > 0 ? 'right' : 'left';
-    const direction =
-      Math.abs(down) < SAME
+    // A line between a group and what it holds runs inside the group, the way of neither.
+    const holder = holding(edge.from, edge.to);
+    const direction = holder
+      ? `inside ${called(holder)}`
+      : Math.abs(down) < SAME
         ? `${sideways}, level`
         : Math.abs(across) < SAME
           ? `straight ${down > 0 ? 'down' : 'up'}`
