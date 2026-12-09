@@ -44,6 +44,7 @@ import {
 import {
   Clock,
   num,
+  type PhaseSlot,
   pushAll,
   roundRect,
   type StepSlot,
@@ -196,6 +197,21 @@ function worldSvg(top: number, height: number, world: Rect, ...children: VElemen
   );
 }
 
+/**
+ * The packets of a phase, shown while it plays: in an <a> without a link rather than a <g>, which
+ * draws the same. Hidden, a <g> still costs Chromium most of a large file's frame: it lays out
+ * what a hidden <g> holds, as it does a <defs>, and the camera's viewBox animation has it lay
+ * out every text again on each frame; a hidden <a> it skips. (A nested <svg> is skipped too, but
+ * Chromium does not play a display animation inside a hidden one.) `all: unset` keeps a page's
+ * plain rules for `a` off inlined packets and draws no layer style twice; it overrides the display
+ * attribute, so it says `display: none` again where the phase is hidden at the start.
+ */
+function phasePackets(clock: Clock, phase: PhaseSlot, packets: VElement[]): VElement {
+  const el = clock.showDuring(h('a', {}, ...packets), [[phase.start, phase.end]]);
+  el.attrs.style = el.attrs.display === 'none' ? 'all:unset;display:none' : 'all:unset';
+  return el;
+}
+
 const headerDivider = (top: number): VElement =>
   h('path', { d: `M 0 ${top + 0.5} H ${WIDTH}`, stroke: THEME_COLOR.border });
 
@@ -341,9 +357,10 @@ function animatedSvg(
   for (const step of steps) {
     for (const phase of step.phases) {
       packets.children.push(
-        clock.showDuring(
-          h('g', {}, ...phase.packets.map((packet) => animatedPacket(packet, phase, clock, icons))),
-          [[phase.start, phase.end]],
+        phasePackets(
+          clock,
+          phase,
+          phase.packets.map((packet) => animatedPacket(packet, phase, clock, icons)),
         ),
       );
     }
