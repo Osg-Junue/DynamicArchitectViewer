@@ -575,6 +575,32 @@ step "Ends far apart, then close" {
     }
   });
 
+  it('shows a step chosen after a pause with its first phase repeating, as on opening', () => {
+    const { player, container } = mountPlayer(ROW);
+    try {
+      const play = byTestId(container, 'btn-play');
+      const paused = () => byTestId(container, 'zone-hud').classList.contains('is-paused');
+      const state = () => [player.getStepIndex(), player.isPlaying(), paused()];
+      // Play this step, paused, then the next step: it stood still at its start.
+      play.dispatch('click');
+      play.dispatch('click');
+      expect(state()).toEqual([0, false, true]);
+      player.next();
+      expect(state()).toEqual([1, false, false]);
+      // Play all, paused, then another step: Play all does not go on by itself.
+      byTestId(container, 'play-mode-all').dispatch('click');
+      play.dispatch('click');
+      expect(state()).toEqual([1, false, true]);
+      player.goTo(0);
+      expect(state()).toEqual([0, false, false]);
+      // The play button plays the step shown.
+      play.dispatch('click');
+      expect(state()).toEqual([0, true, false]);
+    } finally {
+      player.destroy();
+    }
+  });
+
   it('plays the first step from the overview after a pause, at the first press', () => {
     const { player, container } = mountPlayer(ROW);
     try {
@@ -630,6 +656,22 @@ step "Ends far apart, then close" {
       expect(player.isPlaying()).toBe(true);
       run(800);
       expect(player.getStepIndex()).toBe(2);
+    } finally {
+      player.destroy();
+    }
+  });
+
+  it('hides the arrow of the play button with reduced motion, where every playback plays all', () => {
+    // Its menu offered Play this step, which played all the steps.
+    const moving = mountPlayer(ROW);
+    expect(byTestId(moving.container, 'btn-play-mode').hidden).toBe(false);
+    moving.player.destroy();
+    (globalThis as Record<string, unknown>).matchMedia = (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    });
+    const { player, container } = mountPlayer(ROW);
+    try {
+      expect(byTestId(container, 'btn-play-mode').hidden).toBe(true);
     } finally {
       player.destroy();
     }

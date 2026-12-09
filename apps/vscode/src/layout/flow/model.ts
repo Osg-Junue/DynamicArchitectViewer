@@ -17,6 +17,11 @@ export interface Edge {
   cv: number;
   /** The first line of the flow that leaves u: the one a reader follows. */
   main: boolean;
+  /**
+   * A two-way line kept the way back (v to u is the way it is written back), as the way it is
+   * written closes a loop: the flow runs it so, but it makes no stage of a pipeline.
+   */
+  reply: boolean;
 }
 
 export interface Model {
@@ -65,6 +70,14 @@ export interface Model {
    * its end back to its start.
    */
   closing: Array<{ u: number; v: number; way: number[] }>;
+  /**
+   * Every line as it is written, static ones too, as the two siblings it joins under the box where
+   * its ends meet: the one it comes from and the one it goes to. A two-way line runs both ways,
+   * and a line written both ways, or one that closes a loop, is here each time and the way it is
+   * written (the lines of the flow, `edges`, keep one line for each pair, the way the flow runs).
+   * A line within one child of that box, or from that box itself, is not here.
+   */
+  feeds: Array<readonly [number, number]>;
   /** For each group s: edge indices (ascending) with node endpoints and e.lca inside s, e.cu/cv !== e.lca. */
   rulesEdges: Int32Array[];
   /** For each box s: edge indices (ascending) with (inside(u, s) && u !== s) || (inside(v, s) && v !== s). */
@@ -211,7 +224,8 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const closing: Model['closing'] = [];
   const edges: Edge[] = [];
   const hasMain = new Uint8Array(n);
-  const add = (u: number, v: number, kind: 0 | 1 | 2): void => {
+  /** The box where the ways up from u and v meet, and the child of it each way comes up through. */
+  const meet = (u: number, v: number): [lca: number, cu: number, cv: number] => {
     let a = u;
     let b = v;
     let da = depthOf(a);
@@ -234,10 +248,14 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       a = parent[a] as number;
       b = parent[b] as number;
     }
+    return [a, ca, cb];
+  };
+  const add = (u: number, v: number, kind: 0 | 1 | 2, reply = false): void => {
+    const [lca, cu, cv] = meet(u, v);
     const w = kind === 0 ? prm.wFlow : kind === 1 ? prm.wBack : prm.wStatic;
     const main = kind === 0 && !hasMain[u];
     if (main) hasMain[u] = 1;
-    edges.push({ u, v, kind, w, lca: a, cu: ca, cv: cb, main });
+    edges.push({ u, v, kind, w, lca, cu, cv, main, reply });
   };
   const seenPair = new Set<number>();
   for (const st of doc.steps) {
@@ -250,7 +268,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       seenPair.add(key);
       if (reach(v, u)) {
         if (a.direction === 'bidirectional') {
-          add(v, u, 0);
+          add(v, u, 0, true);
           (dag[v] as number[]).push(u);
         } else {
           closing.push({ u, v, way: wayFrom(v, u) });
@@ -277,6 +295,20 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       } else {
         add(u, v, 2);
         (dag[u] as number[]).push(v);
+      }
+    }
+  }
+  const feeds: Model['feeds'] = [];
+  for (const st of doc.steps) {
+    for (const line of [...st.animations, ...st.statics]) {
+      const u = index.get(line.from);
+      const v = index.get(line.to);
+      if (u === undefined || v === undefined || u === v) continue;
+      const ways: Array<readonly [number, number]> = [[u, v]];
+      if (line.direction === 'bidirectional') ways.push([v, u]);
+      for (const [x, y] of ways) {
+        const [lca, cx, cy] = meet(x, y);
+        if (cx !== cy && cx !== lca && cy !== lca) feeds.push([cx, cy]);
       }
     }
   }
@@ -433,6 +465,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     tin,
     tout,
     edges,
+    feeds,
     flowIdx,
     grank,
     minW,

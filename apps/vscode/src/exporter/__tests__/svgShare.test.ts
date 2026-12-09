@@ -17,13 +17,10 @@ import {
   type XmlElement,
 } from './svgPaint';
 
-const STEPPED = `dav 1
-title "Checkout"
+const STEPPED = `title "Checkout"
 node browser "Browser" [icon: browser]
 node api "API" [icon: api]
 node db "DB" [icon: database]
-browser --> api : "HTTPS"
-api --> db : "SQL"
 step "Order" {
   animate browser --> api : "POST"
   animate api --> db : "Insert"
@@ -45,8 +42,6 @@ group core "Core" {
   node api "API" [icon: api]
   node db "DB" [icon: database]
 }
-web --> api
-api --> db
 step "Web" {
   focus web
   animate web --> api : "GET"
@@ -82,7 +77,6 @@ node a "A" [icon: browser]
 node b "B" [icon: api]
 node c "C" [icon: database]
 node d "D" [icon: queue]
-a --> b : "call"
 step "One" {
   focus a
   animate a --> b : "GET"
@@ -147,6 +141,15 @@ function expectEveryMomentAsItsStep(dsl: string): number {
   }
   return moments;
 }
+
+describe('the diagrams of these tests', () => {
+  it('are written in the language as it is today', () => {
+    // A line the parser rejects would be left out, and a test would run on less than it says.
+    for (const dsl of [STEPPED, FOCUSED, ZONE_NEVER_LIT, HIDDEN_PARTS]) {
+      expect(parse(dsl).diagnostics).toEqual([]);
+    }
+  });
+});
 
 describe('the scene shared by the steps of an animated SVG', () => {
   it.each([

@@ -289,6 +289,7 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     })
     // The shortest rails first: they leave the least choice.
     .sort((a, b) => a.own.points.length - b.own.points.length || a.index - b.index);
+  if (entries.length === 0) return;
   const rails = [...new Set(around.rails.map(sampledOf))];
   const sampleGrid = new Map<number, Point[]>();
   for (const s of rails) {

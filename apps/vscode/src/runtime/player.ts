@@ -520,6 +520,8 @@ export class Player {
     const noSteps = doc.steps.length === 0;
     this.#controls.playBtn.disabled = noSteps;
     this.#controls.playModeBtn.disabled = noSteps;
+    // With motion reduced every playback plays all the steps: there is no mode to choose.
+    this.#controls.playModeBtn.hidden = this.#reducedMotion;
     this.#controls.motionBtn.disabled = noSteps || this.#reducedMotion;
     this.#controls.speedBtn.disabled = noSteps;
     this.#controls.stepMenu.setItems([
@@ -567,6 +569,9 @@ export class Player {
   #applyView(view: ResolvedView, opts: { keepPhase?: boolean } = {}): void {
     this.#view = view;
     this.#stepIndex = view.stepIndex;
+    // A step shown after a pause is shown as on opening, its first phase repeating: what was
+    // paused is left, and nothing plays on by itself.
+    if (!opts.keepPhase && this.#paused) this.#setPlayback('node', false);
     clear(this.#sceneLayer);
     let drawn = this.#scenes.get(view);
     if (!drawn) {

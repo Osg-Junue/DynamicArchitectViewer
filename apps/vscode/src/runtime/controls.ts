@@ -222,6 +222,7 @@ export function createControls(s: ViewerStrings, speed: number, on: ControlActio
     CONTROL_ICONS.minimap,
     { ...labelled(s.minimap, 'btn-minimap'), 'aria-pressed': 'false' },
     on.toggleMinimap,
+    'dav-btn dav-btn-icon dav-btn-minimap',
   );
   const labelsBtn = iconButton(
     CONTROL_ICONS.labels,

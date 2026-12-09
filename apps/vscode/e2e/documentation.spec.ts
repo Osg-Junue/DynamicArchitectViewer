@@ -80,6 +80,8 @@ test.describe('the documentation inside the preview', () => {
     await expect(cards.nth(4).locator('.dav-edge-label')).toHaveText('HTTPS');
     await expect(cards.nth(5).locator('.dav-rail')).toHaveAttribute('stroke', 'var(--dav-c-blue)');
     await expect(cards.nth(6).locator('.dav-edge-label')).toHaveText('retry');
+    // Its figures change no attribute from step to step: no table of them, not an empty one.
+    await expect(page.getByTestId('doc-state-matrix')).toHaveCount(0);
 
     await page.getByTestId('doc-nav-diagnostics').click();
     await expect(page.getByTestId('doc-diagnostics').locator('tbody tr')).toHaveCount(

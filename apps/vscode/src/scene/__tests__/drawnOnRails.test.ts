@@ -5,7 +5,7 @@ import { parse } from '../../dsl';
 import { computeLayout, type Layout, type Rect } from '../../layout';
 import { unorderedPairKey } from '../../model/connections';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import { type Point, pointAt, type Rail } from '../geometry';
+import { type Point, pointAt, type Rail, segmentIntersectsRect } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
 import { edgeLabelArea, nodeBody } from '../rails';
@@ -293,6 +293,69 @@ describe('arrowheads under badges and stops', () => {
     if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into db_sby');
     const end = edge.path.points[edge.path.points.length - 1] as Point;
     expect(badge.x >= end.x + 7 || badge.x + badge.width <= end.x - 7).toBe(true);
+  });
+
+  it.each([
+    ['a long badge', 'CRITICAL ALERT'],
+    ['a short badge', 'ALERT'],
+  ])('tests a side for %s where the badge would stand there', (_, text) => {
+    // The only rail into the top of `a`, from `b`, comes in 11 units left of its middle, so the
+    // way past it on the right starts left of the middle. That way was tested where a badge on the
+    // left would stand, on the rail: the long badge stayed in the middle, across the rail, and the
+    // short one went left, the longer way.
+    const dsl = `node src "Source"
+node sink "Sink"
+group g3 "Top Copy" {
+  node l3 "L3"
+  node b3 "B3"
+  node e3 "E3"
+}
+group g2 like g3 "Top Branch" {
+  node l2 "L2"
+  node b "B"
+  node e2 "E2"
+}
+group g1 "Bot Branch" {
+  node l1 "L1"
+  node a "A" [badge: "${text}"]
+  node e1 "E1"
+}
+step "Flow" {
+  animate src --> l3
+  animate l3 --> b3
+  static b3 --> e3 : "aaaaaaaaaaaaaaaaaaaaaa"
+  animate e3 --> sink
+  animate src --> l2
+  animate l2 --> b
+  static b --> e2 : "aaaaaaaaaaaaaaaaaaaaaa"
+  animate e2 --> sink
+  animate src --> l1
+  static l1 --> a : "aaaaaaaaaaaaaaaaaaaaaa"
+  animate a --> e1
+  animate e1 --> sink
+  animate l3 --> l2
+  animate l2 --> l1
+  animate e3 --> e2
+  animate e2 --> e1
+  static b --> a
+  animate l1 --> b
+  static l2 --> e1
+}
+`;
+    for (const view of views(dsl)) {
+      const badge = drawnBadges(view).get('a')?.rect;
+      const edge = view.edges.find((e) => e.from === 'b' && e.to === 'a');
+      if (!badge || !edge || !('points' in edge.path)) throw new Error('no rail into a badge');
+      const end = edge.path.points[edge.path.points.length - 1] as Point;
+      const across = view.edges.filter((e) => {
+        if (!('points' in e.path)) return false;
+        const pts = e.path.points;
+        return pts.slice(1).some((p, i) => segmentIntersectsRect(pts[i] as Point, p, badge));
+      });
+      expect(across.map((e) => e.id)).toEqual([]);
+      // Right of the rail, the shorter way.
+      expect(badge.x - end.x).toBeCloseTo(10);
+    }
   });
 
   /** The heads ended over a badge that another rail of the view runs across, as drawn. */

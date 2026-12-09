@@ -97,6 +97,26 @@ test.describe('exported HTML', () => {
     expect(errors).toEqual([]);
   });
 
+  test('hides the minimap button where the minimap has no room', async ({ browser }, info) => {
+    // Below 560 x 420 the minimap is never drawn; its button stayed, and pressed showed nothing.
+    const file = info.outputPath('narrow.html');
+    await writeExport(file);
+    for (const [width, height, room] of [
+      [1280, 800, true],
+      [540, 800, false],
+      [1280, 400, false],
+    ] as const) {
+      const context = await browser.newContext({ viewport: { width, height } });
+      const viewer = await context.newPage();
+      await viewer.goto(pathToFileURL(file).href);
+      await expect(viewer.locator('.dav-node')).not.toHaveCount(0);
+      const button = viewer.getByTestId('btn-minimap');
+      if (room) await expect(button).toBeVisible();
+      else await expect(button).toBeHidden();
+      await context.close();
+    }
+  });
+
   test('honors prefers-reduced-motion', async ({ browser }, info) => {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
     const file = info.outputPath('reduced.html');

@@ -436,6 +436,23 @@ function histJaccard(
   return [union === 0 ? 0 : inter / union, inter];
 }
 
+/**
+ * How well two groups stand in one place by the nodes they hold, as their icons count them (`a`
+ * and `b`): the share of the icons in common, and a little for two that hold no node. A group
+ * with no node may stand with any group; two that hold nodes, none of one icon, are `apart`
+ * (`groupPairScores` lets such two stand together only where their lines lead to the same place).
+ */
+export function contentsAlike(
+  a: ReadonlyMap<string, number>,
+  b: ReadonlyMap<string, number>,
+): { score: number; apart: boolean } {
+  const [jac, inter] = histJaccard(a, b);
+  return {
+    score: Math.round(jac * 1000) + (a.size === 0 && b.size === 0 ? 10 : 0),
+    apart: a.size > 0 && b.size > 0 && inter === 0,
+  };
+}
+
 /** The kind of a node: nodes stand in the same slot only with the same icon and mount. */
 function nodeKind(icon: string, mount?: NodeMount): string {
   return mount ? `${icon}\0${mount}` : icon;
@@ -506,12 +523,9 @@ function groupPairScores(
       const peers = idx.writtenPeers.get(cid);
       if (peers !== undefined && inSlot.some((mg) => peers.has(mg))) return WRITTEN_LIKE_SCORE;
       const candHist = candHists[c] as Map<string, number>;
-      const [jac, inter] = histJaccard(slotHist, candHist);
-      const bothEmpty = slotHist.size === 0 && candHist.size === 0;
-      const neitherEmpty = slotHist.size > 0 && candHist.size > 0;
+      const contents = contentsAlike(slotHist, candHist);
       if (
-        neitherEmpty &&
-        inter === 0 &&
+        contents.apart &&
         countShared(candExts[c] as ReadonlySet<string>, slotExts[r] as Set<string>) === 0
       ) {
         return Number.NEGATIVE_INFINITY;
@@ -522,7 +536,7 @@ function groupPairScores(
         candOuter[c] as ReadonlySet<string>,
         slotOuter[r] as Set<string>,
       );
-      return Math.round(jac * 1000) + outerShared * 50 + iconBonus + (bothEmpty ? 10 : 0);
+      return contents.score + outerShared * 50 + iconBonus;
     });
   });
 }

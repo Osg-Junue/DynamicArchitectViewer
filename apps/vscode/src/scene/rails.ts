@@ -232,26 +232,37 @@ interface Routed {
 
 const nodeLabelWidthCache = new Map<string, number>();
 
+interface LabelMetrics {
+  labelW: number;
+  subW: number;
+  wrapped: boolean;
+}
+
+/** The measures of a node's two texts at a width, kept as `nodeLabelWidthCache` keeps its boxes. */
+const labelMetricsCache = new Map<string, LabelMetrics>();
+
 function wrapNodeLabelMetrics(node: {
   label: string;
   sub?: string | undefined;
   rect: { width: number };
-}): {
-  labelW: number;
-  subW: number;
-  wrapped: boolean;
-} {
+}): LabelMetrics {
+  const key = `${node.label}\0${node.sub ?? ''}\0${node.rect.width}`;
+  const known = labelMetricsCache.get(key);
+  if (known) return known;
   const labelLines = wrapText(node.label, NODE_LABEL_SIZE, node.rect.width, 2, 'bold');
   let labelW = 0;
   for (let i = 0; i < labelLines.length; i++) {
     const w = textWidth(labelLines[i] as string, NODE_LABEL_SIZE, 'bold');
     if (w > labelW) labelW = w;
   }
-  return {
+  const metrics = {
     labelW,
     subW: node.sub ? textWidth(node.sub, NODE_SUB_SIZE) : 0,
     wrapped: labelLines.length > 1,
   };
+  if (labelMetricsCache.size > 4096) labelMetricsCache.clear();
+  labelMetricsCache.set(key, metrics);
+  return metrics;
 }
 
 /**
@@ -410,9 +421,7 @@ export function badgeArea(node: ResolvedNode): Rect[] {
       x:
         beside === undefined
           ? middle - width / 2
-          : beside > 0
-            ? middle + beside
-            : middle + beside - width,
+          : middle + beside.offset - (beside.right ? 0 : width),
       y: station.y - BADGE_RISE,
       width,
       height: BADGE_HEIGHT,
@@ -523,6 +532,28 @@ export interface StopSurroundings {
   closed: readonly Rect[];
   /** Ten points spread over each arrowhead drawn. */
   heads: ReadonlyArray<readonly Point[]>;
+  /** The box of each of `heads`, to pass over the heads far from a stop at once. */
+  headBoxes?: readonly Bounds[];
+  /** The box of each of `rails` that has points, to pass over the rails far from a stop at once. */
+  railBoxes?: ReadonlyArray<Bounds | undefined>;
+}
+
+interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function boundsOf(points: readonly Point[]): Bounds {
+  const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const p of points) {
+    if (p.x < b.minX) b.minX = p.x;
+    if (p.x > b.maxX) b.maxX = p.x;
+    if (p.y < b.minY) b.minY = p.y;
+    if (p.y > b.maxY) b.maxY = p.y;
+  }
+  return b;
 }
 
 /** Ten points spread over the arrowhead drawn where a rail comes from `from` to its `end`. */
@@ -556,10 +587,13 @@ export function stopSurroundings(
     const [c, d] = [p[1], p[0]];
     if (direction === 'bidirectional' && c && d) heads.push(headPoints(c, d));
   }
+  const rails = edges.map((e) => e.path);
   return {
-    rails: edges.map((e) => e.path),
+    rails,
     closed: [...nodes.flatMap((n) => [...nodeBody(n), ...badgeArea(n)]), ...zoneNames],
     heads,
+    headBoxes: heads.map(boundsOf),
+    railBoxes: rails.map((r) => ('points' in r ? boundsOf(r.points) : undefined)),
   };
 }
 
@@ -576,14 +610,32 @@ function stopCost(at: Point, own: Route, around: StopSurroundings, grow = 0): nu
   const radius = STOP_RADIUS + grow / 2;
   let cost = 0;
   for (const r of around.closed) {
+    // `Math.hypot(dx, dy)` is never less than either: a rect that far on one axis is not reached.
     const dx = Math.max(r.x - at.x, 0, at.x - r.x - r.width);
+    if (dx >= radius) continue;
     const dy = Math.max(r.y - at.y, 0, at.y - r.y - r.height);
+    if (dy >= radius) continue;
     // In full from a few units in; the rim of the disc only grazing it, a little.
     const depth = radius - Math.hypot(dx, dy);
     if (depth > 0) cost += STOP_ON_NODE * Math.min(1, depth / STOP_GRAZE);
   }
-  for (const head of around.heads) {
-    const covered = head.filter((p) => Math.hypot(p.x - at.x, p.y - at.y) < radius).length;
+  const heads = around.heads;
+  const headBoxes = around.headBoxes;
+  for (let h = 0; h < heads.length; h++) {
+    const head = heads[h] as readonly Point[];
+    const box = headBoxes?.[h];
+    // A head whose every point lies `radius` or more away on one axis has none covered (+0).
+    if (
+      box &&
+      (box.minX - at.x >= radius ||
+        at.x - box.maxX >= radius ||
+        box.minY - at.y >= radius ||
+        at.y - box.maxY >= radius)
+    ) {
+      continue;
+    }
+    let covered = 0;
+    for (const p of head) if (Math.hypot(p.x - at.x, p.y - at.y) < radius) covered++;
     cost += (STOP_ON_HEAD * covered) / head.length;
   }
   // Whether the stop's own stretch runs level, to tell another rail across it from one along it.
@@ -603,8 +655,22 @@ function stopCost(at: Point, own: Route, around: StopSurroundings, grow = 0): nu
   // The same rail, drawn in the other direction or ending above a badge (`resolve.ts`).
   const same = (p: Point, q: Point): boolean =>
     Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) < 30;
-  for (const rail of around.rails) {
+  const railBoxes = around.railBoxes;
+  for (let ri = 0; ri < around.rails.length; ri++) {
+    const rail = around.rails[ri] as Rail;
     if (!('points' in rail) || rail === own) continue;
+    // A rail whose box is more than `reach` (and a unit for rounding) away has no stretch within
+    // reach: it adds nothing.
+    const rb = railBoxes?.[ri];
+    if (
+      rb &&
+      (rb.minX - at.x > reach + 1 ||
+        at.x - rb.maxX > reach + 1 ||
+        rb.minY - at.y > reach + 1 ||
+        at.y - rb.maxY > reach + 1)
+    ) {
+      continue;
+    }
     const other = railEnds(rail);
     if (
       (same(other.start, ends.start) && same(other.end, ends.end)) ||
@@ -739,12 +805,14 @@ export function stopPlacements<T extends { path: Rail }>(
             stopCost(at, packet.path, around) +
             STOP_MARGIN_WEIGHT * stopCost(at, packet.path, around, STOP_MARGIN);
         }
-        for (const other of [...taken, ...placed.slice(0, i).map((o) => o.at)]) {
+        const near = (other: Point): void => {
           const d = Math.hypot(other.x - at.x, other.y - at.y);
           if (d < STOP_APART + STOP_MARGIN) {
             cost += STOP_ON_STOP * (d < STOP_APART ? 1 : STOP_MARGIN_WEIGHT);
           }
-        }
+        };
+        for (const other of taken) near(other);
+        for (let k = 0; k < i; k++) near((placed[k] as (typeof placed)[number]).at);
       });
       return cost;
     };

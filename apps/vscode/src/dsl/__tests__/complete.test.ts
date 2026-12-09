@@ -70,6 +70,37 @@ describe('computeCompletions', () => {
     expect(labelsAt(`${dsl}step "s" {\n  state `)).toEqual(['api', 'db', 'vpc']);
   });
 
+  it('offers an id of focus after the keyword and after a comma only', () => {
+    expect(labelsAt(`${dsl}step "s" {\n  focus api, `)).toEqual(['api', 'db', 'vpc']);
+    expect(labelsAt(`${dsl}step "s" {\n  focus api,d`)).toEqual(['api', 'db', 'vpc']);
+    // After an id a comma or the end of the statement follows: `focus api db` is no statement.
+    expect(labelsAt(`${dsl}step "s" {\n  focus api `)).toBeUndefined();
+    // The keyword typed in full is the keyword, not a place for an id that would replace it.
+    expect(labelsAt(`${dsl}step "s" {\n  focus`)).toContain('focus');
+  });
+
+  it('reads a group or a node named code as a name, not as a keyword', () => {
+    // `code` is a statement inside `animate { }` only.
+    expect(labelsAt(`${dsl}group code [bad:] {\n  `)).toEqual(['node', 'group']);
+    expect(labelsAt(`node code "C"\nnode a "A"\nstep "s" {\n  animate a --> code "bad" [`)).toEqual(
+      ['icon', 'color', 'parallel', 'desc', 'code'],
+    );
+  });
+
+  it('offers the values of an attribute only where it applies', () => {
+    const none = [
+      `${dsl}node x [border: `,
+      `${dsl}node x [mount: `,
+      `${dsl}group g "G" [visible: `,
+      `${dsl}step "s" {\n  static api --> db [parallel: `,
+      `${dsl}step "s" {\n  state vpc [visible: `,
+    ];
+    for (const text of none) expect(labelsAt(text), text).toBeUndefined();
+    expect(labelsAt(`${dsl}group g "G" {\n  node x [mount: `)).toEqual(['border']);
+    expect(labelsAt(`${dsl}group g "G" [border: `)).toEqual(['solid', 'dashed']);
+    expect(labelsAt(`${dsl}step "s" {\n  state db [visible: `)).toEqual(['true', 'false']);
+  });
+
   it('offers nothing where a string or an arrow is expected', () => {
     expect(labelsAt(`${dsl}step "s" {\n  animate api --> db : `)).toBeUndefined();
     expect(labelsAt(`${dsl}step "s" {\n  animate api `)).toBeUndefined();

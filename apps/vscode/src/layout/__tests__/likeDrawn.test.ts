@@ -276,6 +276,88 @@ step "More" {
     expect(broken(dsl)).toEqual(NONE);
   });
 
+  it.each([
+    [
+      'the way back of a two-way line',
+      'step "S1" {\n  animate n1 <-> hub\n  animate hub --> n0\n}',
+    ],
+    [
+      'a line written back',
+      'step "Ask" {\n  animate n1 --> hub\n}\nstep "Answer" {\n  animate hub --> n1\n  animate hub --> n0\n}',
+    ],
+    [
+      'a line that closes a loop',
+      'step "S1" {\n  animate m1 --> n1\n  animate n1 --> hub\n  animate hub --> n0\n  animate n0 --> m0\n}\nstep "S2" {\n  animate hub --> m1\n}',
+    ],
+  ])('stands two copies fed from one box in one column where it feeds one by %s', (_, steps) => {
+    // The box was taken for a stage between the copies: the copy it feeds only by that line was
+    // drawn left of it, the other right of it.
+    const dsl = `group g0 "G0" {
+  node n0 "N0"
+  node m0 "M0"
+}
+group g1 like g0 "G1" {
+  node n1 "N1"
+  node m1 "M1"
+}
+node hub "Hub"
+${steps}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(layout.groups.g1?.x).toBe(layout.groups.g0?.x);
+  });
+
+  it('stands two copies in one column where only the way back of a two-way line leads from one to the other', () => {
+    // The way back of a two-way line is no stage of a pipeline: n0 <-> hub runs from g0 to the
+    // hub as written, and nothing leads from g1 to g0 or from g0 to g1 one way.
+    const dsl = `group g0 "G0" {
+  node n0 "N0"
+}
+group g1 like g0 "G1" {
+  node n1 "N1"
+}
+node hub "Hub"
+step "S1" {
+  animate n0 <-> hub
+  animate n1 --> hub
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(layout.groups.g1?.x).toBe(layout.groups.g0?.x);
+  });
+
+  it('stands three copies in one column where the flow keeps a two-way line its way back', () => {
+    // nb leads to nc by way of x, so `nc <-> nb` as written would close a loop: the flow keeps it
+    // from nb to nc, its way back, which made b and c stages of a pipeline, a b c in a row.
+    const dsl = `group p "P" {
+  group a "A" {
+    node na "a"
+  }
+  group b like a "B" {
+    node nb "b"
+  }
+  group c like a "C" {
+    node nc "c"
+  }
+}
+node x "X"
+step "s1" {
+  animate na --> nb
+  animate nb --> x
+  animate x --> nc
+  animate nc <-> nb
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+    const { document } = parse(dsl);
+    const { groups } = computeLayout(document);
+    expect([groups.b?.x, groups.c?.x]).toEqual([groups.a?.x, groups.a?.x]);
+  });
+
   it('counts two piles of one box that cannot both be columns, and makes each one run of it', () => {
     const dsl = `
 node user "User" [icon: users]
@@ -1311,5 +1393,132 @@ ${line(1, 1, true)}
     expect(asWritten.nodes).toEqual(
       Object.fromEntries(Object.keys(asWritten.nodes).map((id) => [id, whole.nodes[id]])),
     );
+  });
+
+  /** A tier of one node, written in a zone. */
+  const tier = (id: string, name: string, icon: string) =>
+    `    group ${id} "${name}" {\n      node ${id}n "${name}" [icon: ${icon}]\n    }\n`;
+  it.each([
+    [
+      // The zones of region_a are a class that leaves az1 without a DB tier; region_b's class
+      // gives each zone of region_a a place for its queue tier and for its DB tiers.
+      'the place of an earlier class',
+      (first: string, second: string) => `group region_a "Region A" {
+  group az1 "AZ 1" {
+    node a1web "Web" [icon: server]
+  }
+  group az2 like az1 "AZ 2" {
+    node a2web "Web" [icon: server]
+${tier('a2db', 'DB Tier', 'database')}  }
+}
+group region_b like region_a "Region B" {
+  group bz1 "BZ 1" {
+    node b1web "Web" [icon: server]
+${first}${second}  }
+  group bz2 "BZ 2" {
+    node b2web "Web" [icon: server]
+${tier('b2db', 'DB Tier', 'database')}  }
+}
+step "Look" {
+  focus a1web
+}
+`,
+    ],
+    [
+      // Only the outer class gives the zones of r0 places, which are then made one (`joinApart`).
+      'two places made one',
+      (first: string, second: string) => `group r0 "R0" {
+  group r0z0 "Z0" {
+    node r0z0w "Web" [icon: server]
+  }
+  group r0z1 like r0z0 "Z1" {
+    node r0z1w "Web" [icon: server]
+  }
+}
+group r1 like r0 "R1" {
+  group r1z0 "Z0" {
+    node r1z0w "Web" [icon: server]
+${first}${second}  }
+  group r1z1 "Z1" {
+    node r1z1w "Web" [icon: server]
+${tier('r1z1db', 'DB Tier', 'database')}  }
+}
+step "Look" {
+  focus r0z0w
+}
+`,
+    ],
+  ])('takes the empty place of a group by its contents: %s', (_, write) => {
+    // A zone of the second region holds a queue tier and a DB tier, the other zones a DB tier at
+    // most. The empty place of the DB tier was taken for the queue tier's, whatever it held, where
+    // the queue tier was written first: every zone 212 wider, the DB tiers out of line.
+    const queue = tier('qt', 'Queue Tier', 'queue');
+    const db = tier('dbt', 'DB Tier', 'database');
+    const drawn = (dsl: string) => {
+      const { document, diagnostics } = parse(dsl);
+      expect(diagnostics).toEqual([]);
+      return computeLayout(document);
+    };
+    const queueFirst = drawn(write(queue, db));
+    const dbFirst = drawn(write(db, queue));
+    const sizes = (layout: Layout) =>
+      Object.fromEntries(
+        Object.entries(layout.groups).map(([id, r]) => [id, [r.width, r.height] as const]),
+      );
+    expect(sizes(queueFirst)).toEqual(sizes(dbFirst));
+    // Every DB tier stands at the same place in its zone.
+    const zoneOf = new Map(parse(write(queue, db)).document.groups.map((g) => [g.id, g.parentId]));
+    for (const layout of [queueFirst, dbFirst]) {
+      const at = Object.keys(layout.groups)
+        .filter((id) => id.endsWith('db') || id === 'dbt')
+        .map((id) => {
+          const r = layout.groups[id] as Layout['groups'][string];
+          const z = layout.groups[zoneOf.get(id) as string] as Layout['groups'][string];
+          return r.x - z.x;
+        });
+      expect(at.length).toBeGreaterThan(1);
+      expect(new Set(at).size).toBe(1);
+    }
+  });
+
+  it('gives the empty place of a group with no node to a group that holds nodes, as like pairs them', () => {
+    // `like` lets a group with no node stand with any group: r1z1's DB tier stands with r0z1's
+    // empty group. Its place was refused for holding none of the DB tier's nodes: the DB tiers
+    // of the two zones of r1 stood apart, and every zone 16 units wider.
+    const dsl = `group r0 "R0" {
+  group r0z0 "Z0" {
+    node r0z0w "Web" [icon: server]
+  }
+  group r0z1 like r0z0 "Z1" {
+    node r0z1w "Web" [icon: server]
+    group e0 "Empty" {
+    }
+  }
+}
+group r1 like r0 "R1" {
+  group r1z0 "Z0" {
+    node r1z0w "Web" [icon: server]
+    group d1 "DB" {
+      node d1n "db" [icon: database]
+    }
+    group e1 "Empty" {
+    }
+  }
+  group r1z1 "Z1" {
+    node r1z1w "Web" [icon: server]
+    group d2 "DB" {
+      node d2n "db" [icon: database]
+    }
+  }
+}
+step "Look" {
+  focus r0z0w
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+    const { groups } = computeLayout(parse(dsl).document);
+    const at = (id: string, zone: string) => (groups[id]?.x ?? 0) - (groups[zone]?.x ?? 0);
+    expect(at('d2', 'r1z1')).toBe(at('d1', 'r1z0'));
+    expect(groups.r1z0?.width).toBe(groups.r0z0?.width);
   });
 });

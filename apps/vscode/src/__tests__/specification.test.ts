@@ -569,6 +569,33 @@ describe('the language as docs/specification.md describes it', () => {
     expect(view.nodes.some((n) => n.dimmed)).toBe(false);
   });
 
+  it('lets nothing a step does not show emphasize, the last visible of its states winning', () => {
+    const dimmed = (body: string) => {
+      const text = `node a\nnode b\nnode c [visible: false]\nstep "s" {\n${body}}\n`;
+      const { document } = parse(text);
+      const view = resolveView(document, computeLayout(document), 0);
+      return view.nodes.filter((n) => n.dimmed).map((n) => n.id);
+    };
+    // Hidden by a later state, as by one state that colors and hides it.
+    expect(dimmed('  state a [color: red]\n  state a [visible: false]\n')).toEqual([]);
+    expect(dimmed('  state a [color: red, visible: false]\n')).toEqual([]);
+    // Declared hidden and shown by nothing in the step: neither a state nor focus makes it seen.
+    expect(dimmed('  state c [color: red]\n')).toEqual([]);
+    expect(dimmed('  focus c\n')).toEqual([]);
+    // Shown by the step, it is emphasized as before (a node the step hides is not drawn).
+    expect(dimmed('  state c [visible: true]\n')).toEqual(['a', 'b']);
+    expect(dimmed('  state a [visible: false]\n  state a [visible: true]\n')).toEqual(['b']);
+  });
+
+  it('lets a group colored in a step emphasize, where another state of the step hides it', () => {
+    // `visible` does not apply to a group, which is always shown: the color emphasizes it.
+    const text = `group g "G" {\n  node a "A"\n}\nnode b "B"\nstep "S" {\n  focus b\n  state g [color: red]\n  state g [visible: false]\n}\n`;
+    const { document } = parse(text);
+    const view = resolveView(document, computeLayout(document), 0);
+    expect(view.groups.find((g) => g.id === 'g')?.dimmed).toBe(false);
+    expect(view.nodes.filter((n) => n.dimmed)).toEqual([]);
+  });
+
   it('gives a line the color of the first packet that runs on it in a phase', () => {
     const text = `node a\nnode b\nstep "s" {\n  animate a --> b [color: red]\n  animate b --> a [color: blue, parallel: true]\n}\n`;
     const { document } = parse(text);

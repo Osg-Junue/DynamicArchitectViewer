@@ -265,6 +265,10 @@
   & > .dav-btn {
     border-radius: 4px 0 0 4px;
 
+    /* Alone where the arrow is hidden (motion reduced). */
+    &:has(+ [hidden]) {
+      border-radius: 4px;
+    }
     &[aria-pressed="true"] {
       background: transparent;
     }
@@ -450,6 +454,12 @@
   border-radius: 6px;
   cursor: pointer;
 
+  @media (max-width: 560px), (max-height: 420px) {
+    display: none;
+  }
+}
+/* Where the minimap has no room, neither has its button. */
+.dav-btn-minimap {
   @media (max-width: 560px), (max-height: 420px) {
     display: none;
   }

@@ -15,7 +15,8 @@ import {
   visibleWorld,
   wholeDiagramFrame,
 } from '../index';
-import { edgeLabelArea } from '../rails';
+import { badgeArea, edgeLabelArea } from '../rails';
+import { readExample } from './helpers';
 
 const CANVAS = { width: 960, height: 540 };
 
@@ -190,6 +191,25 @@ step "Run" {
 });
 
 describe('the frame of a step', () => {
+  it('holds the badge of a node it is about, moved aside', () => {
+    // Example 01: the badge of the standby database stands left of the rail into its top.
+    const dsl = `${readExample('01-infra-ha-failover.dav')}
+step "Standby" {
+  focus db_sby
+  state db_sby [badge: "VERY LONG CRITICAL BADGE"]
+}
+`;
+    const { document } = parse(dsl);
+    const { layout, view } = stepOf(dsl, document.steps.length - 1);
+    const node = need(
+      view.nodes.find((n) => n.id === 'db_sby'),
+      'db_sby',
+    );
+    expect(node.badgeBeside).toBeDefined();
+    const [badge] = badgeArea(node);
+    expect(rectContains(stepFrame(CANVAS, layout, view).rect, need(badge, 'badge'))).toBe(true);
+  });
+
   it('holds the rails the step draws and their labels, and the camera a playing rail', () => {
     const { layout, view } = stepOf(
       `title "frame"

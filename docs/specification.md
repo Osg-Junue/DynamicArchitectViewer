@@ -218,6 +218,8 @@ A step's string is its title. Its `desc` statements are its description, joined 
 
 A step emphasizes the nodes and groups named in its `focus`, the targets of its `state` statements (except `visible: false`), and both endpoints of each `animate` and `static`.
 
+- **What a step does not show does not emphasize.** A node the step does not show, whether declared `visible: false` and shown by nothing in the step, or hidden by the step's `state` statements taken together (the last `visible` wins), is not emphasized by `focus` or `state`, and dims nothing. A group is always shown.
+
 - **When a step emphasizes anything, the rest is dimmed.** A node is dimmed unless it, or a group around it, is emphasized. A group is dimmed unless it, a group around it, or something inside it is emphasized.
 - **A node is shown** when it is visible (as declared or overridden by `state` in this step), and also when an `animate` or `static` in this step uses it as an endpoint.
 - **Connections drawn in the step:** A step draws every connection declared by its own `animate` and `static` statements, plus any overview connection whose two endpoints are both visible and undimmed in that step. A step that emphasizes nothing dims nothing and draws all overview connections between visible nodes.

@@ -31,13 +31,10 @@ import { escapeHtml, toXml } from '../xml';
 
 const CANVAS: Size = { width: 960, height: 540 };
 
-const STEPPED = `dav 1
-title "Checkout"
+const STEPPED = `title "Checkout"
 node browser "Browser" [icon: browser]
 node api "API" [icon: api]
 node db "DB" [icon: database]
-browser --> api : "HTTPS"
-api --> db : "SQL"
 step "Order" {
   animate browser --> api : "POST"
   animate api --> db : "Insert"
@@ -46,6 +43,16 @@ step "Nothing moves" {
   state db [badge: "down", color: red]
 }
 `;
+
+/**
+ * A diagram of a test, held to the language as it is today: a line the parser rejects would be
+ * left out, and the test would run on less than it says. A diagram without steps has the one error
+ * of having none.
+ */
+function v2(dsl: string, expected: readonly string[] = []): string {
+  expect(parse(dsl).diagnostics.map((d) => d.code)).toEqual(expected);
+  return dsl;
+}
 
 function attrs(svg: string, tag: string): Array<Record<string, string>> {
   return [...svg.matchAll(new RegExp(`<${tag}\\s([^>]*?)/?>`, 'g'))].map((m) =>
@@ -60,6 +67,10 @@ function sampleDsl(id: string): string {
 }
 
 describe('exportSvg', () => {
+  it('writes its diagrams in the language as it is today', () => {
+    v2(STEPPED);
+  });
+
   it('measures callouts by the estimate, whatever a player in the same page measures them by', () => {
     const dsl = SAMPLE_TEMPLATES[0]?.dsl ?? '';
     const estimated = exportSvg(dsl);
@@ -96,7 +107,7 @@ describe('exportSvg', () => {
   });
 
   it('draws a still picture of the whole diagram without steps', () => {
-    const svg = exportSvg('dav 1\ntitle "Plain"\nnode a\nnode b\na --> b');
+    const svg = exportSvg(v2('title "Plain"\nnode a\nnode b', ['missing-step']));
 
     expect(svg).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<svg xmlns=/);
     expect(svg).toContain('<title>Plain</title>');
@@ -116,7 +127,9 @@ describe('exportSvg', () => {
 
   it('escapes user text', () => {
     const svg = exportSvg(
-      'dav 1\ntitle "<script>alert(1)</script>"\nnode a "a & <c>"\nstep "</svg>" {\n  state a [badge: "x"]\n}',
+      v2(
+        'title "<script>alert(1)</script>"\nnode a "a & <c>"\nstep "</svg>" {\n  state a [badge: "x"]\n}',
+      ),
     );
 
     expect(svg).not.toContain('<script>');
@@ -211,7 +224,8 @@ describe('exportSvg', () => {
   });
 
   it('inlines only compacted scene styles scoped to .dav-svg', () => {
-    const svg = exportSvg('dav 1\ntitle "Plain"\nnode a\nnode b\na --> b');
+    const plain = v2('title "Plain"\nnode a\nnode b\nstep "s" {\n  static a --> b\n}\n');
+    const svg = exportSvg(plain, { animate: false });
     const style = /<style>([\s\S]*?)<\/style>/.exec(svg)?.[1] ?? '';
 
     expect(style).toContain('.dav-svg{');
@@ -229,7 +243,7 @@ describe('exportSvg', () => {
   });
 
   it('fills a phase-free step ruler bar immediately without a width animation', () => {
-    const svg = exportSvg('dav 1\nnode a\nstep "Idle" {\n  state a [badge: "ok"]\n}\n');
+    const svg = exportSvg(v2('node a\nstep "Idle" {\n  state a [badge: "ok"]\n}\n'));
 
     expect(svg).toContain('width="960" height="3" fill="var(--dav-accent)"');
     expect(svg).not.toContain('attributeName="width"');
@@ -254,21 +268,28 @@ describe('exportSvg', () => {
   });
 
   it('leaves each zone name where its zone has it, however the camera moves', () => {
-    const wideZone = [
-      'dav 1',
-      'group g "Wide Zone" {',
-      '  group inner "Inner Zone" {',
-      ...Array.from({ length: 8 }, (_, i) => `    node n${i} "Node ${i}"`),
-      '  }',
-      '}',
-      ...Array.from({ length: 7 }, (_, i) => `n${i} --> n${i + 1}`),
-      'step "Right end" {',
-      '  focus n7',
-      '}',
-      'step "Left end" {',
-      '  focus n0',
-      '}',
-    ].join('\n');
+    // Eight nodes in a chain: a zone wider than the canvas, each end of it framed by one step.
+    const wideZone = v2(
+      [
+        'group g "Wide Zone" {',
+        '  group inner "Inner Zone" {',
+        ...Array.from({ length: 8 }, (_, i) => `    node n${i} "Node ${i}"`),
+        '  }',
+        '}',
+        'step "Right end" {',
+        '  focus n7',
+        '}',
+        'step "Left end" {',
+        '  focus n0',
+        '}',
+        'step "Chain" {',
+        ...Array.from({ length: 7 }, (_, i) => `  static n${i} --> n${i + 1}`),
+        '}',
+      ].join('\n'),
+    );
+    const { document } = parse(wideZone);
+    const zone = computeLayout(document).groups.g;
+    expect(zone && zone.width > 2 * zone.height && zone.width > CANVAS.width).toBe(true);
 
     const svg = exportSvg(wideZone);
     // The camera does move between the two steps.
@@ -281,19 +302,29 @@ describe('exportSvg', () => {
   });
 
   it('omits coordinate animations when every step shares the same zoomed-in camera pose', () => {
-    const staticZoom = [
-      'dav 1',
-      'group z1 "Zone 1" { node n0 "N0" }',
-      'group z2 "Zone 2" {',
-      ...Array.from({ length: 8 }, (_, i) => `  node m${i} "M${i}"`),
-      '}',
-      ...Array.from({ length: 7 }, (_, i) => `m${i} --> m${i + 1}`),
-      'step "S1" { focus n0 }',
-      'step "S2" {',
-      '  focus n0',
-      '  state n0 [badge: "2"]',
-      '}',
-    ].join('\n');
+    // Both steps frame n0 alone, in a diagram that the eight nodes of z2 make far taller: the
+    // camera stands close on n0 in both, and the minimap shows where.
+    const staticZoom = v2(
+      [
+        'group z1 "Zone 1" { node n0 "N0" }',
+        'group z2 "Zone 2" {',
+        ...Array.from({ length: 8 }, (_, i) => `  node m${i} "M${i}"`),
+        '}',
+        'step "S1" { focus n0 }',
+        'step "S2" {',
+        '  focus n0',
+        '  state n0 [badge: "2"]',
+        '}',
+      ].join('\n'),
+    );
+    const { document } = parse(staticZoom);
+    const layout = computeLayout(document);
+    const [first, second] = [0, 1].map((step) =>
+      framePose(CANVAS, stepFrame(CANVAS, layout, resolveView(document, layout, step))),
+    );
+    expect(second).toEqual(first);
+    const whole = framePose(CANVAS, wholeDiagramFrame(layout, resolveView(document, layout, null)));
+    expect(first?.zoom).toBeGreaterThan(2 * whole.zoom);
 
     const svg = exportSvg(staticZoom);
     expect(svg).toContain('class="dav-minimap-view"');
@@ -468,13 +499,14 @@ describe("exportSvg with camera: 'whole'", () => {
   });
 
   it('keeps a very tall diagram within a readable height', () => {
-    const tall = [
-      'dav 1',
-      ...Array.from({ length: 30 }, (_, i) => `node n${i}`),
-      'step "Go" {',
-      '  state n0 [badge: "x"]',
-      '}',
-    ].join('\n');
+    const tall = v2(
+      [
+        ...Array.from({ length: 30 }, (_, i) => `node n${i}`),
+        'step "Go" {',
+        '  state n0 [badge: "x"]',
+        '}',
+      ].join('\n'),
+    );
 
     expect(Number(canvasOf(exportSvg(tall, { camera: 'whole' }))?.height)).toBeLessThanOrEqual(
       1200,
@@ -582,22 +614,21 @@ describe('exportSvg with step', () => {
   });
 
   it('omits the 36px zone strip when a step only animates between ungrouped nodes', () => {
-    const partialZone = [
-      'dav 1',
-      'node client "Client"',
-      'node edge "Edge"',
-      'group backend "Backend" {',
-      '  node db "DB"',
-      '}',
-      'client --> edge',
-      'edge --> db',
-      'step "Outside" {',
-      '  animate client --> edge : "Ping"',
-      '}',
-      'step "Into zone" {',
-      '  animate edge --> db : "Query"',
-      '}',
-    ].join('\n');
+    const partialZone = v2(
+      [
+        'node client "Client"',
+        'node edge "Edge"',
+        'group backend "Backend" {',
+        '  node db "DB"',
+        '}',
+        'step "Outside" {',
+        '  animate client --> edge : "Ping"',
+        '}',
+        'step "Into zone" {',
+        '  animate edge --> db : "Query"',
+        '}',
+      ].join('\n'),
+    );
 
     const outsideFollow = exportSvg(partialZone, { step: 0 });
     const intoZoneFollow = exportSvg(partialZone, { step: 1 });
@@ -713,18 +744,18 @@ describe('exportSvg with step', () => {
   });
 
   it('omits a trailing dot and space in <desc> when a step has an empty title', () => {
-    const untitled = [
-      'dav 1',
-      'node a',
-      'node b',
-      'a --> b',
-      'step "" {',
-      '  animate a --> b : "Go"',
-      '}',
-      'step "Named" {',
-      '  state b [badge: "ok"]',
-      '}',
-    ].join('\n');
+    const untitled = v2(
+      [
+        'node a',
+        'node b',
+        'step "" {',
+        '  animate a --> b : "Go"',
+        '}',
+        'step "Named" {',
+        '  state b [badge: "ok"]',
+        '}',
+      ].join('\n'),
+    );
 
     expect(exportSvg(untitled)).toContain('<desc id="dav-desc">1\n2. Named</desc>');
     expect(exportSvg(untitled, { step: 0 })).toContain('<desc id="dav-desc">1</desc>');
@@ -742,7 +773,7 @@ describe('exportSvg with step', () => {
     expect(() => exportSvg(STEPPED, { step: Number.NEGATIVE_INFINITY, animate: false })).toThrow(
       RangeError,
     );
-    expect(() => exportSvg('dav 1\nnode a', { step: 0 })).toThrow(RangeError);
+    expect(() => exportSvg(v2('node a', ['missing-step']), { step: 0 })).toThrow(RangeError);
   });
 });
 
@@ -826,22 +857,21 @@ describe('planCamera', () => {
 
   it('frames tall and parallel code callouts inside the exported SVG viewBox in both camera modes', () => {
     const { document } = parse(
-      [
-        'dav 1',
-        'title "Code Export"',
-        'group client "Browser" { node web "Web" [icon: browser] }',
-        'group edge "Edge" { node api "Order API" [icon: api] }',
-        'group data "Data" { node db "Primary DB" [icon: database] }',
-        'web --> api : "HTTPS"',
-        'api --> db : "SQL"',
-        'step "No code" {',
-        '  animate web --> api : "GET /health" [desc: "ヘルスチェック"]',
-        '}',
-        'step "With code" {',
-        '  animate web --> api : "POST /v1/orders" [desc: "注文送信 — 金額 ¥14,800 → 決済開始…"]',
-        '  animate api --> db : "INSERT orders" [parallel: true, desc: "トランザクション書込"]',
-        '}',
-      ].join('\n'),
+      v2(
+        [
+          'title "Code Export"',
+          'group client "Browser" { node web "Web" [icon: browser] }',
+          'group edge "Edge" { node api "Order API" [icon: api] }',
+          'group data "Data" { node db "Primary DB" [icon: database] }',
+          'step "No code" {',
+          '  animate web --> api : "GET /health" [desc: "ヘルスチェック"]',
+          '}',
+          'step "With code" {',
+          '  animate web --> api : "POST /v1/orders" [desc: "注文送信 — 金額 ¥14,800 → 決済開始…"]',
+          '  animate api --> db : "INSERT orders" [parallel: true, desc: "トランザクション書込"]',
+          '}',
+        ].join('\n'),
+      ),
     );
     const step1 = document.steps[1];
     if (!step1?.animations[0] || !step1.animations[1]) throw new Error('missing step animations');

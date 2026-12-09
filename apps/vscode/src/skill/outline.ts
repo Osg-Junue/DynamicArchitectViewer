@@ -12,6 +12,7 @@ import {
   type LineStyle,
   packetNumber,
 } from '../model/types';
+import { stepState } from '../scene/stepState';
 import { diagnosticLine, oneLine, readDav } from './lines';
 
 /**
@@ -113,15 +114,12 @@ export const arrowOf = (e: { direction: Direction; style: LineStyle }): string =
       ? '..>'
       : '-->';
 
-/** The first step that makes a hidden node visible, or 0 when no step does. */
-function shownFrom(doc: DavDocument, target: string): number {
-  const step = doc.steps.find(
-    (s) =>
-      s.states.some((st) => st.target === target && st.visible) ||
-      s.animations.some((a) => a.from === target || a.to === target) ||
-      s.statics.some((st) => st.from === target || st.to === target),
-  );
-  return step ? step.index + 1 : 0;
+/**
+ * The first step that shows a hidden node, or 0 when no step does: as the viewer shows it, with all
+ * the step's statements taken together (`stepState`).
+ */
+function shownFrom(shown: ReadonlyArray<ReadonlySet<string>>, target: string): number {
+  return shown.findIndex((ids) => ids.has(target)) + 1;
 }
 
 function phasesOf(step: DavStep): Phase[] {
@@ -157,12 +155,16 @@ function phasesOf(step: DavStep): Phase[] {
 
 function outlineOf(doc: DavDocument): Outline {
   const connections: DavConnection[] = synthesizedConnections(doc);
+  let shown: Array<ReadonlySet<string>> | undefined;
   const nodeOutline = (n: DavNode): NodeOutline => {
     const out: NodeOutline = { id: n.id, label: n.label, icon: n.icon };
     if (n.sub) out.sub = n.sub;
     if (n.badge) out.badge = n.badge;
     if (n.color) out.color = n.color;
-    if (!n.visible) out.shownFromStep = shownFrom(doc, n.id);
+    if (!n.visible) {
+      shown ??= doc.steps.map((step) => stepState(doc, step).shown);
+      out.shownFromStep = shownFrom(shown, n.id);
+    }
     return out;
   };
   const zoneOutline = (id: string): ZoneOutline => {
@@ -194,14 +196,15 @@ function outlineOf(doc: DavDocument): Outline {
 
   const steps = doc.steps.map((step): StepOutline => {
     const number = step.index + 1;
-    const changes = step.states.map((st) => {
+    // An empty `state a []` changes nothing, and is not listed.
+    const changes = step.states.flatMap((st) => {
       const parts: string[] = [];
       if (st.visible !== undefined) parts.push(st.visible ? 'shown' : 'hidden');
       if (st.badge !== undefined) parts.push(st.badge ? `badge "${st.badge}"` : 'badge removed');
       if (st.color !== undefined) {
         parts.push(st.color === 'none' ? 'color cleared' : `color ${st.color}`);
       }
-      return `${st.target}: ${parts.join(', ')}`;
+      return parts.length > 0 ? [`${st.target}: ${parts.join(', ')}`] : [];
     });
     const statics: StaticOutline[] = step.statics.map((st) => {
       const out: StaticOutline = { from: st.from, to: st.to, arrow: arrowOf(st) };
@@ -260,8 +263,9 @@ function outlineOf(doc: DavDocument): Outline {
 
 /** The outline as text: Markdown, so that it reads the same to a person and to a model. */
 function render(file: string, doc: DavDocument, outline: Outline): string {
+  // A node or group of an empty label goes by its id.
   const labelOf = new Map<string, string>([
-    ...doc.nodes.map((n): [string, string] => [n.id, n.label]),
+    ...doc.nodes.filter((n) => n.label.length > 0).map((n): [string, string] => [n.id, n.label]),
     ...doc.groups.filter((g) => g.label.length > 0).map((g): [string, string] => [g.id, g.label]),
   ]);
   const named = (id: string) => (labelOf.has(id) ? `${labelOf.get(id)} (${id})` : id);
@@ -286,7 +290,7 @@ function render(file: string, doc: DavDocument, outline: Outline): string {
         ? '; hidden, and no step shows it'
         : `; hidden until step ${from}`;
   const nodeLine = (n: NodeOutline, indent: string) =>
-    `${indent}- ${n.label} (${n.id}): ${n.icon}${n.sub ? `; ${n.sub}` : ''}${n.badge ? `; badge "${n.badge}"` : ''}${n.color ? `; ${n.color}` : ''}${hidden(n.shownFromStep)}`;
+    `${indent}- ${named(n.id)}: ${n.icon}${n.sub ? `; ${n.sub}` : ''}${n.badge ? `; badge "${n.badge}"` : ''}${n.color ? `; ${n.color}` : ''}${hidden(n.shownFromStep)}`;
   const zoneLines = (z: ZoneOutline, indent: string) => {
     lines.push(`${indent}- Zone "${z.label}" (${z.id})${z.color ? ` [${z.color}]` : ''}`);
     for (const child of z.zones) zoneLines(child, `${indent}  `);

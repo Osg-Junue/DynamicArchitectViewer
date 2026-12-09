@@ -228,7 +228,6 @@ const KEYWORD_BLOCK: Readonly<Record<string, EnclosingBlock>> = {
   state: 'top',
   animate: 'animate',
   static: 'top',
-  code: 'top',
 };
 
 interface BlockContext {
@@ -412,11 +411,26 @@ export function computeCompletions(
     // What is written in the block so far, with its strings emptied and its comments left out.
     const inside = emptyStrings(text.slice(open + 1, pos), true).replace(/\/\/[^\n]*/g, '');
     const { owner } = around;
+    const schema = owner ? ATTRIBUTE_SCHEMA[owner] : undefined;
+    let keys = schema
+      ? ATTRIBUTE_KEYS.filter((key) => Object.hasOwn(schema, key.label))
+      : ATTRIBUTE_KEYS;
+    // The checker's two rules beyond the schema: `mount` is for a node in a group, and a
+    // `state` takes what means something for the kind of its target.
+    if (owner === 'node' && around.block !== 'group') {
+      keys = keys.filter((key) => key.label !== 'mount');
+    }
+    if (owner === 'state' && around.target !== undefined) {
+      const kind = parsed().sourceMap.elements.get(around.target)?.kind;
+      if (kind) keys = keys.filter((key) => STATE_ATTRIBUTES_BY_TARGET[kind].has(key.label));
+    }
     const value = /\b(icon|color|border|mount|visible|parallel)\s*:\s*([A-Za-z0-9_]*)$/.exec(
       inside,
     );
     if (value) {
       const key = value[1];
+      // The values of an attribute that does not apply here would only be warned about.
+      if (!keys.some((k) => k.label === key)) return null;
       const valFrom = pos - (value[2]?.length ?? 0);
       if (key === 'icon') {
         const items = ICON_NAMES.map(
@@ -462,19 +476,6 @@ export function computeCompletions(
       return { from: valFrom, to: pos, items: [...BOOL_COMPLETIONS] };
     }
     if ((inside.split(',').pop() ?? '').includes(':')) return null;
-    const schema = owner ? ATTRIBUTE_SCHEMA[owner] : undefined;
-    let keys = schema
-      ? ATTRIBUTE_KEYS.filter((key) => Object.hasOwn(schema, key.label))
-      : ATTRIBUTE_KEYS;
-    // The checker's two rules beyond the schema: `mount` is for a node in a group, and a
-    // `state` takes what means something for the kind of its target.
-    if (owner === 'node' && around.block !== 'group') {
-      keys = keys.filter((key) => key.label !== 'mount');
-    }
-    if (owner === 'state' && around.target !== undefined) {
-      const kind = parsed().sourceMap.elements.get(around.target)?.kind;
-      if (kind) keys = keys.filter((key) => STATE_ATTRIBUTES_BY_TARGET[kind].has(key.label));
-    }
     return { from, to: pos, items: localized(keys, locale) };
   }
 
@@ -532,7 +533,10 @@ export function computeCompletions(
   };
 
   // 3. Each statement references only the kinds of element the analyzer accepts there.
-  if (/^\s*focus\b/.test(code)) return { from, to: pos, items: ids() };
+  if (/^\s*focus\s/.test(code)) {
+    // Ids separated by commas: one after the keyword and one after each comma, none after an id.
+    return /^\s*focus\s+(?:\w+\s*,\s*)*\w*$/.test(code) ? { from, to: pos, items: ids() } : null;
+  }
   if (/^\s*state\s+\w*$/.test(code)) return { from, to: pos, items: ids() };
   if (/^\s*state\b/.test(code)) return null;
   if (AFTER_ARROW_RE.test(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {

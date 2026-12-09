@@ -267,7 +267,7 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
             'In the overview, the connections between two nodes become one rail, whatever their direction or step: with both directions it has arrowheads at both ends, and it is solid if any of them is. A step draws its own connections as it writes them.',
           ),
         ),
-        live(ctx, EDGE_STEPS_DSL, { matrix: true }),
+        live(ctx, EDGE_STEPS_DSL),
         h2(t('自己ループ', 'Self-loops')),
         p(
           t(
@@ -380,8 +380,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
             '`state` targets and the ends of `animate` and `static` are focused automatically.',
           ),
           t(
-            'ただし `visible: false` にする `state` は対象に数えません。',
-            'A `state` with `visible: false` does not count.',
+            'ただし `visible: false` にする `state` は対象に数えません。そのステップで表示されないノードも数えません（宣言で隠したまま表示しないノードや、後の `state` で隠したノード）。',
+            'A `state` with `visible: false` does not count, nor does a node the step does not show (declared hidden and not shown by the step, or hidden by a later `state`).',
           ),
           t(
             '`focus`・`state`・`animate`・`static` のどれもないステップでは、何も減光されません。',
@@ -446,8 +446,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
             'An empty `state a []` warns (`empty-state`).',
           ),
           t(
-            '`state` の対象は、そのステップで自動的に `focus` されます（`visible: false` にする場合を除く）。',
-            'A `state` target is automatically focused for that step, unless it sets `visible: false`.',
+            '`state` の対象は、そのステップで自動的に `focus` されます（`visible: false` にする場合と、そのステップで表示されないノードを除く）。',
+            'A `state` target is automatically focused for that step, unless it sets `visible: false` or is a node the step does not show.',
           ),
         ]),
       ];

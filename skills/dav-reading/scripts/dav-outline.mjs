@@ -1970,7 +1970,7 @@ function We(e, t, n, r) {
 		let a = b[n], o = /* @__PURE__ */ new Set();
 		for (let s of t.getChildren("Attribute")) {
 			let t = s.getChild("AttrName"), c = ze(s);
-			if (!t || !c) continue;
+			if (!t || !c || t.from === t.to) continue;
 			let l = Z(e, t), u = Object.hasOwn(a, l) ? a[l] : void 0;
 			if (!u) {
 				r("unknown-attribute", "warning", t, {
@@ -2118,22 +2118,22 @@ var Ye = {
 	direction: "forward"
 }, Xe = /^\s*dav\s+\d+(?:\.\d+)?\s*(?:\/\/.*)?$/, Ze = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:-->|\.\.>|<->|<\.>)\s*[A-Za-z_][A-Za-z0-9_]*/;
 function Qe(e, t) {
-	let n = [], r = t.filter((e) => e.code === "syntax-error").map((e) => e.from).sort((e, t) => e - t), i = 0, a = 0;
+	let n = [], r = t.filter((e) => e.code === "syntax-error").map((e) => e.from).sort((e, t) => e - t), i = 0, a = 0, o = !1;
 	for (let t of e.split("\n")) {
-		let e = a + t.length, o = t.replace(/\r$/, ""), s = Xe.test(o), c = s ? null : Ze.exec(o), l = c && !w.has(c[1] ?? "") ? c : null;
-		for (; i < r.length && r[i] < a;) i++;
-		let u = i < r.length && r[i] <= e;
-		if ((s || l) && u) {
-			let t = /^\S+/.exec(o.trimStart())?.[0] ?? "", r = l?.[0]?.trim().replace(/\s+/g, " ") ?? "";
+		let e = a + t.length, s = t.replace(/\r$/, ""), c = Xe.test(s), l = c || o ? null : Ze.exec(s), u = l && !w.has(l[1] ?? "") ? l : null, d = s.replace(/\/\/.*$/, "").trim();
+		for (d && (o = /(?:^|\s)(?:animate|static)$/.test(d)); i < r.length && r[i] < a;) i++;
+		let f = i < r.length && r[i] <= e;
+		if ((c || u) && f) {
+			let t = /^\S+/.exec(s.trimStart())?.[0] ?? "", r = u?.[0]?.trim().replace(/\s+/g, " ") ?? "";
 			n.push({
 				start: a,
 				end: e,
 				error: {
 					code: "syntax-error",
 					severity: "error",
-					from: a + (o.length - o.trimStart().length),
-					to: a + o.trimEnd().length,
-					args: s ? {
+					from: a + (s.length - s.trimStart().length),
+					to: a + s.trimEnd().length,
+					args: c ? {
 						token: t,
 						hint: "v1-header"
 					} : {
@@ -2673,13 +2673,38 @@ function yt(e) {
 	}
 	return [...t.values()].map((e) => vt(e));
 }
-// src/skill/outline.ts
-var bt = "Usage: node dav-outline.mjs [--json] [--] <file.dav>", xt = 0, St = 1, Ct = 2, $ = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
-function wt(e, t) {
-	let n = e.steps.find((e) => e.states.some((e) => e.target === t && e.visible) || e.animations.some((e) => e.from === t || e.to === t) || e.statics.some((e) => e.from === t || e.to === t));
-	return n ? n.index + 1 : 0;
+// src/scene/stepState.ts
+function bt(e, t) {
+	let n = /* @__PURE__ */ new Map(), r = /* @__PURE__ */ new Set(), i = /* @__PURE__ */ new Set();
+	for (let e of t?.states ?? []) n.set(e.target, {
+		...n.get(e.target),
+		...e
+	});
+	for (let e of [...t?.animations ?? [], ...t?.statics ?? []]) r.add(e.from), r.add(e.to);
+	let a = /* @__PURE__ */ new Set(), o = /* @__PURE__ */ new Set(), s = /* @__PURE__ */ new Map();
+	for (let t of e.nodes) {
+		let e = n.get(t.id);
+		a.add(t.id), (r.has(t.id) || (e?.visible ?? t.visible)) && o.add(t.id);
+		let i = e?.badge === void 0 ? t.badge : e.badge;
+		i && s.set(t.id, i);
+	}
+	let c = (e) => !a.has(e) || o.has(e);
+	for (let e of t?.focus ?? []) c(e) && i.add(e);
+	for (let e of t?.states ?? []) e.visible !== !1 && c(e.target) && i.add(e.target);
+	for (let e of r) i.add(e);
+	return {
+		overrides: n,
+		shown: o,
+		badges: s,
+		emphasized: i
+	};
 }
-function Tt(e) {
+// src/skill/outline.ts
+var xt = "Usage: node dav-outline.mjs [--json] [--] <file.dav>", St = 0, Ct = 1, wt = 2, $ = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
+function Tt(e, t) {
+	return e.findIndex((e) => e.has(t)) + 1;
+}
+function Et(e) {
 	let t = [];
 	for (let n of e.animations) {
 		let e = t[t.length - 1];
@@ -2696,31 +2721,31 @@ function Tt(e) {
 		return n.label && (i.label = n.label), n.description && (i.desc = n.description), n.icon && (i.icon = n.icon), n.color && (i.color = n.color), n.code?.body.trim() && (i.code = { body: o(n.code.body, { stripAllOuterBlankLines: !0 }) }, n.code.lang && (i.code.lang = n.code.lang), n.code.title && (i.code.title = n.code.title)), i;
 	}));
 }
-function Et(e) {
-	let t = yt(e), n = (t) => {
-		let n = {
+function Dt(e) {
+	let t = yt(e), n, r = (t) => {
+		let r = {
 			id: t.id,
 			label: t.label,
 			icon: t.icon
 		};
-		return t.sub && (n.sub = t.sub), t.badge && (n.badge = t.badge), t.color && (n.color = t.color), t.visible || (n.shownFromStep = wt(e, t.id)), n;
-	}, r = (t) => {
-		let i = e.groups.find((e) => e.id === t), a = {
+		return t.sub && (r.sub = t.sub), t.badge && (r.badge = t.badge), t.color && (r.color = t.color), t.visible || (n ??= e.steps.map((t) => bt(e, t).shown), r.shownFromStep = Tt(n, t.id)), r;
+	}, i = (t) => {
+		let n = e.groups.find((e) => e.id === t), a = {
 			id: t,
-			label: i?.label ?? t,
-			zones: e.groups.filter((e) => e.parentId === t).map((e) => r(e.id)),
-			nodes: e.nodes.filter((e) => e.parentId === t).map(n)
+			label: n?.label ?? t,
+			zones: e.groups.filter((e) => e.parentId === t).map((e) => i(e.id)),
+			nodes: e.nodes.filter((e) => e.parentId === t).map(r)
 		};
-		return i?.icon && (a.icon = i.icon), i?.color && (a.color = i.color), a;
-	}, i = t.map((e) => ({
+		return n?.icon && (a.icon = n.icon), n?.color && (a.color = n.color), a;
+	}, a = t.map((e) => ({
 		from: e.from,
 		to: e.to,
 		arrow: $(e),
 		animated: e.animated
-	})), a = t.filter((e) => e.from !== e.to), o = (e) => a.some((t) => t.to === e), s = (e) => a.some((t) => t.from === e), c = e.steps.map((e) => {
-		let t = e.index + 1, n = e.states.map((e) => {
+	})), o = t.filter((e) => e.from !== e.to), s = (e) => o.some((t) => t.to === e), c = (e) => o.some((t) => t.from === e), l = e.steps.map((e) => {
+		let t = e.index + 1, n = e.states.flatMap((e) => {
 			let t = [];
-			return e.visible !== void 0 && t.push(e.visible ? "shown" : "hidden"), e.badge !== void 0 && t.push(e.badge ? `badge "${e.badge}"` : "badge removed"), e.color !== void 0 && t.push(e.color === "none" ? "color cleared" : `color ${e.color}`), `${e.target}: ${t.join(", ")}`;
+			return e.visible !== void 0 && t.push(e.visible ? "shown" : "hidden"), e.badge !== void 0 && t.push(e.badge ? `badge "${e.badge}"` : "badge removed"), e.color !== void 0 && t.push(e.color === "none" ? "color cleared" : `color ${e.color}`), t.length > 0 ? [`${e.target}: ${t.join(", ")}`] : [];
 		}), r = e.statics.map((e) => {
 			let t = {
 				from: e.from,
@@ -2734,17 +2759,17 @@ function Et(e) {
 			focus: e.focus,
 			changes: n,
 			statics: r,
-			phases: Tt(e)
+			phases: Et(e)
 		};
 		return e.description.trim() && (i.desc = e.description.trim()), i;
-	}), l = new Set(e.steps.flatMap((e) => [
+	}), u = new Set(e.steps.flatMap((e) => [
 		...e.focus,
 		...e.states.map((e) => e.target),
 		...e.animations.flatMap((e) => [e.from, e.to]),
 		...e.statics.flatMap((e) => [e.from, e.to])
-	])), u = new Map(e.groups.map((e) => [e.id, e.parentId])), d = (e) => {
-		if (l.has(e.id)) return !0;
-		for (let t = e.parentId; t !== void 0; t = u.get(t)) if (l.has(t)) return !0;
+	])), d = new Map(e.groups.map((e) => [e.id, e.parentId])), f = (e) => {
+		if (u.has(e.id)) return !0;
+		for (let t = e.parentId; t !== void 0; t = d.get(t)) if (u.has(t)) return !0;
 		return !1;
 	};
 	return {
@@ -2755,20 +2780,20 @@ function Et(e) {
 			edges: t.length,
 			steps: e.steps.length
 		},
-		zones: e.groups.filter((e) => e.parentId === void 0).map((e) => r(e.id)),
-		nodes: e.nodes.filter((e) => e.parentId === void 0).map(n),
-		edges: i,
-		entryPoints: e.nodes.filter((e) => s(e.id) && !o(e.id)).map((e) => e.id),
-		endPoints: e.nodes.filter((e) => o(e.id) && !s(e.id)).map((e) => e.id),
-		unconnected: e.nodes.filter((e) => !o(e.id) && !s(e.id)).map((e) => e.id),
-		steps: c,
-		neverInAStep: e.steps.length > 0 ? e.nodes.filter((e) => !d(e)).map((e) => e.id) : []
+		zones: e.groups.filter((e) => e.parentId === void 0).map((e) => i(e.id)),
+		nodes: e.nodes.filter((e) => e.parentId === void 0).map(r),
+		edges: a,
+		entryPoints: e.nodes.filter((e) => c(e.id) && !s(e.id)).map((e) => e.id),
+		endPoints: e.nodes.filter((e) => s(e.id) && !c(e.id)).map((e) => e.id),
+		unconnected: e.nodes.filter((e) => !s(e.id) && !c(e.id)).map((e) => e.id),
+		steps: l,
+		neverInAStep: e.steps.length > 0 ? e.nodes.filter((e) => !f(e)).map((e) => e.id) : []
 	};
 }
-function Dt(e, t, n) {
-	let r = new Map([...t.nodes.map((e) => [e.id, e.label]), ...t.groups.filter((e) => e.label.length > 0).map((e) => [e.id, e.label])]), i = (e) => r.has(e) ? `${r.get(e)} (${e})` : e, a = (e) => e.from === e.to ? `${i(e.from)} ↻ (on itself)` : `${i(e.from)} ${e.roundTrip ? "⇄" : "→"} ${i(e.to)}`, o = [], { counts: s } = n;
+function Ot(e, t, n) {
+	let r = new Map([...t.nodes.filter((e) => e.label.length > 0).map((e) => [e.id, e.label]), ...t.groups.filter((e) => e.label.length > 0).map((e) => [e.id, e.label])]), i = (e) => r.has(e) ? `${r.get(e)} (${e})` : e, a = (e) => e.from === e.to ? `${i(e.from)} ↻ (on itself)` : `${i(e.from)} ${e.roundTrip ? "⇄" : "→"} ${i(e.to)}`, o = [], { counts: s } = n;
 	o.push(`# ${n.title || "(no title)"}`), o.push(""), o.push(`${e}: ${s.nodes} nodes, ${s.zones} zones, ${s.edges} edges, ${s.steps} steps`);
-	let c = (e) => e === void 0 ? "" : e === 0 ? "; hidden, and no step shows it" : `; hidden until step ${e}`, l = (e, t) => `${t}- ${e.label} (${e.id}): ${e.icon}${e.sub ? `; ${e.sub}` : ""}${e.badge ? `; badge "${e.badge}"` : ""}${e.color ? `; ${e.color}` : ""}${c(e.shownFromStep)}`, u = (e, t) => {
+	let c = (e) => e === void 0 ? "" : e === 0 ? "; hidden, and no step shows it" : `; hidden until step ${e}`, l = (e, t) => `${t}- ${i(e.id)}: ${e.icon}${e.sub ? `; ${e.sub}` : ""}${e.badge ? `; badge "${e.badge}"` : ""}${e.color ? `; ${e.color}` : ""}${c(e.shownFromStep)}`, u = (e, t) => {
 		o.push(`${t}- Zone "${e.label}" (${e.id})${e.color ? ` [${e.color}]` : ""}`);
 		for (let n of e.zones) u(n, `${t}  `);
 		for (let n of e.nodes) o.push(l(n, `${t}  `));
@@ -2811,7 +2836,7 @@ function Dt(e, t, n) {
 	}
 	return n.neverInAStep.length > 0 && (o.push("", "## Not part of any step", ""), d("Nodes no step touches", n.neverInAStep)), `${o.map(ft).join("\n")}\n`;
 }
-function Ot(e, n = bt, r = n, i = (e) => e) {
+function kt(e, n = xt, r = n, i = (e) => e) {
 	let { values: a, positionals: o } = t({
 		args: [...e],
 		allowPositionals: !0,
@@ -2823,20 +2848,20 @@ function Ot(e, n = bt, r = n, i = (e) => e) {
 			}
 		}
 	});
-	if (a.help) return console.log(r), xt;
+	if (a.help) return console.log(r), St;
 	let s = i(o), [c] = s;
-	if (s.length !== 1 || c === void 0) return console.error(n), Ct;
+	if (s.length !== 1 || c === void 0) return console.error(n), wt;
 	let l;
 	try {
 		l = lt(c);
 	} catch (e) {
-		return console.error(`${c}: ${e instanceof Error ? e.message : String(e)}`), Ct;
+		return console.error(`${c}: ${e instanceof Error ? e.message : String(e)}`), wt;
 	}
-	let { document: u, diagnostics: d } = $e(l), f = Et(u);
-	console.log(a.json ? JSON.stringify(f, null, 2) : Dt(c, u, f));
+	let { document: u, diagnostics: d } = $e(l), f = Dt(u);
+	console.log(a.json ? JSON.stringify(f, null, 2) : Ot(c, u, f));
 	let p = d.filter((e) => e.severity === "error");
 	for (let e of p) console.error(mt(c, l, e));
-	return p.length > 0 ? St : xt;
+	return p.length > 0 ? Ct : St;
 }
 // src/skill/outlineEntry.ts
-dt(bt, () => Ot(process.argv.slice(2)));
+dt(xt, () => kt(process.argv.slice(2)));

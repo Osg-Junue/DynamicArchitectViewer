@@ -118,20 +118,29 @@ export function textWidth(text: string, fontSize: number, style: TextStyle = 'no
   let emoji = false;
   /** The character before is a joiner after an emoji. */
   let joined = false;
+  /** The character before is a sign joined to an emoji (U+2642 in 🏃‍♂️), or a VS16. */
+  let sign = false;
+  let vs = false;
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
     let w = emOf(ch, style);
     let drawn = w === EMOJI_EM;
     if (code === VS16) {
-      // Draws the character before as an emoji.
-      w = Math.max(0, EMOJI_EM - last);
+      // Draws the character before as an emoji: a sign joined to an emoji, into it.
+      w = sign ? -last : last > 0 ? Math.max(0, EMOJI_EM - last) : 0;
       drawn = true;
-    } else if ((emoji && code >= 0x1f3fb && code <= 0x1f3ff) || (joined && drawn)) {
-      // A skin tone, or an emoji joined: drawn into the emoji before.
+    } else if (
+      (emoji && code >= 0x1f3fb && code <= 0x1f3ff) ||
+      (joined && drawn) ||
+      (vs && code === 0x20e3)
+    ) {
+      // A skin tone, an emoji joined or a keycap: drawn into the emoji before.
       w = 0;
       drawn = true;
     }
     em += w;
+    sign = joined && w === FULL_WIDTH_EM && code < 0x2c00;
+    vs = code === VS16;
     joined = emoji && code === ZERO_WIDTH_JOINER;
     emoji = drawn;
     last = drawn ? EMOJI_EM : w;

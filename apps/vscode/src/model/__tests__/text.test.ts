@@ -77,6 +77,16 @@ describe('isWide and textWidth', () => {
     }
   });
 
+  it('takes a keycap, and a sign joined to an emoji, for one emoji', () => {
+    // Drawn 1.37 em wide in Chromium; they counted as 2.4 em (the keycap) and 2.8 em (a sign
+    // after a joiner, then a VS16), so a label of six was cut where it fitted.
+    for (const emoji of ['1️⃣', '#️⃣', '🏃‍♂️', '🏳️‍⚧️', '🙂‍↔️', '👩‍⚕️']) {
+      expect(textWidth(emoji, 10), emoji).toBeCloseTo(14, 6);
+    }
+    // A VS16 after nothing draws nothing.
+    expect(textWidth('\u{fe0f}', 10)).toBe(0);
+  });
+
   it('takes a character of CJK Extension B and later to be a CJK character, not an emoji', () => {
     // 𠮷 (U+20BB7) is drawn one em wide, as 吉 is; it counted as an emoji, 1.4 em.
     expect(textWidth('𠮷野家', 10)).toBeCloseTo(30, 6);

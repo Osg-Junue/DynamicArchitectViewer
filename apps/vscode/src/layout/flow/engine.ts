@@ -395,15 +395,19 @@ export class Engine {
       const reached = new Uint8Array(n);
       const between = (e: Edge): boolean => e.cu !== e.cv && e.cu !== e.lca && e.cv !== e.lca;
       for (const e of m.edges) if (e.kind === 0 && between(e)) reached[e.cv] = 1;
-      // Every sibling a line comes from, whatever the line: two copies fed from the same place
-      // stand at the same stage, even when a line also runs from one copy to the other.
+      // Every sibling a line comes from, whatever the line and as it is written (`feeds`): two
+      // copies fed from the same place stand at the same stage, even when a line also runs from
+      // one copy to the other, the place answers a copy by the other half of a two-way line, or by
+      // a line written back, or a line from a copy closes a loop.
       const sources: Array<Set<number>> = Array.from({ length: n }, () => new Set<number>());
-      // The siblings a line of the flow comes from: a static line makes no stage of a pipeline.
+      for (const [cu, cv] of m.feeds) (sources[cv] as Set<number>).add(cu);
+      // The siblings a line of the flow comes from, the way the flow runs: a static line makes no
+      // stage of a pipeline, nor does the way back of a two-way line, kept where the way it is
+      // written closes a loop (`reply`).
       const flowFrom: number[][] = Array.from({ length: n }, () => []);
       for (const e of m.edges) {
         if (e.kind === 1 || !between(e)) continue;
-        (sources[e.cv] as Set<number>).add(e.cu);
-        if (e.kind === 0) (flowFrom[e.cv] as number[]).push(e.cu);
+        if (e.kind === 0 && !e.reply) (flowFrom[e.cv] as number[]).push(e.cu);
         if (e.kind === 2 && reached[e.cv]) continue;
         (fedBy[e.cv] as number[]).push(e.cu);
       }
@@ -4928,6 +4932,13 @@ export class Engine {
         for (let v = 0; v < 2 * n; v++) out[v] = (out[v] as number) - x0;
         return out;
       };
+      /**
+       * The rules down of the last solve, and what they were made from: they read the places
+       * across only through the width each group is drawn (`renderedSpanX`, for the room of its
+       * name). Where every width is the same again, so are the rules (each pair of groups built
+       * alike is solved again, most with the same widths).
+       */
+      let rulesY: { labels: boolean; widths: Float64Array; cons: Cons } | undefined;
       const solveBoth = (
         aX: Int32Array,
         oX: Float64Array,
@@ -4943,7 +4954,20 @@ export class Engine {
           l2[b] = x[2 * b] as number;
           r2[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
         }
-        const cyNow = this.consY(list, l2, r2);
+        const labels = this.withLabels;
+        const widths = new Float64Array(list.length);
+        for (let i = 0; labels && i < list.length; i++) {
+          const b = list[i] as number;
+          if (b === 0 || !m.isGroup[b]) continue;
+          const { l, r } = this.renderedSpanX(b, l2, r2);
+          widths[i] = r - l;
+        }
+        const same =
+          rulesY !== undefined &&
+          rulesY.labels === labels &&
+          rulesY.widths.every((w, i) => w === widths[i]);
+        const cyNow = same ? (rulesY as { cons: Cons }).cons : this.consY(list, l2, r2);
+        if (!same) rulesY = { labels, widths, cons: cyNow };
         const y = run(cyNow, true, aY, oY);
         if (!y) return false;
         for (const b of list) {
