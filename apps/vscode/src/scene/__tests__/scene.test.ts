@@ -27,6 +27,7 @@ import {
   wrapText,
 } from '../index';
 import { nodeBody, zoneNameArea } from '../rails';
+import { BADGE_MAX_WIDTH, BADGE_SIZE } from '../text';
 import { collectAttrs, collectText, findAll, overlap } from './helpers';
 
 const buildScene = (view: ResolvedView) => buildSceneWith(view, ICON_SHAPES);
@@ -573,6 +574,19 @@ step "S" {
     expect(clamp(15, 0, 10)).toBe(10);
     expect(clamp(4, 0, 10)).toBe(4);
     expect(round(12.34)).toBe(12.3);
+  });
+
+  it('cuts a text between emoji, never inside one', () => {
+    // Cut by code point at the width of a badge, a runner kept its joiner alone, a sign lost the
+    // mark that draws it as an emoji, a keycap its frame, a flag its second letter.
+    const cut = (text: string) => fitText(text, BADGE_SIZE, BADGE_MAX_WIDTH, 'bold');
+    const runner = '🏃‍♂️';
+    expect(cut(runner.repeat(9))).toBe(`${runner.repeat(7)}…`);
+    const warning = '⚠️';
+    expect(cut(`aaa${warning.repeat(9)}`)).toBe(`aaa${warning.repeat(5)}…`);
+    const keycaps = [...'123456789'].map((d) => `${d}️⃣`);
+    expect(cut(`a${keycaps.join('')}`)).toBe(`a${keycaps.slice(0, 6).join('')}…`);
+    expect(cut('🇯🇵'.repeat(9))).toBe(`${'🇯🇵'.repeat(7)}…`);
   });
 
   it('keeps the child groups of a focused group undimmed', () => {

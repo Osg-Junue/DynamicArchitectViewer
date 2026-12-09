@@ -105,9 +105,21 @@ function coalesceKinsokuTokens(raw: readonly string[]): string[] {
   return out;
 }
 
+let graphemes: Intl.Segmenter | undefined;
+
 /**
- * Cuts a text with an ellipsis so that it fits within `maxWidth`. A space before the ellipsis
- * is dropped, except in code, where every column counts.
+ * The characters of a text as they are drawn: an emoji with the signs joined to it, a keycap or a
+ * flag is one. By code point where the browser cannot tell them (Firefox before 125).
+ */
+function charactersOf(text: string): string[] {
+  if (typeof Intl.Segmenter !== 'function') return [...text];
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  return Array.from(graphemes.segment(text), (s) => s.segment);
+}
+
+/**
+ * Cuts a text with an ellipsis so that it fits within `maxWidth`, never inside a character as it
+ * is drawn. A space before the ellipsis is dropped, except in code, where every column counts.
  */
 export function fitText(
   text: string,
@@ -119,8 +131,9 @@ export function fitText(
   if (measure(text, fontSize, style) <= maxWidth) return text;
   // The longest start that fits with the ellipsis, found by halving. A character at a time
   // measures the text once per character, and characters of no width (U+200B) let a text that
-  // fits run to thousands of them: the page stopped for seconds.
-  const chars = [...text];
+  // fits run to thousands of them: the page stopped for seconds. Cut by code point, an emoji
+  // lost the sign after it, or kept a joiner alone.
+  const chars = charactersOf(text);
   let lo = 0;
   let hi = chars.length;
   while (hi - lo > 1) {
