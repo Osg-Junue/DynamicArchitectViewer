@@ -17,7 +17,12 @@
  * - written: a pair that comes from a `like`, as against a pair of twins.
  */
 import type { DavDocument, NodeMount } from '../../model/types';
-import { type LikeClass, resolveLikeClasses, type TemplateGroupSlot } from '../likeGroups';
+import {
+  contentsAlike,
+  type LikeClass,
+  resolveLikeClasses,
+  type TemplateGroupSlot,
+} from '../likeGroups';
 
 /** A group that takes the arrangement of its leader, and which child of the leader goes where. */
 export interface Follower {
@@ -137,11 +142,77 @@ export function likePlaces(doc: DavDocument, boxCount: number): LikePlaces {
   const likeLinks: LikeLink[] = [];
   const kin = newKin();
   const placed = new Map<string, PhantomSpec[]>();
+  let held: Map<string, Map<string, number>> | undefined;
+  /** The most nodes of each icon any of `ids` holds, at any depth. */
+  const contents = (ids: Iterable<string>): Map<string, number> => {
+    held ??= nodesHeld(doc);
+    const out = new Map<string, number>();
+    for (const id of ids) {
+      for (const [icon, count] of held.get(id) ?? []) {
+        if (count > (out.get(icon) ?? 0)) out.set(icon, count);
+      }
+    }
+    return out;
+  };
+  /** The groups of a box's kin, itself included. */
+  const kinOf = (id: string): string[] => {
+    const root = kin.of(id);
+    return [id, ...[...kin.ids()].filter((x) => x !== id && kin.of(x) === root)];
+  };
   for (const cls of resolveLikeClasses(doc)) {
-    placesOfClass(cls, phantomSpecs, placed, likeLinks, kin);
+    placesOfClass(cls, phantomSpecs, placed, likeLinks, kin, (place, groups) =>
+      contentsAlike(contents(kinOf(place)), contents(groups)),
+    );
   }
-  if (likeLinks.length > 0) completeKin(doc, boxCount, phantomSpecs, kin);
+  if (likeLinks.length > 0) {
+    completeKin(doc, boxCount, phantomSpecs, kin, (a, b) =>
+      contentsAlike(contents(kinOf(a)), contents(kinOf(b))),
+    );
+  }
   return { phantomSpecs, likeLinks, kinOf: kin.of };
+}
+
+/** The nodes each group holds at any depth, counted by icon. */
+function nodesHeld(doc: DavDocument): Map<string, Map<string, number>> {
+  const parentOf = new Map(doc.groups.map((g) => [g.id, g.parentId]));
+  const held = new Map<string, Map<string, number>>();
+  for (const nd of doc.nodes) {
+    const icon = nd.icon.toLowerCase();
+    // A document written with one id twice can make a circle of parents: it is walked once round.
+    for (
+      let g = nd.parentId, up = 0;
+      g !== undefined && up <= parentOf.size;
+      g = parentOf.get(g), up++
+    ) {
+      let counts = held.get(g);
+      if (!counts) {
+        counts = new Map();
+        held.set(g, counts);
+      }
+      counts.set(icon, (counts.get(icon) ?? 0) + 1);
+    }
+  }
+  return held;
+}
+
+/** How alike two boxes are by the nodes they hold (`contentsAlike`). */
+type AlikeInside = ReturnType<typeof contentsAlike>;
+
+/**
+ * Of `places` that a group may take, the one it takes by what they hold, by the rule `like` pairs
+ * subgroups by (`contentsAlike`): the most alike, the first of equals, and none that is apart from
+ * it. A place of a group with no node may be taken by any group, as `like` pairs such a group.
+ */
+function mostAlike<T>(places: readonly T[], alike: (place: T) => AlikeInside): T | undefined {
+  let chosen: T | undefined;
+  let best = Number.NEGATIVE_INFINITY;
+  for (const place of places) {
+    const { score, apart } = alike(place);
+    if (apart || score <= best) continue;
+    best = score;
+    chosen = place;
+  }
+  return chosen;
 }
 
 /**
@@ -152,7 +223,9 @@ export function likePlaces(doc: DavDocument, boxCount: number): LikePlaces {
  * another. Where both leave a part of the same kind empty in it, it is one empty place: the class
  * placed later takes the place the earlier one keeps there (`placed`, by the box that holds it),
  * and so makes the parts of both classes that stand in it kin. Two places would be two parts, and
- * every kin of the group would keep room for both.
+ * every kin of the group would keep room for both. A place of a group is taken by contents
+ * (`alike`, `mostAlike`): the earlier place whose kin are most alike inside to the groups that
+ * stand in the slot.
  */
 function placesOfClass(
   cls: LikeClass,
@@ -160,6 +233,7 @@ function placesOfClass(
   placed: Map<string, PhantomSpec[]>,
   likeLinks: LikeLink[],
   kin: Kin,
+  alike: (place: string, groups: readonly string[]) => AlikeInside,
 ): void {
   const members = cls.members;
   const groupOf = new Map<string, Map<string, string>>();
@@ -167,20 +241,22 @@ function placesOfClass(
   const real = new Map<string, number>(members.map((mem) => [mem, 0]));
   /** The places this class has taken or made. */
   const taken = new Set<string>();
-  const emptyPlace = (spec: PhantomSpec): string => {
-    const here = placed.get(spec.parentId);
-    const earlier = here?.find(
+  /** An empty place for `spec`; for a group, `groups` are the groups that stand in its slot. */
+  const emptyPlace = (spec: PhantomSpec, groups: readonly string[] = []): string => {
+    const here = placed.get(spec.parentId) ?? [];
+    const fitting = here.filter(
       (p) =>
         !taken.has(p.id) &&
         p.group === spec.group &&
         p.icon === spec.icon &&
         p.mount === spec.mount,
     );
+    const earlier = spec.group ? mostAlike(fitting, (p) => alike(p.id, groups)) : fitting[0];
     const id = earlier?.id ?? spec.id;
     if (!earlier) {
       phantomSpecs.push(spec);
-      if (here) here.push(spec);
-      else placed.set(spec.parentId, [spec]);
+      here.push(spec);
+      placed.set(spec.parentId, here);
     }
     taken.add(id);
     return id;
@@ -193,12 +269,10 @@ function placesOfClass(
         const parentId = parentSlot
           ? ((groupOf.get(parentSlot.slotId) as Map<string, string>).get(mem) as string)
           : mem;
-        id = emptyPlace({
-          id: `\u0000like:${cls.id}:${slot.slotId}:${mem}`,
-          group: true,
-          parentId,
-          icon: '',
-        });
+        id = emptyPlace(
+          { id: `\u0000like:${cls.id}:${slot.slotId}:${mem}`, group: true, parentId, icon: '' },
+          [...slot.memberGroups.values()],
+        );
       }
       gm.set(mem, id);
       kin.join(gm.get(members[0] as string) as string, id);
@@ -264,6 +338,7 @@ function completeKin(
   boxCount: number,
   phantomSpecs: PhantomSpec[],
   kin: Kin,
+  alike: (a: string, b: string) => AlikeInside,
 ): void {
   const info = new Map<string, { group: boolean; icon: string; mount?: NodeMount }>();
   const kidsOfId = new Map<string, string[]>();
@@ -305,7 +380,7 @@ function completeKin(
   for (let qi = 0; qi < queue.length && closed; qi++) {
     const members = families.get(queue[qi] as string);
     if (!members || members.length < 2) continue;
-    joinApart(members, kidsOfId, info, empty, kin, families, queue);
+    joinApart(members, kidsOfId, info, empty, kin, families, queue, alike);
     // Of each kind of part, as many as the member that holds the most of it: two groups written
     // `like` one another inside a member are two parts of one kind.
     const byKin = (g: string): Map<string, string[]> => {
@@ -363,6 +438,9 @@ function completeKin(
   if (!closed) phantomSpecs.length = before;
 }
 
+/** The kind of a part that is a group (`joinApart`). */
+const GROUP_PART = '\u0000group';
+
 /**
  * A box of two classes can be given an empty place by each for a part that none of the boxes of
  * the other class holds, as a zone of a region written `like` another, whose sibling is written
@@ -371,7 +449,8 @@ function completeKin(
  * but are kin of two parts, and every kin box would keep room for both. So, among the kin boxes
  * `members`, two kinds of part that are the same kind (a node of one icon and mount, or a group),
  * each with an empty place, and of which no box holds both, are made one: each box then holds
- * one, as where one class had paired them.
+ * one, as where one class had paired them. Groups are made one by contents (`alike`,
+ * `mostAlike`): with the part whose kin are most alike inside.
  */
 function joinApart(
   members: readonly string[],
@@ -381,6 +460,7 @@ function joinApart(
   kin: Kin,
   families: Map<string, string[]>,
   queue: string[],
+  alike: (a: string, b: string) => AlikeInside,
 ): void {
   /** For each part met, by its kin: the boxes that hold it, and whether one place is empty. */
   const parts = new Map<string, { kind: string; boxes: Set<string>; empty: boolean }>();
@@ -390,7 +470,7 @@ function joinApart(
       let part = parts.get(f);
       if (!part) {
         const s = info.get(k);
-        const kind = s?.group ? '\u0000group' : `${s?.icon.toLowerCase()}\u0000${s?.mount ?? ''}`;
+        const kind = s?.group ? GROUP_PART : `${s?.icon.toLowerCase()}\u0000${s?.mount ?? ''}`;
         part = { kind, boxes: new Set(), empty: false };
         parts.set(f, part);
       }
@@ -401,14 +481,16 @@ function joinApart(
   /** The parts kept, in the order met: each takes in the later ones of its kind it can. */
   const kept: Array<{ root: string; kind: string; boxes: Set<string> }> = [];
   for (const [f, part] of parts) {
-    const into = part.empty
-      ? kept.find(
+    const fitting = part.empty
+      ? kept.filter(
           (k) =>
             k.kind === part.kind &&
             (parts.get(k.root) as { empty: boolean }).empty &&
             ![...part.boxes].some((b) => k.boxes.has(b)),
         )
-      : undefined;
+      : [];
+    const into =
+      part.kind === GROUP_PART ? mostAlike(fitting, (k) => alike(f, k.root)) : fitting[0];
     if (!into) {
       kept.push({ root: f, kind: part.kind, boxes: new Set(part.boxes) });
       continue;
