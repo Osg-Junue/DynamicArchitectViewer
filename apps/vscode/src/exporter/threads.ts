@@ -1,13 +1,14 @@
 /**
  * Other threads of a Node process, to draw on: while the layout draws the first of the pictures
  * it compares, the others are drawn on them (`RailsElsewhere`), and the `dav` command exports
- * several diagrams on them at once. Only the command line and the thread an export from VS Code
- * runs on start them; the preview and the player never load this module.
+ * several diagrams on them at once, and glances at the swaps polishing weighs on them as well
+ * (`GlancesElsewhere`, `glanceOnThreads`). Only the command line and the thread an export from
+ * VS Code runs on start them; the preview and the player never load this module.
  *
  * Each thread runs the file that started them (`startThreads`), which finds out from
- * `serveThreads` that it is one of them. A picture's lines, and an export, are the same wherever
- * they are worked out: the layout and the router remember results only by everything they are
- * given. Where no thread can be started, or one fails, the work is done here, as before.
+ * `serveThreads` that it is one of them. A picture's lines, a glance, and an export, are the same
+ * wherever they are worked out: the layout and the router remember results only by everything
+ * they are given. Where no thread can be started, or one fails, the work is done here, as before.
  */
 import { availableParallelism } from 'node:os';
 import {
@@ -21,9 +22,12 @@ import {
 import '../scene/registerLayoutEvaluator';
 import { bareLayout, type Layout } from '../layout/metrics';
 import {
+  type GlancesHandedOver,
+  getQuickRailEvaluator,
   getRailEvaluator,
   type RailMeasure,
   type RailsHandedOver,
+  registerGlancesElsewhere,
   registerRailsElsewhere,
 } from '../layout/routerHook';
 import type { DavDocument } from '../model/types';
@@ -45,6 +49,13 @@ const PATIENCE_MS = 250;
  * runs slower too: below this size that takes more than it gives.
  */
 const HAND_OVER_FROM = 48;
+
+/**
+ * A round of polishing that glances at fewer swaps glances at them here. Another thread glances at
+ * its first swap about four times slower than this one, and while other threads run, this one
+ * runs slower too: a round of fewer is over before they answer one.
+ */
+const GLANCES_FROM = 8;
 
 /** The key of `workerData` that marks one of these threads. */
 const MARK = 'davThreads';
@@ -72,7 +83,19 @@ interface Pictures {
   claims: Int32Array;
 }
 
-/** The lines of a picture and their routing, or `null` where drawing them failed. */
+/** The swaps of a round of polishing, for every thread to glance at those no other has started. */
+interface Swaps {
+  batch: number;
+  doc: DavDocument;
+  /** The routing of the picture drawn last in full, which every swap is glanced at against. */
+  routing: Routing;
+  swaps: ReadonlyArray<{ layout: Layout; moved: readonly string[] }>;
+  flow: ReadonlyArray<readonly [string, string]>;
+  /** For each swap, who glances at it: `FREE`, `HERE`, or the thread's index plus 1. */
+  claims: Int32Array;
+}
+
+/** The lines of a picture and their routing, or of a glance, or `null` where that failed. */
 interface Drawing {
   batch: number;
   i: number;
@@ -100,19 +123,24 @@ export class Threads {
   readonly #entry: string | URL;
   /** How many threads there are to be. */
   readonly size: number;
-  /** The fewest nodes of a diagram whose pictures are handed over. */
+  /** The fewest nodes of a diagram whose pictures and swaps are handed over. */
   readonly #from: number;
+  /** The fewest swaps of a round of polishing that are handed over. */
+  readonly #swapsFrom: number;
   #members: Member[] | undefined;
   readonly #signal = new Int32Array(new SharedArrayBuffer(4));
   #batch = 0;
   readonly #queue: Task[] = [];
   /** Pictures drawn by another thread and taken: for tests. */
   drawnElsewhere = 0;
+  /** Swaps glanced at by another thread and taken: for tests. */
+  glancedElsewhere = 0;
 
-  constructor(entry: string | URL, size: number, from = HAND_OVER_FROM) {
+  constructor(entry: string | URL, size: number, from = HAND_OVER_FROM, swapsFrom = GLANCES_FROM) {
     this.#entry = entry;
     this.size = size;
     this.#from = from;
+    this.#swapsFrom = swapsFrom;
   }
 
   #start(): Member[] {
@@ -170,14 +198,6 @@ export class Threads {
     const handedAt = performance.now();
     let patience: number | undefined;
     const drawn = new Map<number, Drawing>();
-    const read = (): void => {
-      for (const m of this.#members ?? []) {
-        for (let got = receiveMessageOnPort(m.port); got; got = receiveMessageOnPort(m.port)) {
-          const answer = got.message as Drawing;
-          if (answer.batch === batch) drawn.set(answer.i, answer);
-        }
-      }
-    };
     const letGo = (i: number): void => {
       Atomics.compareExchange(claims, i, FREE, HERE);
     };
@@ -189,7 +209,7 @@ export class Threads {
         const until = performance.now() + patience;
         for (;;) {
           const seen = Atomics.load(this.#signal, 0);
-          read();
+          this.#read(batch, drawn);
           const answer = drawn.get(i);
           if (answer) {
             const { measure, routing } = answer;
@@ -207,6 +227,96 @@ export class Threads {
         for (let i = 0; i < layouts.length; i++) letGo(i);
       },
     };
+  }
+
+  /**
+   * Hands the swaps of a round of polishing to every thread already started that is free, with the
+   * routing of the picture drawn last in full; `undefined` where none is, or where the diagram or
+   * the round is small. The threads glance at them in turn, each one no other has started. This
+   * thread takes them in turn, and never waits for one: while another thread glances at the swap
+   * it comes to, it glances at the next that no thread has started, or else at the last that
+   * another thread has started and not answered, and at the swap itself when no other is left. So
+   * it glances at no more swaps than it would alone, and at none twice.
+   */
+  handOverSwaps(
+    doc: DavDocument,
+    swaps: ReadonlyArray<{ layout: Layout; moved: readonly string[] }>,
+    flow: ReadonlyArray<readonly [string, string]>,
+  ): GlancesHandedOver | undefined {
+    const glance = getQuickRailEvaluator();
+    if (!glance || doc.nodes.length < this.#from || swaps.length < Math.max(2, this.#swapsFrom)) {
+      return undefined;
+    }
+    const routing = lastRouting();
+    if (!routing) return undefined;
+    // No thread is started for glances: one that has just started takes longer to glance at its
+    // first swap than this one takes for a round.
+    const free = (this.#members ?? []).filter((m) => m.alive && !m.task);
+    if (free.length === 0) return undefined;
+    const batch = ++this.#batch;
+    const claims = new Int32Array(new SharedArrayBuffer(4 * swaps.length));
+    const handed: Swaps = { batch, doc, routing, swaps, flow, claims };
+    for (const m of free) m.port.postMessage(handed);
+    const glanced = new Map<number, Drawing>();
+    /** Glanced at here before their turn: the measure, or what went wrong, given in their turn. */
+    const here = new Map<number, () => RailMeasure>();
+    const glanceHere = (i: number): RailMeasure => {
+      const { layout, moved } = swaps[i] as (typeof swaps)[number];
+      return glance(doc, layout, moved, flow);
+    };
+    /** The first swap after those this thread has seen started. */
+    let ahead = 0;
+    /** A swap after `i` to glance at here meanwhile, or `undefined` where none is left. */
+    const meanwhile = (i: number): number | undefined => {
+      for (ahead = Math.max(ahead, i + 1); ahead < swaps.length; ahead++) {
+        if (Atomics.compareExchange(claims, ahead, FREE, HERE) === FREE) return ahead;
+      }
+      // the swap another thread has started last is the one it answers last
+      for (let j = swaps.length - 1; j > i; j--) {
+        if (Atomics.load(claims, j) > FREE && !glanced.has(j) && !here.has(j)) return j;
+      }
+      return undefined;
+    };
+    return {
+      take: (i) => {
+        for (;;) {
+          const early = here.get(i);
+          if (early) return early();
+          // not started by another thread: glanced at here
+          if (Atomics.compareExchange(claims, i, FREE, HERE) === FREE) return glanceHere(i);
+          this.#read(batch, glanced);
+          const answer = glanced.get(i);
+          if (answer?.measure) {
+            this.glancedElsewhere++;
+            return answer.measure as RailMeasure;
+          }
+          const j = answer ? undefined : meanwhile(i);
+          // where it failed there, glanced at again here, which reports what went wrong
+          if (j === undefined) return glanceHere(i);
+          try {
+            const measure = glanceHere(j);
+            here.set(j, () => measure);
+          } catch (error) {
+            here.set(j, () => {
+              throw error;
+            });
+          }
+        }
+      },
+      done: () => {
+        for (let i = 0; i < swaps.length; i++) Atomics.compareExchange(claims, i, FREE, HERE);
+      },
+    };
+  }
+
+  /** Reads what the threads have answered of `batch` into `into`; drops answers of others. */
+  #read(batch: number, into: Map<number, Drawing>): void {
+    for (const m of this.#members ?? []) {
+      for (let got = receiveMessageOnPort(m.port); got; got = receiveMessageOnPort(m.port)) {
+        const answer = got.message as Drawing;
+        if (answer.batch === batch) into.set(answer.i, answer);
+      }
+    }
   }
 
   /**
@@ -279,8 +389,17 @@ export function startedThreads(): Threads | undefined {
 }
 
 /**
- * In one of the threads `startThreads` starts: draws the pictures it is handed, and runs the
- * tasks it is asked for by name, until the process ends. Gives `false` anywhere else.
+ * Lets the layout glance at the swaps polishing weighs on `threads` as well: the command line and
+ * the thread an export from VS Code runs on ask for it.
+ */
+export function glanceOnThreads(threads: Threads): void {
+  registerGlancesElsewhere((doc, swaps, flow) => threads.handOverSwaps(doc, swaps, flow));
+}
+
+/**
+ * In one of the threads `startThreads` starts: draws the pictures it is handed, glances at the
+ * swaps it is handed, and runs the tasks it is asked for by name, until the process ends. Gives
+ * `false` anywhere else.
  */
 export function serveThreads(
   tasks: Readonly<Record<string, (payload: never) => unknown>> = {},
@@ -291,7 +410,37 @@ export function serveThreads(
   const { port, index } = data;
   const signal = new Int32Array(data.signal);
   const draw = getRailEvaluator();
-  port.on('message', ({ batch, doc, layouts, flow, claims }: Pictures) => {
+  const glance = getQuickRailEvaluator();
+  const answered = (answer: Drawing): void => {
+    port.postMessage(answer);
+    Atomics.add(signal, 0, 1);
+    Atomics.notify(signal, 0);
+  };
+  port.on('message', (handed: Pictures | Swaps) => {
+    if ('swaps' in handed) {
+      const { batch, doc, routing, swaps, flow, claims } = handed;
+      let kept = false;
+      for (let i = 0; i < swaps.length; i++) {
+        if (Atomics.compareExchange(claims, i, FREE, index + 1) !== FREE) continue;
+        let answer: Drawing = { batch, i, measure: null };
+        try {
+          // glanced at against the picture the thread that asks drew last, as there
+          if (!kept) keepRouting(routing);
+          kept = true;
+          const { layout, moved } = swaps[i] as (typeof swaps)[number];
+          answer = {
+            batch,
+            i,
+            measure: (glance as NonNullable<typeof glance>)(doc, bareLayout(layout), moved, flow),
+          };
+        } catch {
+          // glanced at again where it is asked for, which reports what went wrong
+        }
+        answered(answer);
+      }
+      return;
+    }
+    const { batch, doc, layouts, flow, claims } = handed;
     for (let i = 0; i < layouts.length; i++) {
       if (Atomics.compareExchange(claims, i, FREE, index + 1) !== FREE) continue;
       let answer: Drawing = { batch, i, measure: null };
@@ -306,9 +455,7 @@ export function serveThreads(
       } catch {
         // drawn again where it is asked for, which reports what went wrong
       }
-      port.postMessage(answer);
-      Atomics.add(signal, 0, 1);
-      Atomics.notify(signal, 0);
+      answered(answer);
     }
   });
   parent.on('message', async ({ name, payload }: { name: string; payload: never }) => {

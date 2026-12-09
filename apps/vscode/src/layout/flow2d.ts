@@ -22,7 +22,12 @@ import { buildModel, type Model } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
 import { type Glances, polishOrder, type Swap } from './flow/polish';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
-import { getQuickRailEvaluator, getRailEvaluator, getRailsElsewhere } from './routerHook';
+import {
+  getGlancesElsewhere,
+  getQuickRailEvaluator,
+  getRailEvaluator,
+  getRailsElsewhere,
+} from './routerHook';
 
 export { Engine, type EngineOptions } from './flow/engine';
 export type { Counted, FlowLayoutStats } from './flow/judge';
@@ -229,14 +234,23 @@ export function computeFlowLayout(
       if (e.kind !== 1) kept.push([model.ids[e.u] as string, model.ids[e.v] as string]);
     }
     const quick = getQuickRailEvaluator();
+    // Where other threads can glance at swaps, they glance at them while this one does too. A
+    // glance's lines are the same wherever it is taken: each is taken against the picture drawn
+    // last in full, whose routing goes with them.
     const glance = quick
-      ? (swaps: readonly Swap[]): Glances => ({
-          at: (i) => {
-            const { layout, moved } = swaps[i] as Swap;
-            return { lines: quick(doc, layout, moved, kept), over: over(layout) };
-          },
-          done: () => {},
-        })
+      ? (swaps: readonly Swap[]): Glances => {
+          const handed = getGlancesElsewhere()?.(doc, swaps, kept);
+          return {
+            at: (i) => {
+              const { layout, moved } = swaps[i] as Swap;
+              return {
+                lines: handed ? handed.take(i) : quick(doc, layout, moved, kept),
+                over: over(layout),
+              };
+            },
+            done: () => handed?.done(),
+          };
+        }
       : undefined;
     // the picture taken was drawn before the others: it is not drawn again
     best.drawn?.lines.pin?.();
