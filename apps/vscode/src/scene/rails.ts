@@ -232,26 +232,37 @@ interface Routed {
 
 const nodeLabelWidthCache = new Map<string, number>();
 
+interface LabelMetrics {
+  labelW: number;
+  subW: number;
+  wrapped: boolean;
+}
+
+/** The measures of a node's two texts at a width, kept as `nodeLabelWidthCache` keeps its boxes. */
+const labelMetricsCache = new Map<string, LabelMetrics>();
+
 function wrapNodeLabelMetrics(node: {
   label: string;
   sub?: string | undefined;
   rect: { width: number };
-}): {
-  labelW: number;
-  subW: number;
-  wrapped: boolean;
-} {
+}): LabelMetrics {
+  const key = `${node.label}\0${node.sub ?? ''}\0${node.rect.width}`;
+  const known = labelMetricsCache.get(key);
+  if (known) return known;
   const labelLines = wrapText(node.label, NODE_LABEL_SIZE, node.rect.width, 2, 'bold');
   let labelW = 0;
   for (let i = 0; i < labelLines.length; i++) {
     const w = textWidth(labelLines[i] as string, NODE_LABEL_SIZE, 'bold');
     if (w > labelW) labelW = w;
   }
-  return {
+  const metrics = {
     labelW,
     subW: node.sub ? textWidth(node.sub, NODE_SUB_SIZE) : 0,
     wrapped: labelLines.length > 1,
   };
+  if (labelMetricsCache.size > 4096) labelMetricsCache.clear();
+  labelMetricsCache.set(key, metrics);
+  return metrics;
 }
 
 /**
