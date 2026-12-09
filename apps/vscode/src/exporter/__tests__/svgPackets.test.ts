@@ -139,7 +139,7 @@ describe('the packets of an animated SVG', () => {
     ['camera follows', {}],
     ['camera whole', { camera: 'whole' as const }],
     ['one step', { step: 0 }],
-  ])('holds each phase in an <a> without a link, kept from a page’s style (%s)', (_, options) => {
+  ])('holds each phase in an <a> without a link (%s)', (_, options) => {
     const wrappers = children(packetsLayer(exportSvg(PHASES, options)));
     // The first phase is on screen at the start; the others are not.
     expect(wrappers.map((w) => w.attrs.get('display') === 'none')).toEqual(
@@ -149,9 +149,10 @@ describe('the packets of an animated SVG', () => {
       // An <a>, not a <g>: hidden, Chromium lays out nothing in it on the camera's frames.
       expect(w.tag).toBe('a');
       const hidden = w.attrs.get('display') === 'none';
-      expect([...w.attrs.keys()].sort()).toEqual(hidden ? ['display', 'style'] : ['style']);
-      // The style says what the display attribute says, for a viewer without SMIL.
-      expect(w.attrs.get('style')).toBe(hidden ? 'all:unset;display:none' : 'all:unset');
+      expect([...w.attrs.keys()].sort()).toEqual(hidden ? ['display', 'style'] : []);
+      // A style says what the display attribute says, for a viewer without SMIL, where the
+      // stylesheet's rule for wrappers unsets the attribute (an inlined file).
+      if (hidden) expect(w.attrs.get('style')).toBe('display:none');
       expect(children(w).map((c) => c.attrs.get('class') ?? c.tag)).toEqual([
         ...children(w)
           .filter((c) => c.tag !== 'animate')

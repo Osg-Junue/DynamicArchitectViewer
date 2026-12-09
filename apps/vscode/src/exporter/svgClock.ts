@@ -122,6 +122,23 @@ export class Clock {
   }
 
   /**
+   * Shows elements only during the intervals, as `showDuring` does, from an <a> without a link
+   * around them, which draws as a <g> would. Hidden, a <g> still costs Chromium and WebKit on every
+   * frame: they lay out what a hidden <g> holds, as they do a <defs>, and the camera's viewBox
+   * animation has every text in it laid out again; a hidden <a> they skip. (A nested <svg> is
+   * skipped too, but Chromium does not play a display animation inside a hidden one.) A page's
+   * rules for `a` are kept off an inlined file by a rule of the file's stylesheet
+   * (`WRAPPER_RESET` in svg.ts), which unsets everything on the wrapper; it also unsets the display
+   * attribute, so an inline style says `display: none` again where the elements are hidden at the
+   * start, for viewers without SMIL. SMIL's display animation overrides both.
+   */
+  showWrappedDuring(children: VElement[], intervals: readonly Interval[]): VElement {
+    const el = this.showDuring(h('a', {}, ...children), intervals);
+    if (el.attrs.display === 'none') el.attrs.style = 'display:none';
+    return el;
+  }
+
+  /**
    * Gives an attribute the values from the times on which they start, each held until the next;
    * nothing when there is one value. The element keeps its own value for viewers without SMIL.
    */

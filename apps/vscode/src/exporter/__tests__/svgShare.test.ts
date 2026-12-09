@@ -4,11 +4,18 @@ import { computeLayout } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { buildScene } from '../../scene';
 import { collectUsedIcons } from '../icons';
-import { exportSvg, paceForCamera, schedule } from '../svg';
+import { exportSvg, paceForCamera, schedule, WRAPPER_RESET } from '../svg';
 import type { Timing } from '../svgClock';
 import { animateHighlights } from '../svgScene';
 import { commonOrder } from '../svgShare';
-import { findElement, paintedAt, parseXml, scenePaintedAt, type XmlElement } from './svgPaint';
+import {
+  findElement,
+  isWrapper,
+  paintedAt,
+  parseXml,
+  scenePaintedAt,
+  type XmlElement,
+} from './svgPaint';
 
 const STEPPED = `dav 1
 title "Checkout"
@@ -66,6 +73,33 @@ const ZONE_NEVER_LIT = [
   'step "Three" {\n  animate b0 --> b1\n}',
 ].join('\n');
 
+/**
+ * Nodes hidden in one step: c dimmed in every step that shows it, d in one of the two. Stops, rail
+ * labels and badges come and go with the phases.
+ */
+const HIDDEN_PARTS = `title "Hidden"
+node a "A" [icon: browser]
+node b "B" [icon: api]
+node c "C" [icon: database]
+node d "D" [icon: queue]
+a --> b : "call"
+step "One" {
+  focus a
+  animate a --> b : "GET"
+}
+step "Two" {
+  state c [visible: false]
+  state d [visible: false]
+  state b [badge: "busy", color: orange]
+  focus a
+}
+step "Three" {
+  focus a, d
+  animate a --> b : "POST"
+  animate b --> a : "200"
+}
+`;
+
 const DIMMED = 0.38;
 
 function sceneOf(svg: string): XmlElement {
@@ -118,6 +152,7 @@ describe('the scene shared by the steps of an animated SVG', () => {
   it.each([
     ['stepped', STEPPED],
     ['focused', FOCUSED],
+    ['hidden parts', HIDDEN_PARTS],
     ...SAMPLE_TEMPLATES.map((s) => [s.id, s.dsl]),
   ])('paints at every moment of %s what that step draws on its own', (_, dsl) => {
     expect(expectEveryMomentAsItsStep(dsl)).toBeGreaterThan(0);
@@ -137,10 +172,14 @@ describe('the scene shared by the steps of an animated SVG', () => {
         1,
       );
     }
-    // The badge db wears in the last step only is a child of the one station.
+    // The badge db wears in the last step only is held by the one station, in the wrapper that
+    // shows it in that step.
     const db = findElement(sceneOf(svg), (el) => el.attrs.get('data-id') === 'db');
+    const held = db?.children.flatMap((c) =>
+      typeof c === 'object' && isWrapper(c) ? c.children : [c],
+    );
     expect(
-      db?.children.filter((c) => typeof c === 'object' && c.attrs.get('class') === 'dav-badge'),
+      held?.filter((c) => typeof c === 'object' && c.attrs.get('class') === 'dav-badge'),
     ).toHaveLength(1);
   });
 
@@ -195,6 +234,7 @@ describe('the scene shared by the steps of an animated SVG', () => {
   it.each([
     ['stepped', STEPPED],
     ['focused', FOCUSED],
+    ['hidden parts', HIDDEN_PARTS],
     ['a zone never lit, in the minimap', ZONE_NEVER_LIT],
     ...SAMPLE_TEMPLATES.map((s) => [s.id, s.dsl]),
   ])('writes in %s no element it never shows, nor a switch its parent makes', (_, dsl) => {
@@ -255,5 +295,247 @@ describe('the scene shared by the steps of an animated SVG', () => {
       }
       expect(pairs).toHaveLength(longest[0]?.[0] ?? 0);
     }
+  });
+});
+
+interface Compound {
+  type: string | undefined;
+  classes: string[];
+}
+
+/** A list split at its commas, those inside parentheses kept. */
+function splitTop(list: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth++;
+    else if (list[i] === ')') depth--;
+    else if (list[i] === ',' && depth === 0) {
+      out.push(list.slice(from, i));
+      from = i + 1;
+    }
+  }
+  out.push(list.slice(from));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * The selectors of a stylesheet's rules, with those inside `@media` and `@supports`; any other
+ * at-rule (`@font-face`, `@keyframes`, `@import`) selects no element and is passed over.
+ */
+function selectorTexts(css: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < css.length) {
+    const open = css.indexOf('{', i);
+    const semicolon = css.indexOf(';', i);
+    if (open < 0) break;
+    if (css.slice(i).trimStart().startsWith('@') && semicolon >= 0 && semicolon < open) {
+      i = semicolon + 1;
+      continue;
+    }
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end++) {
+      if (css[end] === '{') depth++;
+      else if (css[end] === '}' && --depth === 0) break;
+    }
+    const prelude = css.slice(i, open).trim();
+    if (/^@(media|supports)\b/.test(prelude)) out.push(...selectorTexts(css.slice(open + 1, end)));
+    else if (!prelude.startsWith('@')) out.push(...splitTop(prelude));
+    i = end + 1;
+  }
+  return out;
+}
+
+const RESET_SELECTOR = WRAPPER_RESET.slice(0, WRAPPER_RESET.indexOf('{'));
+
+/**
+ * The selectors of the file's own stylesheet, each as its compounds, outermost first; the rule for
+ * the wrappers themselves (`WRAPPER_RESET`, checked on its own) left out. Only a type and classes
+ * joined by descendant combinators are read: any other kind of selector (a child, sibling,
+ * attribute, pseudo-class or universal one) could tell a wrapper from the group it holds, and is
+ * refused so that what it matches is looked at again.
+ */
+function selectorsOf(svg: string): Array<{ text: string; compounds: Compound[] }> {
+  const css = /<style>([^<]*)<\/style>/.exec(svg)?.[1] ?? '';
+  return selectorTexts(css)
+    .filter((text) => text !== RESET_SELECTOR)
+    .map((text) => ({
+      text,
+      compounds: text.split(/\s+/).map((part): Compound => {
+        const m = /^([a-z][\w-]*)?((?:\.[\w-]+)*)$/.exec(part);
+        if (!m) throw new Error(`A selector of another kind: ${text}`);
+        return { type: m[1], classes: (m[2] ?? '').split('.').filter(Boolean) };
+      }),
+    }));
+}
+
+const classesOf = (el: XmlElement) => (el.attrs.get('class') ?? '').split(' ');
+
+function matches(compounds: Compound[], el: XmlElement, ancestors: XmlElement[]): boolean {
+  const one = (c: Compound | undefined, x: XmlElement) =>
+    c !== undefined &&
+    (c.type === undefined || c.type === x.tag) &&
+    c.classes.every((name) => classesOf(x).includes(name));
+  if (!one(compounds[compounds.length - 1], el)) return false;
+  let k = compounds.length - 2;
+  for (let i = ancestors.length - 1; i >= 0 && k >= 0; i--) {
+    if (one(compounds[k], ancestors[i] as XmlElement)) k--;
+  }
+  return k < 0;
+}
+
+/** Every element under `root` with its ancestors, outermost first, animations left out. */
+function withAncestors(root: XmlElement): Array<[XmlElement, XmlElement[]]> {
+  const out: Array<[XmlElement, XmlElement[]]> = [];
+  const visit = (el: XmlElement, above: XmlElement[]) => {
+    out.push([el, above]);
+    for (const child of el.children) {
+      if (typeof child === 'object' && child.tag !== 'animate' && child.tag !== 'animateTransform')
+        visit(child, [...above, el]);
+    }
+  };
+  visit(root, []);
+  return out;
+}
+
+const displayAnimationOf = (el: XmlElement) =>
+  el.children.find(
+    (c): c is XmlElement =>
+      typeof c === 'object' && c.tag === 'animate' && c.attrs.get('attributeName') === 'display',
+  );
+
+describe('the parts of the scene hidden in some steps', () => {
+  const diagrams = [HIDDEN_PARTS, STEPPED, FOCUSED, ...SAMPLE_TEMPLATES.map((s) => s.dsl)];
+  const options = [
+    ['camera follows', {}],
+    ['camera whole', { camera: 'whole' as const }],
+    ['one step', { step: 0 }],
+  ] as const;
+
+  it.each(options)('are each a group shown from an <a> without a link (%s)', (_, option) => {
+    let wrappers = 0;
+    for (const dsl of diagrams) {
+      for (const [el] of withAncestors(sceneOf(exportSvg(dsl, option)))) {
+        const display = displayAnimationOf(el);
+        if (el.attrs.has('style')) expect(isWrapper(el), el.tag).toBe(true);
+        if (!display && el.attrs.get('display') !== 'none') continue;
+        // A hidden <g> is laid out on every frame of the camera; a line, shape or text is not.
+        expect(el.tag).not.toBe('g');
+        if (el.tag !== 'a') continue;
+        wrappers++;
+        expect(isWrapper(el)).toBe(true);
+        // It holds one group and its display animation, which the group no longer carries.
+        const inside = el.children.filter((c): c is XmlElement => typeof c === 'object');
+        expect(inside.map((c) => c.tag)).toEqual(['g', 'animate']);
+        expect(inside[1]).toBe(display);
+        expect(inside[0]?.attrs.has('display')).toBe(false);
+        expect(displayAnimationOf(inside[0] as XmlElement)).toBeUndefined();
+      }
+    }
+    if (!('step' in option)) expect(wrappers).toBeGreaterThan(100);
+  });
+
+  it('keeps a group’s class, its dimming and its rules on the group inside the wrapper', () => {
+    const svg = exportSvg(HIDDEN_PARTS);
+    const all = withAncestors(sceneOf(svg));
+    const node = (id: string) => {
+      const found = all.find(
+        ([el]) => el.attrs.get('data-id') === id && classesOf(el).includes('dav-node'),
+      );
+      if (!found) throw new Error(`no node ${id}`);
+      const [el, above] = found;
+      return { el, wrapper: above[above.length - 1] as XmlElement };
+    };
+    // c is dimmed in both steps that show it: the class stays, and its rule dims it.
+    const c = node('c');
+    expect(c.el.attrs.get('class')).toBe('dav-node dav-dimmed');
+    expect([...c.el.attrs.keys()].sort()).toEqual(['class', 'data-id']);
+    expect(isWrapper(c.wrapper)).toBe(true);
+    expect(displayAnimationOf(c.wrapper)?.attrs.get('values')).toBe('inline;none;inline');
+    const dimmedRule = selectorsOf(svg).find((s) => s.text === '.dav-dimmed');
+    expect(dimmedRule && matches(dimmedRule.compounds, c.el, [])).toBe(true);
+    // d is dimmed in one of them: its opacity and the animation of it stay on the group.
+    const d = node('d');
+    expect(d.el.attrs.get('class')).toBe('dav-node');
+    expect(d.el.attrs.get('opacity')).toBe(String(DIMMED));
+    const opacity = d.el.children.find(
+      (x): x is XmlElement =>
+        typeof x === 'object' && x.tag === 'animate' && x.attrs.get('attributeName') === 'opacity',
+    );
+    expect(opacity?.attrs.get('values')).toBe(`${DIMMED};1`);
+    expect(isWrapper(d.wrapper)).toBe(true);
+  });
+
+  it.each(options)(
+    'match every rule of the file’s stylesheet as they did without wrappers (%s)',
+    (_, option) => {
+      let insideMatched = 0;
+      for (const dsl of diagrams) {
+        const svg = exportSvg(dsl, option);
+        const selectors = selectorsOf(svg);
+        expect(selectors.map((s) => s.text)).toContain('.dav-stop text');
+        for (const [el, above] of withAncestors(parseXml(svg))) {
+          const unwrapped = above.filter((x) => !isWrapper(x));
+          for (const { text, compounds } of selectors) {
+            const now = matches(compounds, el, above);
+            if (isWrapper(el)) expect(now, text).toBe(false);
+            else expect(now, `${text} on ${el.tag}`).toBe(matches(compounds, el, unwrapped));
+            if (now && unwrapped.length < above.length) insideMatched++;
+          }
+        }
+      }
+      // The rules reach into the wrappers: the texts of stops, rail labels, nodes.
+      if (!('step' in option)) expect(insideMatched).toBeGreaterThan(100);
+    },
+  );
+
+  it.each(options)(
+    'are kept from a page’s link styles by one rule, written for the inlined file (%s)',
+    (_, option) => {
+      // As checked in Chromium, Firefox and WebKit: it matches the wrappers of an inlined file only
+      // (`:not(:root)`), with an id's specificity, and never a link.
+      expect(WRAPPER_RESET).toBe(
+        ':is(.dav-svg,#dav-no-such-id):not(:root) a:not([href]){all:unset}',
+      );
+      for (const dsl of diagrams) {
+        const svg = exportSvg(dsl, option);
+        const root = parseXml(svg);
+        // The class the rule names is the root's own; the rule is written once, after the others.
+        expect(root.attrs.get('class')).toBe('dav-svg');
+        const css = /<style>([^<]*)<\/style>/.exec(svg)?.[1] ?? '';
+        expect(css.endsWith(WRAPPER_RESET)).toBe(true);
+        expect(selectorTexts(css).filter((s) => s === RESET_SELECTOR)).toHaveLength(1);
+        // Inlined, it matches every <a> below the root: the wrappers, none of them a link.
+        for (const [el] of withAncestors(root)) {
+          if (el.tag !== 'a') continue;
+          expect(isWrapper(el)).toBe(true);
+          expect(el.attrs.has('href')).toBe(false);
+        }
+      }
+    },
+  );
+
+  it('leaves the rule for wrappers out of a still picture, which has none', () => {
+    for (const options of [
+      { animate: false },
+      { animate: false, labels: true },
+      { animate: false, step: 0 },
+    ]) {
+      const svg = exportSvg(STEPPED, options);
+      expect(svg).not.toContain(RESET_SELECTOR);
+      expect(svg).not.toContain('<a');
+    }
+  });
+
+  it('reads the selectors inside @media and @supports, and passes over other at-rules', () => {
+    expect(
+      selectorTexts(
+        '@import "x.css";.a{b:c}@media (min-width:1px){.d e,.f{g:h}}@font-face{font-family:x}' +
+          '@supports (x:y){@media print{.i{j:k}}}:is(.l,#m) n{o:p}',
+      ),
+    ).toEqual(['.a', '.d e', '.f', '.i', ':is(.l,#m) n']);
   });
 });

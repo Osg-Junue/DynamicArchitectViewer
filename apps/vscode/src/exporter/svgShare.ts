@@ -177,7 +177,10 @@ export function shareScenes(
       if (keys[0]?.[1] === dimmedOpacity) el.attrs.opacity = dimmedOpacity;
       clock.switches(el, 'opacity', keys);
     }
-    return sameIntervals(shown, around) ? el : clock.showDuring(el, shown);
+    if (sameIntervals(shown, around)) return el;
+    // A group is shown from a wrapper that a browser skips while it is hidden; a hidden line, shape
+    // or text it skips as it is (`Clock.showWrappedDuring`).
+    return el.tag === 'g' ? clock.showWrappedDuring([el], shown) : clock.showDuring(el, shown);
   };
   return write(root, [[0, clock.total]]);
 }

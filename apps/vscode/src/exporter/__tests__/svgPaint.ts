@@ -93,6 +93,20 @@ function token(tag: string, attrs: Array<[string, string]>, opacity: number): st
 
 const dimmedOf = (cls: string | undefined) => (cls ?? '').split(' ').includes(DIMMED);
 
+/**
+ * Whether an element is a wrapper that draws as a group without attributes: an <a> without a link
+ * and without attributes, or hidden at the start by its display attribute and a style that says it
+ * again (`Clock.showWrappedDuring`).
+ */
+export function isWrapper(el: XmlElement): boolean {
+  const hidden = el.attrs.get('display') === 'none';
+  return (
+    el.tag === 'a' &&
+    [...el.attrs.keys()].sort().join() === (hidden ? 'display,style' : '') &&
+    (!hidden || el.attrs.get('style') === 'display:none')
+  );
+}
+
 /** The value of a discrete animation at a fraction of its loop. */
 function discreteAt(animation: XmlElement, fraction: number): string {
   const values = (animation.attrs.get('values') ?? '').split(';');
@@ -126,7 +140,8 @@ export function paintedAt(el: XmlElement, fraction: number, dimmedOpacity: numbe
       : dimmedOf(node.attrs.get('class'))
         ? dimmedOpacity
         : Number(node.attrs.get('opacity') ?? 1);
-    const open = token(node.tag, [...node.attrs], opacity);
+    // A wrapper changes nothing in painting but when its contents are shown.
+    const open = isWrapper(node) ? null : token(node.tag, [...node.attrs], opacity);
     if (open) out.push(open);
     for (const child of node.children) visit(child);
     if (open) out.push(`</${node.tag}>`);

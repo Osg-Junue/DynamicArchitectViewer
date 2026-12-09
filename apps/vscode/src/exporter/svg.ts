@@ -44,7 +44,6 @@ import {
 import {
   Clock,
   num,
-  type PhaseSlot,
   pushAll,
   roundRect,
   type StepSlot,
@@ -103,6 +102,25 @@ const SVG_STYLES = sceneStyles
   // The player's page sets its font on its own elements; an exported image has only this rule.
   .concat('.dav-svg{font-family:var(--dav-font)}');
 
+/**
+ * The rule that keeps a page's styles for links off the wrappers of an animated SVG
+ * (`Clock.showWrappedDuring`): each is an `<a>` without a link, which a page that inlines the file
+ * would style with its rules for `a` (a color, an underline, a weight the texts inside inherit).
+ * It unsets everything on them, so that they draw as a `<g>` would, and only where a page can
+ * reach them:
+ * - `:not(:root)` on the file's root `<svg>` (class `dav-svg`, `svgDocument`): it matches only when
+ *   the file is inlined in a page. As an `<img>` or opened alone, the root `<svg>` is the
+ *   document's root, nothing outside reaches the file, and the rule matches nothing (unsetting
+ *   every property of a thousand wrappers costs Firefox time on each frame).
+ * - `#dav-no-such-id` in `:is()`, an id no element has: it raises the rule to the specificity of
+ *   an id, (1,2,1), above a page's ordinary rules for links (`a`, `a:hover`, `.content a`).
+ * - `a:not([href])`: the wrappers, never a link a picture might one day draw.
+ * A page's `!important` rules for `a`, and its rules for what an `a` holds (`a text`), still
+ * reach. Not in `SVG_STYLES`, whose `:root` is rewritten, and not in a still SVG, which has no
+ * wrappers.
+ */
+export const WRAPPER_RESET = ':is(.dav-svg,#dav-no-such-id):not(:root) a:not([href]){all:unset}';
+
 /** The opacity of a dimmed element, by the stylesheet's rule: an animation dims as the class does. */
 function dimmedOpacity(): string {
   const value = /\.dav-dimmed\{opacity:\s*([^;}]+)\}/.exec(SVG_STYLES)?.[1];
@@ -147,6 +165,7 @@ function svgDocument(
   title: string,
   description: string | undefined,
   children: VNode[],
+  styles = SVG_STYLES,
 ): string {
   const resolvedTitle = title || 'DynamicArchitectViewer';
   const root = h(
@@ -163,7 +182,7 @@ function svgDocument(
     },
     h('title', {}, resolvedTitle),
     description ? h('desc', { id: 'dav-desc' }, description) : null,
-    h('style', {}, SVG_STYLES),
+    h('style', {}, styles),
     ...children,
   );
   return `<?xml version="1.0" encoding="UTF-8"?>\n${toXml(root)}\n`;
@@ -174,11 +193,19 @@ function sheetSvg(
   title: string,
   description: string,
   children: Array<VElement | null>,
+  styles = SVG_STYLES,
 ): string {
-  return svgDocument({ width: WIDTH, height }, `0 0 ${WIDTH} ${num(height)}`, title, description, [
-    h('rect', { x: 0, y: 0, width: WIDTH, height, fill: THEME_COLOR.bg }),
-    ...children.filter((c): c is VElement => c !== null),
-  ]);
+  return svgDocument(
+    { width: WIDTH, height },
+    `0 0 ${WIDTH} ${num(height)}`,
+    title,
+    description,
+    [
+      h('rect', { x: 0, y: 0, width: WIDTH, height, fill: THEME_COLOR.bg }),
+      ...children.filter((c): c is VElement => c !== null),
+    ],
+    styles,
+  );
 }
 
 function worldSvg(top: number, height: number, world: Rect, ...children: VElement[]): VElement {
@@ -195,21 +222,6 @@ function worldSvg(top: number, height: number, world: Rect, ...children: VElemen
     buildDefs(),
     ...children,
   );
-}
-
-/**
- * The packets of a phase, shown while it plays: in an <a> without a link rather than a <g>, which
- * draws the same. Hidden, a <g> still costs Chromium most of a large file's frame: it lays out
- * what a hidden <g> holds, as it does a <defs>, and the camera's viewBox animation has it lay
- * out every text again on each frame; a hidden <a> it skips. (A nested <svg> is skipped too, but
- * Chromium does not play a display animation inside a hidden one.) `all: unset` keeps a page's
- * plain rules for `a` off inlined packets and draws no layer style twice; it overrides the display
- * attribute, so it says `display: none` again where the phase is hidden at the start.
- */
-function phasePackets(clock: Clock, phase: PhaseSlot, packets: VElement[]): VElement {
-  const el = clock.showDuring(h('a', {}, ...packets), [[phase.start, phase.end]]);
-  el.attrs.style = el.attrs.display === 'none' ? 'all:unset;display:none' : 'all:unset';
-  return el;
 }
 
 const headerDivider = (top: number): VElement =>
@@ -353,14 +365,14 @@ function animatedSvg(
     return { scene, span: [step.start, step.end] as const };
   });
   pushAll(world, shareScenes(scenes, timing, clock, dimmedOpacity()));
+  // Each phase's packets, shown while it plays, in a wrapper skipped while hidden.
   const packets = h('g', { class: 'dav-layer-packets' });
   for (const step of steps) {
     for (const phase of step.phases) {
       packets.children.push(
-        phasePackets(
-          clock,
-          phase,
+        clock.showWrappedDuring(
           phase.packets.map((packet) => animatedPacket(packet, phase, clock, icons)),
+          [[phase.start, phase.end]],
         ),
       );
     }
@@ -383,11 +395,17 @@ function animatedSvg(
   const description = steps
     .map((step) => stepDescLine(step.index, doc.steps[step.index]?.title))
     .join('\n');
-  return sheetSvg(canvasBottom, doc.title, description, [
-    world,
-    head.el,
-    only === undefined ? timeline(steps, timelineTop, clock, total) : headerDivider(timelineTop),
-    strip,
-    map,
-  ]);
+  return sheetSvg(
+    canvasBottom,
+    doc.title,
+    description,
+    [
+      world,
+      head.el,
+      only === undefined ? timeline(steps, timelineTop, clock, total) : headerDivider(timelineTop),
+      strip,
+      map,
+    ],
+    SVG_STYLES + WRAPPER_RESET,
+  );
 }
