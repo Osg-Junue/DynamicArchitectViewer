@@ -7407,45 +7407,55 @@ function Kr(e, t, n, r, i, a) {
 		}, a = x.map((e) => ({
 			p: e,
 			knot: n(e)
-		})).sort((e, t) => t.knot - e.knot), s = P * .4;
+		})).sort((e, t) => t.knot - e.knot), s = P * .4, l = [], u = [];
 		for (let { p: e, knot: n } of a) {
 			if (P <= s || n === 0) break;
 			let r = b[e.a], a = b[e.b], o = w(F.layout, r, a);
 			if (!o) continue;
-			let l = [
+			let d = [
 				r,
 				a,
 				...c.get(r) ?? [],
 				...c.get(a) ?? []
 			].filter((e) => !S(e));
-			if (!k(F.layout, o, l)) continue;
-			if (!i) {
-				t.push({
-					p: e,
-					a: r,
-					b: a,
-					moved: l,
-					gain: 0,
-					sure: !0
-				});
-				continue;
-			}
-			P -= l.reduce((e, t) => e + (h.get(t) ?? 0), 0) + M / 8, L++;
-			let u = i(o, l), d = A(F.drawn) - A(u);
-			d <= 1e-9 || (u.lines.flowAgainst ?? 0) > (F.drawn.lines.flowAgainst ?? 0) * 1.01 + 1 || t.push({
+			k(F.layout, o, d) && (i ? (P -= d.reduce((e, t) => e + (h.get(t) ?? 0), 0) + M / 8, L++, l.push({
 				p: e,
 				a: r,
 				b: a,
-				moved: l,
-				gain: d,
-				sure: j(u, F.drawn)
-			});
+				moved: d
+			}), u.push({
+				layout: o,
+				moved: d
+			})) : t.push({
+				p: e,
+				a: r,
+				b: a,
+				moved: d,
+				gain: 0,
+				sure: !0
+			}));
+		}
+		let d = i && u.length > 0 ? i(u) : void 0;
+		try {
+			for (let [e, { p: n, a: r, b: i, moved: a }] of l.entries()) {
+				let o = d.at(e), s = A(F.drawn) - A(o);
+				s <= 1e-9 || (o.lines.flowAgainst ?? 0) > (F.drawn.lines.flowAgainst ?? 0) * 1.01 + 1 || t.push({
+					p: n,
+					a: r,
+					b: i,
+					moved: a,
+					gain: s,
+					sure: j(o, F.drawn)
+				});
+			}
+		} finally {
+			d?.done();
 		}
 		t.sort((e, t) => Number(t.sure) - Number(e.sure) || t.gain - e.gain);
-		let l = /* @__PURE__ */ new Set(), u = !1;
+		let f = /* @__PURE__ */ new Set(), p = !1;
 		for (let e of t) {
 			if (P <= 0) break;
-			if (e.moved.some((e) => l.has(e))) continue;
+			if (e.moved.some((e) => f.has(e))) continue;
 			let t = w(F.layout, e.a, e.b);
 			if (!t || !k(F.layout, t, e.moved)) continue;
 			P -= N, I++;
@@ -7455,11 +7465,11 @@ function Kr(e, t, n, r, i, a) {
 					layout: t,
 					drawn: n
 				}, b[e.p.a] = e.b, b[e.p.b] = e.a;
-				for (let t of e.moved) l.add(t);
-				R++, o.push(e.a < e.b ? `${e.a}|${e.b}` : `${e.b}|${e.a}`), u = !0;
+				for (let t of e.moved) f.add(t);
+				R++, o.push(e.a < e.b ? `${e.a}|${e.b}` : `${e.b}|${e.a}`), p = !0;
 			}
 		}
-		if (!u) break;
+		if (!p) break;
 	}
 	return {
 		layout: F.layout,
@@ -7581,24 +7591,30 @@ function Jr(e, t = {}, n, r) {
 	if (i.polish > 0) {
 		let t = [];
 		for (let e of a.edges) e.kind !== 1 && t.push([a.ids[e.u], a.ids[e.v]]);
-		let n = xn();
+		let n = xn(), r = n ? (r) => ({
+			at: (i) => {
+				let { layout: a, moved: s } = r[i];
+				return {
+					lines: n(e, a, s, t),
+					over: o(a)
+				};
+			},
+			done: () => void 0
+		}) : void 0;
 		_.drawn?.lines.pin?.();
-		let r = Kr(e, i, _.layout, (n) => ({
+		let s = Kr(e, i, _.layout, (n) => ({
 			lines: l(e, n, t),
 			over: o(n)
-		}), n ? (r, i) => ({
-			lines: n(e, r, i, t),
-			over: o(r)
-		}) : void 0, a);
+		}), r, a);
 		_ = {
 			..._,
-			layout: r.layout,
-			drawn: r.drawn
+			layout: s.layout,
+			drawn: s.drawn
 		}, y = {
-			tried: r.tried,
-			looked: r.looked,
-			taken: r.taken,
-			swaps: r.swaps
+			tried: s.tried,
+			looked: s.looked,
+			taken: s.taken,
+			swaps: s.swaps
 		};
 	}
 	return _.drawn?.lines.pin?.(), c(_.layout, {
