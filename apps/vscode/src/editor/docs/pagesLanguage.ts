@@ -267,7 +267,7 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
             'In the overview, the connections between two nodes become one rail, whatever their direction or step: with both directions it has arrowheads at both ends, and it is solid if any of them is. A step draws its own connections as it writes them.',
           ),
         ),
-        live(ctx, EDGE_STEPS_DSL, { matrix: true }),
+        live(ctx, EDGE_STEPS_DSL),
         h2(t('自己ループ', 'Self-loops')),
         p(
           t(
