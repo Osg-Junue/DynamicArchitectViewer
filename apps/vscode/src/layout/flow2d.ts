@@ -20,7 +20,7 @@ import {
 } from './flow/judge';
 import { buildModel, type Model } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
-import { polishOrder } from './flow/polish';
+import { type Glances, polishOrder, type Swap } from './flow/polish';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
 import { getQuickRailEvaluator, getRailEvaluator, getRailsElsewhere } from './routerHook';
 
@@ -229,6 +229,15 @@ export function computeFlowLayout(
       if (e.kind !== 1) kept.push([model.ids[e.u] as string, model.ids[e.v] as string]);
     }
     const quick = getQuickRailEvaluator();
+    const glance = quick
+      ? (swaps: readonly Swap[]): Glances => ({
+          at: (i) => {
+            const { layout, moved } = swaps[i] as Swap;
+            return { lines: quick(doc, layout, moved, kept), over: over(layout) };
+          },
+          done: () => {},
+        })
+      : undefined;
     // the picture taken was drawn before the others: it is not drawn again
     best.drawn?.lines.pin?.();
     const p = polishOrder(
@@ -239,12 +248,7 @@ export function computeFlowLayout(
         lines: draw(doc, layout, kept),
         over: over(layout),
       }),
-      quick
-        ? (layout: Layout, moved: readonly string[]): Drawn => ({
-            lines: quick(doc, layout, moved, kept),
-            over: over(layout),
-          })
-        : undefined,
+      glance,
       model,
     );
     best = { ...best, layout: p.layout, drawn: p.drawn };
