@@ -276,6 +276,88 @@ step "More" {
     expect(broken(dsl)).toEqual(NONE);
   });
 
+  it.each([
+    [
+      'the way back of a two-way line',
+      'step "S1" {\n  animate n1 <-> hub\n  animate hub --> n0\n}',
+    ],
+    [
+      'a line written back',
+      'step "Ask" {\n  animate n1 --> hub\n}\nstep "Answer" {\n  animate hub --> n1\n  animate hub --> n0\n}',
+    ],
+    [
+      'a line that closes a loop',
+      'step "S1" {\n  animate m1 --> n1\n  animate n1 --> hub\n  animate hub --> n0\n  animate n0 --> m0\n}\nstep "S2" {\n  animate hub --> m1\n}',
+    ],
+  ])('stands two copies fed from one box in one column where it feeds one by %s', (_, steps) => {
+    // The box was taken for a stage between the copies: the copy it feeds only by that line was
+    // drawn left of it, the other right of it.
+    const dsl = `group g0 "G0" {
+  node n0 "N0"
+  node m0 "M0"
+}
+group g1 like g0 "G1" {
+  node n1 "N1"
+  node m1 "M1"
+}
+node hub "Hub"
+${steps}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(layout.groups.g1?.x).toBe(layout.groups.g0?.x);
+  });
+
+  it('stands two copies in one column where only the way back of a two-way line leads from one to the other', () => {
+    // The way back of a two-way line is no stage of a pipeline: n0 <-> hub runs from g0 to the
+    // hub as written, and nothing leads from g1 to g0 or from g0 to g1 one way.
+    const dsl = `group g0 "G0" {
+  node n0 "N0"
+}
+group g1 like g0 "G1" {
+  node n1 "N1"
+}
+node hub "Hub"
+step "S1" {
+  animate n0 <-> hub
+  animate n1 --> hub
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+    const { document } = parse(dsl);
+    const layout = computeLayout(document);
+    expect(layout.groups.g1?.x).toBe(layout.groups.g0?.x);
+  });
+
+  it('stands three copies in one column where the flow keeps a two-way line its way back', () => {
+    // nb leads to nc by way of x, so `nc <-> nb` as written would close a loop: the flow keeps it
+    // from nb to nc, its way back, which made b and c stages of a pipeline, a b c in a row.
+    const dsl = `group p "P" {
+  group a "A" {
+    node na "a"
+  }
+  group b like a "B" {
+    node nb "b"
+  }
+  group c like a "C" {
+    node nc "c"
+  }
+}
+node x "X"
+step "s1" {
+  animate na --> nb
+  animate nb --> x
+  animate x --> nc
+  animate nc <-> nb
+}
+`;
+    expect(broken(dsl)).toEqual(NONE);
+    const { document } = parse(dsl);
+    const { groups } = computeLayout(document);
+    expect([groups.b?.x, groups.c?.x]).toEqual([groups.a?.x, groups.a?.x]);
+  });
+
   it('counts two piles of one box that cannot both be columns, and makes each one run of it', () => {
     const dsl = `
 node user "User" [icon: users]

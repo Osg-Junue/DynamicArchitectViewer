@@ -395,15 +395,19 @@ export class Engine {
       const reached = new Uint8Array(n);
       const between = (e: Edge): boolean => e.cu !== e.cv && e.cu !== e.lca && e.cv !== e.lca;
       for (const e of m.edges) if (e.kind === 0 && between(e)) reached[e.cv] = 1;
-      // Every sibling a line comes from, whatever the line: two copies fed from the same place
-      // stand at the same stage, even when a line also runs from one copy to the other.
+      // Every sibling a line comes from, whatever the line and as it is written (`feeds`): two
+      // copies fed from the same place stand at the same stage, even when a line also runs from
+      // one copy to the other, the place answers a copy by the other half of a two-way line, or by
+      // a line written back, or a line from a copy closes a loop.
       const sources: Array<Set<number>> = Array.from({ length: n }, () => new Set<number>());
-      // The siblings a line of the flow comes from: a static line makes no stage of a pipeline.
+      for (const [cu, cv] of m.feeds) (sources[cv] as Set<number>).add(cu);
+      // The siblings a line of the flow comes from, the way the flow runs: a static line makes no
+      // stage of a pipeline, nor does the way back of a two-way line, kept where the way it is
+      // written closes a loop (`reply`).
       const flowFrom: number[][] = Array.from({ length: n }, () => []);
       for (const e of m.edges) {
         if (e.kind === 1 || !between(e)) continue;
-        (sources[e.cv] as Set<number>).add(e.cu);
-        if (e.kind === 0) (flowFrom[e.cv] as number[]).push(e.cu);
+        if (e.kind === 0 && !e.reply) (flowFrom[e.cv] as number[]).push(e.cu);
         if (e.kind === 2 && reached[e.cv]) continue;
         (fedBy[e.cv] as number[]).push(e.cu);
       }

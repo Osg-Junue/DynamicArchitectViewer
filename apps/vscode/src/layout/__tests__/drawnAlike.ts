@@ -194,7 +194,8 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
           const cu = childOf(ends[i] as string, p);
           const cv = childOf(ends[i + 1] as string, p);
           if (cu === undefined || cv === undefined || cu === cv) continue;
-          if (isFlow) add(flow, cu, cv);
+          // The way back of a two-way line feeds the end it comes to, but makes no stage.
+          if (isFlow && i === 0) add(flow, cu, cv);
           add(into, cv, cu);
         }
       }
