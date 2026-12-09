@@ -4932,6 +4932,13 @@ export class Engine {
         for (let v = 0; v < 2 * n; v++) out[v] = (out[v] as number) - x0;
         return out;
       };
+      /**
+       * The rules down of the last solve, and what they were made from: they read the places
+       * across only through the width each group is drawn (`renderedSpanX`, for the room of its
+       * name). Where every width is the same again, so are the rules (each pair of groups built
+       * alike is solved again, most with the same widths).
+       */
+      let rulesY: { labels: boolean; widths: Float64Array; cons: Cons } | undefined;
       const solveBoth = (
         aX: Int32Array,
         oX: Float64Array,
@@ -4947,7 +4954,20 @@ export class Engine {
           l2[b] = x[2 * b] as number;
           r2[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
         }
-        const cyNow = this.consY(list, l2, r2);
+        const labels = this.withLabels;
+        const widths = new Float64Array(list.length);
+        for (let i = 0; labels && i < list.length; i++) {
+          const b = list[i] as number;
+          if (b === 0 || !m.isGroup[b]) continue;
+          const { l, r } = this.renderedSpanX(b, l2, r2);
+          widths[i] = r - l;
+        }
+        const same =
+          rulesY !== undefined &&
+          rulesY.labels === labels &&
+          rulesY.widths.every((w, i) => w === widths[i]);
+        const cyNow = same ? (rulesY as { cons: Cons }).cons : this.consY(list, l2, r2);
+        if (!same) rulesY = { labels, widths, cons: cyNow };
         const y = run(cyNow, true, aY, oY);
         if (!y) return false;
         for (const b of list) {
