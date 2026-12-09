@@ -224,6 +224,8 @@ export function stepFrame(
   ];
   if (rects.length === 0 || options.fixed) return wholeDiagramFrame(layout, view);
   rects.push(...calloutsOf(view.phases.flat()));
+  // The badges of the nodes it is about: one moved aside stands beside the node.
+  for (const n of view.nodes) if (n.focused && n.visible) rects.push(...badgeArea(n));
   // The rails the step draws, which can run round other boxes, and the labels beside them.
   for (const e of view.edges) {
     rects.push(railBox(e.path));
