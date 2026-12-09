@@ -155,6 +155,7 @@ Motion uses SMIL only, because `<img>` runs no script. Every animation lasts the
 | What changes | How |
 | :--- | :--- |
 | A phase's packets, flows, lit stops, emphasized labels and zone outlines, a step's header, a rail or badge a step draws its own way | One copy per state, shown with a discrete `display` animation |
+| Where a phase's packets are | An `<a>` without a link per phase, with `style="all:unset"` so that a page's plain rules for `a` (not `!important` ones, nor rules for what it holds) do not reach it when the file is inlined, and no style of the packets layer is applied twice; it draws as a `<g>` would. Hidden, a `<g>` is still laid out by Chromium, as a `<defs>` is, and its texts again on every frame of the camera's `viewBox` animation; a hidden `<a>` is not. A nested `<svg>` is not either, but Chromium does not play a `display` animation inside a hidden one |
 | The scene of the steps | Written once (`exporter/svgShare.ts`): an element the steps draw alike is one element, shown whenever one of them is on screen; a zone, station, rail or trunk keeps one element across steps and holds each version of what changes in it. The elements keep the paint order of every step |
 | A zone, zone name or station dimmed in some steps only | A discrete `opacity` animation between 1 and the value of `.dav-dimmed` (0.38); dimmed in every step, the class |
 | The camera | `viewBox` of the canvas, eased between the poses the preview's camera would head for |
