@@ -2,8 +2,8 @@ import { hasFatalError, parse } from '../dsl';
 import type { HostToWebviewMessage, WebviewToHostMessage } from '../protocol/messages';
 import type { ViewerLocale } from '../runtime/i18n';
 
-/** The one document of the playground, as the preview knows it. */
-const DOCUMENT_URI = 'playground:diagram.dav';
+/** The document of the playground, as the preview knows it: a new one for each sample picked. */
+const documentUri = (n: number): string => `playground:diagram-${n}.dav`;
 
 export interface HostOptions {
   locale: ViewerLocale;
@@ -18,6 +18,8 @@ export interface HostOptions {
 export interface Host {
   /** The text changed. */
   textChanged(): void;
+  /** The next text is another document (a sample was picked): the preview starts it afresh. */
+  newDocument(): void;
   /** The cursor moved to `offset`. */
   cursorMoved(offset: number): void;
 }
@@ -39,11 +41,13 @@ function download(name: string, type: string, content: string): void {
  */
 export function installHost(options: HostOptions): Host {
   let version = 0;
+  /** The number of the document shown: how many samples were picked. */
+  let doc = 0;
   const post = (message: HostToWebviewMessage): void => {
     window.postMessage(message, window.location.origin);
   };
   const postDocument = (): void => {
-    post({ type: 'docChanged', dsl: options.text(), uri: DOCUMENT_URI, version });
+    post({ type: 'docChanged', dsl: options.text(), uri: documentUri(doc), version });
   };
 
   async function handle(message: WebviewToHostMessage): Promise<void> {
@@ -114,6 +118,9 @@ export function installHost(options: HostOptions): Host {
     textChanged() {
       version += 1;
       postDocument();
+    },
+    newDocument() {
+      doc += 1;
     },
     cursorMoved(offset) {
       post({ type: 'cursorMoved', offset });
