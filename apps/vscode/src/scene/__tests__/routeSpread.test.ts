@@ -717,4 +717,29 @@ describe('rails that run side by side', () => {
     // each leg grows by at most 12 of the 20 it may run beside the other: 8 + 2 x 12 apart
     expect(up - down).toBeCloseTo(32, 5);
   });
+
+  // A rider app above a driver app, and Route 53 above Cognito in one column on the right, each
+  // app leading to both. The router meets a station on the lines through its middle only: the two
+  // lines that cross meet the column between the two targets, the driver's up into Route 53, the
+  // rider's down into Cognito, and run beside each other there a few units apart, as two hooks.
+  const column = [node(1, 2), node(1, 4), node(8, 1), node(8, 7)];
+  const [rider, driver, route53, cognito] = [0, 1, 2, 3];
+  const columnPaths = new Map([
+    ['driverRoute53', run([1, 4], [8, 4], [8, 1])],
+    ['riderCognito', run([1, 2], [1, 3], [8, 3], [8, 7])],
+  ]);
+  const columnEdges = [
+    edge('driverRoute53', driver, route53, { style: 'solid' }),
+    edge('riderCognito', rider, cognito, { style: 'solid' }),
+  ];
+
+  it('slide apart along their stations where they cross into nodes in one column', () => {
+    const rails = spreadPaths(columnPaths, grid, columnEdges, column);
+    const intoRoute53 = rails.get('driverRoute53')?.points[1]?.x as number;
+    const intoCognito = rails.get('riderCognito')?.points[2]?.x as number;
+    expect(Math.abs(intoRoute53 - intoCognito)).toBeCloseTo(20, 5);
+    for (const x of [intoRoute53, intoCognito]) {
+      expect(Math.abs(x - 800)).toBeLessThanOrEqual(10 + 1e-9);
+    }
+  });
 });

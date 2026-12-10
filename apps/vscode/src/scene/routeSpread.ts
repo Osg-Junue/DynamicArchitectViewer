@@ -1015,6 +1015,14 @@ const ARROW_LEG_LEAST = 24;
  * than `DOUBLE_LINE`, where the line it lies on did not run beside it as far before.
  */
 const LEG_BESIDE_AT_MOST = 20;
+/**
+ * How far a rail's end may slide along its station's face, off the middle of the station, where
+ * two rails that end at nodes are moved apart: the router meets a station on the lines through
+ * its middle only. On a zone's border, how far off the line the router met it on.
+ */
+const END_SLIDE_AT_MOST = 10;
+/** An arrowhead's width (`buildDefs`): how far a slid end keeps from another end on its station. */
+const HEAD_WIDTH = 14;
 /** How near a moved rail may come to a node, a zone's border and a wall: as near as the grid's lines. */
 const NODE_CLEAR = 8;
 const ZONE_CLEAR = 12;
@@ -1048,6 +1056,15 @@ const STAY: Moves = [[0, 0, 0]];
  * as of any other. The layout leaves too little between two zones side by side for two rails
  * `WIDE_GAP` apart, and each of the two lines that cross there leads into one of the zones. A
  * rail moves into a zone only where staying out of it would leave the two nearer together.
+ *
+ * Two rails that both meet nodes on their line and run beside each other staggered, one leaving
+ * the run they share at each end while the other goes on into its node, are moved apart too,
+ * whether they cross there or not (the two lines that cross where two sources each lead to the
+ * same two targets standing one above the other; or two arrowheads a few units apart on a node):
+ * the router meets a station on the lines through its middle only, and `spread` sets the two a few
+ * units apart around it, so that they read as two hooks. Their ends slide along the stations'
+ * faces, `END_SLIDE_AT_MOST` off the middle at most and `HEAD_WIDTH` clear of every other end
+ * there.
  */
 function widen(
   lines: readonly LineEntry[],
@@ -1079,7 +1096,11 @@ function widen(
     Math.min(...item.st.map((s) => s.lo + (s.a0?.o ?? 0))),
     Math.max(...item.st.map((s) => s.hi + (s.a1?.o ?? 0))),
   ];
-  const movable = (item: SepItem) => !item.st.some((s) => s.pt);
+  /** Whether a rail meets a node on its line: the first or last stretch of a route is on it. */
+  const pinned = (item: SepItem) => item.st.some((s) => s.pt);
+  /** The nodes a rail meets on its line. */
+  const endsOf = (item: SepItem): number[] =>
+    item.st.flatMap((s) => [...(s.e && s.as ? [s.e.from] : []), ...(s.e && s.ae ? [s.e.to] : [])]);
   const look = (item: SepItem) => (item.st[0] as Stretch).e?.style;
   type Near = { item: SepItem; span: [number, number] };
   /** Whether `item` turns off at `end` (along its line): a corner of one of its routes is there. */
@@ -1102,6 +1123,32 @@ function widen(
       turnsAt(b.item, hi)
     );
   };
+  /**
+   * How far two rails run beside each other staggered on their line: at one end of the run one
+   * of them leaves it, turning off or ending, and the other goes on, and at the other end the
+   * other way round (0 where they do not). They may cross there, or not.
+   */
+  const crossRun = (a: SepItem, b: SepItem): number => {
+    let most = 0;
+    for (const s of a.st) {
+      for (const t of b.st) {
+        const s0 = s.lo + (s.a0?.o ?? 0);
+        const s1 = s.hi + (s.a1?.o ?? 0);
+        const t0 = t.lo + (t.a0?.o ?? 0);
+        const t1 = t.hi + (t.a1?.o ?? 0);
+        const lo = Math.max(s0, t0);
+        const hi = Math.min(s1, t1);
+        if (hi - lo <= BESIDE) continue;
+        // each goes on past one end of the run, and the two past different ends
+        const sOnLo = s0 < lo - 0.5;
+        const sOnHi = s1 > hi + 0.5;
+        const tOnLo = t0 < lo - 0.5;
+        const tOnHi = t1 > hi + 0.5;
+        if (sOnLo !== sOnHi && tOnLo !== sOnLo && tOnHi !== sOnHi) most = Math.max(most, hi - lo);
+      }
+    }
+    return most;
+  };
   for (const up of [false, true]) {
     // the rails on these lines in the order they stand, with how far they reach along them
     const items: Near[] = sepItems(lines, up)
@@ -1114,9 +1161,10 @@ function widen(
     const placeOf = new Map(across.map(({ t, pos }) => [t, pos]));
     /**
      * How far `item` may move towards `d` (+1: right or down): the moves it may make, as ranges
-     * from the least to the most, the first one starting where it stands.
+     * from the least to the most, the first one starting where it stands. With `slide`, its ends
+     * at nodes slide along their stations.
      */
-    const room = (near: Near, d: number): Moves => {
+    const room = (near: Near, d: number, slide = false): Moves => {
       const {
         item,
         span: [l0, l1],
@@ -1146,6 +1194,22 @@ function widen(
           }),
         );
       let most = Number.POSITIVE_INFINITY;
+      // its ends at nodes slide along their stations' faces, no further than `END_SLIDE_AT_MOST`
+      // off the middle; along a zone's border, off the line the router met it on, and clear of
+      // the zone's ends as of its border
+      const ends = slide ? endsOf(item) : [];
+      for (const k of ends) {
+        const { station, groupBorder: zone } = nodes[k] as RouteNode;
+        if (zone) {
+          const z0 = up ? zone.x : zone.y;
+          const z1 = z0 + (up ? zone.width : zone.height);
+          most = Math.min(most, ahead(item.fx) + END_SLIDE_AT_MOST);
+          most = Math.min(most, Math.max(ahead(z0), ahead(z1)) - ZONE_CLEAR);
+        } else {
+          const middle = up ? station.x + station.width / 2 : station.y + station.height / 2;
+          most = Math.min(most, ahead(middle) + END_SLIDE_AT_MOST);
+        }
+      }
       // the borders of zones ahead it may move into, how far ahead
       const crossed: number[] = [];
       for (const [r, clear, zone] of blocks) {
@@ -1195,6 +1259,10 @@ function widen(
         const over = Math.min(l1, other.span[1]) - Math.max(l0, other.span[0]);
         if (dist > 0.01 && over > 0) {
           most = Math.min(most, dist - (beside(near, other, over) ? WIDE_GAP : GAP));
+          // and a slid end clear of another end at its node
+          if (ends.length > 0 && endsOf(other.item).some((k) => ends.includes(k))) {
+            most = Math.min(most, dist - HEAD_WIDTH);
+          }
         }
       }
       // rails across it, its own legs too: crossed (or met) as before, and none reached
@@ -1259,32 +1327,33 @@ function widen(
       // where it stands is no nearer a border than before
       return moves[0]?.[0] === 0 ? moves : [...STAY, ...moves];
     };
-    const pairs: Array<[Near, Near, number]> = [];
+    // the pairs, with how far they run beside each other and whether they slide along stations
+    const pairs: Array<[Near, Near, number, boolean]> = [];
     items.forEach((a, i) => {
       for (let j = i + 1; j < items.length; j++) {
         const b = items[j] as Near;
         const dist = at(b.item) - at(a.item);
         if (dist >= DOUBLE_LINE) break;
-        const over = Math.min(a.span[1], b.span[1]) - Math.max(a.span[0], b.span[0]);
-        if (
-          dist > 0.5 &&
-          (movable(a.item) || movable(b.item)) &&
-          look(a.item) === look(b.item) &&
-          !sharesRoute(a.item, b.item) &&
-          beside(a, b, over)
-        )
-          pairs.push([a, b, over]);
+        if (dist <= 0.5 || look(a.item) !== look(b.item) || sharesRoute(a.item, b.item)) continue;
+        if (!pinned(a.item) || !pinned(b.item)) {
+          const over = Math.min(a.span[1], b.span[1]) - Math.max(a.span[0], b.span[0]);
+          if (beside(a, b, over)) pairs.push([a, b, over, false]);
+        } else {
+          const run = crossRun(a.item, b.item);
+          if (run > 0) pairs.push([a, b, run, true]);
+        }
       }
     });
     pairs.sort((p, q) => q[2] - p[2]);
-    for (const [a, b] of pairs) {
+    for (const [a, b, , slide] of pairs) {
       const [low, high] = at(a.item) <= at(b.item) ? [a, b] : [b, a];
       const dist = at(high.item) - at(low.item);
       if (dist >= DOUBLE_LINE) continue;
       const need = WIDE_GAP - dist;
+      // a rail that meets a node on the line stays, unless both slide along their stations
       const [moveLow, moveHigh] = movesApart(
-        movable(low.item) ? room(low, -1) : STAY,
-        movable(high.item) ? room(high, 1) : STAY,
+        slide || !pinned(low.item) ? room(low, -1, slide) : STAY,
+        slide || !pinned(high.item) ? room(high, 1, slide) : STAY,
         need,
       );
       if (dist + moveLow + moveHigh < WIDE_AT_LEAST) continue;
