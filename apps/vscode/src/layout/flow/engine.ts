@@ -15,8 +15,9 @@
  *   `updateX`, `rulesXFast` (with `tieColumns`: a pile packed as one column), `updateY`,
  *   `dirtyYGroup`, `ensureXCap`; the full rules it stands for: `gapX`, `gapY`, `consX`, `consY`,
  *   `rulesX`, `longest` (`packing.test.ts` holds the two to the same places).
- * - Solving and judging a subtree: `solve`, `rebuildNodeIndex`, `indexByY`, `indexByX`; `cost`,
- *   `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`; `evaluate` (both), `over`.
+ * - Solving and judging a subtree: `solve`, `ensureNodeIndex`, `rebuildNodeIndex`, `indexByY`,
+ *   `indexByX`; `cost`, `cut`, `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`; `evaluate`
+ *   (both), `over`.
  * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
  *   `candidates`, `fitOrder`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`;
  *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the longest
@@ -34,7 +35,11 @@
  * - `fillBoxes` compares the boxes of a subtree with those of the last fast `solve` of the same
  *   subtree (`lastSolveS`, `lastSolveLen`, `listBuf`). With the same boxes and no node moved,
  *   `solve` returns early and the node index (`byY*`, `byX*`, `node*Lo/Hi`) stays as it is; with the
- *   same boxes, the index is sorted again where nodes moved; otherwise it is rebuilt.
+ *   same boxes, the index is to be sorted again along the axes nodes moved on; otherwise it is to
+ *   be rebuilt. A fast `solve` only notes which (`nodeIndexDirty`, `pending*`), and the index is
+ *   brought up to date where it is read (`ensureNodeIndex`: by `cost` before it counts the nodes a
+ *   line runs through, and by `hitH`, `hitV`), so that a cost cut short never builds it. A reader
+ *   of the index that does not call `ensureNodeIndex` first reads the nodes of an older solution.
  * - `active` is written by `setActive` alone, which counts the changes (`activeStamp`). While the
  *   count is the one `fillBoxes` last listed the boxes of the same subtree at (`filledStamp`), it
  *   answers "the same boxes" without walking them, and `cost` takes the unused room from what it
@@ -49,6 +54,14 @@
  *   `curHasSweepTurn`, set by `rulesX`/`rulesXFast`) stops the reuse.
  * - The order of segments of the last cost (`ordBuf`, `lastSegS`, `lastSegN`) is only where the
  *   next sort starts: any order is right, the speed depends on it.
+ * - `cost` with a cutoff (`evaluate(s, cutoff)`, the cost a caller takes an arrangement under)
+ *   returns infinity as soon as what it has added and a bound of the rest pass the cutoff (`cut`):
+ *   right only while every term of the cost is nonnegative (every parameter is, and so are the
+ *   unused room and the coordinates the hints read) and the bounds (`tailLB`, `edgeLB`) repeat the
+ *   terms of the cost as it adds them. A new term that can be negative, or a bound changed apart
+ *   from its term, throws away arrangements as good as the one kept, and changes pictures: with
+ *   `verifyCaches`, every cut works the whole cost out again and throws where it is not above the
+ *   cutoff. A cut cost leaves nothing to reuse (`lastCostValid` false).
  * - Which piles stand as one column (`columnLive`) is worked out again from the orders at hand
  *   by every packing that ties them and by `finish` (`liveColumns`): it is never reused.
  * - `prm.likeOff`, `prm.usePeers` and `prm.useShared` are switched while a second picture is made
@@ -327,6 +340,17 @@ export class Engine {
   private lastCostS = -1;
   private lastCrossings = 0;
   private readonly lastHit: Int32Array;
+  /**
+   * What the node index needs since the last `solve`, done where it is read (`ensureNodeIndex`):
+   * to be built anew from the `pendingNN` nodes listed at `pendingStamp`, or sorted again along
+   * the axes nodes moved on.
+   */
+  private nodeIndexDirty = false;
+  private pendingRebuild = false;
+  private pendingNN = 0;
+  private pendingStamp = 0;
+  private pendingSortY = false;
+  private pendingSortX = false;
   /** Which nodes were in the last solution. */
   readonly nodeMark: Int32Array;
   nodeStamp = 0;
@@ -2738,31 +2762,17 @@ export class Engine {
             gb[b] = y + NH;
           }
         }
-        const nn = this.nNodes;
         if (!nodeXChanged && !nodeYChanged) {
           if (this.curHasSweepTurn) this.lastCostValid = false;
           this.evals++;
           return;
         }
         this.lastCostValid = false;
-        // The same nodes: an order of the index is sorted again where a node moved along it, and
-        // otherwise only takes the other coordinate.
-        if (nodeYChanged) {
-          insertionSortIdx(this.byYId, nn, gy);
-          this.indexByY(nn);
-        } else {
-          const byYId = this.byYId;
-          const byYLeft = this.byYLeft;
-          for (let i = 0; i < nn; i++) byYLeft[i] = gx[byYId[i] as number] as number;
-        }
-        if (nodeXChanged) {
-          insertionSortIdx(this.byXId, nn, gx);
-          this.indexByX(nn);
-        } else {
-          const byXId = this.byXId;
-          const byXTop = this.byXTop;
-          for (let i = 0; i < nn; i++) byXTop[i] = gy[byXId[i] as number] as number;
-        }
+        // The same nodes: the index is sorted again along the axis they moved on, where it is
+        // read next (`ensureNodeIndex`).
+        if (nodeYChanged) this.pendingSortY = true;
+        if (nodeXChanged) this.pendingSortX = true;
+        this.nodeIndexDirty = true;
         this.evals++;
         return;
       }
@@ -2795,7 +2805,11 @@ export class Engine {
           }
         }
       }
-      this.rebuildNodeIndex(nn, stamp);
+      // Other nodes: the index is built anew from them where it is read next.
+      this.pendingRebuild = true;
+      this.pendingNN = nn;
+      this.pendingStamp = stamp;
+      this.nodeIndexDirty = true;
       this.evals++;
       return;
     }
@@ -2854,7 +2868,47 @@ export class Engine {
       }
     }
     this.rebuildNodeIndex(nn, stamp);
+    this.nodeIndexDirty = false;
+    this.pendingRebuild = false;
+    this.pendingSortY = false;
+    this.pendingSortX = false;
     this.evals++;
+  }
+
+  /**
+   * Brings the node index up to the last `solve`, as `solve` did at once before: built anew from
+   * the nodes it listed, or sorted again along each axis nodes moved on since, the other order
+   * only taking the coordinate that changed. Every reader of the index calls it first.
+   */
+  private ensureNodeIndex(): void {
+    if (!this.nodeIndexDirty) return;
+    if (this.pendingRebuild) {
+      this.rebuildNodeIndex(this.pendingNN, this.pendingStamp);
+    } else {
+      const nn = this.nNodes;
+      const gx = this.gx;
+      const gy = this.gy;
+      if (this.pendingSortY) {
+        insertionSortIdx(this.byYId, nn, gy);
+        this.indexByY(nn);
+      } else if (this.pendingSortX) {
+        const byYId = this.byYId;
+        const byYLeft = this.byYLeft;
+        for (let i = 0; i < nn; i++) byYLeft[i] = gx[byYId[i] as number] as number;
+      }
+      if (this.pendingSortX) {
+        insertionSortIdx(this.byXId, nn, gx);
+        this.indexByX(nn);
+      } else if (this.pendingSortY) {
+        const byXId = this.byXId;
+        const byXTop = this.byXTop;
+        for (let i = 0; i < nn; i++) byXTop[i] = gy[byXId[i] as number] as number;
+      }
+    }
+    this.nodeIndexDirty = false;
+    this.pendingRebuild = false;
+    this.pendingSortY = false;
+    this.pendingSortX = false;
   }
 
   private rebuildNodeIndex(nn: number, stamp: number): void {
@@ -2955,8 +3009,16 @@ export class Engine {
   /**
    * How long and how unnatural the lines of the subtree of s are, after solve(s). Lines that
    * leave the subtree are judged by a hint: entries on the left, exits on the right.
+   *
+   * With a `cutoff` (after a fast `solve`), it stops as soon as the terms added so far and a bound
+   * of those still to come pass the cutoff, and returns infinity: the arrangement costs more than
+   * the cutoff, which every caller passes as the cost to beat, and is rejected as it would be with
+   * its cost. The bounds are terms of the cost worked out alone (`tailLB`: the room, the size, the
+   * shape of the root, groups drawn alike and copies; `edgeLB`: each line's length, its direction
+   * and the hints), and every term left out is nonnegative (see the header). Uncut, the cost is
+   * added up as without a cutoff, in the same order.
    */
-  cost(s: number): number {
+  cost(s: number, cutoff = Number.POSITIVE_INFINITY): number {
     const m = this.m;
     const prm = this.prm;
     const px = NW + prm.gapFlowX;
@@ -3010,6 +3072,128 @@ export class Engine {
     const prmLeftPer = prm.leftPer;
     const prmUpFix = prm.upFix;
     const prmUpPer = prm.upPer;
+    // A bound added up in another order than the cost may come out a few units in the last place
+    // above it: it cuts only past this margin, 1e-5 or, for a cutoff as large as many broken
+    // `likeStack`s (1e6 each), a relative 1e-11 of it, far above the rounding of a sum of a few
+    // thousand terms.
+    const hasCutoff = cutoff < Number.POSITIVE_INFINITY && this.lastSolveFast;
+    const cutLimit = cutoff + Math.max(1e-5, cutoff * 1e-11);
+    /** The terms of the cost that do not depend on the lines, as they are added up at its end. */
+    let tailLB = 0;
+    if (hasCutoff) {
+      let deadLB = 0;
+      if (this.listLen > 1) {
+        deadLB =
+          ((gr[s] as number) - (gx[s] as number)) * ((gb[s] as number) - (gy[s] as number)) -
+          this.listNodes * (NW * NH);
+        const empty = this.emptyBuf;
+        for (let i = 0; i < this.nEmpty; i++) {
+          const b = empty[i] as number;
+          deadLB -=
+            ((gr[b] as number) - (gx[b] as number)) * ((gb[b] as number) - (gy[b] as number));
+        }
+      }
+      tailLB += (prm.dead * deadLB) / (px * py);
+      const sw = (gr[s] as number) - (gx[s] as number);
+      const sh = (gb[s] as number) - (gy[s] as number);
+      tailLB += prm.area * (sw / px + (prmMu * sh) / py);
+      if (s === 0) {
+        if (sh > 0 && sw > 2400 && sw / sh > prm.wide) tailLB += prm.strip * (sw / sh - prm.wide);
+        if (sw > 0 && sh > 1800 && sh / sw > prm.tall)
+          tailLB += prm.strip * 3 * (sh / sw - prm.tall);
+      }
+      if (prm.likeOff <= 0) {
+        for (const [a, b] of this.alike) {
+          if (!this.has(a) || !this.has(b)) continue;
+          if (this.rel(a, b) !== ABOVE) tailLB += prm.likeStack;
+          else if (prm.likeStack > 0)
+            tailLB += Math.abs((gx[a] as number) - (gx[b] as number)) / px;
+        }
+      }
+      if (prm.usePeers > 0) {
+        for (const [a, b] of this.copies) {
+          if (!this.has(a) || !this.has(b)) continue;
+          if (this.rel(a, b) !== ABOVE) tailLB += prm.peerCost;
+        }
+      }
+      if (tailLB > cutLimit) return this.cut(s, cutoff);
+      // The terms of each line that need no node index: its length, `main`, `left`, `up` and the
+      // hints, as the loop below adds them; not its turns at border nodes, blocks or `mix`.
+      if (!reuseGeom) {
+        let edgeLB = tailLB;
+        for (let si = 0; si < subEdges.length; si++) {
+          const ei = subEdges[si] as number;
+          const mask = subMask[si] as number;
+          const u = eU[ei] as number;
+          const v = eV[ei] as number;
+          if (mask === 19) {
+            if (!allListed && (memb[u] !== mId || memb[v] !== mId)) continue;
+            const kind = eKind[ei] as number;
+            const dx = (gx[v] as number) - (gx[u] as number);
+            const dy = (gy[v] as number) - (gy[u] as number);
+            const turn = hasTurn && sweepTurnMark[ei] === swStamp;
+            edgeLB +=
+              (eW[ei] as number) *
+              (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
+            if (kind !== 1) {
+              const cu = eCu[ei] as number;
+              const cv = eCv[ei] as number;
+              const r =
+                (pp[cu] as number) < (pp[cv] as number)
+                  ? (pm[cu] as number) < (pm[cv] as number)
+                    ? LEFT
+                    : ABOVE
+                  : (pm[cv] as number) < (pm[cu] as number)
+                    ? RIGHT
+                    : BELOW;
+              if (kind === 0 && eMain[ei] && r === ABOVE) edgeLB += prmMain;
+              if (!(useShared > 0 && sharedLine[ei] === useShared)) {
+                const share = kind === 0 ? 1 : prmStaticDir;
+                if (dx < -8 && !turn) edgeLB += share * (prmLeftFix + (prmLeftPer * -dx) / px);
+                if (r === BELOW) edgeLB += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
+              }
+            }
+          } else {
+            const inU = (mask & 1) !== 0;
+            const inV = (mask & 2) !== 0;
+            if (!allListed && ((inU && memb[u] !== mId) || (inV && memb[v] !== mId))) continue;
+            const kind = eKind[ei] as number;
+            const uGrp = (mask & 4) !== 0;
+            const vGrp = (mask & 8) !== 0;
+            if (!inU) {
+              if (kind === 0 && !vGrp)
+                edgeLB += prm.hint * (eW[ei] as number) * ((gx[v] as number) / px);
+              continue;
+            }
+            if (!inV) {
+              if (kind === 0 && !uGrp) {
+                edgeLB +=
+                  prm.hint *
+                  (eW[ei] as number) *
+                  (((gr[s] as number) - (gx[u] as number) - NW) / px);
+              }
+              continue;
+            }
+            const ux = uGrp
+              ? ((gx[u] as number) + (gr[u] as number)) / 2
+              : (gx[u] as number) + NW / 2;
+            const uy = uGrp ? ((gy[u] as number) + (gb[u] as number)) / 2 : (gy[u] as number) + CY;
+            const vx = vGrp
+              ? ((gx[v] as number) + (gr[v] as number)) / 2
+              : (gx[v] as number) + NW / 2;
+            const vy = vGrp ? ((gy[v] as number) + (gb[v] as number)) / 2 : (gy[v] as number) + CY;
+            const turn = hasTurn && sweepTurnMark[ei] === swStamp;
+            edgeLB +=
+              (eW[ei] as number) *
+              (((turn ? prmSweepLen : 1) * Math.abs(vx - ux)) / px +
+                (prmMu * Math.abs(vy - uy)) / py);
+          }
+          if (edgeLB > cutLimit) return this.cut(s, cutoff);
+        }
+      }
+    }
+    // Here, and not in `solve`, the node index is brought up to date: a cost cut above reads none.
+    if (!reuseGeom) this.ensureNodeIndex();
     for (let si = 0; si < subEdges.length; si++) {
       const ei = subEdges[si] as number;
       const mask = subMask[si] as number;
@@ -3090,7 +3274,21 @@ export class Engine {
               : this.blocked(u, v, ux, uy, vx, vy);
             lastHit[si] = hit;
           }
-          if (hit > 0) total += prmBlock * (1 + 0.25 * (hit - 1));
+          if (hit > 0) {
+            total += prmBlock * (1 + 0.25 * (hit - 1));
+            // The lines still to come add no less than nothing.
+            if (hasCutoff && total + tailLB > cutLimit) {
+              // `axis` is left as the next cost needs it: all zero.
+              for (let ti = 0; ti < nTouched; ti++) {
+                const k = 4 * (touched[ti] as number);
+                axis[k] = 0;
+                axis[k + 1] = 0;
+                axis[k + 2] = 0;
+                axis[k + 3] = 0;
+              }
+              return this.cut(s, cutoff);
+            }
+          }
           if (!reuseGeom && ns < maxSeg) {
             if (ux <= vx) {
               segMinX[ns] = ux;
@@ -3213,6 +3411,8 @@ export class Engine {
       axis[k + 2] = 0;
       axis[k + 3] = 0;
     }
+    // Every term of the lines is added but their crossings.
+    if (hasCutoff && total + tailLB > cutLimit) return this.cut(s, cutoff);
     // Lines that cross: only pairs whose spans across overlap are looked at.
     if (reuseGeom) {
       if (prm.cross > 0 && this.lastCrossings > 0) total += prm.cross * this.lastCrossings;
@@ -3298,6 +3498,10 @@ export class Engine {
               if (d3 * d4 >= 0) continue;
               crossings++;
             }
+          }
+          // The crossings counted so far, after each segment's: the rest add no less than nothing.
+          if (hasCutoff && total + prm.cross * crossings + tailLB > cutLimit) {
+            return this.cut(s, cutoff);
           }
         } else {
           for (let oj = oi + 1; oj < ns; oj++) {
@@ -3396,6 +3600,25 @@ export class Engine {
       this.lastCostValid = false;
     }
     return total;
+  }
+
+  /**
+   * What `cost` returns where it stops at its cutoff: infinity, what it worked out not kept for the
+   * next one. Under `verifyCaches` the whole cost is worked out again, and must lie above the
+   * cutoff: at or below it, a bound took a term that can be negative or counted one otherwise than
+   * the cost does, and an arrangement as good was thrown away.
+   */
+  private cut(s: number, cutoff: number): number {
+    this.lastCostValid = false;
+    if (this.verifyCaches) {
+      const whole = this.cost(s);
+      this.lastCostValid = false;
+      if (whole <= cutoff) {
+        const box = this.m.ids[s] || 'the diagram';
+        throw new Error(`the cost of ${box} was cut at ${cutoff}, but it is ${whole}`);
+      }
+    }
+    return Number.POSITIVE_INFINITY;
   }
 
   /**
@@ -3501,6 +3724,7 @@ export class Engine {
 
   /** How many nodes a line across at height y, from x1 to x2, runs through; u and v are its ends. */
   hitH(u: number, v: number, y: number, x1: number, x2: number): number {
+    this.ensureNodeIndex();
     const byYTop = this.byYTop;
     const byYLeft = this.byYLeft;
     const byYId = this.byYId;
@@ -3531,6 +3755,7 @@ export class Engine {
 
   /** How many nodes a line down at x, from y1 to y2, runs through; u and v are its ends. */
   hitV(u: number, v: number, x: number, y1: number, y2: number): number {
+    this.ensureNodeIndex();
     const byXLeft = this.byXLeft;
     const byXTop = this.byXTop;
     const byXId = this.byXId;
@@ -3601,9 +3826,10 @@ export class Engine {
     return dead;
   }
 
-  evaluate(s: number): number {
+  /** solve(s) and cost(s): infinity where the cost is above `cutoff` (which see). */
+  evaluate(s: number, cutoff = Number.POSITIVE_INFINITY): number {
     this.solve(s);
-    return this.cost(s);
+    return this.cost(s, cutoff);
   }
 
   /** How many times too large for the screen the subtree of s is, after solve(s): 1 when it fits. */
@@ -3766,7 +3992,8 @@ export class Engine {
   /**
    * Tries child c of g at every allowed place; calls back with the cost of each. With `refit`, a
    * box of nodes is also tried with its nodes ordered for the place, and where that is better the
-   * callback is given that order.
+   * callback is given that order. `getCutoff` gives the cost the callback takes a place under, as
+   * it stands before each place: a place that costs more may be given as infinity (`cost`).
    */
   tryPlaces(
     g: number,
@@ -3777,6 +4004,7 @@ export class Engine {
     skipI = -1,
     skipJ = -1,
     skipV = -2,
+    getCutoff?: () => number,
   ): void {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
@@ -3794,11 +4022,12 @@ export class Engine {
           if (sameVI && j === skipJ) continue;
           M.splice(j, 0, c);
           this.reindex(g);
-          let cost = this.evaluate(scope);
+          const cut = getCutoff ? getCutoff() : Number.POSITIVE_INFINITY;
+          let cost = this.evaluate(scope, cut);
           let ranks: number[][] | undefined;
           const was = refit ? this.fitOrder(c) : undefined;
           if (was) {
-            const fitted = this.evaluate(scope);
+            const fitted = this.evaluate(scope, Math.min(cut, cost));
             if (fitted < cost - 1e-9) {
               cost = fitted;
               ranks = this.ranks[c] as number[][];
@@ -4167,6 +4396,8 @@ export class Engine {
         refit ? -1 : oi,
         refit ? -1 : oj,
         refit ? -2 : ov,
+        // Only a place under the best one is taken: one dearer is not worked out to the end.
+        () => bestCost,
       );
       this.setVariant(c, bv);
       if (order) {
@@ -4256,7 +4487,8 @@ export class Engine {
         if (v < 0 || v === o) continue;
         this.orient[g] = v;
         this.setLayered(g);
-        const cost = this.evaluate(0);
+        // Taken only under `base`: a dearer one is cut short (`cost`), as below.
+        const cost = this.evaluate(0, base);
         if (cost < base - 1e-6) {
           base = cost;
           best = v;
@@ -4275,7 +4507,7 @@ export class Engine {
             rank[i] = rank[i + 1] as number;
             rank[i + 1] = a;
             this.setLayered(g);
-            const cost = this.evaluate(0);
+            const cost = this.evaluate(0, base);
             if (cost < base - 1e-6) {
               base = cost;
               moved = true;
@@ -4366,6 +4598,8 @@ export class Engine {
             oi,
             oj,
             ov,
+            // A place is taken only under `least`, as a rank below: dearer ones are cut short.
+            () => least,
           );
           this.setVariant(c, bv);
           P.splice(bi, 0, c);
@@ -4383,7 +4617,7 @@ export class Engine {
             if (k === at) continue;
             rank.splice(k, 0, c);
             this.setLayered(box);
-            const cost = this.evaluate(0);
+            const cost = this.evaluate(0, least);
             if (cost < least - 1e-9) {
               least = cost;
               best = k;
@@ -4500,6 +4734,9 @@ export class Engine {
         oi,
         oj,
         ov,
+        // The best place so far on the side the place tried is on (`reindex` has placed it): one
+        // dearer is cut short; none is, while that side has no place yet.
+        () => sides[this.rel(mover, other)]?.cost ?? Number.POSITIVE_INFINITY,
       );
       P.splice(oi, 0, mover);
       M.splice(oj, 0, mover);
