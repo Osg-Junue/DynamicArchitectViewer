@@ -1020,10 +1020,13 @@ const OUTSIDE_AT_MOST = ZONE_CLEAR + BUNDLE_WIDTH;
 /**
  * Moves two rails apart that may not share a track and still run side by side, a few units
  * apart: drawn alike (solid or dashed), they read as one double line, and where they turn into
- * other rails it cannot be told which goes where. Each is moved off the other, towards
+ * other rails it cannot be told which goes where. So are two rails, however short, that turn off
+ * at both ends of the run they share with their corners meeting there, such as the two lines that
+ * cross where two sources each lead to the same two targets: drawn as one closed loop, or as the
+ * rungs of a ladder. Each is moved off the other, towards
  * `WIDE_GAP` between them, as far as there is room: no nearer to a node, a zone's border or a
  * wall than the grid's lines are, nor nearer to another rail beside it than `GAP` (`WIDE_GAP` to
- * one beside it as long); no leg shorter than its corners, or its arrowhead; and no crossing
+ * one beside it as long, or meeting it so); no leg shorter than its corners, or its arrowhead; and no crossing
  * with another rail made or undone. A rail that meets a node on the line stays.
  */
 function widen(
@@ -1058,6 +1061,26 @@ function widen(
   const movable = (item: SepItem) => !item.st.some((s) => s.pt);
   const look = (item: SepItem) => (item.st[0] as Stretch).e?.style;
   type Near = { item: SepItem; span: [number, number] };
+  /** Whether `item` turns off at `end` (along its line): a corner of one of its routes is there. */
+  const turnsAt = (item: SepItem, end: number) =>
+    item.st.some(
+      (s) =>
+        (s.a0 !== undefined && Math.abs(s.lo + s.a0.o - end) <= 0.5) ||
+        (s.a1 !== undefined && Math.abs(s.hi + s.a1.o - end) <= 0.5),
+    );
+  /** Whether two rails beside each other run along this much, or meet at both ends of the run. */
+  const beside = (a: Near, b: Near, over: number): boolean => {
+    if (over >= LONG_BESIDE) return true;
+    const lo = Math.max(a.span[0], b.span[0]);
+    const hi = lo + over;
+    return (
+      over > 0 &&
+      turnsAt(a.item, lo) &&
+      turnsAt(b.item, lo) &&
+      turnsAt(a.item, hi) &&
+      turnsAt(b.item, hi)
+    );
+  };
   for (const up of [false, true]) {
     // the rails on these lines in the order they stand, with how far they reach along them
     const items: Near[] = sepItems(lines, up)
@@ -1068,7 +1091,11 @@ function widen(
       line.up === up ? [] : line.st.map((t) => ({ t, pos: line.fx + t.o })),
     );
     /** How far `item` may move towards `d` (+1: right or down). */
-    const room = ({ item, span: [l0, l1] }: Near, d: number): number => {
+    const room = (near: Near, d: number): number => {
+      const {
+        item,
+        span: [l0, l1],
+      } = near;
       const p = at(item);
       const ahead = (v: number) => d * (v - p);
       let most = Number.POSITIVE_INFINITY;
@@ -1099,14 +1126,11 @@ function widen(
           if (end > 0) most = Math.min(most, end - least);
         }
       }
-      for (const {
-        item: other,
-        span: [o0, o1],
-      } of items) {
-        const dist = ahead(at(other));
-        const over = Math.min(l1, o1) - Math.max(l0, o0);
+      for (const other of items) {
+        const dist = ahead(at(other.item));
+        const over = Math.min(l1, other.span[1]) - Math.max(l0, other.span[0]);
         if (dist > 0.01 && over > 0) {
-          most = Math.min(most, dist - (over >= LONG_BESIDE ? WIDE_GAP : GAP));
+          most = Math.min(most, dist - (beside(near, other, over) ? WIDE_GAP : GAP));
         }
       }
       // rails across it, its own legs too: crossed (or met) as before, and none reached
@@ -1129,10 +1153,10 @@ function widen(
         const over = Math.min(a.span[1], b.span[1]) - Math.max(a.span[0], b.span[0]);
         if (
           dist > 0.5 &&
-          over >= LONG_BESIDE &&
           (movable(a.item) || movable(b.item)) &&
           look(a.item) === look(b.item) &&
-          !sharesRoute(a.item, b.item)
+          !sharesRoute(a.item, b.item) &&
+          beside(a, b, over)
         )
           pairs.push([a, b, over]);
       }

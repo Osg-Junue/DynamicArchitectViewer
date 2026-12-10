@@ -610,4 +610,21 @@ describe('rails that run side by side', () => {
   it('stay where they are drawn unlike, one solid and one dashed', () => {
     expect(gap(spreadPaths(paths, nearRows, edges('dashed'), nodes))).toBeCloseTo(9, 5);
   });
+
+  // The same four nodes nearer together: the two lines across run beside each other along 100
+  // only, and their corners meet at both ends, where they turn off onto the lines of the other
+  // two connections. Drawn 9 apart they read as one closed loop.
+  const nearNodes = [node(1, 1), node(2, 1), node(1, 5), node(2, 5)];
+  const nearPaths = new Map([
+    ['webDoor', run([1, 1], [1, 6])],
+    ['appSignIn', run([2, 1], [2, 6])],
+    ['webSignIn', run([1, 1], [1, 4], [2, 4], [2, 6])],
+    ['appDoor', run([2, 1], [2, 3], [1, 3], [1, 6])],
+  ]);
+
+  it('are moved apart however short, where their corners meet at both ends', () => {
+    expect(gap(spreadPaths(nearPaths, nearRows, edges('solid'), nearNodes))).toBeGreaterThanOrEqual(
+      20,
+    );
+  });
 });

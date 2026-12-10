@@ -678,8 +678,18 @@ describe('the rails of a diagram', () => {
     // Same-style rails sharing a hub with matching arrowhead presence at that hub (`out:H` for
     // unidirectional outgoing, `in:H` for incoming or bidirectional touching `H`) may collapse
     // onto an exact shared trunk (`apart < 0.01`, deduplicated in `buildScene`), never smudged
-    // in `(0.01, 3.5)`.
-    const rails = viewOf(dsl).edges.flatMap((e) =>
+    // in `(0.01, 3.5)`. So may the two lines that cross where two sources each lead to the same
+    // two targets, moved apart (`widen`): at one end they meet on one track, and every way along
+    // it, from either source to either target, is a connection that is drawn.
+    const view = viewOf(dsl);
+    const drawn = new Set(
+      view.edges.flatMap((e) =>
+        e.direction === 'bidirectional'
+          ? [`${e.style} ${e.from} ${e.to}`, `${e.style} ${e.to} ${e.from}`]
+          : [`${e.style} ${e.from} ${e.to}`],
+      ),
+    );
+    const rails = view.edges.flatMap((e) =>
       'points' in e.path
         ? [
             {
@@ -703,7 +713,9 @@ describe('the rails of a diagram', () => {
           ((!aBi && !bBi && a.from === b.from) ||
             a.to === b.to ||
             (aBi && (a.from === b.to || (bBi && a.from === b.from))) ||
-            (bBi && b.from === a.to));
+            (bBi && b.from === a.to) ||
+            (drawn.has(`${a.style} ${a.from} ${b.to}`) &&
+              drawn.has(`${b.style} ${b.from} ${a.to}`)));
         for (const [p, q] of a.parts) {
           for (const [r, s] of b.parts) {
             const upright = p.x === q.x;
