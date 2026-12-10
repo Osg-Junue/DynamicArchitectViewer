@@ -153,6 +153,27 @@ test.describe('exported HTML', () => {
     }
   });
 
+  test('closes its menus when a page around it takes the focus', async ({ page }, info) => {
+    // In VS Code the preview is a frame beside the editor: a click in the editor left a menu of
+    // the bar open over the drawing, until the next click in the preview.
+    const file = info.outputPath('framed.html');
+    await writeExport(file);
+    const around = info.outputPath('around.html');
+    await writeFile(
+      around,
+      `<!doctype html><body style="margin:0;display:flex;height:100vh"><textarea id="editor"></textarea><iframe src="${pathToFileURL(file).href}" style="flex:1;border:0"></iframe></body>`,
+    );
+    await page.goto(pathToFileURL(around).href);
+    const frame = page.frameLocator('iframe');
+    await expect(frame.locator('.dav-node')).not.toHaveCount(0);
+    for (const toggle of ['select-step', 'btn-play-mode', 'select-speed']) {
+      await frame.getByTestId(toggle).click();
+      await expect(frame.getByTestId(toggle)).toHaveAttribute('aria-expanded', 'true');
+      await page.locator('#editor').click();
+      await expect(frame.getByTestId(toggle)).toHaveAttribute('aria-expanded', 'false');
+    }
+  });
+
   test('honors prefers-reduced-motion', async ({ browser }, info) => {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
     const file = info.outputPath('reduced.html');
