@@ -117,6 +117,42 @@ test.describe('exported HTML', () => {
     }
   });
 
+  test('keeps a long title clear of the zoom bar, exported and in the preview', async ({
+    page,
+    context,
+  }, info) => {
+    // The title stopped 220 short of the right edge, padding and border not counted: under the
+    // zoom bar, 204 wide and 233 with the minimap's button, at every width where it was cut.
+    const dsl = DEFAULT_DSL.replace(
+      /^title .*$/m,
+      `title "${'A title of some length, '.repeat(8)}"`,
+    );
+    const file = info.outputPath('title.html');
+    await writeExport(file, dsl);
+    const viewer = await context.newPage();
+    await viewer.goto(pathToFileURL(file).href);
+    await openWebview(page, dsl);
+    for (const [width, height] of [
+      [375, 667],
+      [560, 700],
+      [640, 700],
+      [1280, 400],
+      [1280, 800],
+    ] as const) {
+      for (const [where, p] of [
+        ['exported', viewer],
+        ['preview', page],
+      ] as const) {
+        await p.setViewportSize({ width, height });
+        await expect(p.locator('.dav-title')).toContainText('A title of some length');
+        const title = await p.locator('.dav-title').boundingBox();
+        const bar = await p.locator('.dav-zoom-group').boundingBox();
+        if (!title || !bar) throw new Error('missing box');
+        expect(bar.x - (title.x + title.width), `${where} ${width} x ${height}`).toBeCloseTo(8, 0);
+      }
+    }
+  });
+
   test('honors prefers-reduced-motion', async ({ browser }, info) => {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
     const file = info.outputPath('reduced.html');
