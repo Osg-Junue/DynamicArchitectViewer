@@ -54,13 +54,19 @@
     border-bottom-color: transparent;
   }
 }
-/* The sheet's title block, bottom-left of the drawing. */
+/*
+ * The sheet's title block, bottom-left of the drawing. It ends 8 short of the zoom bar on its right
+ * (`.dav-zoom-group`, 233 wide with the minimap's button, 204 without): 12 + 233 + 8 + 12 = 265.
+ * Its width is of the whole box, padding and border too, here and in the preview, whose stylesheet
+ * measures every box so.
+ */
 .dav-title {
   position: absolute;
   left: 12px;
   bottom: 12px;
   z-index: 5;
-  max-width: calc(100% - 220px);
+  box-sizing: border-box;
+  max-width: calc(100% - 265px);
   margin: 0;
   padding: 4px 8px;
   background: var(--dav-bg);
@@ -77,6 +83,10 @@
 
   &:empty {
     display: none;
+  }
+  /* Where the minimap's button is hidden (`.dav-btn-minimap`), the zoom bar is 29 narrower. */
+  @media (max-width: 560px), (max-height: 420px) {
+    max-width: calc(100% - 236px);
   }
 }
 

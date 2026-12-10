@@ -86,9 +86,12 @@ const GROUP_LOOP_REACHES = [84, 56, 40];
 /**
  * The loop of each group that has one: round the first corner of its frame, upper right first,
  * where it stays inside the frame of the group's parent and off other zones, nodes, zone names
- * and the loops placed before it; smaller where none has room for the full loop. Where no corner
- * has room inside the parent, the first that keeps off the rest, outside the parent; upper right
- * where none does.
+ * and the loops placed before it and their labels, and its longest label (`labels`) does too,
+ * across no frame round the group; smaller where none has room for the full loop. Where no corner has that room
+ * inside the parent, the first where the loop and its label keep off the rest, the label or the
+ * loop outside the parent: the loop inside first. Where the label has room at no corner, the first
+ * corner with room for the loop alone inside the parent; then outside it; upper right where none
+ * has.
  */
 function groupLoops(
   ids: ReadonlySet<string>,
@@ -96,10 +99,13 @@ function groupLoops(
   groupParent: ReadonlyMap<string, string | undefined>,
   nodes: readonly ResolvedNode[],
   names: readonly Rect[],
+  labels: ReadonlyMap<string, string>,
 ): Map<string, Bezier> {
   const loops = new Map<string, Bezier>();
-  /** Points along the loops already placed, which a later loop keeps clear of. */
+  /** Points along the loops already placed, which a later loop and its label keep clear of. */
   const placed: Point[] = [];
+  /** The labels of the loops already placed, which a later loop and its label keep clear of. */
+  const placedLabels: Rect[] = [];
   for (const id of ids) {
     const rect = groupRectById.get(id);
     if (!rect) continue;
@@ -109,8 +115,45 @@ function groupLoops(
       ...[...groupRectById].flatMap(([other, r]) => (around.has(other) ? [] : [r])),
       ...nodes.map((n) => stationArea(n)),
       ...names,
+      ...placedLabels,
     ];
-    const fits = (curve: Bezier, inParent = true): boolean => {
+    const inParent = (box: Rect): boolean =>
+      !parent ||
+      (box.x >= parent.x &&
+        box.y >= parent.y &&
+        box.x + box.width <= parent.x + parent.width &&
+        box.y + box.height <= parent.y + parent.height);
+    /** The frames of the group and of the groups round it, which a label may not lie across. */
+    const frames = [...around].flatMap((g) => groupRectById.get(g) ?? []);
+    const label = labels.get(id);
+    /**
+     * The label, written where the loop has it (`loopLabelSpot`): clear of the rest, wholly inside
+     * or wholly outside each frame round the group, and with `inside`, inside the parent.
+     */
+    const labelFits = (curve: Bezier, inside = true): boolean => {
+      if (!label) return true;
+      const area = edgeLabelArea(label, loopLabelSpot(curve));
+      return (
+        (!inside || inParent(area)) &&
+        !blocks.some((b) => rectOverlaps(area, b)) &&
+        !placed.some(
+          (q) =>
+            q.x > area.x - 4 &&
+            q.x < area.x + area.width + 4 &&
+            q.y > area.y - 4 &&
+            q.y < area.y + area.height + 4,
+        ) &&
+        frames.every(
+          (f) =>
+            !rectOverlaps(area, f) ||
+            (area.x >= f.x &&
+              area.y >= f.y &&
+              area.x + area.width <= f.x + f.width &&
+              area.y + area.height <= f.y + f.height),
+        )
+      );
+    };
+    const fits = (curve: Bezier, inside = true): boolean => {
       const pts = Array.from({ length: 25 }, (_, i) => pointAt(curve, i / 24));
       const xs = pts.map((p) => p.x);
       const ys = pts.map((p) => p.y);
@@ -123,12 +166,7 @@ function groupLoops(
           p.x < rect.x || p.x > rect.x + rect.width || p.y < rect.y || p.y > rect.y + rect.height,
       );
       return (
-        (!parent ||
-          !inParent ||
-          (box.x >= parent.x &&
-            box.y >= parent.y &&
-            box.x + box.width <= parent.x + parent.width &&
-            box.y + box.height <= parent.y + parent.height)) &&
+        (!inside || inParent(box)) &&
         !blocks.some((b) =>
           outside.some(
             (p) =>
@@ -146,10 +184,19 @@ function groupLoops(
         [false, false],
       ].map(([right, up]) => groupLoop(rect, right, up, reach)),
     );
-    // A loop with no room inside its parent may stick out of it, but not across another loop.
-    const loop = tries.find((c) => fits(c)) ?? tries.find((c) => fits(c, false)) ?? groupLoop(rect);
+    // The label first, outside the parent too where it has no room inside: the first corner with
+    // room for the loop alone wrote it over the name of the parent. A loop with no room inside its
+    // parent may stick out of it, but not across another.
+    const loop =
+      tries.find((c) => fits(c) && labelFits(c)) ??
+      tries.find((c) => fits(c) && labelFits(c, false)) ??
+      tries.find((c) => fits(c, false) && labelFits(c, false)) ??
+      tries.find((c) => fits(c)) ??
+      tries.find((c) => fits(c, false)) ??
+      groupLoop(rect);
     loops.set(id, loop);
     for (let i = 0; i <= 24; i++) placed.push(pointAt(loop, i / 24));
+    if (label) placedLabels.push(edgeLabelArea(label, loopLabelSpot(loop)));
   }
   return loops;
 }
@@ -1211,7 +1258,10 @@ interface DocMeta {
   np: Map<string, string | undefined>;
   dn: Map<string, DavDocument['nodes'][number]>;
   lp: Set<string>;
+  /** The longest `static` label of each loop. */
   ll: Map<string, string>;
+  /** The longest label of each loop, an `animate` one too, shown with the edge labels on. */
+  la: Map<string, string>;
   em: Map<string, Map<string, number>>;
   gd: Map<string, number>;
 }
@@ -1241,6 +1291,11 @@ function docMetaOf(doc: DavDocument): DocMeta {
     mark(pk, conn.to, true);
   }
   const ll = new Map<string, string>();
+  const la = new Map<string, string>();
+  const longest = (to: Map<string, string>, id: string, label: string | undefined) => {
+    const prev = to.get(id);
+    if (label && (!prev || label.length > prev.length)) to.set(id, label);
+  };
   const emptyCanon = new Map<string, string>();
   for (const step of doc.steps) {
     for (const sc of stepConnections(step, emptyCanon)) {
@@ -1250,16 +1305,16 @@ function docMetaOf(doc: DavDocument): DocMeta {
     }
     if (lp.size > 0) {
       for (const s of step.statics) {
-        if (s.from === s.to && s.label && lp.has(s.from)) {
-          const prev = ll.get(s.from);
-          if (!prev || s.label.length > prev.length) ll.set(s.from, s.label);
-        }
+        if (s.from !== s.to) continue;
+        longest(ll, s.from, s.label);
+        longest(la, s.from, s.label);
       }
+      for (const a of step.animations) if (a.from === a.to) longest(la, a.from, a.label);
     }
   }
   const gd = new Map<string, number>();
   for (const g of doc.groups) gd.set(g.id, ancestorIds(gp, gp.get(g.id)).length);
-  m = { c, gp, np, dn, lp, ll, em, gd };
+  m = { c, gp, np, dn, lp, ll, la, em, gd };
   docMetaCache.set(doc, m);
   return m;
 }
@@ -1419,6 +1474,7 @@ function routeDiagram(
     groupParent,
     nodes,
     names,
+    meta.la,
   );
   const loopRoom =
     loopNodes.size > 0 ? loopAreas(loopNodes, nodes, endpointIndex, groupRectById, loops) : [];

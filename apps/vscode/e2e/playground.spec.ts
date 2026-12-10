@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
 import { type PreviewServer, preview } from 'vite';
-import { watchErrors } from './helpers';
+import { choose, watchErrors } from './helpers';
 
 const DSL = [
   'title "Hello"',
@@ -48,6 +48,19 @@ async function setText(page: Page, text: string): Promise<void> {
   await editor(page).click();
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.insertText(text);
+}
+
+/** The pan and zoom of the preview once it has come to rest. */
+async function camera(page: Page): Promise<string | null> {
+  const world = page.locator('.pg-preview .dav-world');
+  let last = await world.getAttribute('transform');
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(250);
+    const now = await world.getAttribute('transform');
+    if (now === last) break;
+    last = now;
+  }
+  return last;
 }
 
 test.describe('the playground', () => {
@@ -146,6 +159,56 @@ test.describe('the playground', () => {
     await expect(page.locator('.dav-node[data-id="beta"]')).toHaveCount(0);
     await expect(page.locator('.dav-node[data-id="alpha"]')).toBeVisible();
     expect(errors).toEqual([]);
+  });
+
+  test('opens another sample at its first step, framed as when opened first', async ({
+    page,
+    context,
+  }) => {
+    const errors = watchErrors(page);
+    // The same sample picked on a page just opened.
+    const fresh = await context.newPage();
+    await open(fresh);
+    await fresh.getByTestId('pg-sample').selectOption('sequence-payment-retry');
+    await expect(fresh.locator('.dav-title')).toHaveText(/Order payment/);
+    await expect(fresh.locator('.dav-step-title')).toContainText('Step 1 /');
+    const framed = await camera(fresh);
+
+    // Picked where another sample is shown at its fourth step, zoomed in and panned: it opened
+    // there, at its own fourth step and with that camera, most of it out of sight.
+    await open(page);
+    await choose(page, 'select-step', '3');
+    await expect(page.locator('.dav-step-title')).toContainText('Step 4 /');
+    const box = await page.getByTestId('pg-preview').boundingBox();
+    if (!box) throw new Error('no preview');
+    const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(cx, cy);
+    await page.mouse.wheel(0, -300);
+    await page.mouse.down();
+    await page.mouse.move(cx - 250, cy - 80, { steps: 8 });
+    await page.mouse.up();
+    await page.getByTestId('pg-sample').selectOption('sequence-payment-retry');
+    await expect(page.locator('.dav-title')).toHaveText(/Order payment/);
+    await expect(page.locator('.dav-step-title')).toContainText('Step 1 /');
+    expect(await camera(page)).toBe(framed);
+    expect(errors).toEqual([]);
+  });
+
+  test('goes on with the document shown where its sample is picked again unedited', async ({
+    page,
+  }) => {
+    await open(page);
+    const labels = page.getByTestId('btn-labels');
+    await labels.click();
+    await expect(labels).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('pg-sample').selectOption('infra-ha-failover');
+    // What is typed next edits the document shown, which keeps its labels on: a document started
+    // afresh shows them off.
+    await editor(page).click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type('\nnode extra "Extra"');
+    await expect(page.locator('.dav-node[data-id="extra"]')).toHaveCount(1);
+    await expect(labels).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('colors the words of the language where they are words', async ({ page }) => {

@@ -117,6 +117,63 @@ test.describe('exported HTML', () => {
     }
   });
 
+  test('keeps a long title clear of the zoom bar, exported and in the preview', async ({
+    page,
+    context,
+  }, info) => {
+    // The title stopped 220 short of the right edge, padding and border not counted: under the
+    // zoom bar, 204 wide and 233 with the minimap's button, at every width where it was cut.
+    const dsl = DEFAULT_DSL.replace(
+      /^title .*$/m,
+      `title "${'A title of some length, '.repeat(8)}"`,
+    );
+    const file = info.outputPath('title.html');
+    await writeExport(file, dsl);
+    const viewer = await context.newPage();
+    await viewer.goto(pathToFileURL(file).href);
+    await openWebview(page, dsl);
+    for (const [width, height] of [
+      [375, 667],
+      [560, 700],
+      [640, 700],
+      [1280, 400],
+      [1280, 800],
+    ] as const) {
+      for (const [where, p] of [
+        ['exported', viewer],
+        ['preview', page],
+      ] as const) {
+        await p.setViewportSize({ width, height });
+        await expect(p.locator('.dav-title')).toContainText('A title of some length');
+        const title = await p.locator('.dav-title').boundingBox();
+        const bar = await p.locator('.dav-zoom-group').boundingBox();
+        if (!title || !bar) throw new Error('missing box');
+        expect(bar.x - (title.x + title.width), `${where} ${width} x ${height}`).toBeCloseTo(8, 0);
+      }
+    }
+  });
+
+  test('closes its menus when a page around it takes the focus', async ({ page }, info) => {
+    // In VS Code the preview is a frame beside the editor: a click in the editor left a menu of
+    // the bar open over the drawing, until the next click in the preview.
+    const file = info.outputPath('framed.html');
+    await writeExport(file);
+    const around = info.outputPath('around.html');
+    await writeFile(
+      around,
+      `<!doctype html><body style="margin:0;display:flex;height:100vh"><textarea id="editor"></textarea><iframe src="${pathToFileURL(file).href}" style="flex:1;border:0"></iframe></body>`,
+    );
+    await page.goto(pathToFileURL(around).href);
+    const frame = page.frameLocator('iframe');
+    await expect(frame.locator('.dav-node')).not.toHaveCount(0);
+    for (const toggle of ['select-step', 'btn-play-mode', 'select-speed']) {
+      await frame.getByTestId(toggle).click();
+      await expect(frame.getByTestId(toggle)).toHaveAttribute('aria-expanded', 'true');
+      await page.locator('#editor').click();
+      await expect(frame.getByTestId(toggle)).toHaveAttribute('aria-expanded', 'false');
+    }
+  });
+
   test('honors prefers-reduced-motion', async ({ browser }, info) => {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
     const file = info.outputPath('reduced.html');

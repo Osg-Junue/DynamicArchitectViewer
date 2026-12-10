@@ -2,13 +2,13 @@
 // loop of a group. None of it may change the layout or the routes.
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeLayout, type Layout, type Rect } from '../../layout';
+import { computeLayout, type Layout, type Rect, rectOverlaps } from '../../layout';
 import { unorderedPairKey } from '../../model/connections';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { type Point, pointAt, type Rail, segmentIntersectsRect } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
-import { edgeLabelArea, nodeBody } from '../rails';
+import { edgeLabelArea, nodeBody, zoneNameArea } from '../rails';
 import { findAll, LARGE_DIAGRAMS, readExample, readGallery } from './helpers';
 
 const STOP_RADIUS = 11;
@@ -790,6 +790,138 @@ step "static" {
           ...a.at.flatMap((p) => b.at.map((q) => Math.hypot(p.x - q.x, p.y - q.y))),
         );
         expect(near, `${a.id} and ${b.id}`).toBeGreaterThan(4);
+      }
+    }
+  });
+
+  it.each([
+    ['static', 'static', 1],
+    ['animate, with the labels shown', 'animate', 1],
+    ['two pods', 'static', 2],
+    ['two pods, animate', 'animate', 2],
+  ])('writes its label clear of the name of its parent: %s', (_, kind, pods) => {
+    // The re-review's diagram (3-2 #4): the cluster's loop took the first corner with room for
+    // itself, upper left, and its label stood over the name of the VPC, 47 by 15 units. With two
+    // pods the cluster stands 16 from the VPC's right and bottom: no corner has room for the label
+    // inside the VPC, and the loop and its label go round a corner out of it.
+    const pod = (i: number) => `    node pod${i} "Worker Pod ${i}" [icon: container]\n`;
+    const doc = parse(`group vpc "Production VPC (us-east-1)" [color: gray] {
+  node alb "Application LB" [icon: lb, sub: "HTTPS Ingress"]
+  group k8s "Kubernetes Cluster" [color: blue] {
+${pod(1)}${pods > 1 ? pod(2) : ''}  }
+  node db "Aurora DB" [icon: database]
+}
+step "Cluster health check" {
+  animate alb --> k8s : "Dispatch"
+  animate k8s --> db : "Write"
+  ${kind} k8s --> k8s : "Heartbeat Check"
+}
+`).document;
+    const layout = computeLayout(doc);
+    const inside = (a: Rect, r: Rect) =>
+      a.x >= r.x &&
+      a.y >= r.y &&
+      a.x + a.width <= r.x + r.width &&
+      a.y + a.height <= r.y + r.height;
+    for (const step of [null, 0]) {
+      const view = resolveView(doc, layout, step, { showLabels: true });
+      const loop = view.edges.find((e) => e.from === 'k8s' && e.to === 'k8s');
+      if (!loop?.label || !loop.labelAt) throw new Error('no label');
+      const area = edgeLabelArea(loop.label, loop.labelAt);
+      for (const g of doc.groups) {
+        const r = layout.groups[g.id] as Rect;
+        const name = zoneNameArea(g.label, r, Boolean(g.icon));
+        expect(rectOverlaps(area, name), `${step}: over the name of ${g.id}`).toBe(false);
+        // Across no frame: wholly inside each group or wholly outside it.
+        expect(!rectOverlaps(area, r) || inside(area, r), `${step}: across ${g.id}`).toBe(true);
+      }
+      // Inside the VPC wherever a corner has room for it there.
+      if (pods === 1) expect(inside(area, layout.groups.vpc as Rect), `${step}`).toBe(true);
+    }
+  });
+
+  it('keeps its label off the loops of other groups and their labels', () => {
+    // A generated diagram (gen-c2 76): the loop of Zone 0 of Region 1 went round a corner out of
+    // the region, its label against the label of Region 2's loop and across that loop's curve.
+    const doc = parse(`node users "Users" [icon: users]
+group r0 "Region 0" {
+  group r0z0 "Zone 0" {
+    node r0z0w "Web" [icon: server]
+    group r0z0cache "Cache" {
+      node r0z0cache0 "Redis" [icon: cache]
+      node r0z0cache1 "Snapshots" [icon: storage]
+    }
+  }
+}
+group r1 like r0 "Region 1" {
+  group r1z0 "Zone 0" [border: dashed] {
+    node r1z0w "Web" [icon: server]
+    group r1z0cache "Cache" {
+      node r1z0cache0 "Redis" [icon: cache]
+      node r1z0cache1 "Snapshots" [icon: storage]
+    }
+  }
+}
+group r2 like r0 "Region 2" {
+  group r2z0 "Zone 0" {
+    node r2z0w "Web" [icon: server]
+    group r2z0web "Web" {
+      node r2z0web0 "Web" [icon: server]
+    }
+    group r2z0app "App" {
+      node r2z0app0 "API" [icon: container]
+      node r2z0app1 "Worker" [icon: function]
+    }
+    group r2z0cache "Cache" {
+      node r2z0cache0 "Redis" [icon: cache]
+      node r2z0cache1 "Snapshots" [icon: storage]
+    }
+  }
+}
+step "Step 0 Health probe Rebalance" {
+  static r2z0app1 ..> r1z0cache1 : "Rebalance Check replicate Rebalance"
+  static r1z0cache1 <-> users : "Sync Check"
+  animate r2z0app0 ..> r0z0cache1 : "Check SELECT replicate Rebalance"
+  animate r0z0w --> r2z0app0 : "Rebalance drain Sync"
+  static r2z0app ..> r2z0app : "Sync SELECT"
+}
+step "Step 1" {
+  animate r1z0cache1 ..> r2z0web0 : "Heartbeat publish Heartbeat replicate"
+  animate r0z0w ..> r2z0app0
+  animate r2z0app0 --> r0z0cache0 : "Sync drain Rebalance Check"
+  animate r2z0cache1 <-> r2z0app0 : "drain Heartbeat SELECT Heartbeat"
+  animate r1z0 --> r1z0 : "Heartbeat SELECT Retry Heartbeat"
+}
+step "Step 2" {
+  animate r1z0cache1 <-> r1z0cache0
+  static r2z0w <-> r1z0cache0 : "Retry Retry"
+  animate r2z0web0 --> users : "drain Heartbeat Health probe"
+  static r2 --> r2 : "publish"
+}
+`).document;
+    const layout = computeLayout(doc);
+    for (const step of [null, ...doc.steps.map((_, i) => i)]) {
+      const loops = resolveView(doc, layout, step, { showLabels: true }).edges.filter(
+        (e) => e.from === e.to && layout.groups[e.from] && e.label && e.labelAt,
+      );
+      for (const a of loops) {
+        const area = edgeLabelArea(a.label as string, a.labelAt as NonNullable<typeof a.labelAt>);
+        for (const b of loops) {
+          if (b === a) continue;
+          const other = edgeLabelArea(
+            b.label as string,
+            b.labelAt as NonNullable<typeof b.labelAt>,
+          );
+          expect(rectOverlaps(area, other), `${step}: ${a.from} and ${b.from}`).toBe(false);
+          const through = Array.from({ length: 101 }, (_, i) => pointAt(b.path, i / 100)).some(
+            (p) =>
+              p.x > area.x &&
+              p.x < area.x + area.width &&
+              p.y > area.y &&
+              p.y < area.y + area.height,
+          );
+          expect(through, `${step}: ${b.from}'s loop through ${a.from}'s label`).toBe(false);
+        }
       }
     }
   });

@@ -19,7 +19,9 @@ export interface MenuOptions {
 
 /**
  * The one dropdown of the bar: a button that opens a list under it. The list takes the keys of a
- * menu (arrows, Home, End, Escape, Tab) and closes on a choice, a click elsewhere or Escape.
+ * menu (arrows, Home, End, Escape, Tab) and closes on a choice, a click elsewhere, Escape, or when
+ * its window loses the focus, as the preview's does to a click in the editor beside it (Export's
+ * list closes so too).
  * The step list, the speed and the arrow of the play button are all one of these.
  */
 export class Menu {
@@ -29,6 +31,7 @@ export class Menu {
   readonly #options: MenuOptions;
   #items: HTMLButtonElement[] = [];
   #onOutside: ((e: PointerEvent) => void) | null = null;
+  readonly #onBlur = (): void => this.close(false);
 
   /** `host` is the positioned element the list hangs from; a click inside it keeps it open. */
   constructor(toggle: HTMLButtonElement, host: HTMLElement, options: MenuOptions) {
@@ -112,6 +115,7 @@ export class Menu {
       if (!(e.target instanceof Node && this.#host.contains(e.target))) this.close(false);
     };
     document.addEventListener('pointerdown', this.#onOutside, true);
+    window.addEventListener('blur', this.#onBlur);
   }
 
   close(focusToggle: boolean): void {
@@ -120,6 +124,7 @@ export class Menu {
     this.#toggle.setAttribute('aria-expanded', 'false');
     if (this.#onOutside) document.removeEventListener('pointerdown', this.#onOutside, true);
     this.#onOutside = null;
+    window.removeEventListener('blur', this.#onBlur);
     if (focusToggle) this.#toggle.focus();
   }
 }

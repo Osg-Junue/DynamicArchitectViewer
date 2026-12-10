@@ -58,7 +58,12 @@ sampleSelect.value = '';
 sampleSelect.addEventListener('change', () => {
   const sample = SAMPLE_TEMPLATES.find((s) => s.id === sampleSelect.value);
   sampleSelect.value = '';
-  if (!sample) return;
+  // The text shown already, as a sample picked again unedited: the editor takes no change, and a
+  // new document would start with the next key typed instead.
+  if (!sample || sample.dsl === text) return;
+  // Another document: the preview starts it afresh, at its first step and framed whole, not at
+  // the step and the pan and zoom of the one before.
+  host.newDocument();
   if (editor) {
     editor.setText(sample.dsl);
   } else {

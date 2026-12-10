@@ -213,23 +213,6 @@ function nodesHeld(doc: DavDocument): Map<string, Map<string, number>> {
 type AlikeInside = ReturnType<typeof contentsAlike>;
 
 /**
- * Of `places` that a group may take, the one it takes by what they hold, by the rule `like` pairs
- * subgroups by (`contentsAlike`): the most alike, the first of equals, and none that is apart from
- * it. A place of a group with no node may be taken by any group, as `like` pairs such a group.
- */
-function mostAlike<T>(places: readonly T[], alike: (place: T) => AlikeInside): T | undefined {
-  let chosen: T | undefined;
-  let best = Number.NEGATIVE_INFINITY;
-  for (const place of places) {
-    const { score, apart } = alike(place);
-    if (apart || score <= best) continue;
-    best = score;
-    chosen = place;
-  }
-  return chosen;
-}
-
-/**
  * Which of `m` places each of `n` slots takes (its index, or -1 for none), by the rule `like`
  * pairs subgroups by (`contentsAlike`), all slots at once: the most alike slot and place first,
  * then the most alike of those left, and none apart; the first of equals. A place goes to the slot
@@ -526,8 +509,10 @@ const GROUP_PART = '\u0000group';
  * but are kin of two parts, and every kin box would keep room for both. So, among the kin boxes
  * `members`, two kinds of part that are the same kind (a node of one icon and mount, or a group),
  * each with an empty place, and of which no box holds both, are made one: each box then holds
- * one, as where one class had paired them. Groups are made one by contents (`alike`,
- * `mostAlike`): with the part whose kin are most alike inside.
+ * one, as where one class had paired them. Nodes are made one as they are met. Groups are made one
+ * by contents (`alike`), all at once, as `matchPlaces` gives places: of every two not apart, the
+ * most alike first, then the most alike of those left; the first met of equals. Met one by one, a
+ * group took the first not apart from it, though a later one was more alike to it.
  */
 function joinApart(
   members: readonly string[],
@@ -555,25 +540,13 @@ function joinApart(
       if (empty.has(k)) part.empty = true;
     }
   }
-  /** The parts kept, in the order met: each takes in the later ones of its kind it can. */
-  const kept: Array<{ root: string; kind: string; boxes: Set<string> }> = [];
-  for (const [f, part] of parts) {
-    const fitting = part.empty
-      ? kept.filter(
-          (k) =>
-            k.kind === part.kind &&
-            (parts.get(k.root) as { empty: boolean }).empty &&
-            ![...part.boxes].some((b) => k.boxes.has(b)),
-        )
-      : [];
-    const into =
-      part.kind === GROUP_PART ? mostAlike(fitting, (k) => alike(f, k.root)) : fitting[0];
-    if (!into) {
-      kept.push({ root: f, kind: part.kind, boxes: new Set(part.boxes) });
-      continue;
-    }
+  /** A part kept, with every box that holds it or a part made one with it. */
+  type Kept = { root: string; boxes: Set<string> };
+  const shareBox = (a: Kept, b: Kept): boolean => [...b.boxes].some((x) => a.boxes.has(x));
+  /** Makes the part of kin `f`, held by `boxes`, one with `into`. */
+  const join = (into: Kept, f: string, boxes: ReadonlySet<string>): void => {
     kin.join(into.root, f);
-    for (const b of part.boxes) into.boxes.add(b);
+    for (const b of boxes) into.boxes.add(b);
     // Groups made one are one family of boxes, whose own parts are made alike in turn.
     const absorbed = families.get(f);
     if (absorbed) {
@@ -583,6 +556,57 @@ function joinApart(
       families.delete(f);
       queue.push(into.root);
     }
+  };
+  /** The nodes kept, in the order met: each takes in the later ones of its kind it can. */
+  const kept: Array<Kept & { kind: string }> = [];
+  /** The groups with an empty place, in the order met. */
+  const groups: Kept[] = [];
+  for (const [f, part] of parts) {
+    if (part.kind === GROUP_PART) {
+      if (part.empty) groups.push({ root: f, boxes: new Set(part.boxes) });
+      continue;
+    }
+    const into = part.empty
+      ? kept.find(
+          (k) =>
+            k.kind === part.kind &&
+            (parts.get(k.root) as { empty: boolean }).empty &&
+            ![...part.boxes].some((b) => k.boxes.has(b)),
+        )
+      : undefined;
+    if (into) join(into, f, part.boxes);
+    else kept.push({ root: f, kind: part.kind, boxes: new Set(part.boxes) });
+  }
+  /** Every two groups that no box holds both and that are not apart, by how alike they are. */
+  const pairs: Array<[score: number, i: number, j: number]> = [];
+  for (let j = 1; j < groups.length; j++) {
+    const b = groups[j] as Kept;
+    for (let i = 0; i < j; i++) {
+      const a = groups[i] as Kept;
+      if (shareBox(a, b)) continue;
+      const { score, apart } = alike(b.root, a.root);
+      if (!apart) pairs.push([score, i, j]);
+    }
+  }
+  // The most alike first; of equals, the two met first.
+  pairs.sort((p, q) => q[0] - p[0] || p[2] - q[2] || p[1] - q[1]);
+  /** The group each was made one with that was met before it (itself, if none). */
+  const head = groups.map((_, i) => i);
+  const headOf = (i: number): number => {
+    let h = i;
+    while (head[h] !== h) h = head[h] as number;
+    return h;
+  };
+  for (const [, i, j] of pairs) {
+    const a = headOf(i);
+    const b = headOf(j);
+    if (a === b) continue;
+    const into = groups[Math.min(a, b)] as Kept;
+    const from = groups[Math.max(a, b)] as Kept;
+    // Each may have been made one with others since: no box may hold both of what they are now.
+    if (shareBox(into, from)) continue;
+    head[Math.max(a, b)] = Math.min(a, b);
+    join(into, from.root, from.boxes);
   }
 }
 

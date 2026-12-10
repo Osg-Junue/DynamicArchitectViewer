@@ -3,16 +3,22 @@ import type { Rect } from '../layout';
 import type { Point } from './geometry';
 
 /** `Math.hypot(dx, dy)` for non-negative values, skipping `Math.hypot` when either axis is zero. */
-function hypot0(dx: number, dy: number): number {
+export function hypot0(dx: number, dy: number): number {
   return dx === 0 ? dy : dy === 0 ? dx : Math.hypot(dx, dy);
+}
+
+/**
+ * How far the stretch of a rectangle along one axis, from `at`, `size` long, lies from a stretch
+ * from `min` to `max`: zero where they meet. `reach` and `reachBounds` are `hypot0` of it along x
+ * and y; the scan for a callout's place works them out so, a row at a time.
+ */
+export function gapAlong(at: number, size: number, min: number, max: number): number {
+  return Math.max(at - max, 0, min - (at + size));
 }
 
 /** Distance from a point to a rectangle; zero inside it. */
 export function reach(rect: Rect, p: Point): number {
-  return hypot0(
-    Math.max(rect.x - p.x, 0, p.x - (rect.x + rect.width)),
-    Math.max(rect.y - p.y, 0, p.y - (rect.y + rect.height)),
-  );
+  return hypot0(gapAlong(rect.x, rect.width, p.x, p.x), gapAlong(rect.y, rect.height, p.y, p.y));
 }
 
 /**
@@ -138,7 +144,7 @@ export function boundsOfPoints(points: readonly Point[]): Bounds {
  */
 export function reachBounds(rect: Rect, b: Bounds): number {
   return hypot0(
-    Math.max(rect.x - b.maxX, 0, b.minX - (rect.x + rect.width)),
-    Math.max(rect.y - b.maxY, 0, b.minY - (rect.y + rect.height)),
+    gapAlong(rect.x, rect.width, b.minX, b.maxX),
+    gapAlong(rect.y, rect.height, b.minY, b.maxY),
   );
 }
