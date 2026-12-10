@@ -1622,4 +1622,99 @@ step "Look" {
       expect(at(['r1z0d', 'r1z1d']).size).toBe(1);
     }
   });
+
+  /** A tier of a DB and its backup, or of Redis and its snapshots: both hold storage. */
+  const storageTier = (id: string, kind: 'data' | 'cache') =>
+    kind === 'data'
+      ? `    group ${id} "Data" {\n      node ${id}1 "DB" [icon: database]\n      node ${id}2 "Backup" [icon: storage]\n    }\n`
+      : `    group ${id} "Cache" {\n      node ${id}1 "Redis" [icon: cache]\n      node ${id}2 "Snapshots" [icon: storage]\n    }\n`;
+  it.each([
+    [
+      // The re-review's diagram (2-2 #1): only the zones of the copy hold tiers.
+      'two regions',
+      (secondFirst: boolean) => {
+        const z1 = `  group r1z0 "Zone 1" {\n    node r1z0w "Web" [icon: server]\n${storageTier('r1z0d', 'data')}${storageTier('r1z0c', 'cache')}  }\n`;
+        const z2 = `  group r1z1 "Zone 2" {\n    node r1z1w "Web" [icon: server]\n${storageTier('r1z1c', 'cache')}  }\n`;
+        return `group r0 "Region A" {
+  group r0z1 "Zone 2" {
+    node r0z1w "Web" [icon: server]
+  }
+  group r0z0 like r0z1 "Zone 1" {
+    node r0z0w "Web" [icon: server]
+  }
+}
+group r1 like r0 "Region B" {
+${secondFirst ? z2 + z1 : z1 + z2}}
+step "Look" {
+  focus r0z0w
+}
+`;
+      },
+      ['r1z0c', 'r1z1c'],
+    ],
+    [
+      // The same in the shape of the specification's Tokyo and Osaka, with lines.
+      'Tokyo and Osaka',
+      (secondFirst: boolean) => {
+        const a = `  group o_a "AZ a" [border: dashed] {\n    node o_a_web "Web" [icon: server]\n${storageTier('o_a_cache', 'cache')}  }\n`;
+        const c = `  group o_c "AZ c" [border: dashed] {\n    node o_c_web "Web" [icon: server]\n${storageTier('o_c_data', 'data')}${storageTier('o_c_cache', 'cache')}  }\n`;
+        return `title "Two regions"
+node users "Users" [icon: users]
+group tokyo "Tokyo" {
+  group t_a "AZ a" [border: dashed] {
+    node t_a_web "Web" [icon: server]
+  }
+  group t_c like t_a "AZ c" [border: dashed] {
+    node t_c_web "Web" [icon: server]
+  }
+}
+group osaka like tokyo "Osaka" {
+${secondFirst ? c + a : a + c}}
+step "Requests" {
+  animate users --> t_a_web : "GET /"
+  animate users --> o_a_web : "GET /"
+  animate users --> o_c_web : "GET /"
+}
+step "Osaka data" {
+  animate o_a_web --> o_a_cache1 : "GET"
+  animate o_c_web --> o_c_data1 : "SELECT"
+  animate o_c_web --> o_c_cache1 : "GET"
+}
+`;
+      },
+      ['o_a_cache', 'o_c_cache'],
+    ],
+  ])(
+    'makes the tiers of the zones of a copy one by contents, whichever is written first: %s',
+    (_, write, caches) => {
+      // In the copy, one zone holds a Data tier and a Cache tier, the other a Cache tier; the zones
+      // of the original hold none. The places the original's zones keep were made one first come:
+      // with the zone of the Cache tier alone written first, its Cache took the Data tier's, and
+      // every zone stood 1324 units wide instead of 688, the Cache tiers out of line.
+      const drawn = (dsl: string) => {
+        const { document, diagnostics } = parse(dsl);
+        expect(diagnostics).toEqual([]);
+        return { document, layout: computeLayout(document) };
+      };
+      const asNamed = drawn(write(false));
+      const other = drawn(write(true));
+      const sizes = (layout: Layout) =>
+        Object.fromEntries(
+          Object.entries(layout.groups).map(([id, r]) => [id, [r.width, r.height] as const]),
+        );
+      expect(sizes(asNamed.layout)).toEqual(sizes(other.layout));
+      for (const { document, layout } of [asNamed, other]) {
+        const zoneOf = new Map(document.groups.map((g) => [g.id, g.parentId as string]));
+        const at = new Set(
+          caches.map((id) => {
+            const r = layout.groups[id] as Layout['groups'][string];
+            const z = layout.groups[zoneOf.get(id) as string] as Layout['groups'][string];
+            return `${r.x - z.x},${r.y - z.y}`;
+          }),
+        );
+        expect(at.size).toBe(1);
+        expect(likeBroken(document, layout)).toEqual(NONE);
+      }
+    },
+  );
 });
