@@ -1478,12 +1478,19 @@ function routeDiagram(
   );
   const loopRoom =
     loopNodes.size > 0 ? loopAreas(loopNodes, nodes, endpointIndex, groupRectById, loops) : [];
-  // Reserve space above self-loops when any step attaches a static label to that loop.
+  // Room kept for the labels of loops, where their loops write them: a node's longest `static`
+  // label, and the label a group's loop was placed for (`groupLoops`), an `animate` one too.
   const loopLabels: Rect[] = [];
   for (const [id, longest] of meta.ll) {
     const node = nodes[endpointIndex.get(id) ?? -1];
-    const curve = node ? selfLoop(stationRect(node.rect, node.icon), 0) : loops.get(id);
-    if (curve) loopLabels.push(edgeLabelArea(longest, loopLabelSpot(curve)));
+    if (!node) continue;
+    loopLabels.push(
+      edgeLabelArea(longest, loopLabelSpot(selfLoop(stationRect(node.rect, node.icon), 0))),
+    );
+  }
+  for (const [id, curve] of loops) {
+    const label = meta.la.get(id);
+    if (label) loopLabels.push(edgeLabelArea(label, loopLabelSpot(curve)));
   }
 
   const routeNodes = [

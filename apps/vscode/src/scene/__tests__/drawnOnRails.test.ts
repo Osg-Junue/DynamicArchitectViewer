@@ -925,4 +925,71 @@ step "Step 2" {
       }
     }
   });
+
+  it.each([
+    ['animate', 'animate'],
+    ['static', 'static'],
+  ])('keeps other rails off the label it is placed for: %s', (_, kind) => {
+    // The loops of two tiers side by side in a platform. The loop of the web tier was placed for
+    // its label, written with `animate`, but the router kept room only for the labels written with
+    // `static`, and the rail from the BFF to Postgres ran through "warm caches" with the labels
+    // shown. Rectangles as laid out then.
+    const doc = parse(`group platform "Platform" {
+  group web "Web tier" {
+    node fe "Frontend" [icon: browser]
+    node bff "BFF" [icon: server]
+  }
+  group jobs "Batch tier" {
+    node sched "Scheduler" [icon: function]
+    node worker "Worker" [icon: container]
+  }
+}
+group data "Data" {
+  node pg "Postgres" [icon: database]
+}
+step "Serve" {
+  animate fe --> bff : "render"
+  animate bff --> pg : "query"
+}
+step "Housekeeping" {
+  ${kind} web --> web : "warm caches"
+  ${kind} jobs --> jobs : "retry failed jobs"
+  animate worker --> pg : "write"
+}
+`).document;
+    const at = (x: number, y: number, width = 176, height = 118): Rect => ({ x, y, width, height });
+    const layout: Layout = {
+      groups: {
+        platform: at(40, 40, 692, 380),
+        web: at(56, 104, 420, 168),
+        jobs: at(508, 104, 208, 300),
+        data: at(764, 104, 208, 168),
+      },
+      nodes: {
+        fe: at(72, 138),
+        bff: at(284, 138),
+        worker: at(524, 138),
+        sched: at(524, 270),
+        pg: at(780, 138),
+      },
+    };
+    let shown = 0;
+    for (const step of [null, 0, 1]) {
+      const edges = resolveView(doc, layout, step, { showLabels: true }).edges;
+      for (const loop of edges) {
+        if (loop.from !== loop.to || !loop.label || !loop.labelAt) continue;
+        shown++;
+        const area = edgeLabelArea(loop.label, loop.labelAt);
+        for (const e of edges) {
+          if (!('points' in e.path)) continue;
+          const points = e.path.points;
+          const over = points
+            .slice(1)
+            .some((p, i) => segmentIntersectsRect(points[i] as Point, p, area));
+          expect(over, `${step}: ${e.from} to ${e.to} over "${loop.label}"`).toBe(false);
+        }
+      }
+    }
+    expect(shown).toBeGreaterThan(0);
+  });
 });
