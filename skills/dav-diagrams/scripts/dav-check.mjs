@@ -9726,7 +9726,11 @@ function Bs(e, t, n, r) {
 	for (let e of r) i.push([e, Rs]);
 	for (let e of n) i.push([e.rect, Ls]);
 	i.push([Yo(i.map((e) => e[0]), zs, 0), 0]);
-	let a = (e) => e.fx + e.st[0].o, o = (e) => [Math.min(...e.st.map((e) => e.lo + (e.a0?.o ?? 0))), Math.max(...e.st.map((e) => e.hi + (e.a1?.o ?? 0)))], s = (e) => !e.st.some((e) => e.pt), c = (e) => e.st[0].e?.style;
+	let a = (e) => e.fx + e.st[0].o, o = (e) => [Math.min(...e.st.map((e) => e.lo + (e.a0?.o ?? 0))), Math.max(...e.st.map((e) => e.hi + (e.a1?.o ?? 0)))], s = (e) => !e.st.some((e) => e.pt), c = (e) => e.st[0].e?.style, l = (e, t) => e.st.some((e) => e.a0 !== void 0 && Math.abs(e.lo + e.a0.o - t) <= .5 || e.a1 !== void 0 && Math.abs(e.hi + e.a1.o - t) <= .5), u = (e, t, n) => {
+		if (n >= As) return !0;
+		let r = Math.max(e.span[0], t.span[0]), i = r + n;
+		return n > 0 && l(e.item, r) && l(t.item, r) && l(e.item, i) && l(t.item, i);
+	};
 	for (let n of [!1, !0]) {
 		let r = Ds(e, n).map((e) => ({
 			item: e,
@@ -9734,60 +9738,60 @@ function Bs(e, t, n, r) {
 		})).sort((e, t) => a(e.item) - a(t.item)), l = e.flatMap((e) => e.up === n ? [] : e.st.map((t) => ({
 			t,
 			pos: e.fx + t.o
-		}))), u = ({ item: e, span: [o, s] }, c) => {
-			let u = a(e), d = (e) => c * (e - u), f = Infinity;
+		}))), d = (e, o) => {
+			let { item: s, span: [c, d] } = e, f = a(s), p = (e) => o * (e - f), m = Infinity;
 			for (let [e, t] of i) {
 				let r = n ? e.y : e.x;
-				if (r + (n ? e.height : e.width) < o - t || r > s + t) continue;
-				let i = d(n ? e.x : e.y), a = d(n ? e.x + e.width : e.y + e.height), c = Math.min(i, a) < 0 ? Math.max(i, a) : Math.min(i, a);
-				c >= 0 && (f = Math.min(f, c - t));
+				if (r + (n ? e.height : e.width) < c - t || r > d + t) continue;
+				let i = p(n ? e.x : e.y), a = p(n ? e.x + e.width : e.y + e.height), o = Math.min(i, a) < 0 ? Math.max(i, a) : Math.min(i, a);
+				o >= 0 && (m = Math.min(m, o - t));
 			}
-			for (let r of e.st) for (let e of [r.a0, r.a1]) {
-				if (!e?.pt || !r.e) continue;
-				let i = e === r.a0 == (r.td === 1), a = (e === r.a0 ? r.lo : r.hi) + e.o, o = e.a0 === r ? e.hi : e.lo, s = Vs(n ? {
+			for (let e of s.st) for (let r of [e.a0, e.a1]) {
+				if (!r?.pt || !e.e) continue;
+				let i = r === e.a0 == (e.td === 1), a = (r === e.a0 ? e.lo : e.hi) + r.o, o = r.a0 === e ? r.hi : r.lo, s = Vs(n ? {
 					x: o,
 					y: a
 				} : {
 					x: a,
 					y: o
 				}, n ? {
-					x: u,
+					x: f,
 					y: a
 				} : {
 					x: a,
-					y: u
-				}, t[i ? r.e.from : r.e.to]), c = d(n ? s.x : s.y), l = i && !r.e.bothWays ? Ps : Fs;
-				c > 0 && (f = Math.min(f, c - l));
+					y: f
+				}, t[i ? e.e.from : e.e.to]), c = p(n ? s.x : s.y), l = i && !e.e.bothWays ? Ps : Fs;
+				c > 0 && (m = Math.min(m, c - l));
 			}
-			for (let { item: e, span: [t, n] } of r) {
-				let r = d(a(e)), i = Math.min(s, n) - Math.max(o, t);
-				r > .01 && i > 0 && (f = Math.min(f, r - (i >= As ? Ms : Xo)));
+			for (let t of r) {
+				let n = p(a(t.item)), r = Math.min(d, t.span[1]) - Math.max(c, t.span[0]);
+				n > .01 && r > 0 && (m = Math.min(m, n - (u(e, t, r) ? Ms : Xo)));
 			}
 			for (let { t: e, pos: t } of l) {
-				if (t < o - .5 || t > s + .5) continue;
-				let n = d(e.lo + (e.a0?.o ?? 0)), r = d(e.hi + (e.a1?.o ?? 0)), i = Math.max(n, r), a = Math.min(n, r);
-				i > .01 && (f = Math.min(f, (a < .01 ? i : a) - Ps));
+				if (t < c - .5 || t > d + .5) continue;
+				let n = p(e.lo + (e.a0?.o ?? 0)), r = p(e.hi + (e.a1?.o ?? 0)), i = Math.max(n, r), a = Math.min(n, r);
+				i > .01 && (m = Math.min(m, (a < .01 ? i : a) - Ps));
 			}
-			return Math.max(0, f);
-		}, d = [];
+			return Math.max(0, m);
+		}, f = [];
 		r.forEach((e, t) => {
 			for (let n = t + 1; n < r.length; n++) {
 				let t = r[n], i = a(t.item) - a(e.item);
 				if (i >= js) break;
 				let o = Math.min(e.span[1], t.span[1]) - Math.max(e.span[0], t.span[0]);
-				i > .5 && o >= As && (s(e.item) || s(t.item)) && c(e.item) === c(t.item) && !Os(e.item, t.item) && d.push([
+				i > .5 && (s(e.item) || s(t.item)) && c(e.item) === c(t.item) && !Os(e.item, t.item) && u(e, t, o) && f.push([
 					e,
 					t,
 					o
 				]);
 			}
-		}), d.sort((e, t) => t[2] - e[2]);
-		for (let [e, t] of d) {
+		}), f.sort((e, t) => t[2] - e[2]);
+		for (let [e, t] of f) {
 			let [n, r] = a(e.item) <= a(t.item) ? [e, t] : [t, e], i = a(r.item) - a(n.item);
 			if (i >= js) continue;
-			let o = Ms - i, c = s(n.item) ? u(n, -1) : 0, l = s(r.item) ? u(r, 1) : 0, d = Math.min(c, o - Math.min(l, o / 2)), f = Math.min(l, o - d);
-			if (!(i + d + f < Ns)) {
-				for (let e of n.item.st) e.o -= d;
+			let o = Ms - i, c = s(n.item) ? d(n, -1) : 0, l = s(r.item) ? d(r, 1) : 0, u = Math.min(c, o - Math.min(l, o / 2)), f = Math.min(l, o - u);
+			if (!(i + u + f < Ns)) {
+				for (let e of n.item.st) e.o -= u;
 				for (let e of r.item.st) e.o += f;
 			}
 		}
