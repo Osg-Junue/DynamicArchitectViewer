@@ -19,7 +19,9 @@ import {
   BADGE_SIZE,
   fitText,
   NODE_LABEL_SIZE,
+  NODE_LABEL_WRAP_LINE_HEIGHT,
   NODE_SUB_SIZE,
+  nodeTextBaselines,
   textWidth,
   wrapText,
 } from './text';
@@ -1389,18 +1391,11 @@ function stopElement(packet: Packet, phase: number, { x, y }: Point): VElement {
 const ICON_SIZE = 22;
 const WINDOW_BAR = 10;
 const WINDOW_ICON_SIZE = 17;
-const NODE_LABEL_OFFSET = 94;
-const NODE_LABEL_WRAP_OFFSET = 86;
-const NODE_LABEL_WRAP_LINE_HEIGHT = 15;
-
 function nodeLabelMetrics(n: ResolvedNode) {
   const { x, y, width } = n.rect;
   const labelLines = wrapText(n.label, NODE_LABEL_SIZE, width, 2, 'bold');
   const wrapped = labelLines.length > 1;
-  const labelY = y + (wrapped ? NODE_LABEL_WRAP_OFFSET : NODE_LABEL_OFFSET);
-  const subY =
-    y +
-    (wrapped ? NODE_LABEL_WRAP_OFFSET + NODE_LABEL_WRAP_LINE_HEIGHT + 14 : NODE_LABEL_OFFSET + 17);
+  const [labelY, subY] = nodeTextBaselines(y, wrapped);
   return { cx: x + width / 2, labelLines, wrapped, labelY, subY };
 }
 

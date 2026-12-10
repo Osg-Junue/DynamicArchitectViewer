@@ -423,8 +423,6 @@ const HEAD_BASE = 11.2;
 const HEAD_HALF_WIDTH = 7;
 /** Half the width of a rail (`RAIL_WIDTH`). */
 const RAIL_HALF_WIDTH = 1.5;
-/** Kept between an edge label and an arrowhead, as from a rail (`placeLabels`). */
-const LABEL_HEAD_CLEARANCE = 2;
 
 /**
  * Where a badge moved aside stands: on the right of its station or on the left, with its inner edge
@@ -508,15 +506,15 @@ function boxAround(corners: readonly Point[], clear: number): Rect {
   return { x, y, width: Math.max(...xs) + clear - x, height: Math.max(...ys) + clear - y };
 }
 
-/** The room of each arrowhead of some rails as drawn, with `LABEL_HEAD_CLEARANCE` round it. */
-function headRooms(edges: readonly ResolvedEdge[]): Rect[] {
+/** The box of each arrowhead of some rails as drawn. */
+function headBoxes(edges: readonly ResolvedEdge[]): Rect[] {
   return edges.flatMap(({ path, direction }) => {
     if (!('points' in path)) return [];
     const p = path.points;
     const ends = [[p[p.length - 2], p[p.length - 1]]];
     if (direction === 'bidirectional') ends.push([p[1], p[0]]);
     return ends.flatMap(([prev, end]) =>
-      prev && end ? [boxAround(headCorners(prev, end), LABEL_HEAD_CLEARANCE)] : [],
+      prev && end ? [boxAround(headCorners(prev, end), 0)] : [],
     );
   });
 }
@@ -866,7 +864,7 @@ export function resolveView(
       edges,
       nodes,
       stops.map((s) => s.at),
-      headRooms(seen),
+      headBoxes(seen),
     );
   }
   for (const [e, path] of drawn) e.path = path;

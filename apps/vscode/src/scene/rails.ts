@@ -38,7 +38,9 @@ import {
   BADGE_SIZE,
   fitText,
   NODE_LABEL_SIZE,
+  NODE_LABEL_WRAP_LINE_HEIGHT,
   NODE_SUB_SIZE,
+  nodeTextBaselines,
   textWidth,
   wrapText,
 } from './text';
@@ -269,8 +271,16 @@ interface StoredRail {
 interface Routed {
   rails: Map<string, StoredRail>;
   sw?: Rect[];
+  /** What is drawn of the zone names and labels of loops of `sw` (`placeLabels`). */
+  sd?: Rect[];
   gb?: Array<{ a: Point; b: Point }>;
-  le?: { n: readonly ResolvedNode[]; g: ReadonlyArray<{ id: string; rect: Rect }>; w: Rect[] };
+  le?: {
+    n: readonly ResolvedNode[];
+    g: ReadonlyArray<{ id: string; rect: Rect }>;
+    w: Rect[];
+    /** What is drawn of the zone names and of the labels of loops among `w`. */
+    d: Rect[];
+  };
   groupRects: Map<string, Rect>;
   loopNodes: Set<string>;
   /** The loop of each group that has one (`groupLoops`). */
@@ -385,6 +395,46 @@ export function nodeBody(node: ResolvedNode): Rect[] {
   ];
 }
 
+/** How much of an em of text its glyphs take above the baseline; the rest is below it. */
+const GLYPH_ASCENT = 0.8;
+
+/** The glyphs of an edge's label in the room it takes (`edgeLabelArea`), less the margin. */
+function labelInk(area: Rect): Rect {
+  return {
+    x: area.x + 2,
+    y: area.y + EDGE_LABEL_FONT_SIZE * (1 - GLYPH_ASCENT),
+    width: area.width - 4,
+    height: EDGE_LABEL_FONT_SIZE,
+  };
+}
+
+/** The glyphs of an edge's label written at `spot`. */
+export const edgeLabelInk = (label: string, spot: EdgeLabelSpot): Rect =>
+  labelInk(edgeLabelArea(label, spot));
+
+/** What is drawn of a node (`build.ts`): its station, the lines of its label, and its `sub`. */
+export function nodeInk(node: ResolvedNode): Rect[] {
+  const { x, y, width } = node.rect;
+  const { labelW, subW, wrapped } = wrapNodeLabelMetrics(node);
+  const [labelY, subY] = nodeTextBaselines(y, wrapped);
+  const sub = Math.min(subW, width);
+  return [
+    stationRect(node.rect, node.icon),
+    {
+      x: x + (width - labelW) / 2,
+      y: labelY - NODE_LABEL_SIZE * GLYPH_ASCENT,
+      width: labelW,
+      height: NODE_LABEL_SIZE + (wrapped ? NODE_LABEL_WRAP_LINE_HEIGHT : 0),
+    },
+    {
+      x: x + (width - sub) / 2,
+      y: subY - NODE_SUB_SIZE * GLYPH_ASCENT,
+      width: sub,
+      height: NODE_SUB_SIZE,
+    },
+  ].filter((r) => r.width > 0);
+}
+
 export interface RailEndpoint {
   id: string;
   rect: Rect;
@@ -435,6 +485,20 @@ export function zoneNameArea(label: string, zone: Rect, hasIcon = false): Rect {
     height: ZONE_LABEL.size + 10 + (lineCount - 1) * ZONE_LABEL.lineHeight,
   };
 }
+
+/** What is drawn of a zone's name, its icon and its lines, in its room (`zoneNameArea`). */
+function nameInk(area: Rect): Rect {
+  return {
+    x: area.x + 4,
+    y: area.y + 2 + ZONE_LABEL.size * (1 - GLYPH_ASCENT),
+    width: area.width - 8,
+    height: area.height - 10,
+  };
+}
+
+/** What is drawn of the name of a zone. */
+export const zoneNameInk = (label: string, zone: Rect, hasIcon = false): Rect =>
+  nameInk(zoneNameArea(label, zone, hasIcon));
 
 const zoneNamesCache = new WeakMap<Layout['groups'], { d: DavDocument; r: Rect[] }>();
 
@@ -542,6 +606,15 @@ const CLOSER_FOREIGN_RAIL_PENALTY = 160;
 /** Penalty when a foreign parallel rail on the far side is nearly as close as this rail. */
 const AMBIGUOUS_FOREIGN_RAIL_PENALTY = 60;
 const AMBIGUOUS_RAIL_MARGIN = 4;
+/**
+ * A label's glyphs over each thing drawn (`drawn`): a station, the text of a node, a zone's name
+ * or another label, a badge, an arrowhead. It outweighs every line the label could cross instead,
+ * as text over text cannot be read, and a line passes behind the outline of a label's text. The
+ * room kept round them (`solid`, another label's box) costs 300 and 200 each, drawn on or not.
+ */
+const LABEL_OVER_DRAWN = 30000;
+/** Kept between an edge label and an arrowhead, as from a rail. */
+const LABEL_HEAD_CLEARANCE = 2;
 /** Shares of a stretch at which its label is tried, the middle first. */
 const LABEL_SHARES = [0.5, 0.35, 0.65, 0.2, 0.8, 0.27, 0.73, 0.12, 0.88, 0.42, 0.58];
 
@@ -934,11 +1007,13 @@ function parallelForeignPenalty(
  * Finds each label a place beside its own rail: on the longest stretch that no other rail runs
  * beside and that is long enough for it, clear of every node, zone name, other label and rail.
  * Most-constrained (shortest) rails are placed first. A label with no free place takes the one
- * that covers the least.
+ * that covers the least, its glyphs over nothing drawn (`LABEL_OVER_DRAWN`) wherever a place
+ * allows it.
  */
 function placeLabels(
   edges: ReadonlyArray<{ label: string; rail: Route; shared: readonly boolean[] } | undefined>,
   solid: readonly Rect[],
+  drawn: readonly Rect[],
   rails: readonly Route[],
   groupBorders: ReadonlyArray<{ a: Point; b: Point }> = [],
   stopPoints: readonly Point[] = [],
@@ -970,6 +1045,8 @@ function placeLabels(
     .map((entry) => entry.i);
 
   const taken: Rect[] = [];
+  /** What is drawn, the glyphs of the labels placed so far too. */
+  const inks = [...drawn];
   const height = EDGE_LABEL_FONT_SIZE * 1.2;
   const result: Array<EdgeLabelSpot | undefined> = Array(edges.length).fill(undefined);
 
@@ -1025,6 +1102,13 @@ function placeLabels(
       for (const o of taken) {
         if (rectOverlaps(box, o)) {
           cost += 200;
+          if (cost >= bestCost) return;
+        }
+      }
+      const ink = labelInk(box);
+      for (const o of inks) {
+        if (rectOverlaps(ink, o)) {
+          cost += LABEL_OVER_DRAWN;
           if (cost >= bestCost) return;
         }
       }
@@ -1179,6 +1263,7 @@ function placeLabels(
     }
     if (!best) continue;
     taken.push(best.box);
+    inks.push(labelInk(best.box));
     result[edgeIdx] = best.spot;
   }
   return result;
@@ -1478,12 +1563,19 @@ function routeDiagram(
   );
   const loopRoom =
     loopNodes.size > 0 ? loopAreas(loopNodes, nodes, endpointIndex, groupRectById, loops) : [];
-  // Reserve space above self-loops when any step attaches a static label to that loop.
+  // Room kept for the labels of loops, where their loops write them: a node's longest `static`
+  // label, and the label a group's loop was placed for (`groupLoops`), an `animate` one too.
   const loopLabels: Rect[] = [];
   for (const [id, longest] of meta.ll) {
     const node = nodes[endpointIndex.get(id) ?? -1];
-    const curve = node ? selfLoop(stationRect(node.rect, node.icon), 0) : loops.get(id);
-    if (curve) loopLabels.push(edgeLabelArea(longest, loopLabelSpot(curve)));
+    if (!node) continue;
+    loopLabels.push(
+      edgeLabelArea(longest, loopLabelSpot(selfLoop(stationRect(node.rect, node.icon), 0))),
+    );
+  }
+  for (const [id, curve] of loops) {
+    const label = meta.la.get(id);
+    if (label) loopLabels.push(edgeLabelArea(label, loopLabelSpot(curve)));
   }
 
   const routeNodes = [
@@ -1577,7 +1669,12 @@ function routeDiagram(
   }
   return {
     rails,
-    le: { n: nodes, g: groups, w: routeWalls },
+    le: {
+      n: nodes,
+      g: groups,
+      w: routeWalls,
+      d: [...names.map(nameInk), ...loopLabels.map(labelInk)],
+    },
     groupRects: groupRectById,
     loopNodes,
     groupLoops: loops,
@@ -1687,7 +1784,7 @@ export class RailRouter {
 
   /**
    * Places labels for any labeled edges in the given view, avoiding rendered stop markers and the
-   * room of the arrowheads as drawn (`heads`).
+   * arrowheads as drawn (`heads`, the box of each).
    */
   attachLabels(
     edges: ResolvedEdge[],
@@ -1699,6 +1796,7 @@ export class RailRouter {
     const nodeById = new Map(nodes.map((n) => [n.id, n]));
     const stepRails: Route[] = [];
     const extra: Rect[] = [];
+    const extraDrawn: Rect[] = [];
     const labelInputs: Array<
       { label: string; rail: Route; shared: readonly boolean[] } | undefined
     > = edges.map((e) => {
@@ -1710,7 +1808,9 @@ export class RailRouter {
             : this.#routed.groupLoops.get(e.from);
           if (curve) {
             e.labelAt = loopLabelSpot(curve);
-            extra.push(edgeLabelArea(e.label, e.labelAt));
+            const room = edgeLabelArea(e.label, e.labelAt);
+            extra.push(room);
+            extraDrawn.push(labelInk(room));
           }
         }
         return undefined;
@@ -1728,8 +1828,9 @@ export class RailRouter {
     });
 
     if (!this.#routed.sw && this.#routed.le) {
-      const { n, g, w } = this.#routed.le;
+      const { n, g, w, d } = this.#routed.le;
       this.#routed.sw = [...n.flatMap(nodeBody), ...w];
+      this.#routed.sd = d;
       this.#routed.gb = g.flatMap(({ rect: { x, y, width, height } }) => {
         const [tl, tr, br, bl] = [
           { x, y },
@@ -1746,14 +1847,24 @@ export class RailRouter {
       });
       delete this.#routed.le;
     }
+    // What is drawn of the nodes shown. A badge is drawn on the whole of its room; an arrowhead
+    // keeps a little room round it.
     for (const n of nodes) {
-      if (n.visible && n.badge) extra.push(...badgeArea(n));
+      if (!n.visible) continue;
+      extraDrawn.push(...nodeInk(n));
+      const badge = badgeArea(n);
+      extra.push(...badge);
+      extraDrawn.push(...badge);
     }
-    extra.push(...heads);
+    for (const h of heads) {
+      extra.push(expandRect(h, LABEL_HEAD_CLEARANCE));
+      extraDrawn.push(h);
+    }
     const baseSolid = this.#routed.sw ?? [];
     const spots = placeLabels(
       labelInputs,
       extra.length > 0 ? [...baseSolid, ...extra] : baseSolid,
+      [...(this.#routed.sd ?? []), ...extraDrawn],
       stepRails,
       this.#routed.gb ?? [],
       stopPoints,
