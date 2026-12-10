@@ -4,6 +4,8 @@ import { expandRect, type Point, pointAt, type Rail, railBox, railLength } from 
 import {
   type Bounds,
   boundsOfPoints,
+  gapAlong,
+  hypot0,
   nearestRun,
   type Runs,
   reach,
@@ -102,8 +104,6 @@ const SAMPLE_SPACING = 10;
 /** Callouts of one phase whose edges are this close are set level, if that costs this little. */
 const LEVEL_REACH = 30;
 const LEVEL_COST = 14;
-/** Grid bucket width for spatial pre-filtering of rail samples. */
-export const CELL = 64;
 
 interface Sampled {
   points: Point[];
@@ -150,17 +150,22 @@ function respectsZone(rect: Rect, zone: Rect): boolean {
   );
 }
 
-export const cellKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + cy + 32768;
-
-export function sampleInRect(grid: Map<number, Point[]>, rect: Rect): boolean {
+/**
+ * Whether a sample of one of `rails` lies inside `rect`, its edges not counted. A rail whose bounds
+ * keep off the rectangle has none there; the others are looked at sample by sample. (It was asked
+ * of a grid of the samples of every rail, made for each phase: few places ask it, as those of the
+ * scan are told by `buildBlockedMask`.)
+ */
+export function sampleInRect(
+  rails: readonly { points: readonly Point[]; bounds: Bounds }[],
+  rect: Rect,
+): boolean {
   const pr = rect.x + rect.width;
   const pb = rect.y + rect.height;
-  const x1 = Math.floor(pr / CELL);
-  const y1 = Math.floor(pb / CELL);
-  for (let cx = Math.floor(rect.x / CELL); cx <= x1; cx++) {
-    for (let cy = Math.floor(rect.y / CELL); cy <= y1; cy++) {
-      const list = grid.get(cellKey(cx, cy));
-      if (list?.some((p) => p.x > rect.x && p.x < pr && p.y > rect.y && p.y < pb)) return true;
+  for (const { points, bounds: b } of rails) {
+    if (b.maxX <= rect.x || b.minX >= pr || b.maxY <= rect.y || b.minY >= pb) continue;
+    for (const p of points) {
+      if (p.x > rect.x && p.x < pr && p.y > rect.y && p.y < pb) return true;
     }
   }
   return false;
@@ -279,6 +284,15 @@ function siftDown(heap: Candidate[], i0: number): void {
   heap[i] = item;
 }
 
+/**
+ * What a place's distance from the middle of its rail adds to its distance from the rail: from that
+ * distance (`reach(rect, middle)`), and from how far the place's own middle lies from it (`dx`,
+ * `dy`), next to nothing (`fromMiddle`, and the scan, which works the two out a row at a time).
+ */
+function middleCost(toMiddle: number, dx: number, dy: number): number {
+  return toMiddle * MIDDLE_WEIGHT + Math.hypot(dx, dy) * CENTER_WEIGHT;
+}
+
 export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurroundings): void {
   for (const packet of phase) delete packet.calloutAt;
   const { closed, cells, zones, dimmedBodies = [] } = around;
@@ -291,15 +305,6 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     .sort((a, b) => a.own.points.length - b.own.points.length || a.index - b.index);
   if (entries.length === 0) return;
   const rails = [...new Set(around.rails.map(sampledOf))];
-  const sampleGrid = new Map<number, Point[]>();
-  for (const s of rails) {
-    for (const p of s.points) {
-      const k = cellKey(Math.floor(p.x / CELL), Math.floor(p.y / CELL));
-      const list = sampleGrid.get(k);
-      if (list) list.push(p);
-      else sampleGrid.set(k, [p]);
-    }
-  }
   const taken: Rect[] = [];
 
   for (const { packet, size, own } of entries) {
@@ -332,7 +337,7 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
         if (closed.some((area) => rectOverlaps(rect, area))) return undefined;
         const spaced = expandRect(rect, CALLOUT_CLEARANCE);
         if (taken.some((other) => rectOverlaps(spaced, other))) return undefined;
-        if (sampleInRect(sampleGrid, expandRect(rect, RAIL_CLEARANCE))) return undefined;
+        if (sampleInRect(rails, expandRect(rect, RAIL_CLEARANCE))) return undefined;
       }
       const mine = known ?? nearestRun(rect, ownRuns);
       if (mine < OWN_RAIL_GAP) return undefined;
@@ -344,9 +349,11 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
     };
     /** What a place's distance from the middle of the rail adds to its distance from the rail. */
     const fromMiddle = (rect: Rect): number =>
-      reach(rect, middle) * MIDDLE_WEIGHT +
-      Math.hypot(rect.x + rect.width / 2 - middle.x, rect.y + rect.height / 2 - middle.y) *
-        CENTER_WEIGHT;
+      middleCost(
+        reach(rect, middle),
+        rect.x + rect.width / 2 - middle.x,
+        rect.y + rect.height / 2 - middle.y,
+      );
     /** How good a place is given `base = nearestRun(rect, ownRuns) + fromMiddle(rect)`. */
     const costFrom = (rect: Rect, base: number): number =>
       base +
@@ -372,8 +379,13 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
      */
     let searched = 0;
     for (const limit of SEARCH_REACHES) {
-      // A place no nearer than the best one costs is no better, whatever else it costs.
-      let within = best ? Math.min(limit, best.cost) : limit;
+      // A place no nearer than the best one costs is no better, whatever else it costs. Nor is one
+      // whose distance and what it pays for the middle of the rail (`base`) come to more than the
+      // best costs, or a free place of the scan (below): `costCap`, the lower of the two. Such a
+      // place is never taken off the heap before a place at least as good, after which the search
+      // stops; it is not worked out, nor pushed.
+      let costCap = best ? best.cost : Number.POSITIVE_INFINITY;
+      let within = Math.min(limit, costCap);
       const box = expandRect(railBox(packet.path), limit);
       const heap: Candidate[] = [];
       let xs = lattice(box.x - size.width, box.x + box.width);
@@ -398,29 +410,76 @@ export function placePhaseCallouts(phase: readonly Packet[], around: CalloutSurr
           const rect = { x: px, y: py, width: size.width, height: size.height };
           const gap = nearestRun(rect, ownRuns, within + 1);
           if (gap >= OWN_RAIL_GAP && gap <= within && freedom(rect, gap) === 'apart') {
-            within = Math.min(within, costFrom(rect, gap + fromMiddle(rect)));
+            const seedCost = costFrom(rect, gap + fromMiddle(rect));
+            if (seedCost < costCap) costCap = seedCost;
+            if (seedCost < within) within = seedCost;
           }
         }
       }
-      // A row or a column of places that far from the bounds of the rail's samples is further.
+      // No place pushed is nearer its rail than `minGap`: one whose gap is under OWN_RAIL_GAP, or
+      // not beyond the reach searched before, is passed over.
+      const minGap = Math.max(OWN_RAIL_GAP, searched);
+      const hasCap = costCap < Number.POSITIVE_INFINITY;
+      // A row or a column of places further than `within` from the bounds of the rail's samples
+      // is further from the rail. One further than `midSpan` from its middle pays more than
+      // `costCap - minGap` for it, as `reach` is no less than its part along either axis. The 1e-6
+      // is above the rounding of either side: no row holding a place that could win is dropped.
+      const midSpan = hasCap ? (costCap - minGap) / MIDDLE_WEIGHT + 1e-6 : Number.POSITIVE_INFINITY;
+      const w = size.width;
+      const h = size.height;
       const b = ownBounds;
-      ys = ys.filter((y) => Math.max(y - b.maxY, 0, b.minY - (y + size.height)) <= within);
-      xs = xs.filter((x) => Math.max(x - b.maxX, 0, b.minX - (x + size.width)) <= within);
+      const mx = middle.x;
+      const my = middle.y;
+      ys = ys.filter(
+        (y) => gapAlong(y, h, b.minY, b.maxY) <= within && gapAlong(y, h, my, my) <= midSpan,
+      );
+      xs = xs.filter(
+        (x) => gapAlong(x, w, b.minX, b.maxX) <= within && gapAlong(x, w, mx, mx) <= midSpan,
+      );
       const tooFar = (gap: number): boolean =>
         gap > within || (best !== undefined && gap >= best.cost);
       const stride = xs.length + 1;
       const mask = buildBlockedMask(xs, ys, size, closed, taken, rails);
+      const halfW = w / 2;
       for (let r = 0; r < ys.length; r++) {
         const y = ys[r] as number;
+        const rowOff = r * stride;
+        // What `reachBounds(rect, ownBounds)` and `fromMiddle(rect)` take along y, for the row.
+        const dyB = gapAlong(y, h, b.minY, b.maxY);
+        const dyMid = gapAlong(y, h, my, my);
+        const dyMiddle = y + h / 2 - my;
         for (let c = 0; c < xs.length; c++) {
-          if ((mask[r * stride + c] as number) > 0) continue;
+          if ((mask[rowOff + c] as number) > 0) continue;
           const x = xs[c] as number;
-          const rect = { x, y, width: size.width, height: size.height };
-          // No nearer the rail than to the bounds of its samples, which is quicker to tell.
-          if (tooFar(reachBounds(rect, ownBounds))) continue;
-          const gap = nearestRun(rect, ownRuns, within + 1);
+          // No nearer the rail than to the bounds of its samples, which is quicker to tell:
+          // `reachBounds(rect, ownBounds)`, as `nearestRun` the gap, before the place is made.
+          const toBounds = hypot0(gapAlong(x, w, b.minX, b.maxX), dyB);
+          if (tooFar(toBounds)) continue;
+          // `fromMiddle(rect)`, worked out the same way.
+          const toMiddle = middleCost(
+            hypot0(gapAlong(x, w, mx, mx), dyMid),
+            x + halfW - mx,
+            dyMiddle,
+          );
+          // No gap is less than `toBounds` or `minGap`, so no `base` less than this. A margin of
+          // 1e-9 is only kept on the safe side: places a hair above `costCap` are pushed.
+          if (hasCap) {
+            const least = Math.max(toBounds, minGap) + toMiddle;
+            if (least > costCap + 1e-9 || (best !== undefined && least >= best.cost)) continue;
+          }
+          const rect = { x, y, width: w, height: h };
+          // `nearestRun` is exact under its ceiling and gives the ceiling at or above it. Set 1e-6
+          // (more than any rounding here) above the lesser of `within` and the gap that makes
+          // `base` `costCap`, a gap cut there is passed over below as the whole gap would be:
+          // beyond `within`, or with a `base` above `costCap`. Without a cap, `within + 1`.
+          const ceiling = hasCap ? Math.min(within, costCap - toMiddle) + 1e-6 : within + 1;
+          const gap = nearestRun(rect, ownRuns, ceiling);
           if (gap < OWN_RAIL_GAP || gap <= searched || tooFar(gap)) continue;
-          heap.push({ rect, base: gap + fromMiddle(rect), gap });
+          const base = gap + toMiddle;
+          if (hasCap && (base > costCap + 1e-9 || (best !== undefined && base >= best.cost))) {
+            continue;
+          }
+          heap.push({ rect, base, gap });
         }
       }
       searched = limit;

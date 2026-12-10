@@ -8,8 +8,6 @@ import { CALLOUT_GAP, measureCalloutsWith } from '../callout';
 import {
   buildBlockedMask,
   CALLOUT_CLEARANCE,
-  CELL,
-  cellKey,
   lattice,
   placePhaseCallouts,
   RAIL_CLEARANCE,
@@ -1024,29 +1022,17 @@ describe('exactness and determinism of accelerated callout placement', () => {
     expect(rectOverlaps(calloutRect(secondBox), firstRect)).toBe(false);
   });
 
-  const makeSampleGrid = (rails: readonly { points: readonly Point[] }[]): Map<number, Point[]> => {
-    const grid = new Map<number, Point[]>();
-    for (const s of rails) {
-      for (const p of s.points) {
-        const k = cellKey(Math.floor(p.x / CELL), Math.floor(p.y / CELL));
-        const list = grid.get(k);
-        if (list) list.push(p);
-        else grid.set(k, [p]);
-      }
-    }
-    return grid;
-  };
-
+  /** What `freedom` rules a place out by, place by place. */
   const referenceBlocked = (
     rect: Rect,
     closed: readonly Rect[],
     taken: readonly Rect[],
-    sampleGrid: Map<number, Point[]>,
+    rails: readonly { points: readonly Point[]; bounds: ReturnType<typeof boundsOfPoints> }[],
   ): boolean => {
     if (closed.some((area) => rectOverlaps(rect, area))) return true;
     const spaced = expandRect(rect, CALLOUT_CLEARANCE);
     if (taken.some((other) => rectOverlaps(spaced, other))) return true;
-    if (sampleInRect(sampleGrid, expandRect(rect, RAIL_CLEARANCE))) return true;
+    if (sampleInRect(rails, expandRect(rect, RAIL_CLEARANCE))) return true;
     return false;
   };
 
@@ -1063,7 +1049,6 @@ describe('exactness and determinism of accelerated callout placement', () => {
     const mask = buildBlockedMask(xs, ys, size, closed, taken, rails);
     const stride = xs.length + 1;
     expect(mask.length, label).toBe((ys.length + 1) * stride);
-    const sampleGrid = makeSampleGrid(rails);
     let blocked = 0;
     let free = 0;
     for (let r = 0; r < ys.length; r++) {
@@ -1073,7 +1058,7 @@ describe('exactness and determinism of accelerated callout placement', () => {
         const count = mask[r * stride + c] as number;
         expect(count, `${label} non-negative at (${c},${r})`).toBeGreaterThanOrEqual(0);
         const rect: Rect = { x, y, width: size.width, height: size.height };
-        const expected = referenceBlocked(rect, closed, taken, sampleGrid);
+        const expected = referenceBlocked(rect, closed, taken, rails);
         expect(count > 0, `${label} mismatch at (${c},${r})=(${x},${y})`).toBe(expected);
         if (expected) blocked++;
         else free++;
@@ -1176,7 +1161,8 @@ describe('exactness and determinism of accelerated callout placement', () => {
         `taken-boundary(${d})`,
       );
 
-      // Rail samples touching RAIL_CLEARANCE edges, lattice outer prefilter bounds, and 64px CELL lines.
+      // Rail samples touching RAIL_CLEARANCE edges, lattice outer prefilter bounds, and the lines of
+      // a 64-unit grid (the samples were once looked up in one).
       const leftBound = xFirst - RAIL_CLEARANCE;
       const rightBound = xLast - RAIL_CLEARANCE + (sz.width + RAIL_CLEARANCE * 2);
       const topBound = yFirst - RAIL_CLEARANCE;
