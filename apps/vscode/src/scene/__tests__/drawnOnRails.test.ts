@@ -8,7 +8,14 @@ import { SAMPLE_TEMPLATES } from '../../samples';
 import { type Point, pointAt, type Rail, segmentIntersectsRect } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
-import { edgeLabelArea, nodeBody, zoneNameArea } from '../rails';
+import {
+  edgeLabelArea,
+  edgeLabelInk,
+  nodeBody,
+  nodeInk,
+  zoneNameArea,
+  zoneNameInk,
+} from '../rails';
 import { findAll, LARGE_DIAGRAMS, readExample, readGallery } from './helpers';
 
 const STOP_RADIUS = 11;
@@ -524,6 +531,38 @@ describe('edge labels', () => {
           }
         }
       }
+    }
+  });
+
+  // The overview with the labels shown, where some labels have no free place. Gallery
+  // h4-streaming-aws (like): "Resolve api-use1 origin" was written over the station of Route 53;
+  // l2-saas-gcp without its 21st step: "OIDC 認可リクエスト" over the name of テナント B の IdP once
+  // the two lines into that node slid apart, and the two labels into SCIM 受付 over each other.
+  // Each took a place over text before one that crosses a line and some frames. What is drawn is
+  // measured, the glyphs of the texts and the stations, not the room kept round them.
+  it.each([
+    ['gallery h4-streaming-aws.like', 'h4-streaming-aws.like.dav'],
+    ['gallery l2-saas-gcp without step 21', 'l2-saas-gcp-without-step-21.dav'],
+  ])('%s: no label is written over a station, a text or another label', (_, file) => {
+    const doc = parse(readGallery(file)).document;
+    const layout = computeLayout(doc);
+    const view = resolveView(doc, layout, null, { showLabels: true });
+    const labels = view.edges.flatMap((e) =>
+      e.label && e.labelAt
+        ? [{ id: `${e.from}>${e.to}`, ink: edgeLabelInk(e.label, e.labelAt) }]
+        : [],
+    );
+    expect(labels.length).toBeGreaterThan(20);
+    const drawn = [
+      ...view.nodes.flatMap((n) => (n.visible ? nodeInk(n).map((r) => ({ of: n.id, r })) : [])),
+      ...view.groups.map((g) => ({ of: g.id, r: zoneNameInk(g.label, g.rect, Boolean(g.icon)) })),
+    ];
+    for (const { id, ink } of labels) {
+      const under = [
+        ...drawn.filter(({ r }) => rectOverlaps(ink, r)).map(({ of }) => of),
+        ...labels.filter((o) => o.id !== id && rectOverlaps(ink, o.ink)).map((o) => o.id),
+      ];
+      expect(under, id).toEqual([]);
     }
   });
 });

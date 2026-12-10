@@ -1,0 +1,441 @@
+title "StreamNova: video streaming on AWS in two regions"
+
+group viewers "Viewers" [color: teal] {
+  node web_app "Web Player" [icon: browser, sub: "React, Shaka Player"]
+  node mobile_app "Mobile App" [icon: mobile, sub: "iOS / Android"]
+  node tv_app "TV App" [icon: device, sub: "Smart TV, Fire TV, Roku"]
+}
+
+group studios "Content Studios" [color: gray, border: dashed] {
+  node studio_masters "Studio Delivery" [icon: building, sub: "IMF masters via Aspera"]
+  node studio_avails "Rights & Avails" [icon: file, sub: "EIDR metadata, windows"]
+}
+
+group edge "AWS Global Edge" [color: orange, icon: cdn] {
+  node cloudfront "CloudFront" [icon: cdn, sub: "API + video CDN"]
+  node waf "AWS WAF" [icon: firewall, sub: "Bot control, rate limits"]
+  node edge_auth "Token Check" [icon: function, sub: "CloudFront Functions"]
+  node route53 "Route 53" [icon: dns, sub: "Latency DNS, health checks"]
+}
+
+group aws "AWS Cloud" [color: yellow, icon: cloud] {
+  group use1 "us-east-1 (primary)" [color: blue, icon: region] {
+    node use1_tailor "MediaTailor" [icon: logic, sub: "Server-side ad insertion"]
+    node use1_origin "Origin Bucket" [icon: storage, sub: "S3, CMAF HLS/DASH"]
+    node use1_cognito "Cognito" [icon: auth, sub: "User pool, JWT issuer"]
+    node use1_kinesis "Event Stream" [icon: stream, sub: "Kinesis Data Streams"]
+    node use1_cw "CloudWatch" [icon: alert, sub: "Metrics, logs, alarms"]
+
+    group media "Media Supply Chain" [color: purple, border: dashed] {
+      node ingest_bucket "Ingest Bucket" [icon: storage, sub: "S3, mezzanine masters"]
+      node ingest_wf "Ingest Workflow" [icon: workflow, sub: "Step Functions"]
+      node media_qc "Auto QC" [icon: container, sub: "Fargate, A/V checks"]
+      node transcode "MediaConvert" [icon: pipeline, sub: "ABR ladder, CMAF"]
+      node key_provider "Key Provider" [icon: key, sub: "SPEKE v2, Lambda"]
+      node metadata_ingest "Metadata Ingest" [icon: function, sub: "Lambda, avails parser"]
+    }
+
+    group use1_vpc "Playback VPC" [color: green, icon: network] {
+      node use1_alb "ALB" [icon: lb, sub: "TLS, path routing", mount: border]
+
+      group use1_svc "Service tier (EKS)" [border: dashed] {
+        node use1_bff "Client API" [icon: api, sub: "GraphQL BFF"]
+        node use1_account "Account Service" [icon: user, sub: "Sign-up, login, profiles"]
+        node use1_billing "Billing Service" [icon: container, sub: "Plans, subscriptions"]
+        node use1_playback "Playback Service" [icon: container, sub: "Play session, tokens"]
+        node use1_catalog "Catalogue Service" [icon: container, sub: "Titles, rights, artwork"]
+        node use1_recs "Recs Service" [icon: ai, sub: "Home rows, ranking"]
+        node use1_license "DRM License" [icon: shield, sub: "Widevine, FairPlay, PR"]
+        node use1_events "Event Collector" [icon: event, sub: "Heartbeats, QoE beacons"]
+      }
+
+      group use1_data "Data tier" [border: dashed] {
+        node use1_users_db "Accounts DB" [icon: database, sub: "Aurora PostgreSQL"]
+        node use1_ent "Entitlements" [icon: nosql, sub: "DynamoDB global table"]
+        node use1_catalog_db "Catalogue DB" [icon: database, sub: "Aurora Global DB writer"]
+        node use1_recs_store "Recs Store" [icon: nosql, sub: "DynamoDB global table"]
+        node use1_keys "Content Keys" [icon: vault, sub: "DynamoDB global, KMS"]
+        node use1_cache "Session Cache" [icon: cache, sub: "ElastiCache Redis"]
+      }
+    }
+  }
+
+  group euw1 like use1 "eu-west-1 (secondary)" [color: blue, icon: region] {
+    node euw1_tailor "MediaTailor" [icon: logic, sub: "Server-side ad insertion"]
+    node euw1_origin "Origin Replica" [icon: storage, sub: "S3, replica bucket"]
+    node euw1_kinesis "Event Stream" [icon: stream, sub: "Kinesis Data Streams"]
+    node euw1_cw "CloudWatch" [icon: alert, sub: "Metrics, logs, alarms"]
+
+    group euw1_vpc "Playback VPC" [color: green, icon: network] {
+      node euw1_alb "ALB" [icon: lb, sub: "TLS, path routing", mount: border]
+
+      group euw1_svc "Service tier (EKS)" [border: dashed] {
+        node euw1_bff "Client API" [icon: api, sub: "GraphQL BFF"]
+        node euw1_playback "Playback Service" [icon: container, sub: "Play session, tokens"]
+        node euw1_catalog "Catalogue Service" [icon: container, sub: "Titles, rights, artwork"]
+        node euw1_recs "Recs Service" [icon: ai, sub: "Home rows, ranking"]
+        node euw1_license "DRM License" [icon: shield, sub: "Widevine, FairPlay, PR"]
+        node euw1_events "Event Collector" [icon: event, sub: "Heartbeats, QoE beacons"]
+      }
+
+      group euw1_data "Data tier" [border: dashed] {
+        node euw1_ent "Entitlements" [icon: nosql, sub: "Global table replica"]
+        node euw1_catalog_db "Catalogue DB" [icon: database, sub: "Aurora Global DB reader"]
+        node euw1_recs_store "Recs Store" [icon: nosql, sub: "Global table replica"]
+        node euw1_keys "Content Keys" [icon: vault, sub: "Global table replica"]
+        node euw1_cache "Session Cache" [icon: cache, sub: "ElastiCache Redis"]
+      }
+    }
+  }
+
+  group data_ml "Data & ML Account" [color: teal, icon: account] {
+    node firehose "Firehose" [icon: pipeline, sub: "Batch to Parquet"]
+    node data_lake "Data Lake" [icon: storage, sub: "S3 + Glue catalog"]
+    node warehouse "Warehouse" [icon: warehouse, sub: "Redshift Serverless"]
+    node bi "BI Dashboards" [icon: sheet, sub: "QuickSight"]
+    node ml_train "Recs Training" [icon: ai, sub: "SageMaker Pipelines"]
+  }
+
+  group shared "Shared Services Account" [color: gray, icon: account] {
+    group cicd "CI/CD" [border: dashed] {
+      node codepipeline "CodePipeline" [icon: pipeline, sub: "Build, test, scan"]
+      node ecr "ECR" [icon: registry, sub: "Container images"]
+      node argocd "Argo CD" [icon: workflow, sub: "GitOps deploys to EKS"]
+    }
+
+    group obs "Observability" [border: dashed] {
+      node grafana "Grafana" [icon: monitor, sub: "Amazon Managed Grafana"]
+      node log_store "Central Logs" [icon: search, sub: "OpenSearch Service"]
+    }
+  }
+}
+
+group ad_partner "Ad Partner" [color: gray, border: dashed] {
+  node ad_server "Ad Decision Server" [icon: external, sub: "VAST 4 / VMAP"]
+}
+
+group payment_partner "Payment Provider" [color: gray, border: dashed] {
+  node stripe "Stripe" [icon: payment, sub: "Billing, cards, webhooks"]
+}
+
+group engineering "Engineering" [color: gray, border: dashed] {
+  node engineers "Engineers" [icon: users, sub: "Platform & app teams"]
+  node github "GitHub" [icon: external, sub: "Repos, pull requests"]
+}
+
+// ---------- S1: sign up and subscribe (US viewer, home region) ----------
+
+step "Sign-up reaches the home region" {
+  desc "A new viewer signs up on the web. CloudFront checks the request with WAF and sends /account/* to us-east-1, where accounts live."
+  animate web_app --> cloudfront : "POST /account/signup" [icon: user, desc: "The browser sends the sign-up form over HTTPS to the nearest edge location"]
+  animate cloudfront <-> waf : "Web ACL check" [icon: shield, desc: "Bot control and rate limits pass; a blocked request would end here with 403"]
+  animate cloudfront <-> route53 : "Resolve api-use1 origin" [desc: "The /account/* behaviour is pinned to the us-east-1 origin name, so DNS returns that region's ALB"]
+  animate cloudfront --> use1_alb : "Forward to API origin" [desc: "The request goes to the regional ALB with the origin-verify header"]
+  animate use1_alb --> use1_bff : "/graphql signUp" [desc: "The ALB routes /graphql and /account/* to the Client API on EKS"]
+}
+
+step "Create the account" {
+  desc "The Client API opens a session and the Account Service creates the user in Cognito and the profile in the accounts database."
+  animate use1_bff <-> use1_cache : "SET session sess_51b" [desc: "A short-lived session is stored in Redis so the next calls skip re-authentication"]
+  animate use1_bff --> use1_account : "signUp mutation" [icon: user, desc: "The BFF hands the sign-up to the Account Service, the only writer of accounts"] {
+    code graphql "Request" ```
+      mutation {
+        signUp(email: "ana@example.com", country: "US") {
+          userId
+        }
+      }
+    ```
+  }
+  animate use1_account <-> use1_cognito : "SignUp, InitiateAuth" [icon: key, desc: "Cognito creates the user and returns ID and access tokens for usr_7f21"]
+  animate use1_account --> use1_users_db : "INSERT profile" [desc: "The profile, country and plan status start as PENDING_PAYMENT"] {
+    code sql ```
+      INSERT INTO profiles (user_id, country, status)
+      VALUES ('usr_7f21', 'US', 'PENDING_PAYMENT');
+    ```
+  }
+}
+
+step "Pay with Stripe" {
+  desc "The Billing Service opens a Stripe checkout; Stripe charges the card and confirms by webhook, so no card data touches StreamNova."
+  state use1_users_db [badge: "PENDING", color: yellow]
+  animate use1_bff --> use1_billing : "subscribe(plan: STANDARD)" [desc: "The viewer picks the Standard plan in the web player"]
+  animate use1_billing <-> stripe : "Create checkout session" [icon: payment, desc: "Stripe returns a hosted checkout URL; the card is entered on Stripe's page"] {
+    code http "Request" ```
+      POST /v1/checkout/sessions
+      Idempotency-Key: usr_7f21-standard
+
+      mode=subscription&customer=cus_P4x
+      &line_items[0][price]=price_standard_us
+    ```
+  }
+  animate stripe ..> use1_billing : "Webhook invoice.paid" [icon: payment, color: green, desc: "After the charge succeeds Stripe calls back; the signature is checked before anything changes"] {
+    code json ```
+      {
+        "type": "invoice.paid",
+        "data": { "object": {
+          "customer": "cus_P4x",
+          "subscription": "sub_88ad" } }
+      }
+    ```
+  }
+}
+
+step "Entitlement granted in both regions" {
+  desc "The paid subscription becomes an entitlement row. The global table copies it to eu-west-1 within about a second."
+  state stripe [badge: "PAID", color: green]
+  animate use1_billing --> use1_ent : "PutItem entitlement" [desc: "Playback checks this row on every play request"] {
+    code json ```
+      { "userId": "usr_7f21", "plan": "STANDARD",
+        "maxStreams": 2, "validUntil": "2026-12-21" }
+    ```
+  }
+  animate use1_ent ..> euw1_ent : "Replicate usr_7f21" [color: teal, desc: "DynamoDB global tables replicate the new row, so eu-west-1 can authorise this viewer too"]
+}
+
+// ---------- S2: browse and play in us-east-1 ----------
+
+step "Open the home screen" {
+  desc "A US viewer opens the TV app. Route 53 latency records send the API request to us-east-1."
+  animate tv_app --> cloudfront : "POST /graphql home" [icon: device, desc: "The TV app asks for the home screen of usr_7f21"]
+  animate cloudfront <-> route53 : "Resolve api-origin" [desc: "Latency-based records answer with the us-east-1 ALB, the closest healthy region"] {
+    code text "DNS answer" ```
+      api-origin.streamnova.example. 60 IN CNAME
+        alb-use1.streamnova.example.
+    ```
+  }
+  animate cloudfront --> use1_alb : "Forward to API origin" [desc: "API responses are not cached; the request goes to the region"]
+  animate use1_alb --> use1_bff : "/graphql" [desc: "The Client API resolves the home query"]
+}
+
+step "Build the home rows" {
+  desc "The Client API asks the Recs Service for personal rows and the Catalogue Service for titles and artwork."
+  animate use1_bff --> use1_recs : "homeRows(usr_7f21)" [desc: "Recommendations decide which rows and titles the viewer sees first"]
+  animate use1_recs <-> use1_recs_store : "GetItem recs" [desc: "Pre-computed recommendations are read in one key lookup"]
+  animate use1_bff --> use1_catalog : "titles(ids)" [desc: "Titles, artwork and rights windows for the recommended IDs"]
+  animate use1_catalog <-> use1_catalog_db : "SELECT titles" [desc: "Only titles whose rights window is open in the US are returned"] {
+    code sql ```
+      SELECT id, name, artwork_url FROM titles
+      WHERE id = ANY($1) AND 'US' = ANY(regions)
+        AND now() BETWEEN window_start AND window_end;
+    ```
+  }
+}
+
+step "Start playback" {
+  desc "The viewer presses play on ttl_4410. The Playback Service checks the entitlement and rights, then returns a session URL and a token."
+  animate use1_bff --> use1_playback : "startPlayback(ttl_4410)" [icon: file, desc: "The BFF asks for a play session for this title and device"]
+  animate use1_playback <-> use1_ent : "GetItem entitlement" [desc: "STANDARD plan, 2 streams allowed, valid: playback may start"]
+  animate use1_playback <-> use1_catalog : "Asset, rights window" [desc: "The asset ID and the rights window confirm the title can play in the US today"]
+  animate use1_playback --> use1_bff : "Session URL + token" [color: green, desc: "The answer goes back to the TV with a MediaTailor session URL and a signed playback token"] {
+    code json ```
+      { "sessionId": "ps_9c03",
+        "manifestUrl": "/v1/session/sn/ttl_4410.m3u8",
+        "playbackToken": "eyJ...", "expiresIn": 21600 }
+    ```
+  }
+}
+
+step "Manifest with ads" {
+  desc "The TV asks CloudFront for the manifest. MediaTailor reads the content manifest and asks the ad server which ads to stitch in."
+  animate cloudfront --> use1_tailor : "GET ttl_4410.m3u8" [icon: file, desc: "Manifest requests go to MediaTailor in the viewer's region"]
+  animate use1_tailor <-> use1_origin : "Content manifest" [icon: file, desc: "MediaTailor reads the packaged CMAF manifest from the origin bucket"]
+  animate use1_tailor <-> ad_server : "VAST ad request" [icon: file, desc: "The ad server returns a 30 s pre-roll; MediaTailor stitches it into a personal manifest"] {
+    code http "Request" ```
+      GET /ad?vmap=1&pod=preroll&title=ttl_4410
+          &country=US&plan=STANDARD&device=tv
+    ```
+  }
+}
+
+step "Licence and segments" {
+  desc "The player gets a DRM licence from the region, then fetches segments through CloudFront, which checks the token on each request."
+  animate tv_app --> cloudfront : "POST /drm/license" [icon: key, desc: "The player sends the Widevine licence challenge with the playback token"]
+  animate cloudfront --> use1_alb : "Forward licence call" [desc: "Licence calls follow the same API origin as GraphQL"]
+  animate use1_alb --> use1_license : "/drm/license" [desc: "The licence server checks the playback token before it looks up a key"]
+  animate use1_license <-> use1_keys : "GetItem kid_6a1e" [icon: key, desc: "The content key, encrypted under KMS, is read and wrapped into a licence"]
+  animate cloudfront <-> edge_auth : "Verify playback token" [desc: "A CloudFront Function checks the token signature and expiry on every segment request"]
+  animate cloudfront <-> use1_origin : "GET segment 0042.m4s" [icon: file, desc: "A cache miss fetches the segment from the primary origin bucket"]
+}
+
+// ---------- S3: region failover to eu-west-1 ----------
+
+step "us-east-1 fails its health checks" {
+  desc "A regional outage takes down the us-east-1 ALB and origin. Route 53 marks the region unhealthy; eu-west-1 stays healthy."
+  state use1 [color: red]
+  state use1_alb [badge: "DOWN", color: red]
+  state use1_origin [badge: "DOWN", color: red]
+  state euw1_alb [badge: "HEALTHY", color: green]
+  static route53 ..> use1_alb : "Health check failing" [color: red]
+  static route53 ..> euw1_alb : "Health check OK" [color: green]
+}
+
+step "Traffic moves to eu-west-1" {
+  desc "A viewer on a phone opens the app. DNS now answers with eu-west-1, which serves the home screen from its own replicas."
+  state use1_alb [badge: "DOWN", color: red]
+  animate mobile_app --> cloudfront : "POST /graphql home" [icon: mobile, desc: "The phone sends the same request as before the outage"]
+  animate cloudfront <-> route53 : "Resolve api-origin" [desc: "The us-east-1 record is unhealthy, so the answer is the eu-west-1 ALB"]
+  animate cloudfront --> euw1_alb : "Forward to API origin" [desc: "The request crosses no region boundary inside AWS: it goes straight to eu-west-1"]
+  animate euw1_alb --> euw1_bff : "/graphql" [desc: "The eu-west-1 Client API runs the same code as us-east-1"]
+  animate euw1_bff <-> euw1_cache : "GET session" [desc: "No session in this region yet, so the BFF validates the Cognito JWT locally and creates one"]
+}
+
+step "Home rows from the replicas" {
+  desc "Recommendations and catalogue data come from the eu-west-1 replicas, so browsing works during the outage."
+  static use1_recs_store <.> euw1_recs_store : "Global table"
+  static use1_catalog_db ..> euw1_catalog_db : "Aurora Global Database"
+  animate euw1_bff --> euw1_recs : "homeRows(usr_7f21)" [desc: "The same query as in us-east-1"]
+  animate euw1_recs <-> euw1_recs_store : "GetItem recs" [desc: "The replica already holds yesterday's recommendations"]
+  animate euw1_bff --> euw1_catalog : "titles(ids)" [desc: "Titles and artwork for the rows"]
+  animate euw1_catalog <-> euw1_catalog_db : "SELECT titles" [desc: "The Aurora reader in eu-west-1 answers; writes would wait for the primary"]
+}
+
+step "Playback authorised in eu-west-1" {
+  desc "The entitlement written in us-east-1 was already replicated, so the Playback Service in eu-west-1 can authorise the stream."
+  static use1_ent <.> euw1_ent : "Global table"
+  animate euw1_bff --> euw1_playback : "startPlayback(ttl_4410)" [icon: file, desc: "The viewer resumes the title they were watching"]
+  animate euw1_playback <-> euw1_ent : "GetItem entitlement" [desc: "The replicated row for usr_7f21 says STANDARD, valid"]
+  animate euw1_playback <-> euw1_catalog : "Asset, rights window" [desc: "Rights are checked against the same replicated catalogue"]
+}
+
+step "Video from eu-west-1" {
+  desc "Manifests, licences and segments all come from eu-west-1; CloudFront's origin group fails over to the replica bucket."
+  state use1_origin [badge: "DOWN", color: red]
+  static use1_keys <.> euw1_keys : "Global table"
+  animate cloudfront --> euw1_tailor : "GET ttl_4410.m3u8" [icon: file, desc: "The manifest request goes to MediaTailor in eu-west-1"]
+  animate euw1_tailor <-> euw1_origin : "Content manifest" [icon: file, desc: "The replica bucket holds the same packaged title"]
+  animate euw1_tailor <-> ad_server : "VAST ad request" [icon: file, desc: "Ads are still inserted; the ad server sees an eu-west-1 caller"]
+  animate euw1_alb --> euw1_license : "/drm/license" [icon: key, desc: "The licence call reaches the eu-west-1 licence server"]
+  animate euw1_license <-> euw1_keys : "GetItem kid_6a1e" [icon: key, desc: "The replicated content key unlocks the same title"]
+  animate cloudfront <-> edge_auth : "Verify playback token" [desc: "The token check at the edge does not depend on a region"]
+  animate cloudfront <-> euw1_origin : "GET segment 0042.m4s" [icon: file, color: orange, desc: "The primary origin times out, so the origin group retries on the replica bucket"]
+}
+
+// ---------- S4: ingest a new title ----------
+
+step "A studio delivers a title" {
+  desc "A studio uploads the IMF package of ttl_4410. The upload event starts the ingest workflow, which runs automatic QC first."
+  animate studio_masters --> ingest_bucket : "Upload IMF package" [icon: file, desc: "Aspera transfers 180 GB of mezzanine masters into the ingest bucket"]
+  animate ingest_bucket ..> ingest_wf : "ObjectCreated" [icon: event, desc: "The S3 event starts one Step Functions execution per package"] {
+    code json ```
+      { "detail-type": "Object Created",
+        "detail": { "bucket": { "name": "sn-ingest" },
+          "object": { "key": "ttl_4410/CPL_ttl_4410.xml" } } }
+    ```
+  }
+  animate ingest_wf <-> media_qc : "Run QC" [desc: "Loudness, black frames and caption timing are checked; a failure stops the workflow"]
+}
+
+step "Transcode and encrypt" {
+  desc "MediaConvert builds the ABR ladder, gets content keys from the SPEKE key provider and writes encrypted CMAF to the origin."
+  state media_qc [badge: "PASSED", color: green]
+  animate ingest_wf --> transcode : "Create job" [desc: "One job per title: 6 video renditions, 3 audio languages"]
+  animate transcode <-> key_provider : "SPEKE key request" [icon: key, desc: "MediaConvert asks for a key per track for Widevine, FairPlay and PlayReady"] {
+    code xml "CPIX" ```
+      <cpix:CPIX contentId="ttl_4410">
+        <cpix:ContentKeyList>
+          <cpix:ContentKey kid="6a1e..."/>
+        </cpix:ContentKeyList>
+      </cpix:CPIX>
+    ```
+  }
+  animate key_provider --> use1_keys : "Store content keys" [icon: key, desc: "Keys are stored encrypted under KMS for the licence servers"]
+  animate use1_keys <.> euw1_keys : "Replicate kid_6a1e" [color: teal, desc: "The global table copies the keys so eu-west-1 can issue licences"]
+  animate transcode --> use1_origin : "Write CMAF renditions" [icon: file, desc: "Encrypted segments and manifests land in the origin bucket"]
+  animate use1_origin ..> euw1_origin : "S3 replication" [icon: file, color: teal, desc: "Cross-region replication fills the failover origin"]
+}
+
+step "Publish the title" {
+  desc "The workflow tells the catalogue that the asset is ready; the studio's avails feed sets the rights windows."
+  animate ingest_wf ..> use1_catalog : "AssetReady event" [icon: event, desc: "The Catalogue Service links the new asset to title ttl_4410"]
+  animate studio_avails --> metadata_ingest : "Avails feed" [icon: file, desc: "The studio sends territories and dates in an EMA avails sheet"]
+  animate metadata_ingest --> use1_catalog_db : "Upsert titles, windows" [desc: "The rights window opens the title in the US and the EU on 1 Dec"] {
+    code sql ```
+      INSERT INTO titles (id, name, regions, window_start)
+      VALUES ('ttl_4410', 'The Long Harbour',
+              '{US,GB,DE,FR}', '2026-12-01')
+      ON CONFLICT (id) DO UPDATE
+        SET regions = EXCLUDED.regions;
+    ```
+  }
+  animate use1_catalog_db ..> euw1_catalog_db : "Aurora Global Database" [color: teal, desc: "Storage-level replication gives the eu-west-1 reader the new title in about a second"]
+}
+
+// ---------- S5: viewing analytics and recommendations ----------
+
+step "Player beacons in us-east-1" {
+  desc "Every player sends heartbeats and quality-of-experience beacons. In the US they are collected in us-east-1."
+  animate web_app --> cloudfront : "POST /beacons" [icon: event, desc: "One heartbeat every 30 s while playing, plus start-up time and rebuffering"]
+  animate cloudfront --> use1_alb : "Forward to API origin" [desc: "Beacons use the same latency-routed origin as the API"]
+  animate use1_alb --> use1_events : "/beacons" [desc: "The Event Collector validates and pseudonymises the beacon"]
+  animate use1_events ..> use1_kinesis : "PutRecords" [icon: event, desc: "Records are partitioned by session so one session stays in order"] {
+    code json ```
+      { "sessionId": "ps_9c03", "user": "h:91c0e2",
+        "title": "ttl_4410", "pos": 1830,
+        "bitrate": 5800, "rebuffer_ms": 0 }
+    ```
+  }
+}
+
+step "Player beacons in eu-west-1" {
+  desc "European players send the same beacons to eu-west-1; both regions feed one stream of viewing events."
+  animate mobile_app --> cloudfront : "POST /beacons" [icon: event, desc: "A phone in Germany sends its heartbeats"]
+  animate cloudfront --> euw1_alb : "Forward to API origin" [desc: "Latency routing picks eu-west-1 for this viewer"]
+  animate euw1_alb --> euw1_events : "/beacons" [desc: "The collector pseudonymises the user ID before anything leaves the region"]
+  animate euw1_events ..> euw1_kinesis : "PutRecords" [icon: event, desc: "Records go to the eu-west-1 stream"]
+}
+
+step "Into the data lake" {
+  desc "Firehose in the Data & ML account reads both streams and writes Parquet files; the warehouse loads them every night."
+  animate use1_kinesis ..> firehose : "Viewing events" [icon: event, desc: "Firehose batches records every 5 minutes"]
+  animate euw1_kinesis ..> firehose : "Viewing events" [icon: event, parallel: true, desc: "The eu-west-1 stream is read in parallel"]
+  animate firehose ..> data_lake : "Parquet files" [icon: file, desc: "Files are partitioned by date and region in S3"]
+  animate data_lake ..> warehouse : "Nightly load" [desc: "Redshift loads yesterday's partitions at 02:00 UTC"]
+  animate bi <-> warehouse : "Dashboard queries" [icon: sheet, desc: "Content and product teams see hours watched per title and region"]
+}
+
+step "New recommendations" {
+  desc "A nightly SageMaker pipeline trains on viewing history and publishes new rows; the global table copies them to eu-west-1."
+  animate data_lake ..> ml_train : "Training data" [desc: "The last 90 days of viewing events train the ranking model"]
+  animate ml_train ..> use1_recs_store : "Publish recs" [desc: "One item per user with ranked rows; the Recs Service reads it at home-screen time"] {
+    code json ```
+      { "userId": "usr_7f21",
+        "rows": [ { "row": "Because you watched",
+                    "titles": ["ttl_4410", "ttl_3307"] } ] }
+    ```
+  }
+  animate use1_recs_store <.> euw1_recs_store : "Replicate recs" [color: teal, desc: "Both regions serve the same recommendations"]
+}
+
+// ---------- S6: release and observe ----------
+
+step "Build a release" {
+  desc "An engineer merges a change to the Playback Service. CodePipeline builds and scans the image and hands the release to Argo CD."
+  animate engineers --> github : "Push, pull request" [desc: "The pull request passes review and is merged to main"]
+  animate github ..> codepipeline : "Merge webhook" [icon: webhook, desc: "The merge starts the pipeline: unit tests, image build, vulnerability scan"]
+  animate codepipeline --> ecr : "Push image" [icon: file, desc: "The image is tagged with the commit and pushed"] {
+    code text ```
+      123456789012.dkr.ecr.us-east-1.amazonaws.com/
+        playback:3f9c2e1
+    ```
+  }
+  animate codepipeline ..> argocd : "Promote release" [desc: "The pipeline commits the new image tag to the GitOps repository"]
+}
+
+step "Deploy to both regions" {
+  desc "Argo CD syncs the Helm release to the EKS service tier in each region, us-east-1 first."
+  static argocd ..> use1_svc : "Deploy (Helm)"
+  static argocd ..> euw1_svc : "Deploy (Helm)"
+  state argocd [badge: "SYNCING"]
+}
+
+step "Watch the release" {
+  desc "Logs and metrics from both regions and CloudFront's real-time logs reach the shared Observability tools."
+  static use1_svc ..> use1_cw : "Logs, metrics"
+  static euw1_svc ..> euw1_cw : "Logs, metrics"
+  static use1_cw ..> log_store : "Log subscription"
+  static euw1_cw ..> log_store : "Log subscription"
+  static grafana ..> use1_cw : "Query metrics"
+  static grafana ..> euw1_cw : "Query metrics"
+  static cloudfront ..> log_store : "Real-time logs"
+  state argocd [badge: "SYNCED", color: green]
+}

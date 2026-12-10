@@ -11,6 +11,19 @@ export const NODE_SUB_SIZE = 11.5;
 export const BADGE_SIZE = 11;
 export const BADGE_MAX_WIDTH = 120;
 
+/** Where a node's label is written below its station: its baseline from the top of its cell. */
+const NODE_LABEL_OFFSET = 94;
+/** A label of two lines starts higher, its lines this far apart. */
+const NODE_LABEL_WRAP_OFFSET = 86;
+export const NODE_LABEL_WRAP_LINE_HEIGHT = 15;
+
+/** The baselines of a node's label (its first line) and its `sub`, in a cell whose top is `y`. */
+export function nodeTextBaselines(y: number, wrapped: boolean): [labelY: number, subY: number] {
+  return wrapped
+    ? [y + NODE_LABEL_WRAP_OFFSET, y + NODE_LABEL_WRAP_OFFSET + NODE_LABEL_WRAP_LINE_HEIGHT + 14]
+    : [y + NODE_LABEL_OFFSET, y + NODE_LABEL_OFFSET + 17];
+}
+
 /** Where a line may break: at a space, and before or after a CJK character, a dash or an arrow. */
 const isBreakable = (ch: string): boolean =>
   ch === ' ' ||

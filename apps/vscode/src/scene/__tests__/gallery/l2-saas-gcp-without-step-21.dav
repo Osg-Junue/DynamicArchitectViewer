@@ -1,0 +1,428 @@
+title "WorkHub 本番構成（GCP マルチリージョン B2B SaaS）"
+
+group z_customer "顧客企業（テナント）" [icon: building, color: gray] {
+  group z_cust_it "顧客の社内 IT" [border: dashed] {
+    node cust_entra "テナント A の IdP" [icon: auth, sub: "Microsoft Entra ID"]
+    node cust_okta "テナント B の IdP" [icon: auth, sub: "Okta"]
+    node cust_system "顧客の基幹システム" [icon: server, sub: "REST API 連携"]
+  }
+  group z_users "利用者" [border: dashed] {
+    node user "業務ユーザー" [icon: user, sub: "ブラウザ"]
+    node tenant_admin "テナント管理者" [icon: user, sub: "管理画面"]
+  }
+}
+
+group z_gcp "Google Cloud（本番）" [icon: cloud, color: blue] {
+  group z_edge "グローバル エッジ" [color: teal] {
+    node cloud_dns "DNS" [icon: dns, sub: "Cloud DNS"]
+    node cert_mgr "証明書管理" [icon: key, sub: "Certificate Manager"]
+    node glb "グローバル LB" [icon: lb, sub: "外部アプリケーション LB"]
+    node cloud_armor "WAF" [icon: firewall, sub: "Cloud Armor"]
+    node cloud_cdn "CDN" [icon: cdn, sub: "Cloud CDN"]
+    node gcs_static "静的ファイル" [icon: storage, sub: "Cloud Storage"]
+  }
+  group z_identity "ID 基盤" [color: purple] {
+    node scim_svc "SCIM 受付" [icon: function, sub: "Cloud Run"]
+    node identity_platform "認証基盤" [icon: auth, sub: "Identity Platform"]
+    node recaptcha "ボット判定" [icon: shield, sub: "reCAPTCHA Enterprise"]
+  }
+  group z_tokyo "東京リージョン（asia-northeast1）" [icon: region] {
+    group z_tk_gke "GKE クラスタ（東京）" [border: dashed] {
+      node tk_web "Web フロント" [icon: container, sub: "Next.js"]
+      node tk_api "業務 API" [icon: api, sub: "Go / gRPC"]
+      node tk_billing "契約・課金" [icon: payment, sub: "Go"]
+      node tk_notify "通知サービス" [icon: mail, sub: "Go"]
+      node tk_export "書き出しジョブ" [icon: pipeline, sub: "GKE Job"]
+    }
+    group z_tk_data "リージョン データ（東京）" [border: dashed] {
+      node tk_redis "キャッシュ" [icon: cache, sub: "Memorystore Redis"]
+      node tk_sql "管理 DB（プライマリ）" [icon: database, sub: "Cloud SQL PostgreSQL"]
+    }
+  }
+  group z_osaka "大阪リージョン（asia-northeast2）" [icon: region] {
+    group z_os_gke "GKE クラスタ（大阪）" [border: dashed] {
+      node os_web "Web フロント" [icon: container, sub: "Next.js"]
+      node os_api "業務 API" [icon: api, sub: "Go / gRPC"]
+      node os_billing "契約・課金" [icon: payment, sub: "Go"]
+      node os_notify "通知サービス" [icon: mail, sub: "Go"]
+      node os_export "書き出しジョブ" [icon: pipeline, sub: "GKE Job"]
+    }
+    group z_os_data "リージョン データ（大阪）" [border: dashed] {
+      node os_redis "キャッシュ" [icon: cache, sub: "Memorystore Redis"]
+      node os_sql "管理 DB（レプリカ）" [icon: database, sub: "Cloud SQL PostgreSQL"]
+    }
+  }
+  group z_global_data "マルチリージョン共有" [color: green] {
+    node spanner "業務データ DB" [icon: database, sub: "Spanner（asia1）"]
+    node pubsub_events "業務イベント" [icon: queue, sub: "Pub/Sub トピック"]
+    node pubsub_export "書き出し要求" [icon: queue, sub: "Pub/Sub トピック"]
+    node scheduler "定期実行" [icon: schedule, sub: "Cloud Scheduler"]
+    node gcs_export "書き出しバケット" [icon: storage, sub: "Cloud Storage"]
+  }
+  group z_security "鍵と秘密情報" [color: red] {
+    node kms "鍵管理" [icon: key, sub: "Cloud KMS（CMEK）"]
+    node secret_mgr "シークレット" [icon: vault, sub: "Secret Manager"]
+  }
+  group z_analytics "データ基盤" [color: orange] {
+    node datastream "CDC 取り込み" [icon: stream, sub: "Datastream"]
+    node dataflow "ストリーム処理" [icon: pipeline, sub: "Dataflow"]
+    node bigquery "分析 DWH" [icon: warehouse, sub: "BigQuery"]
+    node looker "BI" [icon: screen, sub: "Looker"]
+  }
+  group z_ops "監視とログ" [color: gray] {
+    node uptime "外形監視" [icon: endpoint, sub: "Uptime Check"]
+    node logging "ログ集約" [icon: file, sub: "Cloud Logging"]
+    node error_reporting "エラー集約" [icon: alert, sub: "Error Reporting"]
+    node log_archive "監査ログ保管" [icon: audit, sub: "Cloud Storage"]
+    node monitoring "監視・アラート" [icon: monitor, sub: "Cloud Monitoring"]
+  }
+  group z_cicd "CI/CD" [color: yellow] {
+    node cloud_build "ビルド" [icon: pipeline, sub: "Cloud Build"]
+    node artifact_reg "イメージ置き場" [icon: registry, sub: "Artifact Registry"]
+    node cloud_deploy "デプロイ" [icon: workflow, sub: "Cloud Deploy"]
+  }
+}
+
+group z_dev "開発・運用チーム" [icon: users, color: gray] {
+  node developer "開発者" [icon: user]
+  node sre "運用担当（SRE）" [icon: user]
+  node github "ソース管理" [icon: external, sub: "GitHub"]
+}
+
+group z_ext_saas "外部 SaaS" [color: pink] {
+  node stripe "決済" [icon: payment, sub: "Stripe"]
+  node sendgrid "メール配信" [icon: mail, sub: "SendGrid"]
+  node slack "チャット" [icon: chat, sub: "Slack"]
+  node pagerduty "オンコール" [icon: alert, sub: "PagerDuty"]
+}
+
+// ---- S1. SSO でログインして業務画面を開く（東京）
+
+step "テナント A の SSO ログイン" {
+  desc "利用者は名前を引き、認証基盤から自社の Entra ID へ SAML で送られてログインする。"
+  animate user --> cloud_dns : "A app.workhub.example" [desc: "グローバル LB の Anycast IP を引く。どのリージョンでも同じ IP になる"]
+  animate user --> identity_platform : "GET /login?tenant=acme" [desc: "テナント識別子から、そのテナントの IdP 設定を選ぶ"]
+  animate identity_platform --> recaptcha : "ログイン試行の評価" [icon: shield, desc: "スコアの低い試行は、IdP へ送る前にここで止める"]
+  animate identity_platform --> cust_entra : "SAML AuthnRequest" [icon: key, desc: "Entra ID が本人を確かめ、署名付きアサーションを返す"] {
+    code xml "AuthnRequest" ```
+      <samlp:AuthnRequest
+        ID="_a91f" Version="2.0"
+        Destination="https://login.microsoftonline.com/…"
+        AssertionConsumerServiceURL=
+          "https://auth.workhub.example/__/auth/handler">
+        <saml:Issuer>workhub-acme</saml:Issuer>
+      </samlp:AuthnRequest>
+    ```
+  }
+}
+
+step "画面を開く（東京）" {
+  desc "LB は WAF で判定し、静的ファイルは CDN から返し、画面のリクエストは近い東京へ送る。"
+  animate user --> glb : "GET /approvals" [desc: "ID トークンを Cookie に載せて画面を開く"]
+  animate glb --> cloud_armor : "WAF 判定" [icon: shield, desc: "OWASP ルールとテナント別のレート制限で判定する"]
+  animate glb --> cloud_cdn : "GET /_next/static/app.js" [icon: file, desc: "静的ファイルはエッジのキャッシュから返す"]
+  animate cloud_cdn --> gcs_static : "キャッシュミス時の取得" [desc: "新しい版の初回だけ、バケットから取りに行く"]
+  animate glb --> tk_web : "GET /approvals" [desc: "レイテンシの小さい東京のバックエンドを選ぶ"]
+}
+
+step "業務 API がデータを読む" {
+  desc "Web フロントが業務 API を呼ぶ。API はトークンを検証し、セッション、テナント設定、業務データを読む。"
+  static tk_api ..> identity_platform : "公開鍵（JWKS）"
+  animate tk_web --> tk_api : "ListApprovals（gRPC）" [desc: "ID トークンとテナント ID を渡す。API は公開鍵で署名を確かめる"] {
+    code json "ListApprovalsRequest" ```
+      {
+        "tenantId": "tn_acme",
+        "userId": "u_1024",
+        "status": "PENDING",
+        "pageSize": 50
+      }
+    ```
+  }
+  animate tk_api <-> tk_redis : "GET sess:u_1024" [desc: "セッションと権限をキャッシュから読む"]
+  animate tk_api <-> tk_sql : "SELECT tenant_settings" [desc: "テナントのプランと機能フラグを読む"]
+  animate tk_api <-> spanner : "SELECT approvals" [desc: "そのテナントの承認待ちだけを読む。Spanner は両リージョンで同じデータを返す"] {
+    code sql ```
+      SELECT approval_id, title, requester
+      FROM approvals
+      WHERE tenant_id = 'tn_acme'
+        AND status = 'PENDING'
+      ORDER BY created_at DESC LIMIT 50;
+    ```
+  }
+}
+
+// ---- S2. 業務データを更新し、チャットとメールで知らせる
+
+step "申請を承認する" {
+  desc "利用者が申請を承認する。業務 API は承認を Spanner に書く。"
+  animate user --> glb : "POST /approvals/apv_311" [desc: "承認ボタンを押す"]
+  animate glb --> cloud_armor : "WAF 判定" [icon: shield, desc: "書き込みのリクエストも同じルールで判定する"]
+  animate glb --> tk_web : "POST /approvals/apv_311" [desc: "東京の Web フロントへ送る"]
+  animate tk_web --> tk_api : "Approve（gRPC）" [desc: "承認者と承認の ID を渡す"]
+  animate tk_api --> spanner : "UPDATE approvals" [desc: "承認を書き、同じトランザクションで履歴を残す"] {
+    code sql ```
+      UPDATE approvals
+      SET status = 'APPROVED',
+          approved_by = 'u_1024'
+      WHERE tenant_id = 'tn_acme'
+        AND approval_id = 'apv_311';
+    ```
+  }
+}
+
+step "業務イベントで知らせる" {
+  desc "業務 API は承認済みのイベントを Pub/Sub に出す。通知サービスが購読し、Slack とメールで知らせる。"
+  state spanner [badge: "APPROVED", color: green]
+  animate tk_api ..> pubsub_events : "ApprovalCompleted" [icon: event, desc: "画面への応答とは別に、通知と分析のためにイベントを出す"] {
+    code json "ApprovalCompleted" ```
+      {
+        "type": "ApprovalCompleted",
+        "tenantId": "tn_acme",
+        "approvalId": "apv_311",
+        "approvedBy": "u_1024"
+      }
+    ```
+  }
+  animate pubsub_events ..> tk_notify : "購読（push）" [desc: "通知サービスがイベントを受け取り、テナントの通知設定を引く"]
+  animate tk_notify --> slack : "chat.postMessage" [icon: chat, desc: "テナントの指定チャンネルに承認を知らせる"]
+  animate tk_notify --> sendgrid : "POST /v3/mail/send" [icon: mail, parallel: true, desc: "申請者へ承認のメールを送る"]
+}
+
+step "同じイベントを分析へ流す" {
+  desc "Dataflow も同じイベントを購読し、BigQuery に集計を書く。通知とは独立に動く。"
+  animate pubsub_events ..> dataflow : "ApprovalCompleted" [icon: event, desc: "分析用のサブスクリプションで受け取る"]
+  animate dataflow ..> bigquery : "INSERT approvals_daily" [desc: "テナント別、日別の承認件数を更新する"]
+}
+
+// ---- S3. テナントのデータを書き出す
+
+step "管理者が書き出しを依頼する" {
+  desc "テナント管理者が全データの書き出しを依頼する。近い大阪の業務 API が受け、書き出し要求を Pub/Sub に入れる。"
+  animate tenant_admin --> glb : "POST /api/exports" [desc: "管理画面から全データの書き出しを依頼する"]
+  animate glb --> cloud_armor : "WAF 判定" [icon: shield, desc: "管理 API にはより厳しいレート制限をかける"]
+  animate glb --> os_api : "POST /api/exports（大阪）" [desc: "管理者に近い大阪のバックエンドが受ける"]
+  animate os_api ..> pubsub_export : "ExportRequested" [icon: event, desc: "重い処理なので、要求だけを出して 202 を返す"] {
+    code json "ExportRequested" ```
+      {
+        "exportId": "exp_7781",
+        "tenantId": "tn_acme",
+        "format": "csv.gz",
+        "requestedBy": "u_admin_7"
+      }
+    ```
+  }
+}
+
+step "大阪の書き出しジョブが書く" {
+  desc "空いている大阪の書き出しジョブが要求を受け、そのテナントの行だけを読み、テナント別の鍵で暗号化したバケットに書く。"
+  state os_export [badge: "RUNNING"]
+  static gcs_export ..> kms : "テナント別 CMEK"
+  animate pubsub_export ..> os_export : "ExportRequested" [icon: event, desc: "両リージョンのジョブが同じサブスクリプションを引き、先に取った方が処理する"]
+  animate os_export <-> spanner : "SELECT（tenant_id = tn_acme）" [desc: "古さを許す読み取りで、本番の書き込みを邪魔しない"]
+  animate os_export --> gcs_export : "PUT exports/tn_acme/exp_7781.csv.gz" [icon: file, desc: "テナントのプレフィックスに書く。暗号鍵はテナントごとに分かれる"]
+}
+
+step "完了を知らせ、署名付き URL で渡す" {
+  desc "書き出しジョブは完了イベントを出す。通知サービスがメールを送り、管理者は署名付き URL でファイルを取る。"
+  state gcs_export [badge: "READY", color: green]
+  animate os_export ..> pubsub_events : "ExportCompleted" [icon: event, desc: "ファイルの場所と件数を載せる"]
+  animate pubsub_events ..> os_notify : "購読（push）" [desc: "大阪の通知サービスが受け取る"]
+  animate os_notify --> sendgrid : "書き出し完了のメール" [icon: mail, desc: "管理者に、管理画面のリンクを送る"]
+  animate tenant_admin --> gcs_export : "GET 署名付き URL" [icon: file, desc: "15 分で切れる URL で、テナント自身のファイルだけを取れる"] {
+    code http "Request" ```
+      GET /workhub-exports/exports/tn_acme/
+          exp_7781.csv.gz
+          ?X-Goog-Expires=900
+          &X-Goog-Signature=…
+      Host: storage.googleapis.com
+    ```
+  }
+}
+
+step "夜間の定期書き出し（東京）" {
+  desc "夜間の定期書き出しは Cloud Scheduler が起こす。今回は東京のジョブが取った。"
+  animate scheduler ..> pubsub_export : "毎日 02:00 JST" [icon: schedule, desc: "定期書き出しを契約しているテナントごとに要求を出す"]
+  animate pubsub_export ..> tk_export : "ExportRequested" [icon: event, desc: "東京のジョブが先に取った"]
+  animate tk_export <-> spanner : "SELECT（前日の差分）" [desc: "前日に変わった行だけを読む"]
+  animate tk_export --> gcs_export : "PUT exports/tn_acme/daily.csv.gz" [icon: file, desc: "日付つきのファイルとして置く"]
+  animate tk_export ..> pubsub_events : "ExportCompleted" [icon: event, desc: "完了を知らせる流れは大阪の場合と同じ"]
+}
+
+// ---- S4. 契約を変更して決済する
+
+step "プランを変更する" {
+  desc "管理者がプランを上げる。契約・課金サービスが Stripe に請求を作り、契約を支払い待ちで書く。"
+  state tk_sql [badge: "PENDING"]
+  animate tenant_admin --> glb : "POST /api/subscription" [desc: "Pro プランへの変更を申し込む"]
+  animate glb --> cloud_armor : "WAF 判定" [icon: shield, desc: "管理 API のルールで判定する"]
+  animate glb --> tk_api : "POST /api/subscription（東京）" [desc: "東京の業務 API が受ける"]
+  animate tk_api --> tk_billing : "ChangePlan（pro）" [desc: "権限を確かめてから契約・課金サービスに渡す"]
+  animate tk_billing --> stripe : "POST /v1/subscriptions/sub_552" [icon: payment, desc: "日割りの請求を作る。冪等キーで二重請求を防ぐ"]
+  animate tk_billing --> tk_sql : "UPDATE contracts" [desc: "支払いが確定するまで、新しいプランは PENDING で持つ"] {
+    code sql ```
+      UPDATE contracts
+      SET plan = 'pro', status = 'PENDING',
+          stripe_sub = 'sub_552'
+      WHERE tenant_id = 'tn_acme';
+    ```
+  }
+}
+
+step "決済の結果を Webhook で受ける" {
+  desc "Stripe が支払い結果を Webhook で返す。LB を通って業務 API に届き、契約を有効にする。"
+  state tk_sql [badge: "ACTIVE", color: green]
+  animate stripe ..> glb : "invoice.paid" [icon: payment, desc: "Stripe からの Webhook。署名ヘッダーが付く"] {
+    code json "Webhook" ```
+      {
+        "type": "invoice.paid",
+        "data": { "object": {
+          "id": "in_903",
+          "subscription": "sub_552",
+          "amount_paid": 48000 } }
+      }
+    ```
+  }
+  animate glb --> tk_api : "POST /api/webhooks/stripe" [desc: "Webhook も同じ LB と WAF を通る"]
+  animate tk_api --> tk_billing : "HandleInvoicePaid" [desc: "署名を確かめてから渡す"]
+  animate tk_billing --> tk_sql : "UPDATE contracts（ACTIVE）" [color: green, desc: "契約を有効にし、機能フラグを Pro に切り替える"]
+}
+
+step "契約の変更が大阪と分析に届く" {
+  desc "管理 DB の変更は、大阪のリードレプリカと Datastream（CDC）を通って BigQuery に届く。"
+  state tk_sql [badge: "ACTIVE", color: green]
+  animate tk_sql ..> os_sql : "WAL のレプリケーション" [desc: "大阪のレプリカに非同期で届く。大阪の API はここから読む"]
+  animate tk_sql ..> datastream : "CDC（論理デコード）" [parallel: true, desc: "同じ変更を Datastream が取り出す"]
+  animate datastream ..> bigquery : "contracts の変更" [desc: "契約の履歴として BigQuery に追記する"]
+}
+
+// ---- S5. 東京リージョンの障害時に大阪で続ける
+
+step "東京の異常を検知する" {
+  desc "外形監視が東京の失敗を見つけ、Cloud Monitoring が PagerDuty と Slack に知らせる。運用担当が状況を確かめる。"
+  state z_tokyo [color: red]
+  state tk_web [badge: "503", color: red]
+  state tk_api [badge: "DOWN", color: red]
+  animate uptime --> glb : "HTTPS ヘルスチェック" [desc: "世界の 6 拠点から 1 分ごとに確かめる"]
+  animate uptime ..> monitoring : "東京の失敗率 100%" [color: red, desc: "3 拠点以上で失敗が続くとアラートの条件を満たす"]
+  animate monitoring ..> pagerduty : "SEV1 アラート" [icon: alert, color: red, desc: "オンコールのローテーションへ送る"]
+  animate monitoring ..> slack : "#incident への通知" [icon: chat, parallel: true, desc: "同じアラートをチャンネルにも流す"]
+  animate pagerduty ..> sre : "電話で呼び出し" [icon: alert, desc: "5 分以内に応答がなければ次の担当へ"]
+  animate sre --> monitoring : "ダッシュボード確認" [desc: "東京だけの障害で、大阪が健全なことを確かめる"]
+}
+
+step "大阪で業務を続ける" {
+  desc "LB は健全な大阪だけに送る。業務データは Spanner で続き、テナント設定は大阪のレプリカから読む。"
+  state z_tokyo [color: red]
+  state tk_web [badge: "503", color: red]
+  state tk_api [badge: "DOWN", color: red]
+  state os_sql [badge: "READ ONLY", color: yellow]
+  animate user --> glb : "GET /approvals" [desc: "利用者は同じ URL のまま使い続ける"]
+  animate glb --> os_web : "GET /approvals（大阪）" [color: green, desc: "ヘルスチェックに落ちた東京を外し、大阪だけへ送る"]
+  animate os_web --> os_api : "ListApprovals（gRPC）" [desc: "大阪の業務 API が受ける"]
+  animate os_api <-> os_redis : "GET sess:u_1024" [desc: "大阪のキャッシュにはセッションがないので、作り直す"]
+  animate os_api <-> spanner : "SELECT approvals" [desc: "マルチリージョンの Spanner なので、業務データはそのまま読み書きできる"]
+  animate os_api <-> os_sql : "SELECT tenant_settings" [desc: "設定は読めるが、契約の変更はレプリカを昇格するまで止める"]
+}
+
+// ---- S6. 新しい版をリリースする
+
+step "ビルドしてイメージを登録する" {
+  desc "開発者の push で Cloud Build がイメージを作り、Artifact Registry に登録し、Cloud Deploy にリリースを作る。"
+  animate developer --> github : "git push（main）" [desc: "レビュー済みの PR をマージする"]
+  animate github ..> cloud_build : "push の Webhook" [icon: webhook, desc: "main への push でビルドが始まる"]
+  animate cloud_build --> artifact_reg : "docker push api:1.42.0" [icon: file, desc: "テストを通ったイメージだけを登録する"] {
+    code yaml "cloudbuild.yaml（抜粋）" ```
+      steps:
+      - name: golang:1.25
+        args: [go, test, ./...]
+      - name: gcr.io/cloud-builders/docker
+        args: [build, -t, $_IMAGE, .]
+      images: [$_IMAGE]
+    ```
+  }
+  animate cloud_build --> cloud_deploy : "releases create v1.42.0" [desc: "東京、大阪の順に進むリリースを作る"]
+}
+
+step "東京、大阪の順にロールアウトする" {
+  desc "Cloud Deploy が東京の GKE に先にロールアウトし、問題がなければ大阪へ進める。各クラスタはイメージを取りに行く。"
+  state cloud_deploy [badge: "v1.42.0"]
+  static cloud_deploy --> z_tk_gke : "ロールアウト"
+  static z_tk_gke ..> artifact_reg : "イメージ取得"
+  static cloud_deploy --> z_os_gke : "ロールアウト"
+  static z_os_gke ..> artifact_reg : "イメージ取得"
+}
+
+// ---- 補足: シナリオに入らない接続
+
+step "SCIM でユーザーを同期する" {
+  desc "顧客の IdP は SCIM でユーザーを送る。SCIM 受付が認証基盤のユーザーを作り、所属と権限を管理 DB に書く。"
+  animate cust_entra --> scim_svc : "POST /scim/v2/Users" [desc: "入社した社員をテナント A に追加する"] {
+    code json "SCIM User" ```
+      {
+        "userName": "sato@acme.example",
+        "externalId": "e-55012",
+        "active": true,
+        "groups": [{ "display": "経理" }]
+      }
+    ```
+  }
+  animate cust_okta --> scim_svc : "PATCH /scim/v2/Users/u_77" [parallel: true, desc: "退職した社員をテナント B で無効にする"]
+  animate scim_svc --> identity_platform : "ユーザー作成・無効化" [desc: "ログインできる人を IdP と揃える"]
+  animate scim_svc --> tk_sql : "INSERT memberships" [desc: "所属と権限を東京のプライマリに書く"]
+}
+
+step "テナント B は OIDC でログインする" {
+  desc "テナントごとに IdP の方式が違う。テナント B は Okta との OIDC でログインする。"
+  animate user --> identity_platform : "GET /login?tenant=beta" [desc: "テナント B の利用者がログインを始める"]
+  animate identity_platform --> cust_okta : "OIDC 認可リクエスト" [icon: key, desc: "認可コードフローで Okta に本人確認を任せる"]
+}
+
+step "基幹システムが席数を変える（大阪）" {
+  desc "顧客の基幹システムが REST API で席数を変える。大阪の契約・課金サービスが受け、書き込みは東京のプライマリへ送る。"
+  static os_api ..> identity_platform : "公開鍵（JWKS）"
+  animate cust_system --> glb : "PUT /api/v1/seats" [desc: "サービスアカウントのトークンで呼ぶ"]
+  animate glb --> os_api : "PUT /api/v1/seats（大阪）" [desc: "基幹システムに近い大阪へ送る"]
+  animate os_api --> os_billing : "UpdateSeats（120）" [desc: "席数の変更を契約・課金サービスに渡す"]
+  animate os_billing --> stripe : "POST /v1/subscription_items" [icon: payment, desc: "席数に合わせて請求の数量を変える"]
+  animate os_billing --> tk_sql : "UPDATE contracts（東京へ）" [desc: "管理 DB の書き込みは常に東京のプライマリへ送る"]
+}
+
+
+
+step "基幹システムが書き出しを取りに来る" {
+  desc "基幹システムは API で書き出しを依頼し、完了後に署名付き URL でファイルを取る。"
+  animate cust_system --> glb : "POST /api/v1/exports" [desc: "夜間バッチから書き出しを依頼する"]
+  animate glb --> tk_api : "POST /api/v1/exports（東京）" [desc: "今回は東京が受ける"]
+  animate tk_api ..> pubsub_export : "ExportRequested" [icon: event, desc: "管理画面からの依頼と同じ要求を出す"]
+  animate cust_system --> gcs_export : "GET 署名付き URL" [icon: file, desc: "完了の通知を受けてからファイルを取る"]
+}
+
+step "分析ダッシュボードを見る" {
+  desc "Dataflow は Spanner の変更ストリームも集計する。テナント管理者は Looker で自社の分だけを見る。"
+  animate spanner ..> dataflow : "変更ストリーム" [desc: "業務データの変更を順に読む"]
+  animate dataflow ..> bigquery : "集計の書き込み" [desc: "テナント別の集計テーブルを更新する"]
+  animate tenant_admin --> looker : "ダッシュボードを開く" [desc: "管理画面に埋め込まれたダッシュボードを開く"]
+  animate looker <-> bigquery : "SELECT（行レベルの権限）" [desc: "行レベルのセキュリティで、そのテナントの行だけを返す"]
+}
+
+step "ログとメトリクスを集める（背景）" {
+  desc "エッジと両リージョンのログとメトリクスは Cloud Logging と Cloud Monitoring に集まる。新しいエラーは Slack に知らせる。"
+  static z_edge ..> logging : "LB・WAF ログ"
+  static z_tokyo ..> logging : "ログ"
+  static z_osaka ..> logging : "ログ"
+  static z_tokyo ..> monitoring : "メトリクス"
+  static z_osaka ..> monitoring : "メトリクス"
+  static logging ..> monitoring : "ログベース指標"
+  static logging ..> log_archive : "監査ログのシンク"
+  static logging ..> error_reporting : "例外"
+  animate error_reporting ..> slack : "新しいエラー" [icon: alert, desc: "初めて見るスタックトレースだけを知らせる"]
+}
+
+step "鍵・シークレット・証明書（背景）" {
+  desc "データはテナント別の鍵で暗号化され、各クラスタはシークレットを Secret Manager から取る。TLS 証明書は自動で更新される。"
+  static cert_mgr ..> glb : "TLS 証明書"
+  static spanner ..> kms : "CMEK"
+  static gcs_export ..> kms : "テナント別 CMEK"
+  static z_tk_gke ..> secret_mgr : "シークレット取得"
+  static z_os_gke ..> secret_mgr : "シークレット取得"
+}
