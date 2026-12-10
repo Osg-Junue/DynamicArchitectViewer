@@ -627,4 +627,94 @@ describe('rails that run side by side', () => {
       20,
     );
   });
+
+  // The browser and the app in one zone, the front door and the sign-in in another beside it, 32
+  // apart as the layout leaves them: the two lines across run down the gap between the zones on
+  // two lines 8 apart, 12 from either border, and each turns off into the zone beyond the other.
+  const gutter = {
+    W,
+    xs: [0, 100, 200, 300, 412, 420, 600, 700, 800, 900],
+    ys: Array.from({ length: W }, (_, i) => i * 100),
+  } as unknown as Grid;
+  const zones = [
+    { rect: { x: 50, y: 30, width: 350, height: 240 }, depth: 1 },
+    { rect: { x: 432, y: 30, width: 350, height: 240 }, depth: 1 },
+  ];
+  const zonedNodes = [node(2, 1), node(2, 2), node(7, 1), node(7, 2)];
+  const zonedPaths = new Map([
+    ['webDoor', run([2, 1], [7, 1])],
+    ['appSignIn', run([2, 2], [7, 2])],
+    ['webSignIn', run([2, 1], [4, 1], [4, 2], [7, 2])],
+    ['appDoor', run([2, 2], [5, 2], [5, 1], [7, 1])],
+  ]);
+  const across = (rails: ReturnType<typeof spreadPaths>) => ({
+    webSignIn: rails.get('webSignIn')?.points[1]?.x as number,
+    appDoor: rails.get('appDoor')?.points[1]?.x as number,
+  });
+
+  it('move into a zone one of their legs leads into anyway, clear of its border', () => {
+    const { webSignIn, appDoor } = across(
+      spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, zones),
+    );
+    expect(appDoor - webSignIn).toBeCloseTo(40, 5);
+    // each stands 12 or more from either border: in the gap, or inside the zone it moved into
+    for (const x of [webSignIn, appDoor]) {
+      expect(Math.min(Math.abs(x - 400), Math.abs(x - 432))).toBeGreaterThanOrEqual(12 - 1e-9);
+    }
+  });
+
+  it('stay out of a zone that does not hold their whole run', () => {
+    // moved in, they would cross the zone's top border as well
+    const short = zones.map((z) => ({ ...z, rect: { ...z.rect, y: 130, height: 140 } }));
+    const { webSignIn, appDoor } = across(
+      spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, short),
+    );
+    expect(appDoor - webSignIn).toBeCloseTo(8, 5);
+  });
+
+  it('stay out of a zone their legs only pass through', () => {
+    // the front door and the sign-in stand beyond the second zone: only the first holds an end
+    const narrow = [zones[0], { rect: { x: 432, y: 30, width: 168, height: 240 }, depth: 1 }];
+    const { webSignIn, appDoor } = across(
+      spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, narrow as typeof zones),
+    );
+    expect(appDoor).toBeCloseTo(420, 5);
+    expect(appDoor - webSignIn).toBeCloseTo(40, 5);
+  });
+
+  it('stay out of a zone where there is room outside it', () => {
+    // no zone round the front door and the sign-in: the app's line moves on open ground
+    const { webSignIn, appDoor } = across(
+      spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, [zones[0]] as typeof zones),
+    );
+    expect(webSignIn).toBeCloseTo(412, 5);
+    expect(appDoor - webSignIn).toBeCloseTo(40, 5);
+  });
+
+  // Two lines along one way 8 apart, the upper from the left down to a node below on the right,
+  // the lower from a node above on the right: at the right they turn off 7 apart, one up, one
+  // down. Moved apart, each one's leg there would grow beside the other's.
+  const nested = {
+    W,
+    xs: [0, 100, 200, 300, 400, 500, 600, 700, 800, 807],
+    ys: [0, 100, 200, 300, 308, 400, 500, 600, 700, 800],
+  } as unknown as Grid;
+  const nestedNodes = [node(0, 1), node(8.07, 6), node(8, 1), node(1, 6)];
+  const nestedPaths = new Map([
+    ['down', run([0, 1], [0, 3], [9, 3], [9, 7])],
+    ['up', run([8, 1], [8, 4], [1, 4], [1, 7])],
+  ]);
+
+  it('do not grow a leg beside another rail as a double line', () => {
+    const rails = spreadPaths(
+      nestedPaths,
+      nested,
+      [edge('down', 0, 1, { style: 'solid' }), edge('up', 2, 3, { style: 'solid' })],
+      nestedNodes,
+    );
+    const down = rails.get('down')?.points[1]?.y as number;
+    const up = rails.get('up')?.points[1]?.y as number;
+    // each leg grows by at most 12 of the 20 it may run beside the other: 8 + 2 x 12 apart
+    expect(up - down).toBeCloseTo(32, 5);
+  });
 });

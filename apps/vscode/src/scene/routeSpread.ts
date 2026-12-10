@@ -1010,12 +1010,24 @@ const WIDE_AT_LEAST = 20;
 const LEG_LEAST = JOIN_CLEAR;
 /** The least a leg keeps that ends in an arrowhead: its corner, the arrowhead, and a little. */
 const ARROW_LEG_LEAST = 24;
+/**
+ * How far a leg that a move lengthens may come to run beside another rail drawn alike, nearer
+ * than `DOUBLE_LINE`, where the line it lies on did not run beside it as far before.
+ */
+const LEG_BESIDE_AT_MOST = 20;
 /** How near a moved rail may come to a node, a zone's border and a wall: as near as the grid's lines. */
 const NODE_CLEAR = 8;
 const ZONE_CLEAR = 12;
 const WALL_CLEAR = 6;
 /** How far out of the drawing a moved rail may go: as far as a bundle on its outermost line. */
 const OUTSIDE_AT_MOST = ZONE_CLEAR + BUNDLE_WIDTH;
+/**
+ * The moves a rail may make one way, as ranges in order: the least, the most, and how many zone
+ * borders a move in the range crosses.
+ */
+type Moves = ReadonlyArray<readonly [number, number, number]>;
+/** Those of a rail that stays where it is. */
+const STAY: Moves = [[0, 0, 0]];
 
 /**
  * Moves two rails apart that may not share a track and still run side by side, a few units
@@ -1026,8 +1038,16 @@ const OUTSIDE_AT_MOST = ZONE_CLEAR + BUNDLE_WIDTH;
  * rungs of a ladder. Each is moved off the other, towards
  * `WIDE_GAP` between them, as far as there is room: no nearer to a node, a zone's border or a
  * wall than the grid's lines are, nor nearer to another rail beside it than `GAP` (`WIDE_GAP` to
- * one beside it as long, or meeting it so); no leg shorter than its corners, or its arrowhead; and no crossing
- * with another rail made or undone. A rail that meets a node on the line stays.
+ * one beside it as long, or meeting it so); no leg shorter than its corners, or its arrowhead; no
+ * leg lengthened to run beside another rail drawn alike as a double line, along more than
+ * `LEG_BESIDE_AT_MOST`, where the line it lies on did not before; and no crossing
+ * with another rail made or undone. A rail that meets a node on the line stays. A zone's border is
+ * no wall to a rail one of whose legs enters that zone anyway, towards an end of its connection
+ * the zone holds, where the zone holds the rail's whole run: the rail may move into the zone,
+ * crossing the border on its other leg instead, and keeps as clear of the border on either side
+ * as of any other. The layout leaves too little between two zones side by side for two rails
+ * `WIDE_GAP` apart, and each of the two lines that cross there leads into one of the zones. A
+ * rail moves into a zone only where staying out of it would leave the two nearer together.
  */
 function widen(
   lines: readonly LineEntry[],
@@ -1035,15 +1055,15 @@ function widen(
   groups: readonly RouteGroup[],
   walls: readonly Rect[],
 ): void {
-  // what a rail keeps clear of, and how far: of a zone, the borders
-  const blocks: Array<[Rect, number]> = [];
+  // what a rail keeps clear of, how far, and whether it is a zone: of a zone, the borders
+  const blocks: Array<[Rect, number, boolean]> = [];
   for (const n of nodes) {
     if (n.groupBorder) continue;
-    blocks.push([n.area, NODE_CLEAR]);
-    if (n.labelArea) blocks.push([n.labelArea, NODE_CLEAR]);
+    blocks.push([n.area, NODE_CLEAR, false]);
+    if (n.labelArea) blocks.push([n.labelArea, NODE_CLEAR, false]);
   }
-  for (const w of walls) blocks.push([w, WALL_CLEAR]);
-  for (const g of groups) blocks.push([g.rect, ZONE_CLEAR]);
+  for (const w of walls) blocks.push([w, WALL_CLEAR, false]);
+  for (const g of groups) blocks.push([g.rect, ZONE_CLEAR, true]);
   // and the drawing's box, from inside
   blocks.push([
     boundsOf(
@@ -1052,6 +1072,7 @@ function widen(
       0,
     ),
     0,
+    false,
   ]);
   const at = (item: SepItem) => item.fx + (item.st[0] as Stretch).o;
   const span = (item: SepItem): [number, number] => [
@@ -1090,22 +1111,65 @@ function widen(
     const across = lines.flatMap((line) =>
       line.up === up ? [] : line.st.map((t) => ({ t, pos: line.fx + t.o })),
     );
-    /** How far `item` may move towards `d` (+1: right or down). */
-    const room = (near: Near, d: number): number => {
+    const placeOf = new Map(across.map(({ t, pos }) => [t, pos]));
+    /**
+     * How far `item` may move towards `d` (+1: right or down): the moves it may make, as ranges
+     * from the least to the most, the first one starting where it stands.
+     */
+    const room = (near: Near, d: number): Moves => {
       const {
         item,
         span: [l0, l1],
       } = near;
       const p = at(item);
       const ahead = (v: number) => d * (v - p);
+      /** Where a stretch across the rail's line starts and ends, ahead of the rail, in order. */
+      const spanAhead = (t: Stretch): [number, number] => {
+        const a = ahead(t.lo + (t.a0?.o ?? 0));
+        const b = ahead(t.hi + (t.a1?.o ?? 0));
+        return a <= b ? [a, b] : [b, a];
+      };
+      /**
+       * Whether one of the rail's legs reaches past `v` ahead of it into `zone`, towards an end of
+       * its connection the zone holds: not one that only passes through the zone.
+       */
+      const leadsInto = (zone: Rect, v: number) =>
+        item.st.some((s) =>
+          [s.a0, s.a1].some((leg) => {
+            if (!leg || !s.e || ahead(farOf(leg, s)) <= v) return false;
+            // the leg before `s` along its route leads to the source, the one after to the target
+            const end = (nodes[(leg === s.a0) === (s.td === 1) ? s.e.from : s.e.to] as RouteNode)
+              .station;
+            const x = end.x + end.width / 2;
+            const y = end.y + end.height / 2;
+            return x > zone.x && x < zone.x + zone.width && y > zone.y && y < zone.y + zone.height;
+          }),
+        );
       let most = Number.POSITIVE_INFINITY;
-      for (const [r, clear] of blocks) {
+      // the borders of zones ahead it may move into, how far ahead
+      const crossed: number[] = [];
+      for (const [r, clear, zone] of blocks) {
         const a0 = up ? r.y : r.x;
-        if (a0 + (up ? r.height : r.width) < l0 - clear || a0 > l1 + clear) continue;
+        const a1 = a0 + (up ? r.height : r.width);
+        if (a1 < l0 - clear || a0 > l1 + clear) continue;
         // the nearest side ahead: of a zone the rail runs in (or the box), the far one
         const p0 = ahead(up ? r.x : r.y);
         const p1 = ahead(up ? r.x + r.width : r.y + r.height);
-        const side = Math.min(p0, p1) < 0 ? Math.max(p0, p1) : Math.min(p0, p1);
+        const nearSide = Math.min(p0, p1);
+        let side = nearSide < 0 ? Math.max(p0, p1) : nearSide;
+        // a zone ahead that holds the whole run and that a leg of the rail enters anyway, towards
+        // an end the zone holds: moved into it, the rail crosses its border on its other leg
+        // instead, so only the far side stops it
+        if (
+          zone &&
+          nearSide >= 0 &&
+          a0 <= l0 - clear &&
+          a1 >= l1 + clear &&
+          leadsInto(r, nearSide + clear)
+        ) {
+          crossed.push(nearSide);
+          side = Math.max(p0, p1);
+        }
         if (side >= 0) most = Math.min(most, side - clear);
       }
       // its legs into nodes keep their corners, and arrowheads
@@ -1142,7 +1206,58 @@ function widen(
         const near = Math.min(t0, t1);
         if (far > 0.01) most = Math.min(most, (near < 0.01 ? far : near) - LEG_LEAST);
       }
-      return Math.max(0, most);
+      // its legs behind it grow by the move, from where it stands: none may come to run beside
+      // another rail drawn alike as a double line, where the line it lies on did not before
+      for (const s of item.st) {
+        for (const leg of [s.a0, s.a1]) {
+          const y = leg && placeOf.get(leg);
+          if (!leg || y === undefined || ahead(farOf(leg, s)) >= 0) continue;
+          const style = leg.e?.style;
+          // the line the leg lies on, as drawn now by it and the rails that share its track
+          const drawn = merged(
+            across.flatMap(({ t, pos }) =>
+              t.e?.style === style && Math.abs(pos - y) < 0.5 ? [spanAhead(t)] : [],
+            ),
+          );
+          for (const { t, pos } of across) {
+            const gap = Math.abs(pos - y);
+            if (t.e?.style !== style || gap < 0.5 || gap >= DOUBLE_LINE) continue;
+            if (item.st.some((own) => own.a0 === t || own.a1 === t)) continue;
+            const [t0, t1] = spanAhead(t);
+            if (t1 <= 0) continue;
+            // how far that line runs beside this rail now; further than allowed, it did before
+            const before = drawn.reduce((n, [a, b]) => n + overlap(a, b, t0, t1), 0);
+            let left = LEG_BESIDE_AT_MOST - before;
+            if (left < 0) continue;
+            // the move stops where what the leg adds beside it uses up what is left
+            let from = Math.max(0, t0);
+            for (const [a, b] of [...drawn.filter(([, b]) => b > from), [t1, t1] as const]) {
+              const free = Math.min(a, t1) - from;
+              if (free > left) {
+                most = Math.min(most, from + left);
+                break;
+              }
+              left -= Math.max(0, free);
+              from = Math.max(from, b);
+              if (from >= t1) break;
+            }
+          }
+        }
+      }
+      // and stands as far from a border it crosses as from any other, on either side of it
+      let moves: Moves = [[0, Math.max(0, most), 0]];
+      for (const b of crossed) {
+        const before = b - ZONE_CLEAR;
+        const past = b + ZONE_CLEAR;
+        moves = moves.flatMap(([lo, hi, borders]) => {
+          const out: Array<readonly [number, number, number]> = [];
+          if (lo <= before) out.push([lo, Math.min(hi, before), borders]);
+          if (hi >= past) out.push([Math.max(lo, past), hi, borders + 1]);
+          return out;
+        });
+      }
+      // where it stands is no nearer a border than before
+      return moves[0]?.[0] === 0 ? moves : [...STAY, ...moves];
     };
     const pairs: Array<[Near, Near, number]> = [];
     items.forEach((a, i) => {
@@ -1167,15 +1282,74 @@ function widen(
       const dist = at(high.item) - at(low.item);
       if (dist >= DOUBLE_LINE) continue;
       const need = WIDE_GAP - dist;
-      const roomLow = movable(low.item) ? room(low, -1) : 0;
-      const roomHigh = movable(high.item) ? room(high, 1) : 0;
-      const moveLow = Math.min(roomLow, need - Math.min(roomHigh, need / 2));
-      const moveHigh = Math.min(roomHigh, need - moveLow);
+      const [moveLow, moveHigh] = movesApart(
+        movable(low.item) ? room(low, -1) : STAY,
+        movable(high.item) ? room(high, 1) : STAY,
+        need,
+      );
       if (dist + moveLow + moveHigh < WIDE_AT_LEAST) continue;
       for (const s of low.item.st) s.o -= moveLow;
       for (const s of high.item.st) s.o += moveHigh;
     }
   }
+}
+
+/**
+ * How far two rails move apart, each within the ranges it may move in: together as near `need`
+ * as they reach, then across the fewest zone borders, then the least, then as evenly as they
+ * can; on a tie, in the first ranges.
+ */
+function movesApart(low: Moves, high: Moves, need: number): [number, number] {
+  const clamp = (v: number, [lo, hi]: readonly [number, number, number]) =>
+    Math.min(Math.max(v, lo), hi);
+  let best: [number, number] = [0, 0];
+  let bestCost: number[] | undefined;
+  for (const l of low) {
+    for (const h of high) {
+      // in one range each: half each, and what one cannot take, the other
+      const moveLow = clamp(need - clamp(need / 2, h), l);
+      const moveHigh = clamp(need - moveLow, h);
+      const sum = moveLow + moveHigh;
+      // what is worse, in order: short of `need`, borders crossed, moving, unevenness
+      const cost = [need - Math.min(sum, need), l[2] + h[2], sum, Math.abs(moveLow - moveHigh)];
+      if (!bestCost || lessCost(cost, bestCost)) {
+        best = [moveLow, moveHigh];
+        bestCost = cost;
+      }
+    }
+  }
+  return best;
+}
+
+/** Where a leg of `s` ends away from it, along the leg's line. */
+function farOf(leg: Stretch, s: Stretch): number {
+  return leg.a0 === s ? leg.hi + (leg.a1?.o ?? 0) : leg.lo + (leg.a0?.o ?? 0);
+}
+
+/** Spans along one line, joined where they meet or overlap, in order. */
+function merged(spans: ReadonlyArray<readonly [number, number]>): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/** How far two spans along one line overlap. */
+function overlap(a0: number, a1: number, b0: number, b1: number): number {
+  return Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+}
+
+/** Whether one cost is less than another, the first item that differs deciding. */
+function lessCost(a: readonly number[], b: readonly number[]): boolean {
+  for (let i = 0; i < a.length; i++) {
+    const d = (a[i] as number) - (b[i] as number);
+    if (d < -1e-9) return true;
+    if (d > 1e-9) return false;
+  }
+  return false;
 }
 
 function cutAtStation(end: Point, towards: Point, node: RouteNode): Point {
