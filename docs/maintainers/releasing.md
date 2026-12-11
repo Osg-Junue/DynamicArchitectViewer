@@ -17,6 +17,7 @@ How a release is published: the extension in `apps/vscode` to the Visual Studio 
 - A fix for a released version that cannot wait for the next release goes in a pull request into `main`, and then into `develop` as well.
 - Both branches take changes only by pull request, with the `check` workflow passing.
 - The Marketplace page and the agent skills link to `main`, so they show the released documentation and images rather than what is still on `develop`.
+- The README installs the agent skills from `main` too, by naming the branch: a plugin marketplace or `npx skills add` given the repository alone reads the default branch, `develop`, whose skills can write a language that no release reads yet.
 
 ## How a release is published
 
