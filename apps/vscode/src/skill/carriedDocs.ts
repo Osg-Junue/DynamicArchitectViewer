@@ -1,21 +1,39 @@
-/** What the skill build keeps of the documents it carries into the references of a skill. */
+/** How the skill build carries documents of the repository into the references of a skill. */
+import { posix } from 'node:path';
+
+/** The files of the repository on `main`, as a skill installed anywhere links to them. */
+export const REPOSITORY_URL = 'https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/';
+/** An image of the repository on `main`: the file itself, which a page can show. */
+const IMAGE_URL = 'https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/';
+
+/** A Markdown link or image, `[text](target)` or `![text](target)`; the text may hold `[...]`. */
+const LINK = /(!?)\[((?:[^[\]]|\[[^\]]*\])*)\]\(([^)\s]+)\)/g;
 
 /**
- * The part of a document that the skills leave out, from a heading to the end: what only
- * contributors need. A link into it leads to the repository instead.
+ * A document as a skill carries it. `sources` names, for each document the skill carries, the
+ * file of the repository it is a copy of. A link to a document the skill carries too leads to
+ * that copy, so that it stays in the skill; every other relative link leads to the file on
+ * GitHub, an image to the image itself.
  */
-export const LEFT_OUT: Readonly<Record<string, string>> = { 'layout.md': '## Exact rules' };
-
-/** A link to a heading: `](#anchor)` in the same document, or `](name.md#anchor)` in another. */
-export const HEADING_LINK = /\]\((?:([\w-]+\.md))?#([\w-]+)\)/g;
-
-/** A document as the skills keep it: without the part they leave out. */
-export function keptText(name: string, text: string): string {
-  const heading = LEFT_OUT[name];
-  if (heading === undefined) return text;
-  const at = text.indexOf(`\n${heading}\n`);
-  if (at < 0) throw new Error(`${name} has no "${heading}" to leave out`);
-  return text.slice(0, at + 1);
+export function carriedText(
+  name: string,
+  text: string,
+  sources: Readonly<Record<string, string>>,
+): string {
+  const source = sources[name];
+  if (source === undefined) throw new Error(`The skill carries no ${name}`);
+  const copies = new Map(Object.entries(sources).map(([doc, file]) => [file, doc]));
+  return text.replace(LINK, (link, image: string, label: string, target: string) => {
+    if (/^[a-z][a-z+.-]*:/i.test(target) || target.startsWith('#')) return link;
+    const hash = target.indexOf('#');
+    const anchor = hash < 0 ? '' : target.slice(hash);
+    const file = posix.normalize(
+      posix.join(posix.dirname(source), hash < 0 ? target : target.slice(0, hash)),
+    );
+    const copy = image ? undefined : copies.get(file);
+    const to = copy ?? `${image ? IMAGE_URL : REPOSITORY_URL}${file}`;
+    return `${image}[${label}](${to}${anchor})`;
+  });
 }
 
 /** The anchors of the headings of a Markdown text, as GitHub makes them. */

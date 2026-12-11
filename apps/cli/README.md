@@ -46,7 +46,7 @@ dav <command> [options] <file.dav>...
 - `dav --help` lists the commands, and `dav <command> --help` the options of a command.
 - Options and files can be given in any order.
 - A pattern such as `docs/*.dav` works in every shell: where the shell does not list the files, as in PowerShell and cmd.exe, the command does.
-- What a command reports is one line for each finding, which starts with the file. An error or a warning of the language is `file:line:column: severity code: message`, and [the specification](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/specification.md#diagnostics) lists the codes.
+- What a command reports is one line for each finding, which starts with the file. An error or a warning of the language is `file:line:column: severity code: message`, and [the specification](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/reference/specification.md#diagnostics) lists the codes.
 
 ## `dav export`
 
@@ -151,11 +151,11 @@ Hints, the layout and the map describe a diagram that compiles, so they are prin
 | `file:line:column: warning code: message` | Part of the file is being ignored | Yes |
 | `file: hint code: message` | With `--detail`: a description or a code block is missing, or a text is too long to be shown in full (e.g. `text-cut` on a >55-character `code` line). The message says what to fix. Hints fail `dav check --detail` (exit code `1`), but do not block `dav export` | Yes |
 | `file: layout: ...` | With `--detail`: the size of the layout, and the columns and rows its nodes take | No |
-| `file: note code: message` | With `--detail`: a shape of the layout that is often not meant, such as a diagram taller than wide, or an edge that closes a loop and so does not count for the columns | No |
+| `file: note code: message` | With `--detail`: a shape of the layout that can come from something written other than meant, such as a diagram taller than wide, or an edge that closes a loop and so does not count for the columns | No |
 | `file: map: ...` | With `--map`: which node is where | No |
 | `file: ok (4 nodes, 3 edges, 2 steps)` | Nothing was reported for the file | No |
 
-[What the checker prints](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/checker.md) explains every line: each hint and note by its code and what to do about it, the layout lines, and how to read the map. [How diagrams are laid out](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout.md) says what to write to get another arrangement.
+[What the checker prints](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/reference/checker.md) explains every line: each hint and note by its code and what to do about it, the layout lines, and how to read the map. [How diagrams are laid out](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/README.md) says what the picture shows for what you write.
 
 ## `dav format`
 

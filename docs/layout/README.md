@@ -1,0 +1,501 @@
+# How diagrams are laid out
+
+`.dav` files have no coordinates. You write what the system is made of and what happens in it, and dav decides where everything stands. This page explains how it decides, and what the picture shows for what you write. Every picture on it is drawn by dav from the `.dav` text shown with it or linked beside it (the sources are in [`figures/`](figures/)). [The exact rules](rules.md) are for contributors: writing a diagram needs none of them.
+
+## The goal
+
+**Short lines, a natural flow, and no cluttered complexity.**
+
+A natural flow runs from left to right and from top to bottom. A response, a retry or another way back may run the other way.
+
+The layout is written from this one sentence. It does not place by rules such as "this kind of zone goes in a band above": it looks for the arrangement in which the sentence holds best, and the same sentence judges every diagram, small or large. What it counts for each part of the sentence:
+
+| In the sentence | What the layout counts |
+| :--- | :--- |
+| Short lines | The length of every line, from end to end; a step down costs a little more than a step across |
+| A natural flow | Lines of the flow that lead to the left, or up to something standing above. A way back is not counted |
+| No cluttered complexity | Lines that cross, nodes that stand in the way of a line, boxes where the flow turns between across and down, room left unused, and the size of the whole |
+
+A few things hold whatever the lines say:
+
+- **A fixed stage.** Nodes and groups never move between steps, so the reader's map holds while the focus shifts.
+- **Groups hold their members.** No node stands in a group it does not belong to, and no two sibling groups overlap.
+- **Groups written `like` are drawn alike,** as [Zones that are alike](#zones-that-are-alike-group-b-like-a) says.
+- **The same file gives the same layout.** There is nothing random in it.
+
+## What you write, what dav draws
+
+```dav
+title "Placing an order"
+
+node user "Customer" [icon: user]
+node web "Web shop" [icon: browser]
+node api "Order API" [icon: api]
+node db "Orders" [icon: database]
+node pay "Payments" [icon: payment]
+
+step "Place an order" {
+  animate user --> web : "Checkout"
+  animate web --> api : "POST /orders"
+  animate api --> db : "INSERT order"
+}
+
+step "Charge the card" {
+  animate api --> pay : "Charge"
+}
+```
+
+![Customer, Web shop, Order API and Orders in one row from left to right; Payments below Orders, reached from Order API by a line that turns right](figures/first-look.svg)
+
+Nothing in the text says where a node goes. The steps say that the customer calls the web shop, which calls the order API, which writes the order and then charges the card. So the nodes stand in that order from left to right, each after the node that leads to it. Orders and Payments both follow the order API: they stand at the same place in the flow, one above the other in one column. The overview has no labels on its lines; the labels show in the steps that play them.
+
+## The steps say which way is forward
+
+`animate` statements, in the order of the steps, are the flow. A node stands after whatever leads to it in the flow: to its right, or below it where the whole diagram then costs less. In a group that holds only nodes, and in a diagram without zones, nodes that stand at the same place in the flow stand in one column, or in one row where the group runs down; where nothing else decides, in the order lines first reach them. In such a group, nodes that no line reaches stand in its first column or row, after the others there, in the order they are declared.
+
+```dav
+title "One event, three consumers"
+
+node orders "Order service" [icon: api]
+node topic "order.placed" [icon: event]
+node mail "Mailer" [icon: mail]
+node stock "Stock" [icon: warehouse]
+node points "Points" [icon: function]
+
+step "Order placed" {
+  animate orders --> topic : "Publish"
+  animate topic --> mail : "Deliver"
+  animate topic --> stock : "Deliver" [parallel: true]
+  animate topic --> points : "Deliver" [parallel: true]
+}
+```
+
+![Order service, then the topic, then a column of Mailer, Stock and Points; the lines to Stock and Points leave the topic on one shared trunk](figures/fan-out.svg)
+
+### Which way an arrow points
+
+The arrow points the way the packet goes, as the facts give it: `animate client --> api` says that a packet goes from `client` to `api`, and puts `client` before `api`. Through a queue, a topic or a stream, that is the way messages travel: from the producer to whatever consumes them. A two-way arrow (`animate client <-> api`, or `<.>`) sends a packet to the second node and back; it counts from the first node named to the second.
+
+### Loops
+
+An `animate` connection closes a loop when the lines of the flow before it already lead from its end to its start. Such a connection is a way back: it is drawn against the flow, and it does not set the order of its two ends: the connections written before it do. Its length still counts, as that of any line.
+
+```dav
+title "A job and its result"
+
+node web "Web app" [icon: browser]
+node queue "Jobs" [icon: queue]
+node worker "Worker" [icon: function]
+
+step "Submit" {
+  animate web --> queue : "Enqueue"
+  animate queue --> worker : "Deliver"
+}
+
+step "Report" {
+  animate worker --> web : "Done"
+}
+```
+
+So the order of the steps decides where a loop starts: the node the steps reach first stands first. The same three connections with the report written as the first step ([source](figures/loop-report-first.dav)) start the loop at the worker:
+
+```dav
+step "Report" {
+  animate worker --> web : "Done"
+}
+
+step "Submit" {
+  animate web --> queue : "Enqueue"
+  animate queue --> worker : "Deliver"
+}
+```
+
+| Submit written first | Report written first |
+| :---: | :---: |
+| ![Web app, Jobs and Worker from left to right; the line from Worker back to Web app runs over the top](figures/loop-submit-first.svg) | ![Worker, Web app and Jobs from left to right; the line from Jobs back to Worker runs over the top](figures/loop-report-first.svg) |
+
+All statements that join the same two ends are one line, so a request and its response close no loop. Where any of them is `animate`, the line counts as the first `animate` that joins the two; where all are `static`, as the first `static`. A two-way arrow that would close a loop counts the other way instead, as a line of the flow. A self-loop (`a --> a`) is no line of the flow: it sets no direction.
+
+`dav check --detail` reports the connections between two nodes that close a loop as `back-edge` notes.
+
+### Connections that no packet travels: `static`
+
+A `static` connection is a relation, not a movement: replication, monitoring, logs, secrets. It pulls its two ends together less than a line of the flow, and pays half of what a line of the flow pays for pointing left or up. It still puts the node it leads to after the node it comes from, unless the flow, or a `static` connection before it, already leads the other way: then it is laid out turned round. Here no packet of the scenario travels to the logs, so the two connections to them are written `static`:
+
+```dav
+title "Logs written as static"
+
+node user "Customer" [icon: user]
+node web "Web shop" [icon: browser]
+node api "Order API" [icon: api]
+node db "Orders" [icon: database]
+node logs "Logs" [icon: monitor]
+
+step "Place an order" {
+  animate user --> web : "Checkout"
+  animate web --> api : "POST /orders"
+  animate api --> db : "INSERT"
+  static web ..> logs : "Access log"
+  static api ..> logs : "App log"
+}
+```
+
+Written as `animate` ([source](figures/logs-animate.dav)), the same connections would say that packets travel them:
+
+```dav
+  animate web --> logs : "Access log"
+  animate api --> logs : "App log" [parallel: true]
+```
+
+| Written as `static` | Written as `animate` |
+| :---: | :---: |
+| ![The order flow in one straight row, with Logs below it, reached by two dashed lines (drawn as dots) that join before its one arrowhead](figures/logs-static.svg) | ![Logs in the row of the flow after Order API, and Orders pushed below it](figures/logs-animate.svg) |
+
+As `static`, the order flow stays one straight row, and the logs stand below it, in the column after Order API. As `animate`, the logs are a stage of the flow and take the place of the orders. Each picture shows what its file says.
+
+## Zones keep what belongs together
+
+A `group` is a zone: a frame round its members, laid out inside like a small diagram of its own. Nested groups (for example Cloud ⊃ Region ⊃ VPC ⊃ Availability Zones ⊃ Subnets) are laid out from the inside out: each group arranges the groups and nodes directly inside it.
+
+```dav
+title "Zones inside zones"
+
+node user "Customer" [icon: user]
+
+group cloud "Cloud" [icon: cloud] {
+  group vpc "VPC" [icon: network] {
+    node igw "Gateway" [icon: gateway, mount: border]
+    group public "Public subnet" [border: dashed] {
+      node lb "Load balancer" [icon: lb]
+    }
+    group private "Private subnet" [border: dashed] {
+      node api "Order API" [icon: api]
+      node db "Orders" [icon: database]
+    }
+  }
+  node files "Files" [icon: storage]
+}
+
+step "Place an order" {
+  animate user --> igw : "HTTPS"
+  animate igw --> lb : "Forward"
+  animate lb --> api : "POST /orders"
+  animate api --> db : "INSERT"
+  static api ..> files : "Invoices"
+}
+```
+
+![The Cloud frame holds the VPC frame and Files; the VPC holds the public and private subnets side by side; the Gateway sits on the left border of the VPC, facing the Customer outside](figures/zones.svg)
+
+- **A node written `[mount: border]`** stands on the border of its group, on the side that gives the whole diagram the best layout: here the gateway faces the customer. You do not choose the side.
+- **A group can be an endpoint** of `static` or `animate`, for a connection of the whole group, such as its logs. The line ends on the group's border.
+- **Every zone is placed as a whole.** Zones follow the flow, not the order of their declarations: a zone stands after the zones whose lines lead into it.
+- **What lines do not join stands apart.** Zones and nodes at the top level that no line joins to the diagram are laid out on their own, in rows below it; [the exact rules](rules.md#the-placement) give their order. Adding one with no line at all moves nothing in the diagram, unless the picture is larger than the screen.
+
+### Zones that are alike: `group b like a`
+
+`group b like a` says that the group `b` is a copy of the group `a`, its original: a second availability zone, a standby region, another site of the same kind. Write it where that is so. The picture then draws the copy as its original is drawn.
+
+```dav
+title "Two availability zones"
+
+node lb "Load balancer" [icon: lb]
+node ext "Payment provider" [icon: external]
+
+group az_a "Zone A" [border: dashed] {
+  group pub_a "Public subnet" {
+    node web_a "Web" [icon: server]
+    node nat_a "NAT" [icon: nat]
+  }
+  group priv_a "Private subnet" {
+    node app_a "App" [icon: container]
+    node db_a "Primary" [icon: database]
+  }
+}
+
+group az_c like az_a "Zone C" [border: dashed] {
+  group pub_c "Public subnet" {
+    node web_c "Web" [icon: server]
+  }
+  group priv_c "Private subnet" {
+    node app_c "App" [icon: container]
+    node db_c "Standby" [icon: database]
+  }
+}
+
+step "Order" {
+  animate lb --> web_a : "Route"
+  animate lb --> web_c : "Route" [parallel: true]
+  animate web_a --> app_a : "Call"
+  animate web_c --> app_c : "Call" [parallel: true]
+  animate app_a --> db_a : "Write"
+  animate app_c --> db_a : "Write" [parallel: true]
+  static db_a ..> db_c : "Replication"
+}
+
+step "Pay" {
+  animate app_a --> nat_a : "Charge"
+  animate app_c --> nat_a : "Charge" [parallel: true]
+  animate nat_a --> ext : "Charge"
+}
+```
+
+![Zone A above Zone C, frames of one size; in both, the public subnet stands above the private subnet, with Web, App and the database at the same places; Zone C has an empty place where Zone A has its NAT; the writes and charges from Zone C's app run round the right side up to Zone A](figures/zones-alike.svg)
+
+What the picture then holds to:
+
+- **Arranged alike.** The copy takes the whole inside of its original, nested groups included: here both public subnets stand above their private subnets, with each part at the same place.
+- **One above the other, at one size.** Sibling groups joined by `like` stand one above the other in the order they are written, with the same outer size. They stand in a row instead only when every two of them are stages of a pipeline: one follows the other in the flow, and no other group or node beside them has a line into both, in every copy of their parent as well.
+- **Parts paired, and empty places.** Parts are paired by what they are (nodes by icon, a `mount: border` node only with another; subgroups by their contents), then by their connections, then by the order they are written. A part that only one of the two has leaves an empty place in the other: Zone C has no NAT, and keeps the place of Zone A's free.
+- **A rule, before the lines.** Drawing the copy alike comes before short lines. Here the writes and the charges from Zone C's app run round the right side up to Zone A.
+- **Written on the outermost copy.** A copy takes the `like` written between the original's own subgroups with it. A `like` written inside a copy, one naming a group inside a copy (name the matching group of the original instead), one naming the group itself, an ancestor or a descendant, and one that would close a circle of likes are each ignored with the warning `invalid-like`; a group whose own `like` is ignored is no copy.
+
+Written or not, sibling groups built exactly alike (two nodes or more, nodes of the same icons and `mount` in the same nesting; at the top level, only those that lines join) are drawn alike: the layout infers it, and where they stand at the same place in the flow, or get lines from the same group or node beside them, it also tries them one above the other, keeping that picture where [the comparison of whole pictures](#it-compares-whole-pictures) takes it. Writing `like` states that the groups are alike, and makes the stacking, the sizes and the empty places a rule. Here Zone C lacks a part, so nothing but `like` says that the two are alike: the same file without it ([source](figures/zones-apart.dav)), with
+
+```dav
+group az_c "Zone C" [border: dashed] {
+```
+
+draws each zone for its own lines:
+
+![Zone C on the left, lower down, its public and private subnets side by side; Zone A on the right, its public subnet above its private subnet](figures/zones-apart.svg)
+
+A group or node shared by groups drawn alike (two or more of them have lines with it, and it feeds none of them, such as a bus or shared services) is no stage of the flow. The layout also tries it between two of those groups, and keeps that picture where the comparison of whole pictures takes it.
+
+## It compares whole pictures
+
+The layout does not place nodes one at a time and leave each where it first fits. It looks for the arrangement in which the whole diagram costs least, by what [the goal](#the-goal) counts. A few other whole pictures are made as well, and each is drawn, rails and all, and compared on what a reader will see: how many lines cross, how many bends they make, how long they are, how far the flow runs against its direction, and how large the picture is against the screen. One picture is taken over another only where its lines are better in crossings, bends or length and, within small margins, no worse in the rest. A picture in which fewer groups written `like` stand apart is taken whatever its lines, and one in which more do is never taken. [The exact rules](rules.md) give the search, the pictures tried and the margins.
+
+Because the picture is chosen as a whole, one more connection can rearrange it. Add one line to the first diagram, the payment service marking the order paid ([source](figures/one-more-line.dav)):
+
+```dav
+step "Charge the card" {
+  animate api --> pay : "Charge"
+  animate pay --> db : "Mark paid"
+}
+```
+
+| Before | With the one line more |
+| :---: | :---: |
+| ![Customer, Web shop, Order API and Orders in one row; Payments below Orders](figures/first-look.svg) | ![All five nodes in one row: Customer, Web shop, Order API, Payments, Orders; a line from Order API runs over the top to Orders](figures/one-more-line.svg) |
+
+Payments now leads to Orders, so the orders move to the end of the row, after the payments, and the line from the API to the orders runs over the top.
+
+What the layout reads decides what can move nodes:
+
+- **Nothing moves** for the title, the titles of steps, descriptions, `code`, the labels, icons and colors of packets, `parallel`, `badge`, `color`, `border`, `focus` and `state`, nor for a step of only those: the layout does not read them, but for the label of a packet on a group's self-loop (below).
+- **Nodes can move** for the groups and nodes, how they nest, their `mount`, `like` and the `icon` of a node (the nodes of a copy are paired by icon), and for the connections, which way each points, a two-way `animate` included, and the order they are written in. A longer name of a group, or an `icon` beside it, can widen the group, and a longer label of a `static` connection can set its two ends further apart.
+- **Seldom, nodes move** for what changes only the lines drawn to compare pictures: the name and `sub` of a node, where they take a wider or narrower box under it, which lines keep clear of; the style of a line, as lines run together only with lines of their own style; a `static` connection made two-way; a node made `visible: false`, whose lines show only in the steps; a `screen` or `modal` icon, whose symbol is wider; and the label of a packet on a group's self-loop, as the loop takes a corner with room for it.
+
+## A long line folds into rows
+
+A box whose children stand in a single line too long for a screen (2400 x 1500) is folded into rows, read like the lines of a text: from the end of one row to the start of the next. The layout first lays the diagram out without folding, and folds only where that picture does not fit, the folded one fits better by more than it costs to read, and no more groups written `like` stand apart in it.
+
+```dav
+title "From commit to production"
+
+node commit "Commit" [icon: file]
+node build "Build" [icon: pipeline]
+node unit "Unit tests" [icon: logic]
+node lint "Lint" [icon: search]
+node pack "Package" [icon: container]
+node scan "Scan" [icon: shield]
+node publish "Publish" [icon: registry]
+node staging "Staging" [icon: server]
+node e2e "E2E tests" [icon: browser]
+node approve "Approve" [icon: user]
+node canary "Canary" [icon: server]
+node prod "Production" [icon: cloud]
+node watch "Monitor" [icon: monitor]
+
+step "Release" {
+  animate commit --> build : "Push"
+  animate build --> unit : "Run"
+  animate unit --> lint : "Run"
+  animate lint --> pack : "Pass"
+  animate pack --> scan : "Image"
+  animate scan --> publish : "Clean"
+  animate publish --> staging : "Deploy"
+  animate staging --> e2e : "Test"
+  animate e2e --> approve : "Ask"
+  animate approve --> canary : "Go"
+  animate canary --> prod : "Promote"
+  animate prod --> watch : "Watch"
+}
+```
+
+![Thirteen stages in two rows: Commit to Publish in the first, Staging to Monitor in the second; the line from Publish runs down and back to the start of the second row](figures/long-pipeline.svg)
+
+## How the lines are drawn
+
+The lines ("rails") are routed after the layout, once for the whole diagram: a rail keeps its course from step to step. They run level and upright with rounded corners, keep clear of nodes, zone names and the labels under nodes, and avoid running tightly along a border.
+
+### Trunks and shared arrowheads
+
+Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leaving the topic above, and the two log lines arriving at Logs. A line that runs straight from one such end to another belongs to the trunk at each of them, so where two sources each lead to the same two targets, each target gets one arrowhead:
+
+```dav
+title "Two clients, two doors"
+
+group clients "Clients" {
+  node web "Web" [icon: browser]
+  node app "Mobile app" [icon: mobile]
+}
+
+group edge "Edge" {
+  node door "Front door" [icon: cdn]
+  node signin "Sign-in" [icon: auth]
+}
+
+step "Open" {
+  animate web --> door : "Load page"
+  animate app --> door : "Load data" [parallel: true]
+}
+
+step "Sign in" {
+  animate web --> signin : "Sign in"
+  animate app --> signin : "Sign in" [parallel: true]
+}
+```
+
+![Web and Mobile app in the Clients zone, Front door and Sign-in in the Edge zone; the two crossing lines stand well apart, one of them inside the Edge zone, like the two rails of a ladder; each target has one arrowhead](figures/two-clients.svg)
+
+Lines never share a track where that would read as a connection that is not written.
+
+### Lines set apart
+
+Two lines of one style that cannot share a track, and still run close side by side, read as one double line or as a tangle. So they are moved apart as far as there is room:
+
+- **Ladders.** Two lines that turn off at both ends of the stretch where they run side by side read as one closed loop, such as the two lines that cross where two sources each lead to the same two targets. Above, they stand well apart; the one on the right moved into the Edge zone, which it enters anyway.
+- **Double lines.** Two lines that run side by side for a long way, such as the two answers below, which both run back over the top:
+
+```dav
+title "Two answers on their way back"
+
+node client "Customer" [icon: user]
+node gw "Gateway" [icon: gateway]
+node orders "Orders" [icon: api]
+node pay "Payments" [icon: payment]
+node bank "Bank" [icon: building]
+
+step "Pay" {
+  animate client --> gw : "Checkout"
+  animate gw --> orders : "Place"
+  animate orders --> pay : "Charge"
+  animate pay --> bank : "Authorize"
+}
+
+step "Answers" {
+  animate bank --> gw : "Settled"
+  animate pay --> client : "Receipt"
+}
+```
+
+![Five nodes in a row; two ways back run over the top, well apart: Bank to Gateway higher, Payments to Customer lower; where the higher one comes down to the Gateway it passes under the lower one, with a small gap](figures/way-back-pair.svg)
+
+- **Ends slid along a node.** Two lines that run into one side of a node, or leave it, a few units apart read as two hooks. Their ends slide a little along the side of the node, so that each arrowhead stands clear:
+
+```dav
+title "Two arrowheads on one node"
+
+node web "Storefront" [icon: browser]
+node api "Mobile API" [icon: api]
+node orders "Order service" [icon: function]
+node db "Orders" [icon: database]
+node carts "Carts" [icon: cache]
+node jobs "Jobs" [icon: queue]
+
+step "Shop" {
+  animate web --> orders : "Order"
+  animate web --> carts : "Save cart" [parallel: true]
+  animate api --> carts : "Load cart"
+  animate api --> jobs : "Notify"
+  animate orders --> db : "INSERT"
+  animate orders --> jobs : "Ship"
+}
+```
+
+![Storefront and Mobile API on the left; Carts receives two arrowheads on its left side, one above the other, one from each; the trunk leaving Mobile API also starts below the middle of its node](figures/arrowheads-apart.svg)
+
+### Crossing gaps
+
+Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. In the picture of the two answers, the line from the bank comes down to the gateway under the receipt. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
+
+### Loops of a group, and labels
+
+A self-loop on a node stays a curve at the upper right of its node, and the layout keeps room above the node for it. A self-loop on a group goes round a corner of the group's frame, the upper right first, where the loop and its label keep clear of other zones, nodes and zone names.
+
+```dav
+title "A payment that retries"
+
+node shop "Shop" [icon: browser]
+
+group payment "Payment service" {
+  node check "Check" [icon: shield]
+  node charge "Charge" [icon: payment]
+}
+
+node bank "Bank" [icon: building]
+
+step "Pay" {
+  animate shop --> check : "Pay"
+  animate check --> charge : "Approved"
+  animate charge --> bank : "Capture"
+}
+
+step "Retry" {
+  animate payment --> payment : "Retry in 5 s"
+}
+```
+
+![Shop, then the Payment service frame holding Check and Charge, then Bank, in one row; the loop goes round the upper right corner of the frame with its label above it; each line has its label above its longest clear stretch](figures/group-loop.svg)
+
+This picture is drawn with labels (`dav export --still --labels`): the overview shows none by default. A label takes the longest clear stretch of its line, clear of nodes, their names, zone names, other lines and other labels. Where no stretch is clear, it takes the place that covers least.
+
+## Nothing moves between steps
+
+A node with `visible: false` has its place in the layout from the start, so nothing shifts when a step shows it. This picture plays both steps; the standby keeps its place below the primary, empty in the first step:
+
+```dav
+title "A standby that takes over"
+
+node user "Customer" [icon: user]
+node api "Order API" [icon: api]
+node primary "Primary" [icon: database]
+node standby "Standby" [icon: database, visible: false]
+
+step "Normal" {
+  animate user --> api : "POST /orders"
+  animate api --> primary : "INSERT"
+}
+
+step "Failover" {
+  state primary [color: red, badge: "DOWN"]
+  animate user --> api : "POST /orders"
+  animate api --> standby : "INSERT"
+}
+```
+
+![An animation of two steps: the order goes to the primary database; then the primary is marked down, and the standby appears below it in its own place and takes the write; nothing else moves](figures/standby.svg)
+
+## What the layout does not do
+
+- **No coordinates.** There is no syntax to place, pin or size a node, deliberately: see [Design decisions](../design/design-decisions.md#no-manual-positions).
+- **No settings.** No option of the extension or of `dav` changes the arrangement.
+- **No second algorithm for large diagrams.** [Writing a large diagram](../guide/large-diagrams.md) says what the layout does with one.
+
+## Writing what is true
+
+The arrangement follows from what you write, and nothing in the language exists only to move a node. Write what is true of the system, and the picture shows it. Never reorder steps, or turn an arrow round, to move a node: the diagram would then say something that is not so.
+
+| What is so | Write | What the picture shows |
+| :--- | :--- | :--- |
+| Things happen in an order | The steps in that order, each `animate` from the sender to the receiver | The flow reads forward, from left to right and from top to bottom; a way back may run the other way |
+| A connection that no packet travels: replication, monitoring, telemetry | `static` (for example `static primary ..> replica` or `static vpc ..> cloudwatch`) | The connection is drawn; it pulls less than a line of the flow, and still puts the node it leads to after the node it comes from |
+| Components inside one real boundary: a cloud, a VPC, a subnet, a team | A `group`, nested as the boundaries nest | They stand together inside its frame |
+| A node that a zone is entered or left through, such as a gateway | `[mount: border]` on the node, inside its group | It stands on the border of its group, on the side that gives the whole diagram the best layout |
+| A group that is a copy of another: a second availability zone, a standby region | `like <group_id>` after its identifier (for example `group osaka like tokyo "Osaka" { ... }`) | The copy arranged inside as its original is, with an empty place in either for a part only the other has; sibling groups joined by `like` one above the other in the order written, at one size, unless they are stages of a pipeline |
+| A connection of a whole group: its flow logs, an outside system | The group's ID as an end of `static` or `animate` (for example `static vpc ..> cloudwatch : "Flow Logs"`) | The line ends on the group's border |
+| A node that appears only in a later step, such as a standby that takes over | `[visible: false]` on the node; in the step where it appears, `state <node> [visible: true]`, or the node as an end of an `animate` or `static` | It keeps its place from the start, so nothing shifts when it appears |
+
+To read where things ended without a picture, run `dav check --detail --map`: [What the checker prints](../reference/checker.md#the-map) explains the lines.

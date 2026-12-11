@@ -1,0 +1,15 @@
+// dav export --still
+title "One event, three consumers"
+
+node orders "Order service" [icon: api]
+node topic "order.placed" [icon: event]
+node mail "Mailer" [icon: mail]
+node stock "Stock" [icon: warehouse]
+node points "Points" [icon: function]
+
+step "Order placed" {
+  animate orders --> topic : "Publish"
+  animate topic --> mail : "Deliver"
+  animate topic --> stock : "Deliver" [parallel: true]
+  animate topic --> points : "Deliver" [parallel: true]
+}

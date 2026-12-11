@@ -1,0 +1,42 @@
+// dav export --still
+title "Two availability zones"
+
+node lb "Load balancer" [icon: lb]
+node ext "Payment provider" [icon: external]
+
+group az_a "Zone A" [border: dashed] {
+  group pub_a "Public subnet" {
+    node web_a "Web" [icon: server]
+    node nat_a "NAT" [icon: nat]
+  }
+  group priv_a "Private subnet" {
+    node app_a "App" [icon: container]
+    node db_a "Primary" [icon: database]
+  }
+}
+
+group az_c like az_a "Zone C" [border: dashed] {
+  group pub_c "Public subnet" {
+    node web_c "Web" [icon: server]
+  }
+  group priv_c "Private subnet" {
+    node app_c "App" [icon: container]
+    node db_c "Standby" [icon: database]
+  }
+}
+
+step "Order" {
+  animate lb --> web_a : "Route"
+  animate lb --> web_c : "Route" [parallel: true]
+  animate web_a --> app_a : "Call"
+  animate web_c --> app_c : "Call" [parallel: true]
+  animate app_a --> db_a : "Write"
+  animate app_c --> db_a : "Write" [parallel: true]
+  static db_a ..> db_c : "Replication"
+}
+
+step "Pay" {
+  animate app_a --> nat_a : "Charge"
+  animate app_c --> nat_a : "Charge" [parallel: true]
+  animate nat_a --> ext : "Charge"
+}

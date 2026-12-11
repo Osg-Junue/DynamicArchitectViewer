@@ -1,11 +1,11 @@
 /**
  * The language specification as the writing skill carries it in its SKILL.md: the rules of
- * docs/specification.md, so that an agent reads them exactly as they are, not retold.
+ * docs/reference/specification.md, so that an agent reads them exactly as they are, not retold.
  */
 
 /** The lines of SKILL.md that enclose the specification. The skill build writes what is between. */
 export const SPECIFICATION_BEGIN =
-  '<!-- The language specification, written from docs/specification.md by the skill build. Do not edit it here. -->';
+  '<!-- The language specification, written from docs/reference/specification.md by the skill build. Do not edit it here. -->';
 export const SPECIFICATION_END = '<!-- End of the language specification. -->';
 
 /** The sections that are rules of the language, from the first to the one before this. */

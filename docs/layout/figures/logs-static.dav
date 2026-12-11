@@ -1,0 +1,16 @@
+// dav export --still
+title "Logs written as static"
+
+node user "Customer" [icon: user]
+node web "Web shop" [icon: browser]
+node api "Order API" [icon: api]
+node db "Orders" [icon: database]
+node logs "Logs" [icon: monitor]
+
+step "Place an order" {
+  animate user --> web : "Checkout"
+  animate web --> api : "POST /orders"
+  animate api --> db : "INSERT"
+  static web ..> logs : "Access log"
+  static api ..> logs : "App log"
+}

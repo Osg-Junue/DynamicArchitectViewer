@@ -16,11 +16,14 @@ import { COLOR_NAMES, ICON_NAMES, KEYWORD_NAMES } from '../model/types';
 import { resolveView } from '../scene';
 
 /**
- * docs/specification.md is the reference an agent writes from, so what it enumerates has to be
+ * docs/reference/specification.md is the reference an agent writes from, so what it enumerates has to be
  * what the language has: no word, attribute or diagnostic missing, and none that is not there.
  */
 const ROOT = resolve(__dirname, '../../../..');
-const spec = readFileSync(join(ROOT, 'docs/specification.md'), 'utf8').replace(/\r\n/g, '\n');
+const spec = readFileSync(join(ROOT, 'docs/reference/specification.md'), 'utf8').replace(
+  /\r\n/g,
+  '\n',
+);
 
 const inlineCode = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? '');
 
@@ -70,7 +73,7 @@ const TYPE_NAMES: Record<AttrType, string> = {
   mount: 'mount',
 };
 
-describe('docs/specification.md', () => {
+describe('docs/reference/specification.md', () => {
   it('names exactly the keywords', () => {
     const keyword = rows(section('Lexical structure')).find(([name]) => name === 'Keyword');
     expect(inlineCode(keyword?.[1] ?? '')).toEqual([...KEYWORD_NAMES]);
@@ -162,7 +165,7 @@ describe('docs/specification.md', () => {
 });
 
 /** What the specification says the language does, beyond its lists. */
-describe('the language as docs/specification.md describes it', () => {
+describe('the language as docs/reference/specification.md describes it', () => {
   const codes = (text: string) => parse(text).diagnostics.map((d) => d.code);
   const foot = '\nstep "S" {}\n';
 
