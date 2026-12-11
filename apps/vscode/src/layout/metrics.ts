@@ -92,6 +92,21 @@ export function bareLayout(layout: Layout): Layout {
   };
 }
 
+/**
+ * The rectangle a record holds for an ID, and nothing for an ID it does not hold. A lookup with
+ * `rects[id]` finds, for an ID that is missing, whatever every object has under that name
+ * (`constructor`, `toString`) once the record has been through a structured clone or JSON and is
+ * a plain object again: a group named so, looked for among the nodes, came back as a function.
+ */
+export function rectIn(rects: Readonly<Record<string, Rect>>, id: string): Rect | undefined {
+  return Object.hasOwn(rects, id) ? rects[id] : undefined;
+}
+
+/** Where a node or a group stands, by its ID: an end of a connection can be either. */
+export function placeOf(layout: Layout, id: string): Rect | undefined {
+  return rectIn(layout.nodes, id) ?? rectIn(layout.groups, id);
+}
+
 export const rightOf = (r: Rect): number => r.x + r.width;
 export const bottomOf = (r: Rect): number => r.y + r.height;
 

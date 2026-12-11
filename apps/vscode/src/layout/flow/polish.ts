@@ -1,7 +1,7 @@
 /** The last step of a layout: two nodes of one group trade places where the lines are better. */
 import { synthesizedConnections } from '../../model/connections';
 import type { DavDocument } from '../../model/types';
-import { groupHeaderHeight, type Layout, ORIGIN, rectRecord } from '../metrics';
+import { groupHeaderHeight, type Layout, ORIGIN, placeOf, rectRecord } from '../metrics';
 import { type Drawn, drawnBetter } from './judge';
 import type { Model } from './model';
 import { type FlowParams, PAD } from './params';
@@ -281,8 +281,8 @@ export function polishOrder(
     lv.push(pair);
   }
   const ahead = (l: Layout, from: string, to: string): boolean => {
-    const a = l.nodes[from] ?? l.groups[from];
-    const b = l.nodes[to] ?? l.groups[to];
+    const a = placeOf(l, from);
+    const b = placeOf(l, to);
     if (!a || !b) return true;
     const dx = b.x + b.width / 2 - (a.x + a.width / 2);
     return dx * 2 > -Math.min(a.width, b.width);
