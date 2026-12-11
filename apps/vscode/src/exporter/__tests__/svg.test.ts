@@ -239,7 +239,29 @@ describe('exportSvg', () => {
 
     expect(svg).not.toContain('fill="color-mix(');
     expect(svg).toContain('fill-opacity="0.55"');
-    expect(svg).toMatch(/fill-opacity="0\.(14|07)"/);
+    expect(svg).toMatch(/fill-opacity="0\.(12|06)"/);
+  });
+
+  it('paints an opaque background backdrop behind nested zones so parent tints do not bleed through', () => {
+    const svg = exportSvg(
+      v2(`group outer "Outer" [color: orange] {
+  group inner "Inner" [color: green] {
+    node a "A"
+  }
+}
+step "S" {
+  focus a
+}
+`),
+      { animate: false },
+    );
+
+    const outer = /<g class="dav-group" data-id="outer">([\s\S]*?)<\/g>/.exec(svg)?.[1] ?? '';
+    const inner = /<g class="dav-group" data-id="inner">([\s\S]*?)<\/g>/.exec(svg)?.[1] ?? '';
+    expect(outer).not.toContain('class="dav-group-bg"');
+    expect(outer).toContain('fill-opacity="0.12"');
+    expect(inner).toContain('fill="var(--dav-bg)" stroke="none" class="dav-group-bg"');
+    expect(inner).toContain('fill-opacity="0.12"');
   });
 
   it('fills a phase-free step ruler bar immediately without a width animation', () => {

@@ -81,10 +81,10 @@ describe('the diagram palette', () => {
   it.each(THEMES)('%s: a rail stands out from the background and from every zone', (theme) => {
     const rail = mix(fg[theme], bg[theme], railShares()[theme]);
     expect(contrast(rail, bg[theme])).toBeGreaterThanOrEqual(3);
-    // A zone is its color at 14% over the background, or the text color at 7%.
+    // A zone is its color at 12% over the background, or the text color at 6%.
     const tints = [
-      ...PALETTE.map((name) => mix(token(`c-${name}`)[theme], bg[theme], 0.14)),
-      mix(fg[theme], bg[theme], 0.07),
+      ...PALETTE.map((name) => mix(token(`c-${name}`)[theme], bg[theme], 0.12)),
+      mix(fg[theme], bg[theme], 0.06),
     ];
     for (const tint of tints) expect(contrast(rail, tint)).toBeGreaterThanOrEqual(3);
   });

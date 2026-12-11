@@ -879,7 +879,7 @@ step "Cross zones" {
   await expect(az).toHaveClass(/is-zone-active/);
 
   const vpcPath = vpc.locator('path.dav-group-border');
-  const vpcRect = vpc.locator('rect');
+  const vpcRect = vpc.locator('rect:not(.dav-group-bg)');
   await expect(vpcPath).toHaveCount(1);
   const pathState = await vpcPath.evaluate((el) => ({
     d: el.getAttribute('d') ?? '',
@@ -899,7 +899,7 @@ step "Cross zones" {
   expect(rectState.inlineStroke).toBe('');
   expect(rectState.computedStroke).toBe('none');
 
-  const azRect = az.locator('rect');
+  const azRect = az.locator('rect:not(.dav-group-bg)');
   const azState = await azRect.evaluate((el) => ({
     inlineStroke: (el as SVGElement).style.stroke,
     dash: el.getAttribute('stroke-dasharray'),

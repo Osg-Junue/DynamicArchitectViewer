@@ -26,7 +26,7 @@ test.describe('exported SVG', () => {
     await expect(page.locator('desc#dav-desc')).toHaveCount(1);
 
     // Translucent zone fill uses SVG-native fill + fill-opacity rather than color-mix().
-    const groupRect = page.locator('.dav-group > rect').first();
+    const groupRect = page.locator('.dav-group > rect:not(.dav-group-bg)').first();
     const zoneStyle = await groupRect.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { fill: cs.fill, fillOpacity: cs.fillOpacity };
