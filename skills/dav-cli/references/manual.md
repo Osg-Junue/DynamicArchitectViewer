@@ -42,6 +42,7 @@ dav <command> [options] <file.dav>...
 | [`dav check`](#dav-check) | Reports the errors and warnings the editor reports. `--detail` adds hints and describes the layout, and `--map` says which node is where | Nothing. With `--write`, the formatted `.dav` files |
 | [`dav format`](#dav-format) | Formats each file, as the editor's formatter does | The `.dav` files, in place. Nothing with `--check` |
 | [`dav outline`](#dav-outline) | Prints what one diagram says, with every reference resolved | Nothing |
+| [`dav migrate`](#dav-migrate) | Rewrites each file written as `.dav` v1 as v2 | The `.dav` files, in place. Nothing with `--check` |
 
 - `dav --help` lists the commands, and `dav <command> --help` the options of a command.
 - Options and files can be given in any order.
@@ -242,12 +243,44 @@ Static link: API (api) ..> Orders DB (db) : "Pending order"
 
 It takes one file. For a file with an error, the outline says what could be read, the errors are printed after it with their line and column, and the command exits with `1`.
 
+## `dav migrate`
+
+```
+dav migrate [--check] <file.dav>...
+```
+
+Rewrites each file written as `.dav` v1 as v2, in place. A file is v1 when it has the `dav 1` header or a connection outside the steps; any other file is left as it is. Comments and the layout of the text are kept; `dav format` formats the result.
+
+| v1 | v2 |
+| :--- | :--- |
+| The `dav 1` header | Removed |
+| A connection outside the steps that an `animate` of some step travels | Removed: v2 draws it from that `animate`, in the overview too. The `animate` takes a dashed arrow where the connection was dashed |
+| A connection outside the steps that no `animate` travels | Removed, and written as a `static` in each step that showed it: a step that named it in a `state`, or emphasized both its ends |
+| A `state` on a node or a group, which lasted until a later step changed it | Kept, and written again in each later step it still held in, since in v2 it lasts for its step. `color: none`, which went back to the declared color, becomes that color |
+| A `state` on a connection (`visible`, `color`) | Removed. It decides which steps get the `static`, and in which color |
+| A file without a `step` | A step "Overview" with a `static` for each connection |
+
+A v1 diagram and its v2 rewrite are not drawn alike in every step. In v2 the overview joins the connections of every step, so a connection declared with `visible: false` shows there. A connection that only the overview showed is written into the first step that is about one of its ends, which then emphasizes both. Each of these is reported as a note, with the line of the v1 file.
+
+| Option | Does |
+| :--- | :--- |
+| `--check` | Writes nothing, and fails when a file is written as v1 |
+| `-h`, `--help` | Shows the help |
+
+| Line | Meaning |
+| :--- | :--- |
+| `file: rewritten as v2 (...)` | The file was written again, with how many connections were taken out, how many `static` were written, and how many `state` were written again |
+| `file:line: note ...` | Something that could not be carried over as it was: read the step it names |
+| `file:line:column: severity code: message` | What the rewritten file still has wrong as v2, as `dav check` reports it. With an error, the command exits with `1` |
+| `file: unchanged, it is not written as v1` | The file has no header and no connection outside the steps |
+| `file: written as v1; ...` | With `--check`: `dav migrate` would rewrite the file. The command exits with `1` |
+
 ## Exit codes
 
 | Code | Meaning |
 | :--- | :--- |
 | 0 | Nothing to report |
-| 1 | Something was reported: an error, a warning or a hint, a file that is not formatted, an export that is missing or out of date |
+| 1 | Something was reported: an error, a warning or a hint, a file that is not formatted, an export that is missing or out of date, a file written as v1 |
 | 2 | The command was not understood, or a file could not be read |
 
 `layout`, `note` and `map` lines of `dav check` do not change the exit code. Warnings alone do not stop `dav export`, which then exits with `0`.

@@ -349,4 +349,4 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 - `state` no longer accumulates across steps.
 - Documents without a `step` are rejected with `missing-step`.
 
-`2.0.0` replaces the v1 language cleanly without retaining a dual-version parser: a v1 file gets an error on each line that v2 writes otherwise, which says how. The `1.x` releases stay published, and their tags (`v1.5.4` and before) keep their sources. The format of data embedded in exported HTML (`EXPORT_FORMAT_VERSION`) is versioned separately.
+`2.0.0` replaces the v1 language cleanly without retaining a dual-version parser: a v1 file gets an error on each line that v2 writes otherwise, which says how, and [`dav migrate`](../../apps/cli/README.md#dav-migrate) rewrites it as v2. The `1.x` releases stay published, and their tags (`v1.5.4` and before) keep their sources. The format of data embedded in exported HTML (`EXPORT_FORMAT_VERSION`) is versioned separately.
