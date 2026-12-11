@@ -1,6 +1,6 @@
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
-import { type Layout, STATION_CENTER } from './metrics';
+import { type Layout, rectIn, STATION_CENTER } from './metrics';
 
 export type Link = readonly [from: string, to: string];
 
@@ -39,10 +39,10 @@ export function segmentsOf(
     const link = links[i] as Link;
     const from = link[0];
     const to = link[1];
-    const aNode = nodes[from];
-    const bNode = nodes[to];
-    const a = aNode ?? groups?.[from];
-    const b = bNode ?? groups?.[to];
+    const aNode = rectIn(nodes, from);
+    const bNode = rectIn(nodes, to);
+    const a = aNode ?? (groups ? rectIn(groups, from) : undefined);
+    const b = bNode ?? (groups ? rectIn(groups, to) : undefined);
     if (!a || !b) continue;
     out.push({
       from,

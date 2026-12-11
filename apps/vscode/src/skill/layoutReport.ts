@@ -3,7 +3,7 @@ import { computeLayout, type Rect } from '../layout';
 import { loopClosers } from '../layout/flow2d';
 import type { LikeClass, TemplateGroupSlot } from '../layout/likeGroups';
 import { linksOf, properlyCross, type Segment, segmentsOf, shareStation } from '../layout/links';
-import { enclosingRect } from '../layout/metrics';
+import { enclosingRect, rectIn } from '../layout/metrics';
 import { synthesizedConnections } from '../model/connections';
 import type { DavConnection, DavDocument } from '../model/types';
 import {
@@ -133,7 +133,7 @@ export function layoutReport(doc: DavDocument): LayoutReport {
   const layout = computeLayout(doc);
   const connections = synthesizedConnections(doc);
   const rectOf = (id: string): Rect[] => {
-    const rect = layout.nodes[id];
+    const rect = rectIn(layout.nodes, id);
     return rect ? [rect] : [];
   };
   const nodeRects = doc.nodes.flatMap((n) => rectOf(n.id));
@@ -219,10 +219,10 @@ export function layoutReport(doc: DavDocument): LayoutReport {
   // The columns as `--map` numbers them: across the whole diagram, from the left.
   const columnXs = [...new Set(nodeRects.map((r) => Math.round(r.x)))].sort((a, b) => a - b);
   const columnOf = (id: string): number =>
-    columnXs.indexOf(Math.round(layout.nodes[id]?.x ?? Number.NaN)) + 1;
+    columnXs.indexOf(Math.round(rectIn(layout.nodes, id)?.x ?? Number.NaN)) + 1;
   // Lines that end at a zone itself stand in no column: only those between two nodes are told.
   for (const edge of loopClosers(doc)) {
-    if (!layout.nodes[edge.from] || !layout.nodes[edge.to]) continue;
+    if (!rectIn(layout.nodes, edge.from) || !rectIn(layout.nodes, edge.to)) continue;
     notes.push({ code: 'back-edge', message: backEdgeNote(connections, edge, columnOf) });
   }
   if (crossings > 0) {

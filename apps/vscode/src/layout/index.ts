@@ -9,6 +9,7 @@ export {
   bareLayout,
   type Layout,
   NODE_SIZE,
+  placeOf,
   type Rect,
   rectContains,
   rectOverlaps,

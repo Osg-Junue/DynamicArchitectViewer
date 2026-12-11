@@ -1,4 +1,5 @@
 import '../scene/registerLayoutEvaluator';
+import { placeOf } from '../layout';
 import {
   INITIAL_DOC_ELEMENT_ID,
   type InitialDocPayload,
@@ -212,7 +213,7 @@ export function mountApp(container: HTMLElement): void {
     clear(highlightLayer);
     if (!cursorTargetId) return;
     const { layout } = session.valid;
-    const rect = layout.nodes[cursorTargetId] ?? layout.groups[cursorTargetId] ?? null;
+    const rect = placeOf(layout, cursorTargetId) ?? null;
     if (!rect) return;
     highlightLayer.append(
       svg('rect', {

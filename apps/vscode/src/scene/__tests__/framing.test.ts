@@ -6,8 +6,10 @@ import {
   automaticPoses,
   calmFrame,
   calmMove,
+  followFrame,
   framePose,
   packetsOnScreen,
+  placesFrame,
   type ResolvedView,
   resolveView,
   stepFrame,
@@ -256,5 +258,56 @@ step "Run" {
     };
     const held = framePose(CANVAS, { rect: ends, maxZoom: 1 });
     expect(packetsOnScreen(layout, [packet], visibleWorld(CANVAS, held))).toBe(false);
+  });
+});
+
+describe('a layout that has been through a structured clone or JSON', () => {
+  // Such a layout is made of plain objects again, where `nodes[id]` finds what every object has
+  // for an ID the record does not hold: a group named `constructor`, looked for among the nodes.
+  const dsl = `
+group constructor "Edge" {
+  node toString "Gateway"
+  node valueOf "Service"
+}
+group hasOwnProperty "Data" {
+  node __proto__ "Primary"
+  node isPrototypeOf "Replica"
+}
+node toLocaleString "User" [icon: user]
+
+step "Groups as ends" {
+  animate toLocaleString --> toString : "call"
+  animate toString --> valueOf : "forward"
+  animate constructor --> hasOwnProperty : "sync"
+  animate hasOwnProperty --> hasOwnProperty : "compact"
+  static valueOf ..> __proto__ : "replicate"
+  animate __proto__ --> isPrototypeOf : "copy"
+}
+`;
+  const canvas = { width: 900, height: 600 };
+
+  it('frames packets between groups named after what every object has as a bare layout does', () => {
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+    const bare = computeLayout(document);
+    const frames = (layout: Layout) => {
+      const view = resolveView(document, layout, 0);
+      return JSON.stringify([
+        placesFrame(layout, view),
+        view.phases.map((packets) => [
+          followFrame(layout, packets),
+          calmFrame(canvas, layout, packets),
+          packetsOnScreen(layout, packets, { x: 0, y: 0, width: 4000, height: 4000 }),
+        ]),
+        automaticPoses(canvas, layout, view),
+      ]);
+    };
+    const expected = frames(bare);
+    // JSON writes NaN as null: every frame of the bare layout is made of numbers.
+    expect(expected).not.toContain('null');
+    for (const copy of [structuredClone(bare), JSON.parse(JSON.stringify(bare)) as Layout]) {
+      expect(Object.getPrototypeOf(copy.nodes)).not.toBeNull();
+      expect(frames(copy)).toBe(expected);
+    }
   });
 });

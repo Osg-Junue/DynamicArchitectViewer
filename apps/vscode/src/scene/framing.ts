@@ -143,10 +143,12 @@ export function placesFrame(layout: Layout, view: ResolvedView): Frame {
  */
 function spotsOf(layout: Layout, packets: readonly Packet[]): Rect[] {
   const ends = packets
-    .flatMap((p) => [
-      layout.nodes[p.from] ?? layout.groups[p.from],
-      layout.nodes[p.to] ?? layout.groups[p.to],
-    ])
+    .flatMap((p) => [p.from, p.to])
+    // An end is a node or a group. Only an ID the record holds itself counts: on a layout that
+    // has been through a structured clone or JSON, `nodes[id]` finds what every object has for
+    // a group named `constructor`. Written out here, as `placeOf` of the layout does it, since
+    // the call costs the player more bytes than its budget has left.
+    .map((id) => [layout.nodes, layout.groups].find((rects) => Object.hasOwn(rects, id))?.[id])
     .filter((r) => r !== undefined);
   return ends.length === 0 ? ends : [...ends, ...packets.map((p) => railBox(p.path))];
 }
