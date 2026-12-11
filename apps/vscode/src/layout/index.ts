@@ -55,18 +55,23 @@ function shapeKey(doc: DavDocument): string {
 /**
  * Everything of a diagram that its layout depends on: its shape, and what changes the rails the
  * layout draws to compare arrangements: the width of the box under each node that its name and
- * `sub` take, which the rails keep clear of (a rename within that box changes nothing), and the
- * style and direction of each line. Typing a description, a caption, a badge or a color changes
- * none of it. The shape comes first, up to a line feed, which JSON never holds.
+ * `sub` take, which the rails keep clear of (a rename within that box changes nothing), the
+ * style and direction of each line, and the label of a packet on a group's self-loop: the loop
+ * takes the corner of the group that has room for its longest label (`scene/rails.ts`,
+ * `groupLoops`), and the rails keep clear of it. Typing a description, a caption, a badge or a
+ * color changes none of it. The shape comes first, up to a line feed, which JSON never holds.
  */
 function drawnKey(doc: DavDocument): string {
   // The rails read one width of a node's two texts (`RailTextReader`): most keystrokes in a
   // label leave it as it was, and then the layout the diagram has is still its layout.
   const read = getRailTextReader();
+  const groups = new Set(doc.groups.map((g) => g.id));
   return JSON.stringify([
     doc.nodes.map((n) => (read ? read(n.label, n.sub) : [n.label, n.sub])),
     doc.steps.map((step) => [
-      step.animations.map((a) => a.style),
+      step.animations.map((a) =>
+        a.from === a.to && groups.has(a.from) ? [a.style, a.label] : a.style,
+      ),
       step.statics.map((s) => [s.style, s.direction]),
     ]),
   ]);
