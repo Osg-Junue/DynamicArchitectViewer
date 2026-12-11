@@ -1,0 +1,18 @@
+// dav export --still
+title "Two arrowheads on one node"
+
+node web "Storefront" [icon: browser]
+node api "Mobile API" [icon: api]
+node orders "Order service" [icon: function]
+node db "Orders" [icon: database]
+node carts "Carts" [icon: cache]
+node jobs "Jobs" [icon: queue]
+
+step "Shop" {
+  animate web --> orders : "Order"
+  animate web --> carts : "Save cart" [parallel: true]
+  animate api --> carts : "Load cart"
+  animate api --> jobs : "Notify"
+  animate orders --> db : "INSERT"
+  animate orders --> jobs : "Ship"
+}

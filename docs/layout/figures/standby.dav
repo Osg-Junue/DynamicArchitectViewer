@@ -1,0 +1,18 @@
+// dav export --camera whole
+title "A standby that takes over"
+
+node user "Customer" [icon: user]
+node api "Order API" [icon: api]
+node primary "Primary" [icon: database]
+node standby "Standby" [icon: database, visible: false]
+
+step "Normal" {
+  animate user --> api : "POST /orders"
+  animate api --> primary : "INSERT"
+}
+
+step "Failover" {
+  state primary [color: red, badge: "DOWN"]
+  animate user --> api : "POST /orders"
+  animate api --> standby : "INSERT"
+}

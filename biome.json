@@ -12,6 +12,7 @@
       "!**/*.md",
       "!**/skills/*/scripts/*.mjs",
       "!docs/media",
+      "!docs/layout/figures",
       "!scratch"
     ]
   },

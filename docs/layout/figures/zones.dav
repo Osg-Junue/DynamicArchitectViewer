@@ -1,0 +1,26 @@
+// dav export --still
+title "Zones inside zones"
+
+node user "Customer" [icon: user]
+
+group cloud "Cloud" [icon: cloud] {
+  group vpc "VPC" [icon: network] {
+    node igw "Gateway" [icon: gateway, mount: border]
+    group public "Public subnet" [border: dashed] {
+      node lb "Load balancer" [icon: lb]
+    }
+    group private "Private subnet" [border: dashed] {
+      node api "Order API" [icon: api]
+      node db "Orders" [icon: database]
+    }
+  }
+  node files "Files" [icon: storage]
+}
+
+step "Place an order" {
+  animate user --> igw : "HTTPS"
+  animate igw --> lb : "Forward"
+  animate lb --> api : "POST /orders"
+  animate api --> db : "INSERT"
+  static api ..> files : "Invoices"
+}

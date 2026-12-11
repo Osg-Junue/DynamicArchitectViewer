@@ -63,7 +63,7 @@ To explain a file, get its outline, read it in order, then answer with one of th
 | :--- | :--- |
 | `-->` | One way: the left side calls, sends to or depends on the right side |
 | `<->` | Both ways: a request and its answer, or two sides that both send |
-| `..>` and `<.>` | The same, drawn dashed. By convention a secondary, asynchronous or standby path |
+| `..>` and `<.>` | The same, drawn dashed |
 
 Connections in the overview are synthesized automatically from `animate` and `static` statements across all steps. **Entry points** are nodes that nothing points at: usually users or outside systems, where a flow starts. **End points** point at nothing: usually stores and outside services. The steps show who sends what and when.
 

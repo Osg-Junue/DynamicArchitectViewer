@@ -1,4 +1,4 @@
-// The rules of `like` (docs/specification.md, `like`), stated on the rectangles of a finished
+// The rules of `like` (docs/reference/specification.md, `like`), stated on the rectangles of a finished
 // layout and read from the document alone. Nothing of the engine is asked, neither its pairs of
 // groups nor its own tests of them: a test that borrows the engine's predicate passes with it.
 

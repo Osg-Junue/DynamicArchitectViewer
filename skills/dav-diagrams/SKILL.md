@@ -154,7 +154,7 @@ What to notice:
 
 These are the rules of the `.dav` language, the text of [references/specification.md](references/specification.md) without its examples. They are exact: write only what they allow, and read here rather than guess.
 
-<!-- The language specification, written from docs/specification.md by the skill build. Do not edit it here. -->
+<!-- The language specification, written from docs/reference/specification.md by the skill build. Do not edit it here. -->
 
 ### Lexical structure
 
@@ -256,7 +256,7 @@ A group is a zone: a frame drawn round its members. It contains only groups and 
 
 **`like`.** A group can be drawn as another group is drawn. The word `like` and the identifier of that group follow the identifier of the group, before its label:
 
-`like` arranges the group (the copy) with the same internal layout as the named group (its original), nested subgroups included: the copy takes the whole inside of the original, together with any `like` written between the original's own subgroups. Parts are paired by what they are, then by their connections, then by the order they are written (nodes by icon, a `mount: border` node only with another `mount: border` node; subgroups by their contents), and a part that only one of the two has leaves an empty place in the other. Sibling groups drawn alike by `like` (written `like` one another, `like` the same group, or `like` groups that are themselves joined by likes, wherever those stand) stand one above the other in the order they are written, with the same outer size; in a copy, in the order of its original. They stand in a row only when every two of them are stages of a pipeline, one only following the other in the flow, in every copy of their parent as well; a copy that lacks one of the two asks nothing of them. A group built alike without `like` is no copy here. `invalid-like` warning and ignored: a `like` naming the group itself, an ancestor, or a descendant; a `like` written inside a copy; a `like` naming a group inside a copy (name the matching group of the original instead); a `like` that would close a circle of likes. A group whose own `like` is ignored is no copy.
+`like` arranges the group (the copy) with the same internal layout as the named group (its original), nested subgroups included: the copy takes the whole inside of the original, together with any `like` written between the original's own subgroups. Parts are paired by what they are, then by their connections, then by the order they are written (nodes by icon, a `mount: border` node only with another `mount: border` node; subgroups by their contents), and a part that only one of the two has leaves an empty place in the other. Sibling groups drawn alike by `like` (written `like` one another, `like` the same group, or `like` groups that are themselves joined by likes, wherever those stand) stand one above the other in the order they are written, with the same outer size; in a copy, in the order of its original. They stand in a row only when every two of them are stages of a pipeline, one only following the other in the flow and no other sibling having a connection into both, in every copy of their parent as well; a copy that lacks one of the two asks nothing of them. A group built alike without `like` is no copy here. `invalid-like` warning and ignored: a `like` naming the group itself, an ancestor, or a descendant; a `like` written inside a copy; a `like` naming a group inside a copy (name the matching group of the original instead); a `like` that would close a circle of likes. A group whose own `like` is ignored is no copy.
 
 #### `node`
 
@@ -269,7 +269,7 @@ A node belongs to the group it is declared in, or to none at the top level. Its 
 | `badge` | string | none | A badge above the node |
 | `visible` | boolean | `true` | Whether the node is shown in the overview and in a step unless `state`, `animate` or `static` includes it |
 | `color` | color | none | Color of the ring, the icon and the badge |
-| `mount` | mount | none | `border` mounts a grouped node onto its parent group's boundary on the side facing its external connections—falling back to internal out/in degree direction when none exist (ignored with `attribute-not-applicable` on top-level nodes) |
+| `mount` | mount | none | `border` mounts a grouped node onto its parent group's boundary, on the side that gives the whole diagram the best layout (ignored with `attribute-not-applicable` on top-level nodes) |
 
 The 60 icons:
 
@@ -417,12 +417,15 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 
 <!-- End of the language specification. -->
 
-## Getting the layout you want
+## Write what is true
 
-- **Backbone flows left to right.** Write the normal forward sequence in the earliest steps: the layout infers primary flow order from `animate` statements in step order and separates cross-cutting `static` zones into bands automatically.
-- **No graph workarounds.** Do not reverse arrows or invent `<->` edges just to move nodes around; return paths (responses, retries, callbacks) are automatically recognized as returns and will not distort the left-to-right backbone. Swapping the declarations of two nodes that already share a column only breaks top-to-bottom ties and is fine when `--detail` flags a crossing.
-- **Groups keep nodes together.** Nest groups to represent real architectural boundaries (cloud, VPC, subnets, services).
-- There is no syntax for positions. Do not try to add any.
+The layout draws what the file says: write the facts of the system.
+
+- **The steps say which way is forward.** Write the steps in the order things happen, each `animate` from the node that sends to the node that receives. The flow then reads from left to right and from top to bottom. A way back, such as a response, a retry or a callback, is read as one and may point left.
+- **`static` for connections that no packet travels,** such as replication, monitoring and logging. One pulls its two ends together less than a line of the flow, and still puts the node it leads to after the node it comes from, unless the flow already leads the other way.
+- **Groups are real boundaries.** Nest groups as the boundaries nest (cloud, VPC, subnets, services); their members stand together inside the frame.
+- **`like` for a copy.** A group that is a copy of another, such as a second availability zone or a standby region, is `group b like a`. It is drawn as its original is.
+- **Nothing written only to move a node.** Never reverse an arrow, add a `<->`, or reorder steps to move something: the diagram would then say something that is not so. There is no syntax for positions.
 
 When it matters which node is where, run the checker with `--map`. `--detail` describes the layout in numbers. [references/checker.md](references/checker.md) explains both, and [the layout guide](references/layout.md) has more.
 
@@ -473,7 +476,7 @@ Read these only when needed:
 - [references/large-diagrams.md](references/large-diagrams.md): before writing a diagram of about 50 nodes or more, or of 4 zones or more with connections between them
 - [references/checker.md](references/checker.md): when the checker prints a line or a code you do not know, and to read the layout lines and the map
 - [references/specification.md](references/specification.md): the specification above, with its examples, its design goals and v2 compatibility notes
-- [references/layout.md](references/layout.md): layout principles and recipes
+- [references/layout.md](references/layout.md): how the layout places what the file says, and what the picture shows
 - `assets/examples/`: complete diagrams
   - `01-infra-ha-failover.dav`: infrastructure and failover
   - `02-screen-flow-checkout.dav`: screen flow

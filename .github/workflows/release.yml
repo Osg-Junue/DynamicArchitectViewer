@@ -5,7 +5,7 @@ name: Release
 # Run it by hand to build and inspect the packages without publishing anything.
 #
 # No token is stored: each registry trusts this workflow file in the `release` environment
-# (trusted publishing over OpenID Connect). docs/releasing.md says how that is set up.
+# (trusted publishing over OpenID Connect). docs/maintainers/releasing.md says how that is set up.
 on:
   push:
     tags: ["v*"]
@@ -195,5 +195,5 @@ jobs:
           else
             gh release create "v$VERSION" "$file" --draft --verify-tag \
               --title "DynamicArchitectViewer $VERSION" \
-              --notes "Notes to be written. See docs/releasing.md."
+              --notes "Notes to be written. See docs/maintainers/releasing.md."
           fi

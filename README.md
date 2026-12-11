@@ -50,7 +50,7 @@ step "The payment provider fails" {
 
 ![A checkout screen flow with the calls behind each screen: signing in, adding to the cart, charging the card and showing the confirmation](docs/media/examples/02-screen-flow-checkout.svg)
 
-*A screen flow, exported the same way from [`examples/02-screen-flow-checkout.dav`](examples/02-screen-flow-checkout.dav). [All examples](docs/examples.md) play like this.*
+*A screen flow, exported the same way from [`examples/02-screen-flow-checkout.dav`](examples/02-screen-flow-checkout.dav). [All examples](docs/guide/examples.md) play like this.*
 
 ## Install
 
@@ -64,7 +64,7 @@ npm run package
 code --install-extension apps/vscode/dist/dynamic-architect-viewer.vsix
 ```
 
-Then open a `.dav` file, or run **DynamicArchitectViewer: New Diagram from Sample Template...** from the Command Palette, and press `Ctrl+Shift+V` (`⌘⇧V` on macOS) for the preview. More examples are in [`examples/`](examples/), and [docs/examples.md](docs/examples.md) plays each of them.
+Then open a `.dav` file, or run **DynamicArchitectViewer: New Diagram from Sample Template...** from the Command Palette, and press `Ctrl+Shift+V` (`⌘⇧V` on macOS) for the preview. More examples are in [`examples/`](examples/), and [docs/guide/examples.md](docs/guide/examples.md) plays each of them.
 
 ## Command line
 
@@ -133,11 +133,12 @@ Then ask your agent as usual, such as "Diagram this repository's login flow in `
 
 ## Documentation
 
-- [Examples](docs/examples.md)
-- [Language specification](docs/specification.md)
-- [How diagrams are laid out](docs/layout.md)
+- [Examples](docs/guide/examples.md)
+- [Language specification](docs/reference/specification.md)
+- [How diagrams are laid out](docs/layout/README.md)
 - [The `dav` command](apps/cli/README.md)
-- [Architecture](docs/architecture.md)
+- [Architecture](docs/design/architecture.md)
+- [All documentation](docs/README.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

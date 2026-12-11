@@ -1,0 +1,21 @@
+// dav export --still --labels
+title "A payment that retries"
+
+node shop "Shop" [icon: browser]
+
+group payment "Payment service" {
+  node check "Check" [icon: shield]
+  node charge "Charge" [icon: payment]
+}
+
+node bank "Bank" [icon: building]
+
+step "Pay" {
+  animate shop --> check : "Pay"
+  animate check --> charge : "Approved"
+  animate charge --> bank : "Capture"
+}
+
+step "Retry" {
+  animate payment --> payment : "Retry in 5 s"
+}

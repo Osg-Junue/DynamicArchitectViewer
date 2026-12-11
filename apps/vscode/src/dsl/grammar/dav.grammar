@@ -1,5 +1,5 @@
 // Lezer grammar for DynamicArchitectViewer DSL v2.
-// Spec: docs/specification.md
+// Spec: docs/reference/specification.md
 
 @top Document { statement* }
 

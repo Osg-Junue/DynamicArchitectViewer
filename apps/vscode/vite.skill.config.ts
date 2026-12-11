@@ -2,11 +2,13 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } f
 import { resolve } from 'node:path';
 import { lezer } from '@lezer/generator/rollup';
 import { defineConfig, type Plugin } from 'vite';
-import { anchorsOf, HEADING_LINK, keptText, LEFT_OUT } from './src/skill/carriedDocs.ts';
+import { carriedText } from './src/skill/carriedDocs.ts';
 import { specificationForSkill, withSpecification } from './src/skill/specificationText.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
-const REPOSITORY_URL = 'https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/';
+
+/** The specification, which every skill with a script carries. */
+const SPECIFICATION = 'docs/reference/specification.md';
 
 /** What is generated into each agent skill. `vite build --mode <key>` builds one of them. */
 const SKILLS = {
@@ -15,7 +17,13 @@ const SKILLS = {
     name: 'dav-diagrams',
     entry: 'src/skill/checkEntry.ts',
     script: 'dav-check.mjs',
-    docs: ['specification.md', 'layout.md', 'large-diagrams.md', 'checker.md'],
+    // Each document in `references/`, and the file of the repository it is a copy of.
+    docs: {
+      'specification.md': SPECIFICATION,
+      'layout.md': 'docs/layout/README.md',
+      'large-diagrams.md': 'docs/guide/large-diagrams.md',
+      'checker.md': 'docs/reference/checker.md',
+    },
     examples: true,
     // Its SKILL.md carries the rules of the specification, between two marker lines.
     specification: true,
@@ -24,7 +32,7 @@ const SKILLS = {
     name: 'dav-reading',
     entry: 'src/skill/outlineEntry.ts',
     script: 'dav-outline.mjs',
-    docs: ['specification.md'],
+    docs: { 'specification.md': SPECIFICATION },
     examples: false,
     specification: false,
   },
@@ -39,34 +47,9 @@ type Skill = (typeof SKILLS)[keyof typeof SKILLS];
 const WITHOUT_SCRIPT = [
   {
     name: 'dav-cli',
-    references: { 'manual.md': 'apps/cli/README.md', 'checker.md': 'docs/checker.md' },
+    references: { 'manual.md': 'apps/cli/README.md', 'checker.md': 'docs/reference/checker.md' },
   },
 ] as const;
-
-/**
- * A document as a skill carries it, `sources` naming the file of each document the skill carries.
- * Links to a document the skill carries too stay relative; the others would lead out of the
- * skill, and point at GitHub, as do links into a part of a document that the skill leaves out.
- */
-function carriedText(name: string, sources: Readonly<Record<string, string>>): string {
-  const read = (doc: string) =>
-    keptText(doc, readFileSync(resolve(ROOT, sources[doc] as string), 'utf8'));
-  const carried = Object.keys(sources).map((doc) => doc.replace('.', '\\.'));
-  const elsewhere = new RegExp(
-    `\\]\\((?!${['https?:', '#', ...carried].join('|')})([^)]+)\\)`,
-    'g',
-  );
-  const base = new URL(sources[name] as string, REPOSITORY_URL);
-  return read(name)
-    .replace(HEADING_LINK, (link, doc: string | undefined, anchor: string) => {
-      const target = doc ?? name;
-      const source = sources[target];
-      if (source === undefined || LEFT_OUT[target] === undefined) return link;
-      if (anchorsOf(read(target)).has(anchor)) return link;
-      return `](${new URL(`${source}#${anchor}`, REPOSITORY_URL).href})`;
-    })
-    .replace(elsewhere, (_, target: string) => `](${new URL(target, base).href})`);
-}
 
 /** Writes the documents of a skill anew, so that one it no longer carries does not stay. */
 function writeReferences(skill: string, sources: Readonly<Record<string, string>>): void {
@@ -74,14 +57,15 @@ function writeReferences(skill: string, sources: Readonly<Record<string, string>
   rmSync(references, { recursive: true, force: true });
   mkdirSync(references, { recursive: true });
   for (const name of Object.keys(sources)) {
-    writeFileSync(resolve(references, name), carriedText(name, sources));
+    const text = readFileSync(resolve(ROOT, sources[name] as string), 'utf8');
+    writeFileSync(resolve(references, name), carriedText(name, text, sources));
   }
 }
 
 /** Writes the rules of the specification into the SKILL.md of a skill, as it carries them. */
 function writeSpecification(skill: string, carried: readonly string[]): void {
   const path = resolve(ROOT, 'skills', skill, 'SKILL.md');
-  const specification = readFileSync(resolve(ROOT, 'docs/specification.md'), 'utf8');
+  const specification = readFileSync(resolve(ROOT, SPECIFICATION), 'utf8');
   const rules = specificationForSkill(specification, carried);
   writeFileSync(path, withSpecification(readFileSync(path, 'utf8'), rules));
 }
@@ -98,11 +82,8 @@ function assembleSkill(skill: Skill): Plugin {
   return {
     name: 'assemble-skill',
     closeBundle() {
-      writeReferences(
-        skill.name,
-        Object.fromEntries(skill.docs.map((name) => [name, `docs/${name}`])),
-      );
-      if (skill.specification) writeSpecification(skill.name, skill.docs);
+      writeReferences(skill.name, skill.docs);
+      if (skill.specification) writeSpecification(skill.name, Object.keys(skill.docs));
 
       if (skill.examples) {
         const examples = resolve(dir, 'assets/examples');

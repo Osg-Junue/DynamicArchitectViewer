@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { format, parse } from '../../dsl';
 import { computeLayout } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import { anchorsOf } from '../carriedDocs';
+import { anchorsOf, carriedText, REPOSITORY_URL } from '../carriedDocs';
 import { crossingsByZone, layoutReport, NOTE_CODES } from '../layoutReport';
 import { HINT_CODES, reviewDetail } from '../review';
 import { specificationForSkill, withSpecification } from '../specificationText';
@@ -83,10 +83,10 @@ describe.each([
 describe('the references of dav-diagrams', () => {
   const references = join(WRITING, 'references');
 
-  it('leave out the exact rules of the layout guide, which are for contributors', () => {
+  it('carry the layout guide for writers, not its exact rules, which are for contributors', () => {
     const guide = readFileSync(join(references, 'layout.md'), 'utf8');
-    expect(guide).not.toContain('\n## Exact rules');
-    expect(guide).toContain('\n## Recipes');
+    expect(guide).toContain('\n## Writing what is true');
+    expect(guide).not.toContain('\n## The placement');
   });
 
   it('link only to headings they carry, or to the repository', () => {
@@ -97,6 +97,27 @@ describe('the references of dav-diagrams', () => {
         expect([...anchorsOf(target)], `${name}: ${doc ?? ''}#${anchor}`).toContain(anchor);
       }
     }
+  });
+});
+
+describe('a document a skill carries', () => {
+  const sources = { 'guide.md': 'docs/guide/guide.md', 'spec.md': 'docs/reference/spec.md' };
+
+  it('links to the copy of a document the skill carries, and to GitHub for anything else', () => {
+    const text = [
+      'See [the spec](../reference/spec.md#rules).',
+      '[rules](../layout/rules.md)',
+      '![a figure [still]](../layout/figures/a.svg)',
+      '[here](#here)',
+      '[elsewhere](https://example.com/a.md)',
+    ].join('\n');
+    expect(carriedText('guide.md', text, sources).split('\n')).toEqual([
+      'See [the spec](spec.md#rules).',
+      `[rules](${REPOSITORY_URL}docs/layout/rules.md)`,
+      '![a figure [still]](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/a.svg)',
+      '[here](#here)',
+      '[elsewhere](https://example.com/a.md)',
+    ]);
   });
 });
 
@@ -157,8 +178,8 @@ describe('crossings by zone', () => {
 
 describe('dav-diagrams/SKILL.md', () => {
   it('carries the rules of the specification as they are, not retold', () => {
-    // docs/specification.md is checked against the language; SKILL.md has to be its copy.
-    const specification = readFileSync(join(ROOT, 'docs/specification.md'), 'utf8');
+    // docs/reference/specification.md is checked against the language; SKILL.md is its copy.
+    const specification = readFileSync(join(ROOT, 'docs/reference/specification.md'), 'utf8');
     const carried = readdirSync(join(WRITING, 'references'));
     const rules = specificationForSkill(specification, carried);
     expect(withSpecification(skill, rules)).toBe(skill);

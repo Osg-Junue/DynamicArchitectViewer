@@ -3,7 +3,7 @@ import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Enforces the dependency direction from docs/architecture.md:
+ * Enforces the dependency direction from docs/design/architecture.md:
  *   model -> (nothing); dsl, layout -> model; scene -> layout, model;
  *   runtime -> scene, layout, model; exporter -> dsl, layout, model, scene, runtime.
  * No layer may depend on React.

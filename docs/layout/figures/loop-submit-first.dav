@@ -1,0 +1,15 @@
+// dav export --still
+title "A job and its result"
+
+node web "Web app" [icon: browser]
+node queue "Jobs" [icon: queue]
+node worker "Worker" [icon: function]
+
+step "Submit" {
+  animate web --> queue : "Enqueue"
+  animate queue --> worker : "Deliver"
+}
+
+step "Report" {
+  animate worker --> web : "Done"
+}

@@ -1,0 +1,18 @@
+// dav export --still
+title "Placing an order"
+
+node user "Customer" [icon: user]
+node web "Web shop" [icon: browser]
+node api "Order API" [icon: api]
+node db "Orders" [icon: database]
+node pay "Payments" [icon: payment]
+
+step "Place an order" {
+  animate user --> web : "Checkout"
+  animate web --> api : "POST /orders"
+  animate api --> db : "INSERT order"
+}
+
+step "Charge the card" {
+  animate api --> pay : "Charge"
+}

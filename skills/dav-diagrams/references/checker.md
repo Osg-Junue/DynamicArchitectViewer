@@ -22,8 +22,8 @@ Every line starts with the file. Hints, the layout, notes and the map describe a
 | `file:line:column: error code: message` | The file does not compile | Yes | Fix it. [The specification](specification.md#diagnostics) lists the codes. After a `syntax-error`, fix the first one and run again: the errors after it can follow from it |
 | `file:line:column: warning code: message` | Part of the file is being ignored | Yes | Fix it |
 | `file: hint code: message` | With `--detail`: the diagram says less than it could, or a text is cut off | Yes | Do what the message says. See [Hints](#hints) |
-| `file: layout: ...` | With `--detail`: the size of the layout, the columns and rows its nodes take, and its crossings | No | Compare it with what you meant. See [The layout](#the-layout) |
-| `file: note code: message` | With `--detail`: a shape of the layout that is often not meant | No | Act on it if its reason applies; otherwise leave it. See [Notes](#notes) |
+| `file: layout: ...` | With `--detail`: the size of the layout, the columns and rows its nodes take, and its crossings | No | See [The layout](#the-layout) |
+| `file: note code: message` | With `--detail`: a shape of the layout that can come from something written other than meant | No | Act on it if its reason applies; otherwise leave it. See [Notes](#notes) |
 | `file: map: ...` | With `--map`: which node is where | No | See [The map](#the-map) |
 | `file: ok (4 nodes, 3 edges, 2 steps)` | Nothing was reported for the file | No | Done. The checker never sees the system the diagram describes, so it cannot say that the diagram is true |
 
@@ -68,28 +68,28 @@ docs/shop.dav: layout: crossings by the zones the two connections join, "A" for 
 | `"GCP" × "GCP"–"External" 44` | Given for a diagram with zones and crossings: 44 times, a connection inside "GCP" crosses one between "GCP" and "External". A zone is one at the top level, with the zones inside it, and a node outside every zone is named by its ID. Each crossing is counted once, so the counts add up to the crossings. The ten kinds with the most are given, and the rest summed |
 | `like (...): ...` | Given when any group declares `like`: each class's members, matched slot count (plus any `(empty)` unmatched slots), and alignment (`aligned row`, `aligned column`, `unaligned`, or `template`) |
 
-The layout is chosen as a whole, so one more edge, even a self-loop, can move zones to other places. Read the lines again after every change to the structure, and compare them with the picture you had in mind:
+The layout is chosen as a whole, so one more edge, even a self-loop, can move zones to other places. Read the lines again after every change to the structure:
 
 - **A flow should read across, or down.** The layout keeps the lines short and the flow running to the right or downwards. A diagram with far fewer columns than the longest path from an entry point has nodes often means that an edge points the wrong way or is missing.
 - **A zone of one column** holds nodes that no connection puts in order. That is right for peers, such as replicas or separate stores. If one of them feeds another, write that connection in the step where it happens.
 - **Wider than tall is usual.** A diagram taller than wide usually has a zone of one column. Act on the proportion only when the note `tall-diagram` is given: without it, the diagram is in order.
-- **Crossings** are weighed against the length of the lines, so some remain. There is nothing to rewrite for them, unless one of the connections is written the wrong way round.
-- **Many crossings between connections inside a zone and ones that leave it,** such as `"GCP" × "GCP"–"External"`, mean that those run across the zone. [Writing a large diagram](large-diagrams.md#read-what-the-checker-says) says how to read them.
+- **Crossings:** see the note `crossings`.
+- **Crossings by zone:** [Writing a large diagram](large-diagrams.md#read-what-the-checker-says) says how to read them.
 
 ## Notes
 
-With `--detail`, the checker points at shapes of the layout that are often not what the author meant. None of them is a fault of the file, so a note does not fail the check.
+With `--detail`, the checker points at shapes of the layout that can come from something written other than meant. None of them is a fault of the file, so a note does not fail the check.
 
 | Code | Given when | What to do |
 | :--- | :--- | :--- |
 | `tall-diagram` | The diagram is more than 1.5 times as tall as it is wide | Nodes that stand at the same place in the flow are stacked in one column. Where one of them really feeds another, write that connection in the step where it happens, and it moves to the right |
 | `stacked-zone` | A zone holds 4 nodes or more directly, all in one column, because no connection runs between them | Leave it for peers, such as replicas, separate stores, outside services or people gathered in one zone. If one of them feeds another, write that connection in the step where it happens, and they spread to the right |
-| `back-edge` | A connection closes a loop that the connections before it set out, so it points back and does not set where its two ends stand. The note gives the loop and the columns of the two ends. A request and its response between two nodes are one line, and are not named | Leave it where the connection is a way back, such as a retry, an alert or a return to an earlier screen: the steps are then in the order things happen. Where the loop should start at another node, write the step that reaches that node first. [How diagrams are laid out](layout.md#loops) explains loops |
+| `back-edge` | A connection closes a loop that the connections before it set out, so it points back and does not set where its two ends stand. The note gives the loop and the columns of the two ends. A request and its response between two nodes are one line, and are not named | Leave it where the connection is a way back, such as a retry, an alert or a return to an earlier screen: the steps are then in the order things happen. [How diagrams are laid out](layout.md#loops) explains loops |
 | `crossings` | Connections cross, counted on straight lines between the nodes. The note names up to three of the pairs | The layout has weighed them against the length of the lines, so there is nothing to rewrite for them. See only whether one of the named connections is written the wrong way round. In a diagram with zones, the layout line of crossings by zone says which kinds of connections cross |
 
 ## The map
 
-The layout lines give numbers. The map says which node is where, for a reader that cannot see the diagram, such as a coding agent. It is as long as the diagram is large, so ask for it with `--map` when a question about places comes up: the user asks how the diagram looks, or wants one thing left of, right of or above another.
+The layout lines give numbers. The map says which node is where, for a reader that cannot see the diagram, such as a coding agent. It is as long as the diagram is large, so ask for it with `--map` when a question about places comes up, such as how the diagram looks or where one thing stands from another.
 
 ```
 map: 4 columns x 2 rows in all, numbered from the left and from the top across the whole diagram

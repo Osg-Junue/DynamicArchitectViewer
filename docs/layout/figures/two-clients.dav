@@ -1,0 +1,22 @@
+// dav export --still
+title "Two clients, two doors"
+
+group clients "Clients" {
+  node web "Web" [icon: browser]
+  node app "Mobile app" [icon: mobile]
+}
+
+group edge "Edge" {
+  node door "Front door" [icon: cdn]
+  node signin "Sign-in" [icon: auth]
+}
+
+step "Open" {
+  animate web --> door : "Load page"
+  animate app --> door : "Load data" [parallel: true]
+}
+
+step "Sign in" {
+  animate web --> signin : "Sign in"
+  animate app --> signin : "Sign in" [parallel: true]
+}
