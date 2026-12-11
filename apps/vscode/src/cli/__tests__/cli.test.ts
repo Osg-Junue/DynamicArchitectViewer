@@ -68,7 +68,7 @@ describe('dav', () => {
   it('lists its commands, and says its version', async () => {
     const help = await dav('--help');
     expect(help.status).toBe(0);
-    for (const command of ['export', 'check', 'format', 'outline']) {
+    for (const command of ['export', 'check', 'format', 'outline', 'migrate']) {
       expect(help.stdout).toContain(`  ${command} `);
     }
     expect(await dav('--version')).toMatchObject({ status: 0, stdout: '9.9.9' });
@@ -88,12 +88,15 @@ describe('dav', () => {
     expect(stderr).toContain(`there is no command "${name}"`);
   });
 
-  it.each(['export', 'format', 'check', 'outline'])('%s shows its own help', async (command) => {
-    const { status, stdout } = await dav(command, '--help');
-    expect(status).toBe(0);
-    expect(stdout).toContain(`Usage: dav ${command}`);
-    expect(stdout).toContain('Options:');
-  });
+  it.each(['export', 'format', 'check', 'outline', 'migrate'])(
+    '%s shows its own help',
+    async (command) => {
+      const { status, stdout } = await dav(command, '--help');
+      expect(status).toBe(0);
+      expect(stdout).toContain(`Usage: dav ${command}`);
+      expect(stdout).toContain('Options:');
+    },
+  );
 
   it.each([
     ['check', ['--write', '--detail', '--map']],
@@ -147,7 +150,7 @@ describe('dav', () => {
   });
 
   it('fails with 2 for a file that cannot be read', async () => {
-    for (const command of ['export', 'format', 'check', 'outline']) {
+    for (const command of ['export', 'format', 'check', 'outline', 'migrate']) {
       expect((await dav(command, join(dir, 'missing.dav'))).status).toBe(2);
     }
   });
@@ -533,6 +536,98 @@ describe('dav format', () => {
     expect(stderr).toContain('runs over a line break');
     expect(read('checkout.dav')).toBe(broken);
     expect((await dav('format', '--check', fileWith(broken, 'b.dav'))).status).toBe(1);
+  });
+});
+
+describe('dav migrate', () => {
+  const V1 = `dav 1
+title "Checkout"
+
+node browser "Browser" [icon: browser]
+node api "API" [icon: api]
+node db "Orders DB" [icon: database]
+node replica "Replica" [icon: database]
+
+browser --> api : "HTTPS"
+api --> db : "SQL"
+db ..> replica : "Replication"
+
+step "Place an order" {
+  state db [badge: "BUSY"]
+  animate browser --> api : "POST /orders"
+}
+
+step "Store it" {
+  focus db, replica
+  animate api --> db : "Insert"
+}
+`;
+
+  it('rewrites a v1 file in place as a v2 file that checks cleanly, and says what it did', async () => {
+    const file = fileWith(V1);
+    expect((await dav('check', file)).status).toBe(1);
+
+    const { status, stdout, stderr } = await dav('migrate', file);
+
+    expect(status).toBe(0);
+    expect(stderr).toBe('');
+    expect(stdout).toBe(
+      `${file}: rewritten as v2 (3 connections taken out of the top of the file, 1 static written, 1 state written again in later steps)`,
+    );
+    expect(read('checkout.dav')).toBe(`title "Checkout"
+
+node browser "Browser" [icon: browser]
+node api "API" [icon: api]
+node db "Orders DB" [icon: database]
+node replica "Replica" [icon: database]
+
+step "Place an order" {
+  state db [badge: "BUSY"]
+  animate browser --> api : "POST /orders"
+}
+
+step "Store it" {
+  focus db, replica
+  state db [badge: "BUSY"]
+  animate api --> db : "Insert"
+  static db ..> replica : "Replication"
+}
+`);
+    expect((await dav('check', file)).status).toBe(0);
+    expect((await dav('export', file)).status).toBe(0);
+  });
+
+  it('leaves a v2 file as it is', async () => {
+    const file = fileWith(DIAGRAM);
+    const { status, stdout } = await dav('migrate', file);
+
+    expect(status).toBe(0);
+    expect(stdout).toBe(`${file}: unchanged, it is not written as v1`);
+    expect(read('checkout.dav')).toBe(DIAGRAM);
+  });
+
+  it('writes nothing with --check, and fails for a v1 file only', async () => {
+    const file = fileWith(V1);
+    const { status, stderr } = await dav('migrate', '--check', file);
+
+    expect(status).toBe(1);
+    expect(stderr).toBe(`${file}: written as v1; "dav migrate" rewrites it as v2`);
+    expect(read('checkout.dav')).toBe(V1);
+    expect((await dav('migrate', '--check', fileWith(DIAGRAM, 'b.dav'))).status).toBe(0);
+  });
+
+  it('reports what cannot be carried over as a note, and what is still wrong as v2', async () => {
+    const file = fileWith(
+      'dav 1\nnode a\nnode b\nnode c\n\na --> b\nb --> c\n\nstep "S" {\n  animate a --> b\n  animate a --> ghost\n}\n',
+    );
+    const { status, stdout, stderr } = await dav('migrate', file);
+
+    expect(status).toBe(1);
+    expect(stdout).toContain(
+      `${file}:7: note b --> c was shown by no step, only by the overview: it is written as a static in step 1 (line 9)`,
+    );
+    expect(stderr).toContain('error undefined-reference: "ghost" is not defined');
+    expect(read('checkout.dav')).toContain('  static b --> c\n}');
   });
 });
 

@@ -2,6 +2,7 @@ import { runCheck } from '../skill/check';
 import { runOutline } from '../skill/outline';
 import { runExport } from './export';
 import { runFormat } from './format';
+import { runMigrate } from './migrate';
 import {
   EXIT_OK,
   EXIT_USAGE,
@@ -25,6 +26,7 @@ Commands:
             --map says which node is where
   format    Format files in place
   outline   Print what a diagram says, with every reference resolved
+  migrate   Rewrite files written as .dav v1 as v2, in place
 
 Options:
   -h, --help      Show this help; after a command, the help of that command
@@ -62,6 +64,7 @@ const COMMANDS: Readonly<Record<string, (args: readonly string[]) => number | Pr
   export: runExport,
   check: (args) => runCheck(args, CHECK_USAGE, CHECK_HELP, expandFiles),
   format: runFormat,
+  migrate: runMigrate,
   outline: (args) => runOutline(args, OUTLINE_USAGE, OUTLINE_HELP, expandFiles),
 };
 

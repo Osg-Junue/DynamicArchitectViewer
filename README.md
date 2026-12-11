@@ -91,6 +91,7 @@ In a project, `npm install --save-dev dynamic-architect-viewer-cli` makes it a d
 | `dav check` | Reports what the editor reports. `--detail` adds hints and describes the layout, and `--map` says which node is where |
 | `dav format` | Formats files in place. `--check` fails when a file is not formatted |
 | `dav outline` | Prints what a diagram says, with every reference resolved |
+| `dav migrate` | Rewrites files written as `.dav` v1 as v2, in place |
 
 [The manual of the command](apps/cli/README.md) has every option, what each command prints, and the exit codes.
 
