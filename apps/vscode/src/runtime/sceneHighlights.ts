@@ -45,7 +45,7 @@ export function collectSceneTargets(sceneLayer: SVGGElement): SceneTargets {
         el,
         border:
           el.querySelector<SVGElement>('path.dav-group-border') ??
-          el.querySelector<SVGElement>('rect'),
+          el.querySelector<SVGElement>('rect:not(.dav-group-bg)'),
       }),
     ),
     flows: Array.from(sceneLayer.querySelectorAll<SVGElement>('.dav-flow'), (el) => ({

@@ -215,15 +215,13 @@ function gappedGroupBorderPath(rect: Rect, mountedMasks: readonly Rect[]): strin
 /** Groups are zones: a tinted area behind the stations they contain. */
 function groupElement(g: ResolvedGroup, mountedMasks: readonly Rect[]): VElement {
   const { x, y, width, height } = g.rect;
-  // Attenuate fill opacity slightly at deeper nesting levels so 4–6 stacked frames do not darken
-  // sub-labels inside leaf subnets.
-  const fillOpacity = g.color
-    ? ([0.14, 0.08, 0.055][g.depth] ?? 0.04)
-    : ([0.07, 0.04][g.depth] ?? 0.025);
+  // Uniform tint across nesting levels; nested zones paint an opaque background backdrop first so
+  // parent tints never bleed through and muddy inner colors (e.g. orange -> purple -> green).
+  const fillOpacity = g.color ? 0.12 : 0.06;
   const fill = g.color ? paint(g.color) : THEME_COLOR.fg;
   const strokeAttrs = {
-    // A hairline in the zone's own color: boost stroke contrast slightly at depth >= 2 where
-    // fill opacity is heavily attenuated so deep nested boundaries (e.g. AZ/Subnet) stay crisp.
+    // A hairline in the zone's own color: boost stroke contrast slightly at depth >= 2 so deep
+    // nested boundaries (e.g. AZ/Subnet) stay crisp.
     stroke: fill,
     'stroke-opacity': g.color ? (g.depth >= 2 ? 0.72 : 0.55) : g.depth >= 2 ? 0.42 : 0.28,
     'stroke-width':
@@ -231,14 +229,30 @@ function groupElement(g: ResolvedGroup, mountedMasks: readonly Rect[]): VElement
     'stroke-dasharray': g.border === 'dashed' ? '7 5' : undefined,
     'vector-effect': 'non-scaling-stroke',
   };
+  const backdrop =
+    g.depth > 0
+      ? [
+          h('rect', {
+            x,
+            y,
+            width,
+            height,
+            rx: GROUP_RADIUS,
+            fill: THEME_COLOR.bg,
+            stroke: 'none',
+            class: 'dav-group-bg',
+          }),
+        ]
+      : [];
   const rectBase = { x, y, width, height, rx: GROUP_RADIUS, fill, 'fill-opacity': fillOpacity };
   const gappedPath = mountedMasks.length > 0 ? gappedGroupBorderPath(g.rect, mountedMasks) : null;
   const children = gappedPath
     ? [
+        ...backdrop,
         h('rect', { ...rectBase, stroke: 'none' }),
         h('path', { d: gappedPath, fill: 'none', class: 'dav-group-border', ...strokeAttrs }),
       ]
-    : [h('rect', { ...rectBase, ...strokeAttrs })];
+    : [...backdrop, h('rect', { ...rectBase, ...strokeAttrs })];
   return h('g', { class: dimClass('dav-group', g.dimmed), 'data-id': g.id }, ...children);
 }
 

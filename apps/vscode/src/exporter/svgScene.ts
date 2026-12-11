@@ -115,7 +115,10 @@ export function animateHighlights(scene: VElement, step: StepSlot, timing: Timin
       if (!isElement(child) || child.attrs['data-id'] === undefined) continue;
       const border =
         childWithClass(child, 'dav-group-border') ??
-        child.children.find((c): c is VElement => isElement(c) && c.tag === 'rect');
+        child.children.find(
+          (c): c is VElement =>
+            isElement(c) && c.tag === 'rect' && c.attrs.class !== 'dav-group-bg',
+        );
       if (border) borders.set(String(child.attrs['data-id']), border);
     }
     const rects = new Map(view.groups.map((g) => [g.id, g.rect]));
