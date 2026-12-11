@@ -7992,8 +7992,8 @@ function ai(e) {
 	]);
 }
 function oi(e) {
-	let t = hn();
-	return JSON.stringify([e.nodes.map((e) => t ? t(e.label, e.sub) : [e.label, e.sub]), e.steps.map((e) => [e.animations.map((e) => e.style), e.statics.map((e) => [e.style, e.direction])])]);
+	let t = hn(), n = new Set(e.groups.map((e) => e.id));
+	return JSON.stringify([e.nodes.map((e) => t ? t(e.label, e.sub) : [e.label, e.sub]), e.steps.map((e) => [e.animations.map((e) => e.from === e.to && n.has(e.from) ? [e.style, e.label] : e.style), e.statics.map((e) => [e.style, e.direction])])]);
 }
 function si(e) {
 	return `${ai(e)}\n${oi(e)}`;
