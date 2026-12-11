@@ -114,19 +114,21 @@ Three skills teach coding agents to work with `.dav` files. The scripts of the f
 
 ![Installing the skill for Claude Code in this workspace from the Command Palette](docs/media/skill-install.gif)
 
+The skills go with a version of the language, so install the ones of the release you run. `main` holds what was released, and `develop`, the default branch, what is not released yet: its skills write a `.dav` that the released extension and command line may not read. The commands below name `main`.
+
 **As a Claude Code plugin:**
 
 ```bash
-claude plugin marketplace add Osg-Junue/DynamicArchitectViewer
+claude plugin marketplace add Osg-Junue/DynamicArchitectViewer#main
 claude plugin install dynamic-architect-viewer@osg-junue
 ```
 
 **For other agents** that support [Agent Skills](https://agentskills.io/), with the third-party [`skills`](https://github.com/vercel-labs/skills) CLI:
 
 ```bash
-npx skills add Osg-Junue/DynamicArchitectViewer --skill dav-diagrams
-npx skills add Osg-Junue/DynamicArchitectViewer --skill dav-reading
-npx skills add Osg-Junue/DynamicArchitectViewer --skill dav-cli
+npx skills add https://github.com/Osg-Junue/DynamicArchitectViewer/tree/main/skills/dav-diagrams
+npx skills add https://github.com/Osg-Junue/DynamicArchitectViewer/tree/main/skills/dav-reading
+npx skills add https://github.com/Osg-Junue/DynamicArchitectViewer/tree/main/skills/dav-cli
 ```
 
 Then ask your agent as usual, such as "Diagram this repository's login flow in `auth.dav`", "Explain how an order flows through `checkout.dav`" or "Export `checkout.dav` and show it in the README".
