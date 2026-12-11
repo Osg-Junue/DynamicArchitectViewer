@@ -264,6 +264,42 @@ step "S" {
     expect(inner).toContain('fill-opacity="0.12"');
   });
 
+  it('includes nested groups in the animated SVG minimap over a panel backdrop', () => {
+    const svg = exportSvg(
+      v2(`group outer "Outer" [color: orange] {
+  group active "Active Sub" [color: green] {
+    node a "A"
+    node b "B"
+  }
+  group quiet "Quiet Sub" [color: purple] {
+    node c "C"
+    node d "D"
+  }
+}
+group far "Far" [color: blue] {
+  node e "E"
+  node f "F"
+  node g "G"
+}
+step "One" {
+  animate a --> b : "Go"
+}
+step "Two" {
+  animate e --> f : "Next"
+  animate f --> g : "End"
+}
+`),
+    );
+
+    expect(svg).toContain('class="dav-minimap-view"');
+    // The active nested zone is drawn with a panel backdrop and hairline outline; the never-lit nested zone is omitted.
+    expect(svg).toContain('fill="var(--dav-panel)"');
+    expect(svg).toContain(
+      'fill="var(--dav-c-green)" fill-opacity="0.55" stroke="var(--dav-c-green)"',
+    );
+    expect(svg).not.toContain('fill="var(--dav-c-purple)" fill-opacity="0.55"');
+  });
+
   it('fills a phase-free step ruler bar immediately without a width animation', () => {
     const svg = exportSvg(v2('node a\nstep "Idle" {\n  state a [badge: "ok"]\n}\n'));
 

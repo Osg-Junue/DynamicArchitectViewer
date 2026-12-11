@@ -5,7 +5,7 @@ import {
   fitText,
   h,
   MAX_ZONE_MOVES,
-  MINIMAP_OUTSIDE_FILL,
+  MINIMAP_BACKDROP_FILL,
   MINIMAP_ZONE_ATTRS,
   type MinimapZone,
   minimapZones,
@@ -327,19 +327,17 @@ export function zoneStrip(steps: readonly StepSlot[], top: number, clock: Clock)
 
 interface MinimapFrame {
   zones: MinimapZone[];
-  outside: Rect[];
   bounds: Rect;
   size: Size;
 }
 
-/** The top-level zones and the size they get in the minimap; `null` without zones. */
+/** The zones (including nested ones) and the size they get in the minimap; `null` without zones. */
 export function minimapFrame(doc: DavDocument, layout: Layout): MinimapFrame | null {
-  const { zones, outside, bounds } = minimapZones(doc, layout);
+  const { zones, bounds } = minimapZones(doc, layout);
   if (zones.length === 0) return null;
   const scale = Math.min(MINIMAP_MAX.width / bounds.width, MINIMAP_MAX.height / bounds.height);
   return {
     zones,
-    outside,
     bounds,
     size: { width: bounds.width * scale, height: bounds.height * scale },
   };
@@ -350,7 +348,7 @@ export function minimapFrame(doc: DavDocument, layout: Layout): MinimapFrame | n
  * rather than over the canvas, where it would hide part of the diagram.
  */
 export function minimap(
-  { zones, outside, bounds, size }: MinimapFrame,
+  { zones, bounds, size }: MinimapFrame,
   steps: readonly StepSlot[],
   at: { x: number; y: number },
   camera: Array<[number, Rect]>,
@@ -369,22 +367,19 @@ export function minimap(
       .map((step): Interval => [step.start, step.end]);
     // A zone that every step dims is never drawn.
     if (shown.length === 0) continue;
-    inner.children.push(
-      clock.showDuring(
-        h('rect', {
-          ...roundRect(zone.rect),
-          rx: MINIMAP_ZONE_ATTRS.rx,
-          fill: zone.fill,
-          'fill-opacity': MINIMAP_ZONE_ATTRS['fill-opacity'],
-        }),
-        shown,
-      ),
-    );
-  }
-  for (const rect of outside) {
-    inner.children.push(
-      h('rect', { ...roundRect(rect), rx: MINIMAP_ZONE_ATTRS.rx, fill: MINIMAP_OUTSIDE_FILL }),
-    );
+    const box = { ...roundRect(zone.rect), rx: MINIMAP_ZONE_ATTRS.rx };
+    const tint = h('rect', {
+      ...box,
+      fill: zone.fill,
+      'fill-opacity': MINIMAP_ZONE_ATTRS['fill-opacity'],
+      ...(zone.nested
+        ? { stroke: zone.fill, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }
+        : {}),
+    });
+    const el = zone.nested
+      ? h('g', {}, h('rect', { ...box, fill: MINIMAP_BACKDROP_FILL }), tint)
+      : tint;
+    inner.children.push(clock.showDuring(el, shown));
   }
   const first = camera[0]?.[1];
   if (first) {

@@ -10,7 +10,7 @@ import {
   ZONE_LABEL_LINE_HEIGHT,
 } from '../model/text';
 import type { DavDocument } from '../model/types';
-import { idPair, topLevelGroups } from '../model/zones';
+import { idPair } from '../model/zones';
 import { boundsOf } from './bounds';
 import { paint, THEME_COLOR } from './paint';
 import type { Packet, ResolvedGroup, ResolvedView } from './resolve';
@@ -40,11 +40,14 @@ const MINIMAP_PAD = 40;
 
 export const MAX_ZONE_MOVES = 3;
 export const MINIMAP_ZONE_ATTRS = { rx: 16, 'fill-opacity': 0.55 } as const;
+export const MINIMAP_BACKDROP_FILL = THEME_COLOR.panel;
 
 export interface MinimapZone {
   id: string;
   rect: Rect;
   fill: string;
+  /** Nested inside another zone: painted over an opaque backdrop with a hairline outline. */
+  nested: boolean;
 }
 
 /** One end of a move: a zone, or a node outside any zone, which goes by its own name. */
@@ -55,29 +58,30 @@ export function zoneColor(color: string | undefined): string {
   return color ? paint(color) : THEME_COLOR.borderStrong;
 }
 
-/** Fill of a node outside any zone, which the minimap shows as a plain block. */
-export const MINIMAP_OUTSIDE_FILL = THEME_COLOR.borderStrong;
-
 /**
- * Top-level zones with a layout rectangle, the nodes outside any zone, and the minimap bounds.
- * The bounds cover everything the diagram draws, so that the camera's frame never leaves them.
+ * All zones (top-level and nested, parents before children) with a layout rectangle, plus the
+ * unpadded `content` and padded `bounds` covering zones and nodes outside any zone so that the
+ * camera frame stays inside the minimap even though outside nodes themselves are not drawn.
  */
 export function minimapZones(
   doc: Pick<DavDocument, 'groups' | 'nodes'>,
   layout: Layout,
-): { zones: MinimapZone[]; outside: Rect[]; bounds: Rect } {
-  const zones = topLevelGroups(doc.groups).flatMap((zone): MinimapZone[] => {
+): { zones: MinimapZone[]; content: Rect; bounds: Rect } {
+  const zones = doc.groups.flatMap((zone): MinimapZone[] => {
     const rect = layout.groups[zone.id];
-    return rect ? [{ id: zone.id, rect, fill: zoneColor(zone.color) }] : [];
+    return rect
+      ? [{ id: zone.id, rect, fill: zoneColor(zone.color), nested: zone.parentId !== undefined }]
+      : [];
   });
   const outside = doc.nodes.flatMap((node): Rect[] => {
     const rect = node.parentId === undefined ? layout.nodes[node.id] : undefined;
     return rect ? [rect] : [];
   });
+  const rects = [...zones.map((z) => z.rect), ...outside];
   return {
     zones,
-    outside,
-    bounds: boundsOf([...zones.map((z) => z.rect), ...outside], MINIMAP_PAD, 0),
+    content: boundsOf(rects, 0, 0),
+    bounds: boundsOf(rects, MINIMAP_PAD, 0),
   };
 }
 
