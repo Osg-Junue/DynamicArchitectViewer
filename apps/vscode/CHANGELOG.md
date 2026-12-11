@@ -31,6 +31,7 @@ The language version follows the major version: every `1.x.x` release reads `.da
 
 **Checker**
 
+- `dav check --detail` gives the hint `group-to-own-member` for an `animate` or `static` that joins a group and something inside it, such as `animate vpc --> api` with `api` in `vpc`. Such a line was taken without a word and is drawn as a hook on the group's own border, which reads as nothing; the hint says to name the node in the group instead.
 - `dav check --detail` no longer gives the note `left-links`, which named the links between zones that point left and advised turning edges round. In v2 a way back that points left is expected, and turning an arrow round to move a zone makes the diagram say something that is not so.
 - `dav check --detail` gives the columns and rows the zones take, counts the crossings by the zones that the two connections join, such as `"GCP" × "GCP"–"External" 44`, lists the groups written `like` with how they stand, and names in a note `back-edge` each connection that closes a loop the connections before it set out, with the loop: such a connection points back and does not set where its two ends stand. The notes `tall-diagram` and `stacked-zone` say to write the missing connection in the step where it happens.
 - `dav check --map` says that a connection between two zones of one name runs from one into the other, and names each by its id too. It said nothing of a crossing there, as for a connection inside one zone.
