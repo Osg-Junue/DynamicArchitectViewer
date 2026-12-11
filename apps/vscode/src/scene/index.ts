@@ -74,7 +74,7 @@ export {
 export { h, type VElement, type VNode } from './vnode';
 export {
   MAX_ZONE_MOVES,
-  MINIMAP_OUTSIDE_FILL,
+  MINIMAP_BACKDROP_FILL,
   MINIMAP_ZONE_ATTRS,
   type MinimapZone,
   minimapZones,

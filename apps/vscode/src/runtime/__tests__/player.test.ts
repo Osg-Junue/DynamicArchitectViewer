@@ -705,4 +705,48 @@ step "Ends far apart, then close" {
       player.destroy();
     }
   });
+
+  it('draws nested groups in the minimap over a panel backdrop, hides dimmed ones per step, and omits standalone nodes', () => {
+    const nested = `
+node solo "Solo"
+group cloud "Cloud" [color: orange] {
+  group active "Active" [color: green] {
+    node a "A"
+    node b "B"
+  }
+  group quiet "Quiet" [color: purple] {
+    node c "C"
+  }
+}
+step "S1" {
+  animate solo --> a : "In"
+  animate a --> b : "Go"
+}
+step "S2" {
+  focus c
+}
+`;
+    const { player, container } = mountPlayer(nested);
+    try {
+      const minimap = byTestId(container, 'minimap');
+      // 1 top-level <rect> + 2 nested <g> (backdrop + tint each) + 1 camera <rect> (no rect for `solo`)
+      const zones = minimap.children.slice(0, -1);
+      expect(zones.map((el) => el.tagName)).toEqual(['rect', 'g', 'g']);
+      expect(zones[1]?.children.map((c) => c.getAttribute('fill'))).toEqual([
+        'var(--dav-panel)',
+        'var(--dav-c-green)',
+      ]);
+      // Step 1 activates `active` and dims `quiet`.
+      expect(zones[0]?.getAttribute('visibility')).toBeNull();
+      expect(zones[1]?.getAttribute('visibility')).toBeNull();
+      expect(zones[2]?.getAttribute('visibility')).toBe('hidden');
+      // Step 2 activates `quiet` and dims `active`.
+      player.next();
+      expect(zones[0]?.getAttribute('visibility')).toBeNull();
+      expect(zones[1]?.getAttribute('visibility')).toBe('hidden');
+      expect(zones[2]?.getAttribute('visibility')).toBeNull();
+    } finally {
+      player.destroy();
+    }
+  });
 });

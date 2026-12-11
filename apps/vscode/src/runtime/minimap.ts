@@ -1,20 +1,19 @@
 import type { Layout, Rect } from '../layout';
 import type { DavDocument } from '../model/types';
 import {
-  boundsOf,
-  MINIMAP_OUTSIDE_FILL,
+  MINIMAP_BACKDROP_FILL,
   MINIMAP_ZONE_ATTRS,
   minimapZones,
   type ResolvedView,
 } from '../scene';
 import { clear, svg } from './dom';
 
-/** A small picture of the top-level zones and of what the camera shows. */
+/** A small picture of the zones (including nested ones) and of what the camera shows. */
 export class Minimap {
   readonly element: SVGSVGElement;
   #on = false;
   #hasZones = false;
-  #zones = new Map<string, SVGRectElement>();
+  #zones = new Map<string, SVGElement>();
   #camera: SVGRectElement | null = null;
   /** What the minimap draws, without the room around it. */
   #content: Rect | null = null;
@@ -54,27 +53,24 @@ export class Minimap {
     this.#syncHidden();
     if (!this.#hasZones) return;
 
-    const { zones, outside, bounds: b } = minimapZones(doc, layout);
-    this.#content = boundsOf([...zones.map((zone) => zone.rect), ...outside], 0, 0);
+    const { zones, content, bounds: b } = minimapZones(doc, layout);
+    this.#content = content;
     this.element.setAttribute('viewBox', `${b.x} ${b.y} ${b.width} ${b.height}`);
     for (const zone of zones) {
-      const { x, y, width, height } = zone.rect;
-      const rect = svg('rect', {
-        x,
-        y,
-        width,
-        height,
-        rx: MINIMAP_ZONE_ATTRS.rx,
+      const box = { ...zone.rect, rx: MINIMAP_ZONE_ATTRS.rx };
+      const tint = svg('rect', {
+        ...box,
         fill: zone.fill,
         'fill-opacity': MINIMAP_ZONE_ATTRS['fill-opacity'],
+        ...(zone.nested
+          ? { stroke: zone.fill, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }
+          : {}),
       });
-      this.#zones.set(zone.id, rect);
-      this.element.append(rect);
-    }
-    for (const { x, y, width, height } of outside) {
-      this.element.append(
-        svg('rect', { x, y, width, height, rx: MINIMAP_ZONE_ATTRS.rx, fill: MINIMAP_OUTSIDE_FILL }),
-      );
+      const el: SVGElement = zone.nested
+        ? svg('g', {}, svg('rect', { ...box, fill: MINIMAP_BACKDROP_FILL }), tint)
+        : tint;
+      this.#zones.set(zone.id, el);
+      this.element.append(el);
     }
     this.#camera = svg('rect', { class: 'dav-minimap-view' });
     this.element.append(this.#camera);
