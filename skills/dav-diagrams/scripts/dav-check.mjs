@@ -12156,25 +12156,35 @@ function Ed(e, t) {
 	}
 }
 function Dd(e) {
+	let t = Ut(e.groups), n = Ut(e.nodes), r = (e) => qt(t, t.has(e) ? t.get(e) : n.get(e));
+	return ({ from: e, to: t }) => e === t ? void 0 : r(t).includes(e) ? e : r(e).includes(t) ? t : void 0;
+}
+function Od(e) {
 	let t = [], n = (e, n) => {
 		t.push({
 			code: e,
 			message: n
 		});
+	}, r = Dd(e), i = (e, t, i) => {
+		let a = r(i);
+		if (a === void 0) return;
+		let o = a === i.from ? i.to : i.from;
+		n("group-to-own-member", `${wd(e)}: ${t} ${i.from} ${xu(i)} ${i.to} joins group ${a} and ${o}, which is inside it, so its line is drawn on the border of ${a} itself. Name the node in ${a} that ${o} talks to instead.`);
 	};
 	for (let t of e.steps) {
 		t.description.trim() || n("step-without-desc", `${wd(t)} has no desc. Add one or two sentences that say what happens in it and why.`), t.animations.length === 0 && t.statics.length === 0 && t.states.length === 0 && t.focus.length === 0 && n("empty-step", `${wd(t)} shows nothing: it has no animate, static, state or focus.`);
-		for (let e of t.animations) e.label || n("animate-without-label", `${wd(t)}: ${Td(e)} has no label. Name what is sent, such as : "POST /orders".`), e.description?.trim() || n("animate-without-desc", `${wd(t)}: ${Td(e)} has no desc. Add [desc: "..."] that says what this message does or decides.`);
+		for (let e of t.animations) e.label || n("animate-without-label", `${wd(t)}: ${Td(e)} has no label. Name what is sent, such as : "POST /orders".`), e.description?.trim() || n("animate-without-desc", `${wd(t)}: ${Td(e)} has no desc. Add [desc: "..."] that says what this message does or decides.`), i(t, "animate", e);
+		for (let e of t.statics) i(t, "static", e);
 	}
-	let r = e.steps.flatMap((e) => e.animations);
-	r.length >= Cd && !r.some((e) => e.code?.body.trim()) && n("no-code", "No animate shows a code block. Attach the request, query, event or response that matters most to one to three of them.");
-	let i = e.groups.length > 0 ? li(e) : void 0;
-	for (let t of Sd(e, i)) n("text-cut", Ed(t, e));
+	let a = e.steps.flatMap((e) => e.animations);
+	a.length >= Cd && !a.some((e) => e.code?.body.trim()) && n("no-code", "No animate shows a code block. Attach the request, query, event or response that matters most to one to three of them.");
+	let o = e.groups.length > 0 ? li(e) : void 0;
+	for (let t of Sd(e, o)) n("text-cut", Ed(t, e));
 	return t;
 }
 // src/skill/check.ts
-var Od = "Usage: node dav-check.mjs [--write] [--detail] [--map] [--] <file.dav>...", kd = 0, Ad = 1, jd = 2;
-function Md(e, n, r, i) {
+var kd = "Usage: node dav-check.mjs [--write] [--detail] [--map] [--] <file.dav>...", Ad = 0, jd = 1, Md = 2;
+function Nd(e, n, r, i) {
 	let a = hu(e);
 	if (n) {
 		let n = Lt(a);
@@ -12182,7 +12192,7 @@ function Md(e, n, r, i) {
 	}
 	let { document: o, diagnostics: s } = St(a), c = (e) => console.log(vu(e));
 	for (let t of s) c(bu(e, a, t));
-	let l = r && s.length === 0 ? Dd(o) : [];
+	let l = r && s.length === 0 ? Od(o) : [];
 	for (let t of l) c(`${e}: hint ${t.code}: ${t.message}`);
 	if (r && s.length === 0) {
 		let { summary: t, notes: n } = Yu(o);
@@ -12196,7 +12206,7 @@ function Md(e, n, r, i) {
 	}
 	return s.length === 0 && l.length === 0;
 }
-function Nd(e, t = Od, r = t, i = (e) => e) {
+function Pd(e, t = kd, r = t, i = (e) => e) {
 	let { values: a, positionals: o } = n({
 		args: [...e],
 		allowPositionals: !0,
@@ -12210,17 +12220,17 @@ function Nd(e, t = Od, r = t, i = (e) => e) {
 			}
 		}
 	});
-	if (a.help) return console.log(r), kd;
+	if (a.help) return console.log(r), Ad;
 	let s = i(o);
-	if (s.length === 0) return console.error(t), jd;
+	if (s.length === 0) return console.error(t), Md;
 	let c = !0, l = !1;
 	for (let e of s) try {
 		let { write: t = !1, detail: n = !1, map: r = !1 } = a;
-		Md(e, t, n, r) || (c = !1);
+		Nd(e, t, n, r) || (c = !1);
 	} catch (t) {
 		console.error(`${e}: ${t instanceof Error ? t.message : String(t)}`), l = !0;
 	}
-	return l ? jd : c ? kd : Ad;
+	return l ? Md : c ? Ad : jd;
 }
 // src/skill/checkEntry.ts
-_u(Od, () => Nd(process.argv.slice(2)));
+_u(kd, () => Pd(process.argv.slice(2)));

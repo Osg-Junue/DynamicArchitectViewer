@@ -1,6 +1,7 @@
 import '../scene/registerLayoutEvaluator';
 import { computeLayout } from '../layout';
-import type { Animation, DavDocument, DavStep } from '../model/types';
+import type { Animation, DavDocument, DavStep, StaticLink } from '../model/types';
+import { ancestorIds, parentMap } from '../model/zones';
 import { CALLOUT_CODE_MAX_LINES, type TextCut, textCuts } from '../scene/textCuts';
 import { arrowOf } from './outline';
 
@@ -20,6 +21,7 @@ export const HINT_CODES = [
   'empty-step',
   'animate-without-label',
   'animate-without-desc',
+  'group-to-own-member',
   'no-code',
   'text-cut',
 ] as const;
@@ -61,10 +63,40 @@ function cutHint(cut: TextCut, doc: DavDocument): string {
   }
 }
 
+/**
+ * Of the two ends of a connection, the group that holds the other at any depth, if one does. The
+ * line of such a connection starts on the group's own frame and ends inside it: a hook on the
+ * border, which reads as nothing.
+ */
+function holderOf(doc: DavDocument): (line: Animation | StaticLink) => string | undefined {
+  const groupParent = parentMap(doc.groups);
+  const nodeParent = parentMap(doc.nodes);
+  const around = (id: string) =>
+    ancestorIds(groupParent, groupParent.has(id) ? groupParent.get(id) : nodeParent.get(id));
+  return ({ from, to }) =>
+    from === to
+      ? undefined
+      : around(to).includes(from)
+        ? from
+        : around(from).includes(to)
+          ? to
+          : undefined;
+}
+
 export function reviewDetail(doc: DavDocument): Hint[] {
   const hints: Hint[] = [];
   const hint = (code: (typeof HINT_CODES)[number], message: string) => {
     hints.push({ code, message });
+  };
+  const holder = holderOf(doc);
+  const ownMember = (step: DavStep, keyword: string, line: Animation | StaticLink) => {
+    const group = holder(line);
+    if (group === undefined) return;
+    const member = group === line.from ? line.to : line.from;
+    hint(
+      'group-to-own-member',
+      `${stepName(step)}: ${keyword} ${line.from} ${arrowOf(line)} ${line.to} joins group ${group} and ${member}, which is inside it, so its line is drawn on the border of ${group} itself. Name the node in ${group} that ${member} talks to instead.`,
+    );
   };
 
   for (const step of doc.steps) {
@@ -98,7 +130,9 @@ export function reviewDetail(doc: DavDocument): Hint[] {
           `${stepName(step)}: ${packetName(a)} has no desc. Add [desc: "..."] that says what this message does or decides.`,
         );
       }
+      ownMember(step, 'animate', a);
     }
+    for (const s of step.statics) ownMember(step, 'static', s);
   }
   const packets = doc.steps.flatMap((step) => step.animations);
   if (packets.length >= CODE_WORTH_FROM && !packets.some((a) => a.code?.body.trim())) {

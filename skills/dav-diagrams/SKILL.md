@@ -467,6 +467,7 @@ A `code` block shows an example of what the packet carries. Give it to the packe
 | Two `code` entries on one `animate` | Combine into a single `code` block | `duplicate-code` |
 | `animate a --> b : "x" [desc: "y"] [parallel: true]` | One block: `[desc: "y", parallel: true]` | `syntax-error` |
 | `animate a --> b` with no label or `desc` | `animate a --> b : "What" [desc: "Why"]` | hint `animate-without-desc` |
+| `animate vpc --> api` with `api` inside `vpc` | Name the node in `vpc` that sends it: `animate alb --> api` | hint `group-to-own-member` |
 | `node db "PostgreSQL primary database server of the order service"` | `node db "Orders DB" [sub: "PostgreSQL"]` | hint `text-cut` |
 
 ## More detail

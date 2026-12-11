@@ -432,6 +432,31 @@ describe('dav-check', () => {
       expect(stdout).not.toContain(': ok');
     });
 
+    it('says that a connection joins a group and what the group holds', () => {
+      const hints = (line: string) =>
+        reviewDetail(
+          parse(
+            `group g "G" {\n  node a\n  group inner { node c }\n}\ngroup h { node b }\nstep "S" {\n  desc "d"\n  ${line}\n}\n`,
+          ).document,
+        )
+          .filter((h) => h.code === 'group-to-own-member')
+          .map((h) => h.message);
+
+      expect(hints('animate g --> a : "x" [desc: "d"]')).toEqual([
+        'step 1 "S": animate g --> a joins group g and a, which is inside it, so its line is drawn on the border of g itself. Name the node in g that a talks to instead.',
+      ]);
+      // At any depth, between two groups, either way round, and for a static.
+      expect(hints('animate c --> g : "x" [desc: "d"]')).toHaveLength(1);
+      expect(hints('static inner <.> g')).toEqual([
+        'step 1 "S": static inner <.> g joins group g and inner, which is inside it, so its line is drawn on the border of g itself. Name the node in g that inner talks to instead.',
+      ]);
+      // A group joined to itself, to another group or to a node elsewhere says nothing.
+      expect(hints('animate g --> g : "x" [desc: "d"]')).toEqual([]);
+      expect(hints('animate g --> h : "x" [desc: "d"]')).toEqual([]);
+      expect(hints('animate g --> b : "x" [desc: "d"]')).toEqual([]);
+      expect(hints('animate inner --> a : "x" [desc: "d"]')).toEqual([]);
+    });
+
     describe('the layout', () => {
       const good = (
         body: string,
