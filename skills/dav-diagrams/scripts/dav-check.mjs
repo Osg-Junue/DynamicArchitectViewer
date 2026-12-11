@@ -10806,7 +10806,7 @@ var $c = {
 function tl(e, t = !1) {
 	return Math.max(40, e - el.inset - (t ? el.iconOffset : 0) - el.endGap);
 }
-$c.borderStrong;
+$c.panel;
 // src/scene/rails.ts
 var nl = 20, rl = 12, il = 96;
 function al(e, t = ln(e.rect, e.icon)) {
