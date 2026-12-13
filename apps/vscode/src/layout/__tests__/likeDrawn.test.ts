@@ -1717,4 +1717,56 @@ step "Osaka data" {
       }
     },
   );
+
+  it('arranges parts connected only in a written copy with the flow instead of pinning them at the bottom', () => {
+    const dsl = `
+node client "Client" [icon: users]
+group acct_a "Account A" {
+  group orch "Orchestrator" {
+    node sched "Scheduler" [icon: logic]
+    node reg "Registry" [icon: storage]
+  }
+  group vpc_a "VPC A" {
+    node gw_a "TGW" [icon: hub, mount: border]
+    node train_a "Train A" [icon: ai]
+    node train_b "Train B" [icon: ai]
+    node vpce "VPCE" [icon: hub, mount: border]
+  }
+}
+group acct_b like acct_a "Account B" {
+  node waf "WAF" [icon: firewall]
+  node api "API GW" [icon: api]
+  group vpc_b "VPC B" {
+    node igw "IGW" [icon: router, mount: border]
+    node alb "ALB" [icon: lb]
+    node serve_a "Serve A" [icon: ai]
+  }
+}
+step "Train" {
+  animate sched --> train_a
+  animate sched --> train_b
+  animate train_b --> vpce
+  animate vpce --> reg
+}
+step "Serve" {
+  animate client --> waf
+  animate waf --> api
+  animate api --> igw
+  animate igw --> alb
+  animate alb --> serve_a
+}
+`;
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    const layout = computeLayout(document);
+    expect(likeBroken(document, layout)).toEqual(NONE);
+    const client = layout.nodes.client as Layout['nodes'][string];
+    const waf = layout.nodes.waf as Layout['nodes'][string];
+    const igw = layout.nodes.igw as Layout['nodes'][string];
+    const vpcB = layout.groups.vpc_b as Layout['groups'][string];
+    // Copy-only ingress nodes stand upstream of the copy's VPC (never trapped below it running up).
+    expect(client.x).toBeLessThan(waf.x);
+    expect(waf.x).toBeLessThan(igw.x);
+    expect(waf.y).toBeLessThan(vpcB.y + vpcB.height);
+  });
 });

@@ -8,7 +8,7 @@ import {
   type RouteGroup,
   type RouteNode,
 } from './route';
-import { type Grid, headingOf, RAIL_GAP, RAIL_WIDTH } from './routeGrid';
+import { type Grid, headingOf, NODE_BOTTOM_CLEAR, RAIL_GAP, RAIL_WIDTH } from './routeGrid';
 
 /** Distance between two routes on one line, and the most a group of them may take up. */
 const GAP = RAIL_GAP;
@@ -725,19 +725,19 @@ function spread(
       }
       gLo += 1;
       gHi -= 1;
-      const clampBox = (box: Rect, pad: number) => {
+      const clampBox = (box: Rect, pad: number, bottomPad = pad) => {
         const par0 = up ? box.y : box.x;
         const par1 = par0 + (up ? box.height : box.width);
         if (gHi <= par0 || gLo >= par1) return;
         const perp0 = up ? box.x : box.y;
         const perp1 = perp0 + (up ? box.width : box.height);
-        if (perp1 <= fx) minOff = Math.max(minOff, perp1 + pad - fx);
+        if (perp1 <= fx) minOff = Math.max(minOff, perp1 + (up ? pad : bottomPad) - fx);
         else if (perp0 >= fx) maxOff = Math.min(maxOff, perp0 - pad - fx);
       };
       for (const nd of nodes) {
         if (nd.groupBorder) continue;
-        clampBox(nd.area, 1.5);
-        if (nd.labelArea) clampBox(nd.labelArea, 1.5);
+        clampBox(nd.area, 1.5, NODE_BOTTOM_CLEAR);
+        if (nd.labelArea) clampBox(nd.labelArea, 1.5, NODE_BOTTOM_CLEAR);
       }
       const clampB = (b: number) => {
         if (b < fx) minOff = Math.max(minOff, b + BORDER_KEEP_OUT - fx);

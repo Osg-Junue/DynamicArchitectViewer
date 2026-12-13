@@ -18,6 +18,7 @@ import {
   type Grid,
   headingOf,
   linesOf,
+  nodeCloseBox,
   occupy,
   type Ports,
   pathCrossesAt,
@@ -742,10 +743,10 @@ export function routeEdgesKeeping(
           for (const k of dirty) {
             const oldN = cached.nodes[k] as RouteNode;
             const newN = nodes[k] as RouteNode;
-            clearBox(oldN.area);
-            if (oldN.labelArea) clearBox(oldN.labelArea);
-            clearBox(newN.area);
-            if (newN.labelArea) clearBox(newN.labelArea);
+            clearBox(nodeCloseBox(oldN.area));
+            if (oldN.labelArea) clearBox(nodeCloseBox(oldN.labelArea));
+            clearBox(nodeCloseBox(newN.area));
+            if (newN.labelArea) clearBox(nodeCloseBox(newN.labelArea));
           }
           const touchesDirty = (r: Rect): boolean => {
             for (const s of dirtySpans) if (rectsHitSpan(r, s[0], s[1], s[2], s[3])) return true;
@@ -754,8 +755,12 @@ export function routeEdgesKeeping(
           for (let j = 0; j < nodes.length; j++) {
             const n = nodes[j] as RouteNode;
             if (n.groupBorder) continue;
-            if (touchesDirty(n.area)) close(g, n.area, j, ports[j]);
-            if (n.labelArea && touchesDirty(n.labelArea)) close(g, n.labelArea, j, ports[j]);
+            const areaBox = nodeCloseBox(n.area);
+            if (touchesDirty(areaBox)) close(g, areaBox, j, ports[j]);
+            if (n.labelArea) {
+              const labelBox = nodeCloseBox(n.labelArea);
+              if (touchesDirty(labelBox)) close(g, labelBox, j, ports[j]);
+            }
           }
           for (const w of walls) {
             const padW = { x: w.x - 4, y: w.y - 4, width: w.width + 8, height: w.height + 8 };
