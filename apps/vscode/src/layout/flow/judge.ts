@@ -2,6 +2,7 @@
 import type { Layout } from '../metrics';
 import type { RailMeasure } from '../routerHook';
 import { DEFAULT_FLOW_PARAMS, NW } from './params';
+import type { RefineContext } from './refineFree';
 
 /** What is counted on a picture: its drawn lines, its flow against the natural way (px), its size against the screen. */
 export interface Counted {
@@ -45,6 +46,8 @@ export interface FlowLayoutStats {
   mountSides?: Map<string, 'left' | 'right' | 'top' | 'bottom'>;
   /** Swaps of two nodes of one group tried at the end, and how many were kept. */
   polished?: { tried: number; looked: number; taken: number; swaps: string[] };
+  /** Post-search free-box moves judged on their drawn rails (`refineFree`). */
+  refined?: { rounds: number; tried: number; drawn: number; taken: number };
 }
 
 /** A picture with what is counted on it: its drawn lines, and its size against the screen. */
@@ -109,4 +112,6 @@ export interface Tried {
   stats: FlowLayoutStats;
   /** Re-solves this candidate's winning arrangement with border-pin repair if it had a pin defect. */
   repair?: (() => Layout) | undefined;
+  /** Piece-0 engine state for post-search drawn-rail free-box refinement (`refineFree`). */
+  refine?: RefineContext | undefined;
 }

@@ -81,6 +81,7 @@ export function measureRoutedRails(
 
   // How far the given lines of the flow lead to the left or upwards along their drawn rails.
   let flowAgainst: number | undefined;
+  let bentFlow: Array<readonly [string, string, number, number]> | undefined;
   if (flow) {
     let asked = flowAskedCache.get(flow);
     if (!asked) {
@@ -93,10 +94,19 @@ export function measureRoutedRails(
       const along = asked.has(`${edge.from} > ${edge.to}`);
       if (!along && !asked.has(`${edge.to} > ${edge.from}`)) continue;
       const pts = along ? edge.path.points : [...edge.path.points].reverse();
+      let against = 0;
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1];
         const b = pts[i];
-        if (a && b) flowAgainst += Math.max(0, a.x - b.x) + Math.max(0, a.y - b.y);
+        if (a && b) against += Math.max(0, a.x - b.x) + Math.max(0, a.y - b.y);
+      }
+      flowAgainst += against;
+      const bends = Math.max(0, pts.length - 2);
+      if (bends >= 2 || (bends >= 1 && against > 0)) {
+        const from = along ? edge.from : edge.to;
+        const to = along ? edge.to : edge.from;
+        if (!bentFlow) bentFlow = [];
+        bentFlow.push([from, to, bends, against]);
       }
     }
   }
@@ -104,6 +114,7 @@ export function measureRoutedRails(
   return {
     ...measureRailsFromEdges(edges),
     ...(flowAgainst !== undefined ? { flowAgainst } : {}),
+    ...(bentFlow ? { bentFlow } : {}),
     pin: () => restoreRouteCaches(snap),
   };
 }

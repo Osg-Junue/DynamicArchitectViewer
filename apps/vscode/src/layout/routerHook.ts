@@ -13,6 +13,11 @@ export interface RailMeasure {
    * drawn rails, in px. Only measured when the evaluator is given those lines.
    */
   flowAgainst?: number;
+  /**
+   * Flow lines asked about whose drawn rail bends at least twice, or bends while leading against
+   * the flow: `[from, to, bends, againstPx]` in the flow direction asked about.
+   */
+  bentFlow?: ReadonlyArray<readonly [string, string, number, number]>;
   /** Two nodes, as `a|b` with `a < b`, rails of which cross each other: how many times. */
   tangled?: ReadonlyMap<string, number>;
   /** How many rail ends stand less than two rail widths from the next on the same face of a node. */

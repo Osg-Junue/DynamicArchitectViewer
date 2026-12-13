@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import { loopClosers } from '../flow2d';
+import { flowLines, loopClosers } from '../flow2d';
 import {
   computeLayout,
   countCrossings,
@@ -230,6 +230,35 @@ step "S" {
         layoutOf('node a\nnode b\nstep "S" {\n  static a --> a\n  static a <-> b\n}').document,
       ),
     ).toEqual([]);
+  });
+
+  it('treats a one-way return to a terminal node in the initiating group as a return edge', () => {
+    const dsl = `
+group orch "Orchestrator" {
+  node pipe "Pipeline" [icon: logic]
+  node reg "Registry" [icon: storage]
+  node relay "Relay" [icon: queue]
+}
+group vpc "VPC" {
+  node worker "Worker" [icon: ai]
+}
+group downstream "Downstream" {
+  node sink "Sink" [icon: database]
+}
+step "Run" {
+  animate pipe --> worker
+  animate worker --> reg
+  animate worker --> relay
+  animate relay --> sink
+}
+`;
+    const { document } = layoutOf(dsl);
+    const lines = flowLines(document);
+    expect(lines.find((l) => l.from === 'worker' && l.to === 'reg')?.kind).toBe('return');
+    // A node with outgoing flow continues the forward chain rather than closing a group return.
+    expect(lines.find((l) => l.from === 'worker' && l.to === 'relay')?.kind).toBe('flow');
+    // Group-level return into a distinct sink node does not report a broken node loop.
+    expect(loopClosers(document)).toEqual([]);
   });
 
   it('wraps groups around their (nested) members', () => {

@@ -21,6 +21,7 @@ import {
 import { buildModel, type Model } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
 import { type Glances, polishOrder, type Swap } from './flow/polish';
+import { hasFreeInPiece, type RefineContext, refineFree } from './flow/refineFree';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
 import {
   getGlancesElsewhere,
@@ -103,12 +104,16 @@ export function computeFlowLayout(
     p: FlowParams,
     into: FlowLayoutStats,
     others?: Tried[],
-  ): { layout: Layout; repair?: (() => Layout) | undefined } => {
+  ): {
+    layout: Layout;
+    repair?: (() => Layout) | undefined;
+    refine?: RefineContext | undefined;
+  } => {
     const plain = layoutOnce({ ...p, fold: 0 }, into, Boolean(others), model, options);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain.layout) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
       if (others) plain.collectOthers(others);
-      return { layout: plain.layout, repair: plain.repair };
+      return { layout: plain.layout, repair: plain.repair, refine: plain.refine };
     }
     const folded: FlowLayoutStats = {};
     const fitted = layoutOnce(p, folded, Boolean(others), model, options);
@@ -118,11 +123,11 @@ export function computeFlowLayout(
       over(fitted.layout) >= over(plain.layout) - 1e-6
     ) {
       if (others) plain.collectOthers(others);
-      return { layout: plain.layout, repair: plain.repair };
+      return { layout: plain.layout, repair: plain.repair, refine: plain.refine };
     }
     if (others) fitted.collectOthers(others);
     Object.assign(into, folded);
-    return { layout: fitted.layout, repair: fitted.repair };
+    return { layout: fitted.layout, repair: fitted.repair, refine: fitted.refine };
   };
   const give = (layout: Layout, from: FlowLayoutStats): Layout => {
     if (stats) Object.assign(stats, from);
@@ -132,7 +137,7 @@ export function computeFlowLayout(
     (prm.peerCost > 0 && prm.usePeers <= 0) ||
     (prm.shared > 0 && prm.useShared <= 0) ||
     prm.likeLate > 0;
-  const draw = compare || prm.polish > 0 ? getRailEvaluator() : undefined;
+  const draw = compare || prm.polish > 0 || prm.refineFree > 0 ? getRailEvaluator() : undefined;
   const firstStats: FlowLayoutStats = {};
   const tried: Tried[] = [];
   const firstRes = arrange(prm, firstStats, draw ? tried : undefined);
@@ -144,7 +149,7 @@ export function computeFlowLayout(
     seen.add(text);
     return true;
   });
-  if (!draw || (others.length === 0 && prm.polish <= 0)) {
+  if (!draw || (others.length === 0 && prm.polish <= 0 && prm.refineFree <= 0)) {
     return give(firstRes.repair ? firstRes.repair() : first, firstStats);
   }
   const count = (d: Drawn): Counted => ({
@@ -160,21 +165,23 @@ export function computeFlowLayout(
     stats: FlowLayoutStats;
     drawn?: Drawn | undefined;
     repair?: (() => Layout) | undefined;
+    refine?: RefineContext | undefined;
   } = {
     layout: first,
     stats: firstStats,
     repair: firstRes.repair,
+    refine: firstRes.refine,
   };
+  const flow: Array<readonly [string, string]> = [];
+  for (const e of model.edges) {
+    if (e.kind === 0) flow.push([model.ids[e.u] as string, model.ids[e.v] as string]);
+  }
+  const drawn = (layout: Layout): Drawn => ({
+    lines: draw(doc, layout, flow),
+    over: over(layout),
+  });
   let judged: NonNullable<FlowLayoutStats['judged']> | undefined;
   if (others.length > 0) {
-    const flow: Array<readonly [string, string]> = [];
-    for (const e of model.edges) {
-      if (e.kind === 0) flow.push([model.ids[e.u] as string, model.ids[e.v] as string]);
-    }
-    const drawn = (layout: Layout): Drawn => ({
-      lines: draw(doc, layout, flow),
-      over: over(layout),
-    });
     // Where other threads can draw, the other pictures are drawn there while this one draws the
     // first: those that are drawn as long as the first is the best (see below). A picture's lines
     // are the same wherever they are drawn.
@@ -191,7 +198,13 @@ export function computeFlowLayout(
     );
     try {
       const firstDrawn = drawn(first);
-      best = { layout: first, stats: firstStats, drawn: firstDrawn, repair: firstRes.repair };
+      best = {
+        layout: first,
+        stats: firstStats,
+        drawn: firstDrawn,
+        repair: firstRes.repair,
+        refine: firstRes.refine,
+      };
       judged = { first: count(firstDrawn), tried: [] };
       for (const [i, t] of others.entries()) {
         const apart = (t.stats.unstacked ?? 0) - (best.stats.unstacked ?? 0);
@@ -215,10 +228,38 @@ export function computeFlowLayout(
             stats: { ...firstStats, ...t.stats },
             drawn: d,
             repair: t.repair,
+            refine: t.refine,
           };
       }
     } finally {
       handed?.done();
+    }
+  }
+  let refined: FlowLayoutStats['refined'];
+  const refineCtx = best.refine;
+  if (prm.refineFree > 0 && refineCtx) {
+    const startDrawn = best.drawn ?? drawn(best.layout);
+    if (!best.drawn) best = { ...best, drawn: startDrawn };
+    const ref = refineFree(
+      refineCtx,
+      best.layout,
+      startDrawn,
+      best.stats.unstacked ?? 0,
+      prm,
+      doc,
+      flow,
+      draw,
+      over,
+    );
+    if (ref) {
+      best = {
+        ...best,
+        layout: ref.layout,
+        drawn: ref.drawn,
+        stats: { ...best.stats, ...ref.stats },
+        repair: ref.repair,
+      };
+      refined = { rounds: ref.rounds, tried: ref.tried, drawn: ref.drawnCount, taken: ref.taken };
     }
   }
   // Repair border-pin defects only on the chosen winner so candidate comparison stays unchanged
@@ -272,6 +313,7 @@ export function computeFlowLayout(
   return give(best.layout, {
     ...best.stats,
     ...(judged ? { judged } : {}),
+    ...(refined ? { refined } : {}),
     ...(polished ? { polished } : {}),
   });
 }
@@ -282,13 +324,19 @@ function layoutOnce(
   wantOthers: boolean,
   model: Model,
   options?: EngineOptions,
-): { layout: Layout; collectOthers: (into: Tried[]) => void; repair?: (() => Layout) | undefined } {
+): {
+  layout: Layout;
+  collectOthers: (into: Tried[]) => void;
+  repair?: (() => Layout) | undefined;
+  refine?: RefineContext | undefined;
+} {
   const own: FlowLayoutStats = {};
   const base = layoutWith(prm, false, own, wantOthers, model, options);
   Object.assign(stats, own);
   return {
     layout: base.layout,
     repair: base.repair,
+    refine: base.refine,
     collectOthers(into: Tried[]): void {
       if (!wantOthers) return;
       base.collectOthers(into);
@@ -306,6 +354,7 @@ function layoutOnce(
           layout: late.layout,
           stats: { ...(sides ? { mountSides: sides } : {}), unstacked: lateStats.unstacked ?? 0 },
           repair: late.repair,
+          refine: late.refine,
         });
         into.push(...more);
       }
@@ -324,7 +373,12 @@ function layoutWith(
   wantOthers: boolean,
   model: Model,
   options?: EngineOptions,
-): { layout: Layout; collectOthers: (into: Tried[]) => void; repair?: (() => Layout) | undefined } {
+): {
+  layout: Layout;
+  collectOthers: (into: Tried[]) => void;
+  repair?: (() => Layout) | undefined;
+  refine?: RefineContext | undefined;
+} {
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm }, options);
   const names = ['left', 'right', 'top', 'bottom'] as const;
@@ -367,6 +421,7 @@ function layoutWith(
   let partsApart = 0;
   let mainRepairSnap: (() => void) | undefined;
   let back: (() => void) | undefined;
+  let firstHasFree = false;
   let stack = false;
   let share = false;
   let reach = false;
@@ -379,7 +434,8 @@ function layoutWith(
     stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
     share = prm.shared > 0 && prm.useShared <= 0 && eng.sharedBoxes.length > 0;
     reach = prm.reach > 0 && !lineFirst;
-    if (wantOthers && (stack || share || reach)) {
+    firstHasFree = prm.refineFree > 0 && hasFreeInPiece(eng);
+    if (wantOthers && (stack || share || reach || firstHasFree)) {
       back = eng.keep();
     }
   }
@@ -499,8 +555,27 @@ function layoutWith(
     mountSides: sides(eng.pinSide.slice()),
     unstacked: eng.unstacked() + eng.misdrawn + partsApart,
   });
+  const makeRefine = (
+    restore: (() => void) | undefined,
+    hasFree: boolean,
+    usePeers: number,
+    useShared: number,
+  ): RefineContext | undefined =>
+    restore && hasFree && prm.refineFree > 0
+      ? {
+          eng,
+          restore,
+          usePeers,
+          useShared,
+          partsApart,
+          whole,
+          noted,
+          makeRepair: (mLayout, snap) => makeRepair(mLayout, snap, useShared),
+        }
+      : undefined;
+  const refine = makeRefine(back, firstHasFree, 0, 0);
   const collectOthers = (into: Tried[]): void => {
-    if (!back) return;
+    if (!back || (!stack && !share && !reach)) return;
     if (parts.length > 0) {
       // Laying out secondary pieces called `usePiece(i)` and `arrangeRoot()` / `improveAll()`,
       // mutating `active` / `rootIso` (which `keep()` does not snapshot) and the engine's orders;
@@ -516,13 +591,16 @@ function layoutWith(
       eng.improveAll();
       const box = shared > 0 ? (model.ids[eng.sharedBoxes[shared - 1]?.box ?? 0] ?? '') : '';
       const candMain = eng.finish();
-      const candSnap = eng.hasPinDefect(candMain) ? eng.keep() : undefined;
+      const candHasFree = prm.refineFree > 0 && hasFreeInPiece(eng);
+      const hasDef = eng.hasPinDefect(candMain);
+      const candSnap = hasDef || candHasFree ? eng.keep() : undefined;
       into.push({
         what,
         box,
         layout: whole(candMain),
         stats: noted(),
-        repair: makeRepair(candMain, candSnap, shared),
+        repair: makeRepair(candMain, hasDef ? candSnap : undefined, shared),
+        refine: makeRefine(candSnap, candHasFree, peers, shared),
       });
       eng.prm.usePeers = 0;
       eng.prm.useShared = 0;
@@ -535,18 +613,21 @@ function layoutWith(
       // arrangement made for the lines alone where groups are written `like`).
       if (eng.reachLines(prm.reach, prm.reachRounds)) {
         const candMain = eng.finish();
-        const candSnap = eng.hasPinDefect(candMain) ? eng.keep() : undefined;
+        const candHasFree = prm.refineFree > 0 && hasFreeInPiece(eng);
+        const hasDef = eng.hasPinDefect(candMain);
+        const candSnap = hasDef || candHasFree ? eng.keep() : undefined;
         into.push({
           what: 'reached',
           box: '',
           layout: whole(candMain),
           stats: noted(),
-          repair: makeRepair(candMain, candSnap, 0),
+          repair: makeRepair(candMain, hasDef ? candSnap : undefined, 0),
+          refine: makeRefine(candSnap, candHasFree, 0, 0),
         });
       }
       back();
     }
     stats.evals = eng.evals;
   };
-  return { layout, collectOthers, repair };
+  return { layout, collectOthers, repair, refine };
 }
