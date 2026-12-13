@@ -17,7 +17,7 @@ function o(e, t) {
 		for (; r(n[0]);) n.shift();
 		for (; r(n[n.length - 1]);) n.pop();
 	} else n.length > 1 && (r(n[0]) && n.shift(), r(n[n.length - 1]) && n.pop());
-	let o = n.map(a), s = 1e400;
+	let o = n.map(a), s = Infinity;
 	for (let e of o) {
 		if (e.length === 0) continue;
 		let t = /^ */.exec(e)?.[0].length ?? 0;
@@ -753,11 +753,11 @@ var V = class {
 	get node() {
 		if (!this.buffer) return this._tree;
 		let e = this.bufferNode, t = null, n = 0;
-		if (e && e.context == this.buffer) e: for (let r = this.index, i = this.stack.length; i >= 0;) {
+		if (e && e.context == this.buffer) scan: for (let r = this.index, i = this.stack.length; i >= 0;) {
 			for (let a = e; a; a = a._parent) if (a.index == r) {
 				if (r == this.index) return a;
 				t = a, n = i + 1;
-				break e;
+				break scan;
 			}
 			r = this.stack[--i];
 		}
@@ -804,7 +804,7 @@ function H(e) {
 function de(e) {
 	let { buffer: t, nodeSet: n, maxBufferLength: r = D, reused: i = [], minRepeatType: a = n.types.length } = e, o = Array.isArray(t) ? new re(t, t.length) : t, s = n.types, c = 0, l = 0;
 	function u(e, t, _, v, y, b) {
-		let { id: x, start: S, end: C, size: w } = o;
+		let { id: x, start: S, end: C, size: w } = o, T = l, E = c;
 		if (w < 0) {
 			if (o.next(), w == -1) {
 				let t = i[x];
@@ -821,22 +821,22 @@ function de(e) {
 			}
 			throw RangeError(`Unrecognized record size: ${w}`);
 		}
-		let T = s[x], E, D, O = S - e;
-		if (C - S <= r && (D = h(o.pos - t, y))) {
-			let t = new Uint16Array(D.size - D.skip), r = o.pos - D.size, i = t.length;
-			for (; o.pos > r;) i = g(D.start, t, i);
-			E = new I(t, C - D.start, n), O = D.start - e;
+		let D = s[x], O, k, A = S - e;
+		if (C - S <= r && (k = h(o.pos - t, y))) {
+			let t = new Uint16Array(k.size - k.skip), r = o.pos - k.size, i = t.length;
+			for (; o.pos > r;) i = g(k.start, t, i);
+			O = new I(t, C - k.start, n), A = k.start - e;
 		} else {
-			let e = l, t = c, s = o.pos - w;
+			let e = o.pos - w;
 			o.next();
-			let h = [], g = [], _ = x >= a ? x : -1, v = 0, y = C, D = e;
-			for (; o.pos > s;) _ >= 0 && o.id == _ && o.size >= 0 ? (o.end <= y - r && (p(h, g, S, v, o.end, y, _, D, c), v = h.length, y = o.end, D = l), o.next()) : b > 2500 ? d(S, s, h, g) : (_ >= 0 && o.size == -1 && i[o.id].type == n.types[_] && (v < h.length && p(h, g, S, v, o.end, y, _, D, c), v = h.length + 1, y = o.start, D = l), u(S, s, h, g, _, b + 1));
-			if (_ >= 0 && v > 0 && v < h.length && p(h, g, S, v, S, y, _, D, c), h.reverse(), g.reverse(), _ > -1 && v > 0) {
-				let e = f(T);
-				E = W(T, h, g, 0, h.length, 0, C - S, e, e);
-			} else E = m(T, h, g, C - S, e - C, t);
+			let t = [], s = [], c = x >= a ? x : -1, h = 0, g = C, _ = T;
+			for (; o.pos > e;) c >= 0 && o.id == c && o.size >= 0 ? (o.end <= g - r && (p(t, s, S, h, o.end, g, c, _, E), h = t.length, g = o.end, _ = l), o.next()) : b > 2500 ? d(S, e, t, s) : (c >= 0 && o.size == -1 && i[o.id].type == n.types[c] && (h < t.length && p(t, s, S, h, o.end, g, c, _, E), h = t.length + 1, g = o.start, _ = l), u(S, e, t, s, c, b + 1));
+			if (c >= 0 && h > 0 && h < t.length && p(t, s, S, h, S, g, c, _, E), t.reverse(), s.reverse(), c > -1 && h > 0) {
+				let e = f(D, E);
+				O = W(D, t, s, 0, t.length, 0, C - S, e, e);
+			} else O = m(D, t, s, C - S, T - C, E);
 		}
-		_.push(E), v.push(O);
+		_.push(O), v.push(A);
 	}
 	function d(e, t, i, a) {
 		let s = [], c = 0, l = -1;
@@ -852,19 +852,14 @@ function de(e) {
 			i.push(new I(t, s[2] - r, n)), a.push(r - e);
 		}
 	}
-	function f(e) {
-		return (t, n, r) => {
-			let i = 0, a = t.length - 1, o, s;
-			if (a >= 0 && (o = t[a]) instanceof F) {
-				if (!a && o.type == e && o.length == r) return o;
-				(s = o.prop(A.lookAhead)) && (i = n[a] + o.length + s - r);
+	function f(e, t) {
+		return (n, r, i) => {
+			let a = 0, o = n.length - 1, s, c;
+			if (o >= 0 && (s = n[o]) instanceof F) {
+				if (!o && s.type == e && s.length == i) return s;
+				(c = s.prop(A.lookAhead)) && (a = r[o] + s.length + c - i);
 			}
-			let c = 0;
-			for (let e = 0; e < t.length; e++) if (t[e] instanceof F) {
-				c = t[e].prop(A.contextHash) ?? 0;
-				break;
-			}
-			return m(e, t, n, r, i, c);
+			return m(e, n, r, i, a, t);
 		};
 	}
 	function p(e, t, r, i, a, o, s, c, l) {
@@ -889,7 +884,7 @@ function de(e) {
 			start: 0,
 			skip: 0
 		};
-		e: for (let r = n.pos - e; n.pos > r;) {
+		scan: for (let r = n.pos - e; n.pos > r;) {
 			let e = n.size;
 			if (n.id == t && e >= 0) {
 				u.size = i, u.start = s, u.skip = c, c += 4, i += 4, n.next();
@@ -901,7 +896,7 @@ function de(e) {
 			for (n.next(); n.pos > o;) {
 				if (n.size < 0) {
 					if (n.size == -3 || n.size == -4) d += 4;
-					else break e;
+					else break scan;
 				} else n.id >= a && (d += 4);
 				n.next();
 			}
@@ -1083,7 +1078,7 @@ var he = class e {
 		let r = this.p.reused.length - 1;
 		(r < 0 || this.p.reused[r] != e) && (this.p.reused.push(e), r++);
 		let i = this.reducePos = this.pos = n + e.length;
-		this.pushState(t, n), this.buffer.push(r, n, i, -1), this.curContext && this.updateContext(this.curContext.tracker.reuse(this.curContext.context, e, this, this.p.stream, this.pos - e.length));
+		this.pushState(t, n), this.buffer.push(r, n, i, -1), this.curContext && this.updateContext(this.curContext.tracker.reuse(this.curContext.context, e, this, this.p.stream.reset(this.pos - e.length)));
 	}
 	split() {
 		let t = this, n = t.buffer.length;
@@ -1185,10 +1180,10 @@ var he = class e {
 		return this.p.parser.dialect.flags[e];
 	}
 	shiftContext(e, t) {
-		this.curContext && this.updateContext(this.curContext.tracker.shift(this.curContext.context, e, this, this.p.stream, t));
+		this.curContext && this.updateContext(this.curContext.tracker.shift(this.curContext.context, e, this, this.p.stream.reset(t)));
 	}
 	reduceContext(e, t) {
-		this.curContext && this.updateContext(this.curContext.tracker.reduce(this.curContext.context, e, this, this.p.stream, t));
+		this.curContext && this.updateContext(this.curContext.tracker.reduce(this.curContext.context, e, this, this.p.stream.reset(t)));
 	}
 	emitContext() {
 		let e = this.buffer.length - 1;
@@ -1396,7 +1391,7 @@ var xe = class {
 xe.prototype.contextual = q.prototype.fallback = q.prototype.extend = !1;
 function Se(e, t, n, r, i, a) {
 	let o = 0, s = 1 << r, { dialect: c } = n.p.parser;
-	e: for (; (s & e[o]) != 0;) {
+	scan: for (; (s & e[o]) != 0;) {
 		let n = e[o + 1];
 		for (let r = o + 3; r < n; r += 2) if ((e[r + 1] & s) > 0) {
 			let n = e[r];
@@ -1406,19 +1401,20 @@ function Se(e, t, n, r, i, a) {
 			}
 		}
 		let r = t.next, l = 0, u = e[o + 2];
-		if (t.next < 0 && u > l && e[n + u * 3 - 3] == 65535) o = e[n + u * 3 - 1];
-		else {
-			for (; l < u;) {
-				let i = l + u >> 1, a = n + i + (i << 1), s = e[a], c = e[a + 1] || 65536;
-				if (r < s) u = i;
-				else if (r >= c) l = i + 1;
-				else {
-					o = e[a + 2], t.advance();
-					continue e;
-				}
-			}
-			break;
+		if (t.next < 0 && u > l && e[n + u * 3 - 3] == 65535) {
+			o = e[n + u * 3 - 1];
+			continue scan;
 		}
+		for (; l < u;) {
+			let i = l + u >> 1, a = n + i + (i << 1), s = e[a], c = e[a + 1] || 65536;
+			if (r < s) u = i;
+			else if (r >= c) l = i + 1;
+			else {
+				o = e[a + 2], t.advance();
+				continue scan;
+			}
+		}
+		break;
 	}
 }
 function Ce(e, t, n) {
@@ -1571,7 +1567,7 @@ var De = class {
 			if (n.length > e) for (n.sort((e, t) => t.score - e.score); n.length > e;) n.pop();
 			n.some((e) => e.reducePos > t) && this.recovering--;
 		} else if (n.length > 1) {
-			e: for (let e = 0; e < n.length - 1; e++) {
+			outer: for (let e = 0; e < n.length - 1; e++) {
 				let t = n[e];
 				for (let r = e + 1; r < n.length; r++) {
 					let i = n[r];
@@ -1579,7 +1575,7 @@ var De = class {
 						if ((t.score - i.score || t.buffer.length - i.buffer.length) > 0) n.splice(r--, 1);
 						else {
 							n.splice(e--, 1);
-							continue e;
+							continue outer;
 						}
 					}
 				}
