@@ -5177,26 +5177,9 @@ export class Engine {
         id(0);
         const t2 = tail.map(id);
         const h2 = head.map(id);
-        // The rules must not turn in a circle once boxes are made rigid.
-        {
-          const indeg = new Int32Array(nv);
-          const outs: number[][] = Array.from({ length: nv }, () => []);
-          for (let e = 0; e < t2.length; e++) {
-            indeg[h2[e] as number] = (indeg[h2[e] as number] as number) + 1;
-            (outs[t2[e] as number] as number[]).push(h2[e] as number);
-          }
-          const q: number[] = [];
-          for (let i = 0; i < nv; i++) if (indeg[i] === 0) q.push(i);
-          for (let hq = 0; hq < q.length; hq++) {
-            for (const y of outs[q[hq] as number] as number[]) {
-              indeg[y] = (indeg[y] as number) - 1;
-              if (indeg[y] === 0) q.push(y);
-            }
-          }
-          // Groups written `like` are rigid: rules may turn in a circle no longer than 0 there.
-          if (q.length < nv && !yielded) return null;
-        }
-        const x = networkSimplex(nv, t2, h2, len, weight, 4 * nv + 200);
+        // The rules must not turn in a circle once boxes are made rigid; groups written `like`
+        // are rigid, so rules may turn in a circle no longer than 0 there.
+        const x = networkSimplex(nv, t2, h2, len, weight, 4 * nv + 200, !yielded);
         if (!x) return null;
         const out = new Float64Array(2 * n);
         for (let v = 0; v < 2 * n; v++) {

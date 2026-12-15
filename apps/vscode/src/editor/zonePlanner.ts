@@ -1,6 +1,13 @@
-import { adoptLayout, type LayoutJob, pendingLayout, planLayout } from '../layout';
+import {
+  adoptLayout,
+  bareLayout,
+  type Layout,
+  type LayoutJob,
+  pendingLayout,
+  planLayout,
+} from '../layout';
 import type { DavDocument } from '../model/types';
-import { seedRoutedAhead } from '../scene/rails';
+import { type RoutedAhead, seedRoutedAhead } from '../scene/rails';
 import type { ZoneSearchRequest, ZoneSearchResult } from './zoneSearch.worker';
 
 /** The part of a `Worker` the planner uses, so that a test can stand in for it. */
@@ -12,7 +19,10 @@ export interface SearchWorker {
 }
 
 /** From this many lines on, a layout that is not urgent waits for typing to settle. */
-const SETTLE_FROM_LINKS = 50;
+export const SETTLE_FROM_LINKS = 50;
+/** How many completed layouts each planner keeps so switching back skips worker and routing. */
+export const LAYOUT_CACHE_LIMIT = 8;
+
 /** How long the text has to stay as it is before a large non-urgent search starts, while a diagram is shown. */
 export const SETTLE_MS = 200;
 /**
@@ -27,6 +37,11 @@ interface Job {
   search: LayoutJob;
   /** `null` once nobody waits for the answer any more. */
   ready: (() => void) | null;
+}
+
+interface CachedPlan {
+  layout: Layout;
+  rails?: RoutedAhead | undefined;
 }
 
 /**
@@ -60,6 +75,8 @@ export class ZonePlanner {
   #ending: ReturnType<typeof setTimeout> | null = null;
   /** A large non-urgent search waiting for the text to settle. */
   #settling: { job: Job; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** Bounded LRU of completed worker plans (oldest first), so switching back reuses layout and rails. */
+  readonly #cache = new Map<string, CachedPlan>();
 
   constructor(createWorker: () => SearchWorker) {
     this.#createWorker = createWorker;
@@ -68,13 +85,22 @@ export class ZonePlanner {
   /** `urgent` when nothing is on screen until this diagram is: its search then starts at once. */
   whenPlanned(doc: DavDocument, ready: () => void, urgent = false): void {
     const search = pendingLayout(doc);
-    // An edit of nothing the layout depends on: the search under way answers this one too.
-    const same = search ? this.#underWay(search.key) : null;
-    this.#drop(same);
     if (!search) {
+      this.#drop(null);
       ready();
       return;
     }
+    const cached = this.#recall(search.key);
+    if (cached) {
+      this.#drop(null);
+      adoptLayout(search.key, cached.layout);
+      seedRoutedAhead(cached.rails);
+      ready();
+      return;
+    }
+    // An edit of nothing the layout depends on: the search under way answers this one too.
+    const same = this.#underWay(search.key);
+    this.#drop(same);
     if (same) {
       same.ready = ready;
       if (urgent && this.#settling?.job === same) {
@@ -104,10 +130,29 @@ export class ZonePlanner {
   /** Ends the worker for good. A diagram that is planned after this is searched here. */
   dispose(): void {
     this.cancel();
+    this.#cache.clear();
     if (this.#worker) this.#end(this.#worker);
     this.#worker = null;
     // What the worker was at went with it: nothing may wait for that answer again.
     this.#running = null;
+  }
+
+  #recall(key: string): CachedPlan | undefined {
+    const cached = this.#cache.get(key);
+    if (!cached) return undefined;
+    this.#cache.delete(key);
+    this.#cache.set(key, cached);
+    return cached;
+  }
+
+  #remember(key: string, layout: Layout, rails: RoutedAhead | undefined): void {
+    this.#cache.delete(key);
+    this.#cache.set(key, { layout, ...(rails ? { rails } : {}) });
+    while (this.#cache.size > LAYOUT_CACHE_LIMIT) {
+      const oldest = this.#cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.#cache.delete(oldest);
+    }
   }
 
   #underWay(key: string): Job | null {
@@ -207,6 +252,7 @@ export class ZonePlanner {
     if (next && this.#worker) this.#start(this.#worker, next);
     // The layout remembers one plan: one that nobody waits for would push out the one in use.
     if (!job?.ready || job.search.key !== result.key) return;
+    if (result.layout) this.#remember(result.key, bareLayout(result.layout), result.rails);
     adoptLayout(result.key, result.layout);
     seedRoutedAhead(result.rails);
     job.ready();

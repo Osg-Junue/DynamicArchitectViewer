@@ -225,6 +225,122 @@ describe('worker-carried rails', () => {
     }
   });
 
+  it('restores both layout and carried rails on A -> B -> A LRU hit with 0 worker jobs and 0 routeEdges calls', async () => {
+    vi.resetModules();
+    let spyRef: ReturnType<typeof vi.fn> | undefined;
+    vi.doMock('../../scene/route', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('../../scene/route')>();
+      const spy = vi.fn(actual.routeEdges);
+      spyRef = spy;
+      return { ...actual, routeEdges: spy };
+    });
+
+    try {
+      await import('../../scene/registerLayoutEvaluator');
+      const layoutMod = await import('../../layout');
+      const railsMod = await import('../../scene/rails');
+      const resolveMod = await import('../../scene/resolve');
+      const buildMod = await import('../../scene/build');
+      const plannerMod = await import('../zonePlanner');
+
+      const docA = loadFixture('04-event-bus');
+      const docB = loadFixture('01-ec-microservices');
+      const renderAll = (d: DavDocument, l: Layout) => {
+        const steps = [...d.steps.keys()];
+        const order = steps.length > 0 ? [0, null, ...steps.slice(1)] : [null];
+        return order.map((s) =>
+          JSON.stringify(buildMod.buildScene(resolveMod.resolveView(d, l, s), {})),
+        );
+      };
+
+      // Precompute worker results and cold baselines for both A and B.
+      const workerLayoutA = layoutMod.planLayout(structuredClone(docA));
+      const workerRailsA = railsMod.routeAhead(() =>
+        resolveMod.resolveView(docA, structuredClone(workerLayoutA), null),
+      );
+      const workerLayoutB = layoutMod.planLayout(structuredClone(docB));
+      const workerRailsB = railsMod.routeAhead(() =>
+        resolveMod.resolveView(docB, structuredClone(workerLayoutB), null),
+      );
+
+      layoutMod.adoptLayout('', undefined);
+      railsMod.useRoutedAhead(undefined);
+      const freshViewsA = renderAll(docA, bareLayout(structuredClone(workerLayoutA)));
+      layoutMod.adoptLayout('', undefined);
+      railsMod.useRoutedAhead(undefined);
+      const freshViewsB = renderAll(docB, bareLayout(structuredClone(workerLayoutB)));
+
+      // Start cold main thread with a single ZonePlanner and spy cleared.
+      layoutMod.adoptLayout('', undefined);
+      railsMod.useRoutedAhead(undefined);
+      expect(spyRef).toBeDefined();
+      if (!spyRef) return;
+      spyRef.mockClear();
+
+      let workerJobs = 0;
+      const keyA = layoutMod.pendingLayout(docA)?.key;
+      const keyB = layoutMod.pendingLayout(docB)?.key;
+      expect(keyA).toBeDefined();
+      expect(keyB).toBeDefined();
+
+      const worker = makeReplayWorker(({ key }) => {
+        workerJobs++;
+        if (key === keyA) {
+          return {
+            key,
+            layout: structuredClone(workerLayoutA),
+            rails: structuredClone(workerRailsA),
+          };
+        }
+        return {
+          key,
+          layout: structuredClone(workerLayoutB),
+          rails: structuredClone(workerRailsB),
+        };
+      });
+      const planner = new plannerMod.ZonePlanner(() => worker);
+
+      // 1. First open of A: 1 worker job, 0 main-thread routeEdges.
+      let ready = 0;
+      planner.whenPlanned(docA, () => ready++, true);
+      worker.deliver();
+      expect(ready).toBe(1);
+      expect(workerJobs).toBe(1);
+      expect(renderAll(docA, layoutMod.computeLayout(docA))).toEqual(freshViewsA);
+      expect(spyRef).toHaveBeenCalledTimes(0);
+
+      // 2. Switch to B: evicts layout/index.ts's 1-slot `known` and scene/rails.ts's `lastFound`.
+      planner.whenPlanned(docB, () => ready++, true);
+      worker.deliver();
+      expect(ready).toBe(2);
+      expect(workerJobs).toBe(2);
+      expect(renderAll(docB, layoutMod.computeLayout(docB))).toEqual(freshViewsB);
+      expect(spyRef).toHaveBeenCalledTimes(0);
+      expect(layoutMod.pendingLayout(docA)).toBeDefined();
+
+      // 3. Switch back to A: hits ZonePlanner's LRU -> 0 new worker jobs AND 0 main-thread routeEdges.
+      planner.whenPlanned(docA, () => ready++, true);
+      expect(ready).toBe(3);
+      expect(workerJobs).toBe(2);
+      expect(renderAll(docA, layoutMod.computeLayout(docA))).toEqual(freshViewsA);
+      expect(spyRef).toHaveBeenCalledTimes(0);
+
+      // 4. Switch back to B and A again: cached rails remain reusable across repeated hits.
+      planner.whenPlanned(docB, () => ready++, true);
+      expect(ready).toBe(4);
+      expect(workerJobs).toBe(2);
+      expect(renderAll(docB, layoutMod.computeLayout(docB))).toEqual(freshViewsB);
+      planner.whenPlanned(docA, () => ready++, true);
+      expect(ready).toBe(5);
+      expect(workerJobs).toBe(2);
+      expect(renderAll(docA, layoutMod.computeLayout(docA))).toEqual(freshViewsA);
+      expect(spyRef).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.doUnmock('../../scene/route');
+      vi.resetModules();
+    }
+  });
+
   it('consumes seeded rails once, falls back on mismatch, and leaves apartFromEditing and later edits unaffected', () => {
     const edited = loadFixture('04-event-bus');
     const layout = planLayout(structuredClone(edited));
