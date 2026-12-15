@@ -76,6 +76,8 @@ step "Order placed" {
 
 The arrow points the way the packet goes, as the facts give it: `animate client --> api` says that a packet goes from `client` to `api`, and puts `client` before `api`. Through a queue, a topic or a stream, that is the way messages travel: from the producer to whatever consumes them. A two-way arrow (`animate client <-> api`, or `<.>`) sends a packet to the second node and back; it counts from the first node named to the second.
 
+A response arrow (`animate client <-- api`, or `<..`) is a message the second node sends back to the first: an answer, a result, a callback. Its packet goes from `api` to `client`, and it is always a way back: it is drawn against the flow and does not set where its two ends stand, whatever the order of the steps. Where no other line sets their order, the node that asked, `client`, stands before the one that answers.
+
 ### Loops
 
 An `animate` connection closes a loop when the lines of the flow before it already lead from its end to its start. Such a connection is a way back: it is drawn against the flow, and it does not set the order of its two ends: the connections written before it do. Its length still counts, as that of any line.
@@ -114,7 +116,7 @@ step "Submit" {
 | :---: | :---: |
 | ![Web app, Jobs and Worker from left to right; the line from Worker back to Web app runs over the top](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/loop-submit-first.svg) | ![Worker, Web app and Jobs from left to right; the line from Jobs back to Worker runs over the top](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/loop-report-first.svg) |
 
-All statements that join the same two ends are one line, so a request and its response close no loop. Where any of them is `animate`, the line counts as the first `animate` that joins the two; where all are `static`, as the first `static`. A two-way arrow that would close a loop counts the other way instead, as a line of the flow. A self-loop (`a --> a`) is no line of the flow: it sets no direction.
+All statements that join the same two ends are one line, so a request and its response close no loop. Where any of them is `animate`, the line counts as the first `animate` that joins the two; where all are `static`, as the first `static`. A two-way arrow that would close a loop counts the other way instead, as a line of the flow. A self-loop (`a --> a`) is no line of the flow: it sets no direction. A response written `<--` or `<..` closes no loop either way: the layout reads it as a way back without looking for one, so where a reply is written with its own arrow, which way it points does not depend on the order of the steps.
 
 `dav check --detail` reports the connections between two nodes that close a loop as `back-edge` notes.
 
@@ -491,6 +493,7 @@ The arrangement follows from what you write, and nothing in the language exists 
 | What is so | Write | What the picture shows |
 | :--- | :--- | :--- |
 | Things happen in an order | The steps in that order, each `animate` from the sender to the receiver | The flow reads forward, from left to right and from top to bottom; a way back may run the other way |
+| A response: an answer, a result, a callback | `animate asker <-- answerer` (or `<..`), or `<->` when the answer follows the request at once | The response runs back to the node that asked, whatever the order of the steps |
 | A connection that no packet travels: replication, monitoring, telemetry | `static` (for example `static primary ..> replica` or `static vpc ..> cloudwatch`) | The connection is drawn; it pulls less than a line of the flow, and still puts the node it leads to after the node it comes from |
 | Components inside one real boundary: a cloud, a VPC, a subnet, a team | A `group`, nested as the boundaries nest | They stand together inside its frame |
 | A node that a zone is entered or left through, such as a gateway | `[mount: border]` on the node, inside its group | It stands on the border of its group, on the side that gives the whole diagram the best layout |

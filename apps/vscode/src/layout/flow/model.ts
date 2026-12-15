@@ -297,6 +297,17 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       const key = u < v ? u * n + v : v * n + u;
       if (seenPair.has(key)) continue;
       seenPair.add(key);
+      if (a.response) {
+        // A response (`v <-- u`) is a way back: from its sender u to the node it answers, v. It
+        // sets the order only where nothing has: then v, which asked, stands before u.
+        add(u, v, 1);
+        if (!reach(u, v) && !reach(v, u)) {
+          (dag[v] as number[]).push(u);
+          (revDag[u] as number[]).push(v);
+          inFlow[u] = 1;
+        }
+        continue;
+      }
       if (reach(v, u)) {
         if (a.direction === 'bidirectional') {
           add(v, u, 0, true);
@@ -334,8 +345,9 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   }
   for (const st of doc.steps) {
     for (const s of st.statics) {
-      const u = index.get(s.from);
-      const v = index.get(s.to);
+      // A static response (`a <-- b`) is placed as a line from the node it answers.
+      const u = index.get(s.response ? s.to : s.from);
+      const v = index.get(s.response ? s.from : s.to);
       if (u === undefined || v === undefined || u === v) continue;
       const key = u < v ? u * n + v : v * n + u;
       if (seenPair.has(key)) continue;

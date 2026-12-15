@@ -35,6 +35,8 @@ interface Phase {
   to: string;
   arrow: string;
   roundTrip: boolean;
+  /** Written `a <-- b`: `from` (b) answers `to` (a). `from` and `to` are the way the packet goes. */
+  response?: true;
   label?: string;
   desc?: string;
   icon?: string;
@@ -46,6 +48,8 @@ interface StaticOutline {
   from: string;
   to: string;
   arrow: string;
+  /** Written `a <-- b`: a link from `from` (b) back to `to` (a). */
+  response?: true;
   label?: string;
   color?: string;
 }
@@ -105,14 +109,18 @@ interface EdgeOutline {
 }
 
 /** The arrow a connection, animation or static link is written with. */
-export const arrowOf = (e: { direction: Direction; style: LineStyle }): string =>
-  e.direction === 'bidirectional'
+export const arrowOf = (e: { direction: Direction; style: LineStyle; response?: true }): string =>
+  e.response
     ? e.style === 'dashed'
-      ? '<.>'
-      : '<->'
-    : e.style === 'dashed'
-      ? '..>'
-      : '-->';
+      ? '<..'
+      : '<--'
+    : e.direction === 'bidirectional'
+      ? e.style === 'dashed'
+        ? '<.>'
+        : '<->'
+      : e.style === 'dashed'
+        ? '..>'
+        : '-->';
 
 /**
  * The first step that shows a hidden node, or 0 when no step does: as the viewer shows it, with all
@@ -138,6 +146,7 @@ function phasesOf(step: DavStep): Phase[] {
         arrow: arrowOf(a),
         roundTrip: a.direction === 'bidirectional',
       };
+      if (a.response) phase.response = true;
       if (a.label) phase.label = a.label;
       if (a.description) phase.desc = a.description;
       if (a.icon) phase.icon = a.icon;
@@ -208,6 +217,7 @@ function outlineOf(doc: DavDocument): Outline {
     });
     const statics: StaticOutline[] = step.statics.map((st) => {
       const out: StaticOutline = { from: st.from, to: st.to, arrow: arrowOf(st) };
+      if (st.response) out.response = true;
       if (st.label) out.label = st.label;
       if (st.color) out.color = st.color;
       return out;
@@ -329,17 +339,17 @@ function render(file: string, doc: DavDocument, outline: Outline): string {
       for (const st of step.statics) {
         const extra = st.color ? ` [${st.color}]` : '';
         lines.push(
-          `Static link: ${named(st.from)} ${st.arrow} ${named(st.to)}${st.label ? ` : "${st.label}"` : ''}${extra}`,
+          `Static link: ${st.response ? `${named(st.to)} ${st.arrow} ${named(st.from)}` : `${named(st.from)} ${st.arrow} ${named(st.to)}`}${st.label ? ` : "${st.label}"` : ''}${extra}`,
         );
       }
       if (step.focus.length + step.changes.length + step.statics.length > 0) lines.push('');
       for (const p of step.phases) {
-        const dashed = p.arrow === '..>' || p.arrow === '<.>' ? 'dashed' : '';
+        const dashed = p.arrow === '..>' || p.arrow === '<.>' || p.arrow === '<..' ? 'dashed' : '';
         const extra = [p.icon ? `carries ${p.icon}` : '', p.color ?? '', dashed]
           .filter(Boolean)
           .join('; ');
         lines.push(
-          `${p.number}. ${route(p)}${p.label ? ` : "${p.label}"` : ''}${p.roundTrip ? ' (there and back)' : ''}${extra ? ` [${extra}]` : ''}`,
+          `${p.number}. ${route(p)}${p.label ? ` : "${p.label}"` : ''}${p.roundTrip ? ' (there and back)' : ''}${p.response ? ' (a response)' : ''}${extra ? ` [${extra}]` : ''}`,
         );
         if (p.desc) lines.push(`   ${p.desc.replace(/\n/g, ' ')}`);
         if (p.code) {

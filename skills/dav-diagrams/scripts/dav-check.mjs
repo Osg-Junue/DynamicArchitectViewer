@@ -341,7 +341,9 @@ var R = {
 	"-->",
 	"..>",
 	"<->",
-	"<.>"
+	"<.>",
+	"<--",
+	"<.."
 ], re = {
 	"-->": {
 		style: "solid",
@@ -358,6 +360,16 @@ var R = {
 	"<.>": {
 		style: "dashed",
 		direction: "bidirectional"
+	},
+	"<--": {
+		style: "solid",
+		direction: "forward",
+		response: !0
+	},
+	"<..": {
+		style: "dashed",
+		direction: "forward",
+		response: !0
 	}
 }, ie = new Set(P);
 // src/dsl/suggest.ts
@@ -381,7 +393,7 @@ function oe(e, t) {
 	}
 	return n[t.length] ?? 0;
 }
-// ../../node_modules/@lezer/common/dist/index.js
+// ../../../prc/node_modules/@lezer/common/dist/index.js
 var se = 1024, ce = 0, le = class {
 	constructor(e, t) {
 		this.from = e, this.to = t;
@@ -1226,7 +1238,7 @@ var ke = class {
 	}
 };
 new V({ perNode: !0 });
-// ../../node_modules/@lezer/lr/dist/index.js
+// ../../../prc/node_modules/@lezer/lr/dist/index.js
 var je = class e {
 	constructor(e, t, n, r, i, a, o, s, c, l = 0, u) {
 		this.p = e, this.stack = t, this.state = n, this.reducePos = r, this.pos = i, this.score = a, this.buffer = o, this.bufferBase = s, this.curContext = c, this.lookAhead = l, this.parent = u;
@@ -2105,7 +2117,7 @@ var nt = {
 	]],
 	skippedNodes: [0, 1],
 	repeatNodeCount: 6,
-	tokenData: "*h~RkX^!vpq!vrs#kst%_|}%y}!O&O!O!P&}!P!Q'T!Q![&d![!]'r!^!_'w!c!}(Q!}#O(c#P#Q(h#R#S(Q#S#T(m#T#o(Q#o#p*^#q#r*c#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~!{Y!Z~X^!vpq!v#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~#nWOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X<%lO#k~$]OU~~$`RO;'S#k;'S;=`$i;=`O#k~$lXOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X;=`<%l#k<%lO#k~%[P;=`<%l#k~%bR!Q![%k!c!}%k#T#o%k~%pRd~!Q![%k!c!}%k#T#o%k~&OOh~~&RQ}!O&X!Q![&d~&[P!`!a&_~&dOx~~&iQc~!O!P&o!Q![&d~&rP!Q![&u~&zPc~!Q![&u~'QP!O!P&X~'WP!P!Q'Z~'`SP~OY'ZZ;'S'Z;'S;=`'l<%lO'Z~'oP;=`<%l'Z~'wOb~~'zQ}!O&X!O!P&X~(VSS~!Q![(Q!c!}(Q#R#S(Q#T#o(Q~(hO]~~(mO[~~(pP#S#T(s~(vP#S#T(y~(|TO#S(y#S#T)]#T;'S(y;'S;=`*W<%lO(y~)`TO#S(y#S#T)o#T;'S(y;'S;=`*W<%lO(y~)rTO#S(y#S#T*R#T;'S(y;'S;=`*W<%lO(y~*WO!O~~*ZP;=`<%l(y~*cOj~~*hOi~",
+	tokenData: "*z~RkX^!vpq!vrs#kst%_|}%y}!O&O!O!P&}!P!Q'T!Q![&d![!]'r!^!_'w!c!}(d!}#O(u#P#Q(z#R#S(d#S#T)P#T#o(d#o#p*p#q#r*u#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~!{Y!Z~X^!vpq!v#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~#nWOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X<%lO#k~$]OU~~$`RO;'S#k;'S;=`$i;=`O#k~$lXOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X;=`<%l#k<%lO#k~%[P;=`<%l#k~%bR!Q![%k!c!}%k#T#o%k~%pRd~!Q![%k!c!}%k#T#o%k~&OOh~~&RQ}!O&X!Q![&d~&[P!`!a&_~&dOx~~&iQc~!O!P&o!Q![&d~&rP!Q![&u~&zPc~!Q![&u~'QP!O!P&X~'WP!P!Q'Z~'`SP~OY'ZZ;'S'Z;'S;=`'l<%lO'Z~'oP;=`<%l'Z~'wOb~~'zQ}!O(Q!O!P(Z~(TQ}!O&_!`!a&_~(^Q!O!P&_!`!a&_~(iSS~!Q![(d!c!}(d#R#S(d#T#o(d~(zO]~~)PO[~~)SP#S#T)V~)YP#S#T)]~)`TO#S)]#S#T)o#T;'S)];'S;=`*j<%lO)]~)rTO#S)]#S#T*R#T;'S)];'S;=`*j<%lO)]~*UTO#S)]#S#T*e#T;'S)];'S;=`*j<%lO)]~*jO!O~~*mP;=`<%l)]~*uOj~~*zOi~",
 	tokenizers: [0],
 	topRules: { Document: [0, 2] },
 	specialized: [{
@@ -2585,20 +2597,20 @@ var Ct = class {
 	readConnection(e, t) {
 		let [n, r] = e.getChildren("Identifier"), i = e.getChild("Arrow");
 		if (!n || !r || !i) return;
-		let a = X(this.text, n), o = X(this.text, r), s = X(this.text, i), c = re[s] ?? vt;
-		a === o && c.direction === "bidirectional" && this.report("invalid-self-arrow", "error", i, {
-			arrow: s,
-			suggestion: c.style === "dashed" ? "..>" : "-->"
+		let a = X(this.text, i), o = re[a] ?? vt, [s, c] = "response" in o ? [r, n] : [n, r], l = X(this.text, s), u = X(this.text, c);
+		l === u && (o.direction === "bidirectional" || "response" in o) && this.report("invalid-self-arrow", "error", i, {
+			arrow: a,
+			suggestion: o.style === "dashed" ? "..>" : "-->"
 		});
-		let l = this.readAttributes(e.getChild("Attributes"), t), u = this.readChildString(e, "EdgeLabel"), d = {
-			from: a,
-			to: o,
-			ends: [_t(n), _t(r)],
-			style: c.style,
-			direction: c.direction,
-			attrs: l
+		let d = this.readAttributes(e.getChild("Attributes"), t), f = this.readChildString(e, "EdgeLabel"), p = {
+			from: l,
+			to: u,
+			ends: [_t(s), _t(c)],
+			style: o.style,
+			direction: o.direction,
+			attrs: d
 		};
-		return u !== void 0 && !w(u) && (d.label = u), d;
+		return "response" in o && (p.response = !0), f !== void 0 && !w(f) && (p.label = f), p;
 	}
 	readStatic(e, t) {
 		let n = this.readConnection(e, "static");
@@ -2609,7 +2621,7 @@ var Ct = class {
 			style: n.style,
 			direction: n.direction
 		};
-		n.label !== void 0 && (r.label = n.label);
+		n.response && (r.response = !0), n.label !== void 0 && (r.label = n.label);
 		let i = n.attrs.value("color");
 		i !== void 0 && (r.color = i), t.statics.push(r), this.referToEnds(n, r);
 	}
@@ -2637,7 +2649,7 @@ var Ct = class {
 			direction: n.direction,
 			parallel: r.value("parallel") ?? !1
 		};
-		n.label !== void 0 && (i.label = n.label);
+		n.response && (i.response = !0), n.label !== void 0 && (i.label = n.label);
 		let a = r.value("color");
 		a !== void 0 && (i.color = a);
 		let o = r.value("icon");
@@ -2753,7 +2765,7 @@ var Tt = {
 		"invalid-attribute-value": "属性 \"{name}\" の値が不正です（期待: {expected}）",
 		"unknown-icon": "アイコン \"{icon}\" は存在しません{suggestion}",
 		"invalid-color": "色 \"{value}\" は不正です{suggestion}（使用可: {names}）",
-		"invalid-self-arrow": "自己ループに双方向の矢印 \"{arrow}\" は使えません{suggestion}",
+		"invalid-self-arrow": "自己ループに矢印 \"{arrow}\" は使えません{suggestion}",
 		"invalid-escape": "エスケープシーケンス \"{sequence}\" は使えません（使用可: \\\" \\\\ \\n \\t）",
 		"attribute-not-applicable": "属性 \"{name}\" は{kind}には適用されません",
 		"empty-state": "state に属性が指定されていません",
@@ -2773,7 +2785,7 @@ var Tt = {
 		"invalid-attribute-value": "Invalid value for attribute \"{name}\" (expected {expected})",
 		"unknown-icon": "Unknown icon \"{icon}\"{suggestion}",
 		"invalid-color": "Invalid color \"{value}\"{suggestion}. Use one of: {names}",
-		"invalid-self-arrow": "Bidirectional arrow \"{arrow}\" cannot form a self-loop{suggestion}",
+		"invalid-self-arrow": "Arrow \"{arrow}\" cannot form a self-loop{suggestion}",
 		"invalid-escape": "Invalid escape sequence \"{sequence}\" (allowed: \\\" \\\\ \\n \\t)",
 		"attribute-not-applicable": "Attribute \"{name}\" does not apply to {kind}",
 		"empty-state": "state has no attributes",
@@ -7301,7 +7313,8 @@ function Kr(e, t) {
 		if (t === void 0 || n === void 0 || t === n) continue;
 		let r = t < n ? t * l + n : n * l + t;
 		if (!F.has(r)) {
-			if (F.add(r), O(n, t)) e.direction === "bidirectional" ? (P(n, t, 0, !0), T[n].push(t), ee[t].push(n), L[t] = 1) : (A.push({
+			if (F.add(r), e.response) P(t, n, 1), !O(t, n) && !O(n, t) && (T[n].push(t), ee[t].push(n), L[t] = 1);
+			else if (O(n, t)) e.direction === "bidirectional" ? (P(n, t, 0, !0), T[n].push(t), ee[t].push(n), L[t] = 1) : (A.push({
 				u: t,
 				v: n,
 				way: k(n, t)
@@ -7317,7 +7330,7 @@ function Kr(e, t) {
 		}
 	}
 	for (let t of e.steps) for (let e of t.statics) {
-		let t = i.get(e.from), n = i.get(e.to);
+		let t = i.get(e.response ? e.to : e.from), n = i.get(e.response ? e.from : e.to);
 		if (t === void 0 || n === void 0 || t === n) continue;
 		let r = t < n ? t * l + n : n * l + t;
 		F.has(r) || (F.add(r), O(n, t) ? (A.push({
@@ -8462,11 +8475,13 @@ function hi(e) {
 		e.steps.map((e) => [e.animations.map((e) => [
 			e.from,
 			e.to,
-			e.direction
+			e.direction,
+			e.response === !0
 		]), e.statics.map((e) => [
 			e.from,
 			e.to,
-			e.label
+			e.label,
+			e.response === !0
 		])]),
 		mi()
 	]);
@@ -12219,7 +12234,7 @@ function Mu(e, t, n) {
 	return Au(`${e}:${ju(t, n.from)}: ${n.severity} ${n.code}: ${jt(n)}`);
 }
 // src/skill/outline.ts
-var Nu = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->", Pu = 1, Fu = (e, t) => `${e} ${t}${e === 1 ? "" : "s"}`;
+var Nu = (e) => e.response ? e.style === "dashed" ? "<.." : "<--" : e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->", Pu = 1, Fu = (e, t) => `${e} ${t}${e === 1 ? "" : "s"}`;
 function Iu(e, t) {
 	let n = [...new Set(e)].sort((e, t) => e - t), [r = 0] = n, i = n[n.length - 1] ?? r;
 	return n.length === 1 ? `${t} ${r}` : i - r + 1 === n.length ? `${t}s ${r} to ${i}` : `${t}s ${n.slice(0, -1).join(", ")} and ${i}`;

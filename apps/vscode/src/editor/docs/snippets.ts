@@ -306,7 +306,7 @@ StateStmt     ::= "state" Identifier AttrBlock
 AnimateStmt   ::= "animate" Identifier ArrowOp Identifier (":" String)?
                   AttrBlock? AnimateBody?
 StaticStmt    ::= "static" Identifier ArrowOp Identifier (":" String)? AttrBlock?
-ArrowOp       ::= "-->" | "..>" | "<->" | "<.>"
+ArrowOp       ::= "-->" | "..>" | "<->" | "<.>" | "<--" | "<.."
 AnimateBody   ::= "{" (DescStmt | CodeStmt)* "}"
 CodeStmt      ::= "code" CodeLang? (String CodeFence | CodeFence | String)
 CodeLang      ::= Identifier

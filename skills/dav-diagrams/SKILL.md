@@ -37,6 +37,7 @@ For an SVG or an HTML file of a diagram, use the `dav-cli` skill.
 
 - **Invent nothing.** Every node, connection and step comes from a fact that you can point to. If one is missing, ask the user. If you cannot ask, leave it out and say so in the report.
 - **An arrow goes from the sender to the receiver, and the steps are in the order things happen.** Do not turn an arrow round or move a step to change the picture: the diagram would then say something that is not so. Messages that leave at the same time are `parallel: true`.
+- **Each arrow says what a message is.** `a --> b` moves the work on: a request, a command, an event, a hand-off from `a` to `b`. `a <-- b` is a response: an answer, a result or a callback that `b` sends back to `a`, which asked. `a <-> b` is a request and its answer, one right after the other. Write each message as one of these, as it happens; the layout then draws responses back to the node that asked.
 - **`animate` is what moves in the step:** a message, or a move from one screen to the next. `static` is a connection on which nothing moves in the step, such as replication or monitoring. Work that a node does by itself, such as a retry, is an `animate` from the node to itself.
 - **A group is a real boundary:** a network, a trust zone, a team, a deployment. Groups nest as the boundaries nest. A group that is a copy of another, such as a second availability zone, is written `like` it.
 - **Example values look like the real ones.** Take the fields from the code and make up the values. Keep them the same throughout: the order `ord_104` of step 1 is still `ord_104` in step 3. Never use real secrets, tokens or personal data.
@@ -74,7 +75,7 @@ Something belongs in the diagram if a scenario needs it or if the user asked for
 
 A scenario usually takes 2 to 4 steps. This is not a limit: the facts decide. A failure or an alternative is a scenario of its own, after the normal one.
 
-A call and its answer are one `<->` if one label and one `desc` can say both. If the answer needs words of its own, such as an error, it is a packet of its own.
+A call and its answer are one `<->` if one label and one `desc` can say both. If the answer needs words of its own, such as an error, it is a packet of its own: `caller <-- callee`.
 
 ## Labels
 
@@ -149,7 +150,7 @@ step "Fail over to the backup" {
   state primary [badge: "503", color: red]
   state backup [visible: true]
   static api --> db : "Pending order"
-  animate primary --> api : "503 Unavailable" [color: red, desc: "The provider answers with an outage, so nothing was charged"]
+  animate api <-- primary : "503 Unavailable" [color: red, desc: "The provider answers with an outage, so nothing was charged"]
   animate api <.> backup : "Charge 4200" [icon: payment, color: orange, desc: "The same idempotency key makes the retry safe"] {
     code json "Response" ```
       { "chargeId": "ch_552", "status": "authorized" }
@@ -160,7 +161,7 @@ step "Fail over to the backup" {
 step "Confirm the order" {
   desc "The order is saved as paid, and the customer gets the answer."
   animate api --> db : "UPDATE order" [desc: "The order moves from PENDING to PAID"]
-  animate api --> browser : "201 Created" [color: green, desc: "The customer sees the confirmation page"] {
+  animate browser <-- api : "201 Created" [color: green, desc: "The customer sees the confirmation page"] {
     code json ```
       { "orderId": "ord_104", "status": "PAID" }
     ```
@@ -175,7 +176,7 @@ step "The order is paid" {
 
 - **Even:** every node runs or stores data on its own. The `orders` table is in the `code`, and each provider is one node.
 - **Sufficient:** a real shop also has monitoring and mail. They are not here, because the question does not need them.
-- **True:** the `503` goes from the provider to the API, since the provider sends it. The backup appears only in the step that uses it.
+- **True:** the `503` and the `201` are responses, written `api <-- primary` and `browser <-- api`: each goes back to the node that asked. The backup appears only in the step that uses it.
 
 ## References
 

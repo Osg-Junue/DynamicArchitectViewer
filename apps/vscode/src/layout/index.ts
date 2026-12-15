@@ -45,8 +45,8 @@ function shapeKey(doc: DavDocument): string {
     doc.groups.map((g) => [g.id, g.parentId, g.label, g.icon, g.like]),
     doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, n.visible]),
     doc.steps.map((step) => [
-      step.animations.map((a) => [a.from, a.to, a.direction]),
-      step.statics.map((s) => [s.from, s.to, s.label]),
+      step.animations.map((a) => [a.from, a.to, a.direction, a.response === true]),
+      step.statics.map((s) => [s.from, s.to, s.label, s.response === true]),
     ]),
     trialParams(),
   ]);

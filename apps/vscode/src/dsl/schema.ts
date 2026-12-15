@@ -66,17 +66,28 @@ export const STATE_ATTRIBUTES_BY_TARGET: Record<'node' | 'group', ReadonlySet<st
   group: new Set(['color']),
 };
 
-export const ARROW_TOKENS = ['-->', '..>', '<->', '<.>'] as const;
+export const ARROW_TOKENS = ['-->', '..>', '<->', '<.>', '<--', '<..'] as const;
 type ArrowToken = (typeof ARROW_TOKENS)[number];
+
+/**
+ * What each arrow says. `response`: the second node named sends to the first, answering it: the
+ * line is read with its sender first (`from`), like a one-way line, and marked a response.
+ */
+interface ArrowSpec {
+  style: LineStyle;
+  direction: Direction;
+  response?: true;
+}
 
 const SPECS = {
   '-->': { style: 'solid', direction: 'forward' },
   '..>': { style: 'dashed', direction: 'forward' },
   '<->': { style: 'solid', direction: 'bidirectional' },
   '<.>': { style: 'dashed', direction: 'bidirectional' },
-} as const satisfies Record<ArrowToken, { style: LineStyle; direction: Direction }>;
+  '<--': { style: 'solid', direction: 'forward', response: true },
+  '<..': { style: 'dashed', direction: 'forward', response: true },
+} as const satisfies Record<ArrowToken, ArrowSpec>;
 
-export const ARROW_SPECS: Readonly<Record<string, { style: LineStyle; direction: Direction }>> =
-  SPECS;
+export const ARROW_SPECS: Readonly<Record<string, ArrowSpec>> = SPECS;
 
 export const KEYWORDS: ReadonlySet<string> = new Set(KEYWORD_NAMES);

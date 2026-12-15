@@ -79,7 +79,7 @@ State in this step: primary: badge "503", color red
 State in this step: backup: shown
 Static link: Order API (api) --> Orders DB (db) : "Pending order"
 
-1. Primary PSP (primary) → Order API (api) : "503 Unavailable" [red]
+1. Primary PSP (primary) → Order API (api) : "503 Unavailable" (a response) [red]
    The provider answers with an outage, so nothing was charged
 2. Order API (api) ⇄ Backup PSP (backup) : "Charge 4200" (there and back) [carries payment; orange; dashed]
    The same idempotency key makes the retry safe
@@ -95,6 +95,7 @@ Static link: Order API (api) --> Orders DB (db) : "Pending order"
 | `2a.`, `2b.` | Packets with the same number travel at the same time |
 | `→` | A message from the left node to the right node |
 | `⇄ (there and back)` | One exchange: a request and its answer |
+| `→ ... (a response)` | An answer, a result or a callback, which the left node sends back to the right node that asked (written `right <-- left`) |
 | `↻ (on itself)` | Work a node does on its own, such as a retry or a change of state |
 | The text in quotes | What is sent |
 | The indented line under a packet | What that message does or decides |
@@ -149,7 +150,7 @@ Every line of the outline claims something that the code confirms or contradicts
 | :--- | :--- | :--- |
 | A node and its `sub` | The component exists, with this technology or role | Deployment and configuration: compose files, manifests, infrastructure code, package manifests |
 | A zone | Its components sit inside one boundary | The same files: networks, namespaces, accounts, the services of one deployment |
-| A connection | One side calls or sends to the other. The arrow says who starts, not which way data moves: a caller that also reads over a one-way edge does not contradict it | In the caller, a client, a URL, a connection string or a queue name; in the callee, a handler |
+| A connection | One side calls or sends to the other. The arrow says who starts, not which way data moves: a caller that also reads over a one-way edge does not contradict it. A pair joined only by a response (a step marks it `(a response)`) points from the side that answers | In the caller, a client, a URL, a connection string or a queue name; in the callee, a handler |
 | A packet's label | This message is sent, on this route or under this name | Route definitions, queries, the names of published events |
 | The order of packets in a step | Things happen in this order | The handler the first packet reaches, read from top to bottom. A packet that comes back as a webhook or an event reaches a handler of its own, and its sender decides when |
 | The line under a packet, the summary of a step | Why, and on which condition | The conditions, retries, timeouts and error handling around the call |
@@ -203,7 +204,7 @@ Without the script, read the file itself, in this order:
    - `desc "..."`: the summary of the step.
    - `state id [...]`: how a node or a zone looks in this step. `badge: ""` removes a declared badge and `color: none` a declared color, `visible: true` shows a hidden node.
    - `focus a, b`: emphasis for this step.
-   - `animate a --> b : "Label" [desc: "..."]`: one packet. Each `animate` travels after the one before it, except with `[parallel: true]`, which travels together with the one before it. `<->` and `<.>` in an `animate` go there and back. Either end can be a node or a zone. A `{ code ... }` block after it holds an example of what the packet carries.
+   - `animate a --> b : "Label" [desc: "..."]`: one packet. Each `animate` travels after the one before it, except with `[parallel: true]`, which travels together with the one before it. `<->` and `<.>` in an `animate` go there and back. `a <-- b` and `a <.. b` are a response: `b` sends it back to `a`, which asked. Either end can be a node or a zone. A `{ code ... }` block after it holds an example of what the packet carries.
    - `static a --> b : "Label"`: a connection shown in this step that no packet travels, such as replication or monitoring. Either end can be a node or a zone.
 
 IDs are what the file uses to refer to things; resolve each ID to its label before explaining. [references/specification.md](references/specification.md) has the full grammar.
