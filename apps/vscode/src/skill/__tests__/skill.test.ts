@@ -106,17 +106,37 @@ describe('a document a skill carries', () => {
     const text = [
       'See [the spec](../reference/spec.md#rules).',
       '[rules](../layout/rules.md)',
-      '![a figure [still]](../layout/figures/a.svg)',
       '[here](#here)',
       '[elsewhere](https://example.com/a.md)',
     ].join('\n');
     expect(carriedText('guide.md', text, sources).split('\n')).toEqual([
       'See [the spec](spec.md#rules).',
       `[rules](${REPOSITORY_URL}docs/layout/rules.md)`,
-      '![a figure [still]](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/a.svg)',
       '[here](#here)',
       '[elsewhere](https://example.com/a.md)',
     ]);
+  });
+
+  it('gives a figure as its description, which an agent reads, not as a picture', () => {
+    const text = [
+      '![a figure [still]](../layout/figures/a.svg)',
+      '| ![left](figures/l.svg) | ![right](https://example.com/r.png) |',
+      'Before ![](figures/x.svg)after.',
+    ].join('\n');
+    expect(carriedText('guide.md', text, sources).split('\n')).toEqual([
+      '*Figure: a figure [still]*',
+      '| *Figure: left* | *Figure: right* |',
+      'Before after.',
+    ]);
+  });
+
+  it('leaves no picture in the documents the skills carry', () => {
+    for (const dir of [WRITING, READING, COMMAND_LINE]) {
+      for (const name of readdirSync(join(dir, 'references'))) {
+        const text = readFileSync(join(dir, 'references', name), 'utf8');
+        expect(text, name).not.toMatch(/!\[[^\]]*\]\(/);
+      }
+    }
   });
 });
 
