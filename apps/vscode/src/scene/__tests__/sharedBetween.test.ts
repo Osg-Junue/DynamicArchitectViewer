@@ -125,4 +125,76 @@ step "Main" {
     expect(a.y + a.height).toBeLessThanOrEqual(shared.y);
     expect(shared.y + shared.height).toBeLessThanOrEqual(b.y);
   });
+
+  it('orders a flattened shared box by its targets and aligns group-linked nodes within the target border span', () => {
+    const dsl = `
+group region "Region" {
+  group acct_a "Account A" {
+    group orch "Orch" {
+      node eb "EventBridge" [icon: event]
+      node sfn "Step Functions" [icon: logic]
+      node reg "Registry" [icon: storage]
+    }
+    group vpc_a "VPC A" {
+      node tgw "TGW" [icon: hub, mount: border]
+      node train "Train" [icon: ai]
+      node db "DB" [icon: database]
+      node cache "Cache" [icon: cache]
+    }
+  }
+  group acct_b like acct_a "Account B" {
+    node waf "WAF" [icon: firewall]
+    node api "API" [icon: api]
+    group vpc_b "VPC B" {
+      node igw "IGW" [icon: router, mount: border]
+      node alb "ALB" [icon: lb]
+      node serve "Serve" [icon: ai]
+    }
+  }
+  group gov "Governance" {
+    node kms "KMS" [icon: key]
+    node secrets "Secrets" [icon: vault]
+    node cw "CloudWatch" [icon: monitor]
+    node guard "GuardDuty" [icon: shield]
+  }
+}
+step "Flow" {
+  animate eb --> sfn
+  animate sfn --> train
+  animate train --> db
+  animate db --> cache
+  animate train --> reg
+  animate waf --> api
+  animate api --> igw
+  animate igw --> alb
+  animate alb --> serve
+  static cw ..> eb
+  static vpc_a ..> cw
+  static vpc_b ..> cw
+  static kms ..> vpc_a
+  static secrets ..> vpc_b
+  static guard ..> vpc_b
+}
+`;
+    const layout = layoutOf(dsl);
+    const gov = layout.groups.gov;
+    const vpcA = layout.groups.vpc_a;
+    const vpcB = layout.groups.vpc_b;
+    const cw = layout.nodes.cw;
+    const kms = layout.nodes.kms;
+    const secrets = layout.nodes.secrets;
+    const guard = layout.nodes.guard;
+    expect(gov && vpcA && vpcB && cw && kms && secrets && guard).toBeTruthy();
+    if (!gov || !vpcA || !vpcB || !cw || !kms || !secrets || !guard) return;
+    // CloudWatch connects to left-side EventBridge in addition to the VPCs, so it stands leftmost.
+    expect(cw.x).toBeLessThan(kms.x);
+    expect(kms.x).toBeLessThan(secrets.x);
+    expect(secrets.x).toBeLessThan(guard.x);
+    // Nodes linked directly to the VPC borders stand inside the VPC horizontal span (not left of it).
+    for (const nd of [cw, kms, secrets, guard]) {
+      const cx = nd.x + nd.width / 2;
+      expect(cx).toBeGreaterThanOrEqual(vpcA.x);
+      expect(cx).toBeLessThanOrEqual(vpcA.x + vpcA.width);
+    }
+  });
 });

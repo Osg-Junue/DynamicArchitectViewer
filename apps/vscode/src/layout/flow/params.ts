@@ -147,6 +147,12 @@ export interface FlowParams {
   reach: number;
   /** The rounds of the improvement passes at most, each time they run while lines are tried shorter. */
   reachRounds: number;
+  /**
+   * Rounds of post-search drawn-rail refinement on free-layout boxes whose drawn flow rails are
+   * obstructed by a non-intermediate sibling, pinned out of alignment by a tight sibling
+   * constraint, or forced backwards (`refineFree`). 0: never.
+   */
+  refineFree: number;
   wFlow: number;
   wBack: number;
   wStatic: number;
@@ -203,6 +209,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   polish: 4,
   reach: 1,
   reachRounds: 1,
+  refineFree: 2,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,

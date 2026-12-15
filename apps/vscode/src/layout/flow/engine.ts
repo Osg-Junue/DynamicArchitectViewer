@@ -4499,6 +4499,17 @@ export class Engine {
       if (best !== o) changed = true;
     }
     if (hasMultiRank) {
+      // A flattened shared box with no internal flow takes its node order from where its outside
+      // lines lead (`fitOrder`), rather than swapping on the search's left-packed coordinates.
+      if (
+        this.prm.useShared > 0 &&
+        this.isShared[g] === this.prm.useShared &&
+        !this.hasInnerFlow[g]
+      ) {
+        if (hasOtherVar) this.solve(0);
+        if (this.fitOrder(g)) changed = true;
+        return changed;
+      }
       for (let pass = 0; pass < 2; pass++) {
         let moved = false;
         for (const rank of ranks) {
@@ -4958,7 +4969,6 @@ export class Engine {
     }
     /** The lines inside copies, as lines between the boxes of their originals: [u, v, weight]. */
     const copyLines: Array<[number, number, number]> = [];
-    let extra = m.edges.length + m.twinPairs.reduce((sum, tp) => sum + tp.nodes.length, 0);
     const self = (): Int32Array => {
       const a = new Int32Array(2 * n);
       for (let v = 0; v < 2 * n; v++) a[v] = v;
@@ -5100,17 +5110,48 @@ export class Engine {
         }
         rule = -1;
         let aux = 2 * n;
+        const pushLine = (u: number, v: number, w: number): void => {
+          const gEnd = m.isGroup[v] && !m.isGroup[u] ? v : m.isGroup[u] && !m.isGroup[v] ? u : -1;
+          if (gEnd > 0) {
+            const nd = gEnd === v ? u : v;
+            if (!this.inside(nd, gEnd)) {
+              // Pull `nd` into `gEnd`'s rendered border span instead of its top-left corner,
+              // using two pure-source hinge variables so no cycle or group stretch can arise.
+              const margin = 20;
+              let lo: number;
+              let hi: number;
+              if (!vertical) {
+                const lIn = this.hasPin(gEnd, 0) ? PIN_INSET : 0;
+                const rIn = this.hasPin(gEnd, 1) ? PIN_INSET : 0;
+                lo = lIn + margin - NW / 2;
+                hi = rIn + margin + NW / 2;
+              } else {
+                const tIn = this.hasPin(gEnd, 2) ? CY + PAD : 0;
+                const bIn = this.hasPin(gEnd, 3) ? NH - CY + PAD : 0;
+                lo = tIn + margin - CY;
+                hi = bIn + margin + CY;
+              }
+              const s1 = aux++;
+              const s2 = aux++;
+              push(s1, 2 * nd, 0, 0);
+              push(s1, 2 * gEnd, -lo, w);
+              push(s2, 2 * nd, 0, w);
+              push(s2, 2 * gEnd + 1, hi, 0);
+              return;
+            }
+          }
+          const s = aux++;
+          push(s, 2 * u, 0, w);
+          push(s, 2 * v, 0, w);
+        };
         for (let ei = 0; ei < m.edges.length; ei++) {
           const e = m.edges[ei] as Edge;
-          aux++;
           if (!this.has(e.u) || !this.has(e.v)) continue;
           // In a folded line of nodes the turn leads back to the start of the next row (the eye
           // jumps there): across, it does not draw that row towards the end of this one.
           if (!vertical && this.sweepTurnMark[ei] === turnStamp && !this.rowsOfGroups[e.lca])
             continue;
-          const w = e.kind === 0 ? (e.main ? WMAIN : WF) : WO;
-          push(aux - 1, 2 * e.u, 0, w);
-          push(aux - 1, 2 * e.v, 0, w);
+          pushLine(e.u, e.v, e.kind === 0 ? (e.main ? WMAIN : WF) : WO);
         }
         for (const tp of m.twinPairs) {
           if (!tp.siblings || !this.has(tp.a) || !this.has(tp.b)) continue;
@@ -5124,12 +5165,10 @@ export class Engine {
           }
         }
         for (const [u, v, w] of copyLines) {
-          push(aux, 2 * u, 0, w);
-          push(aux, 2 * v, 0, w);
-          aux++;
+          pushLine(u, v, w);
         }
         if (broken) return null;
-        const used = new Int32Array(2 * n + extra).fill(-1);
+        const used = new Int32Array(aux).fill(-1);
         let nv = 0;
         const id = (v: number): number => {
           if ((used[v] as number) < 0) used[v] = nv++;
@@ -5444,7 +5483,6 @@ export class Engine {
         }
       }
       copyLines.splice(0, own);
-      extra += copyLines.length;
     }
     let solved = solveOnce();
     if (repairPins) {

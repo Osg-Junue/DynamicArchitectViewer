@@ -725,4 +725,35 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
       }
     }
   });
+
+  it('keeps foreign horizontal rails off a node bottom boundary and its downward port', () => {
+    // Node 0 at (260, 100) has area bottom y = 162 and downward rail to node 1 starting at y = 164.
+    // A horizontal edge between nodes aligned at y = 162 (exact bottom) or y = 164 (downward port)
+    // must detour around node 0 instead of grazing its label or forming a false T-junction.
+    for (const alignY of [162, 164]) {
+      const nodes: RouteNode[] = [
+        makeNode(260, 100), // area y: 78..162, x: 212..308
+        makeNode(260, 262),
+        makeNode(60, alignY),
+        makeNode(460, alignY),
+      ];
+      const edges: RouteEdge[] = [makeEdge('down', 0, 1), makeEdge('across', 2, 3)];
+      const routed = routeEdges(nodes, [], [], edges);
+      const across = must(routed.get('across'), `across at y=${alignY}`).points;
+      const area = (nodes[0] as RouteNode).area;
+      const areaBottom = area.y + area.height;
+      for (let i = 0; i + 1 < across.length; i++) {
+        const a = across[i] as Point;
+        const b = across[i + 1] as Point;
+        if (Math.abs(a.y - b.y) > 0.5) continue;
+        const x0 = Math.min(a.x, b.x);
+        const x1 = Math.max(a.x, b.x);
+        if (x1 <= area.x || x0 >= area.x + area.width) continue;
+        expect(
+          a.y >= area.y && a.y <= areaBottom + 3.5,
+          `horizontal rail at y=${a.y} (alignY=${alignY}) must not graze node bottom ${areaBottom} or downward port ${areaBottom + 2}`,
+        ).toBe(false);
+      }
+    }
+  });
 });

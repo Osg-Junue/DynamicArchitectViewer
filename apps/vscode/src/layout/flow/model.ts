@@ -258,6 +258,37 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     edges.push({ u, v, kind, w, lca, cu, cv, main, reply });
   };
   const seenPair = new Set<number>();
+  const hasOutAnim = new Uint8Array(n);
+  for (const st of doc.steps) {
+    for (const a of st.animations) {
+      const u = index.get(a.from);
+      const v = index.get(a.to);
+      if (u === undefined || v === undefined || u === v) continue;
+      hasOutAnim[u] = 1;
+      if (a.direction === 'bidirectional') hasOutAnim[v] = 1;
+    }
+  }
+  const inFlow = new Uint8Array(n);
+  const revDag: number[][] = Array.from({ length: n }, () => []);
+  /** Whether the forward flow read so far already led from inside `box` to `target`. */
+  const reachFromBox = (box: number, target: number): boolean => {
+    const tinB = tin[box] as number;
+    const toutB = tout[box] as number;
+    search++;
+    const st = [target];
+    met[target] = search;
+    while (st.length > 0) {
+      const x = st.pop() as number;
+      for (const y of revDag[x] as number[]) {
+        if ((tin[y] as number) >= tinB && (tout[y] as number) <= toutB) return true;
+        if (met[y] !== search) {
+          met[y] = search;
+          st.push(y);
+        }
+      }
+    }
+    return false;
+  };
   for (const st of doc.steps) {
     for (const a of st.animations) {
       const u = index.get(a.from);
@@ -270,13 +301,34 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
         if (a.direction === 'bidirectional') {
           add(v, u, 0, true);
           (dag[v] as number[]).push(u);
+          (revDag[u] as number[]).push(v);
+          inFlow[u] = 1;
         } else {
           closing.push({ u, v, way: wayFrom(v, u) });
           add(u, v, 1);
         }
       } else {
+        const [lcaB, cuB, cvB] = meet(u, v);
+        // A one-way line back into a terminal node of a group that already feeds u is a return
+        // to that group (e.g. pushing artifacts back to a registry in the initiating group).
+        if (
+          a.direction !== 'bidirectional' &&
+          !isGroup[v] &&
+          !hasOutAnim[v] &&
+          !inFlow[v] &&
+          cuB !== cvB &&
+          cuB !== lcaB &&
+          cvB !== lcaB &&
+          isGroup[cvB] &&
+          reachFromBox(cvB, u)
+        ) {
+          add(u, v, 1);
+          continue;
+        }
         add(u, v, 0);
         (dag[u] as number[]).push(v);
+        (revDag[v] as number[]).push(u);
+        inFlow[v] = 1;
       }
     }
   }
@@ -385,6 +437,34 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const boxes = { n, ids, index, isGroup, parent, kids, phantom, mounted, iconOf, flowIdx };
   const alike = arrangeAlike(boxes, like, edges);
   const { followers, isFollower, inLike, twinPairs } = alike;
+  // A leader arranges its written copies too (`Engine.reindex`), so a part only a written copy
+  // connects still takes part in the leader's arrangement instead of sitting idle at the bottom.
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const [a, list] of followers) {
+      for (const f of list) {
+        if (!f.written) continue;
+        if (connected[f.target] && !connected[a]) {
+          connected[a] = 1;
+          grown = true;
+        }
+        for (const [ka, kb] of f.map) {
+          if (connected[kb] && !connected[ka]) {
+            connected[ka] = 1;
+            grown = true;
+          }
+        }
+      }
+    }
+    if (grown) {
+      for (let i = 1; i < n; i++) {
+        if (!connected[i]) continue;
+        for (let p = parent[i] as number; p > 0 && !connected[p]; p = parent[p] as number) {
+          connected[p] = 1;
+        }
+      }
+    }
+  }
   shareRoom(boxes, alike, {
     titleEnd,
     minW,

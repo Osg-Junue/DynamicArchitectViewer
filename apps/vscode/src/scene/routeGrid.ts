@@ -278,6 +278,28 @@ function closeStretch(lane: Lane, i: number, who: number, door: boolean): void {
 }
 
 /**
+ * Clearance added below a node's area when closing the routing grid: downward rails start/end at
+ * `area.y + area.height + 2` (`cutAtStation`, round-cap reach `+3.5`), so a foreign horizontal
+ * rail at `bottom .. bottom + 3.5` would graze the label or merge into the downward port as a
+ * false T-junction, while keeping the inside-group bottom track (`bottom + 4`) and `NODE_MARGIN`
+ * (`bottom + 8`) open.
+ */
+export const NODE_BOTTOM_CLEAR = 3.5;
+
+/**
+ * Expands a node's `area` / `labelArea` downward for grid closing so foreign horizontal rails
+ * cannot graze its bottom edge (`close` uses open intervals) or cross its downward port.
+ */
+export function nodeCloseBox(box: Rect): Rect {
+  return {
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height + NODE_BOTTOM_CLEAR,
+  };
+}
+
+/**
  * Closes every stretch inside `box`: to all routes (`who` -2), or to all but a node's own,
  * which may enter along the lines of `own`. When `skipLines` is given, stretches sitting on a
  * station's centerline are left untouched so wall padding never seals off a station port.
@@ -607,8 +629,8 @@ export function buildGrid(
     if (n.groupBorder) return;
     stationLines.xs.add(n.station.x + n.station.width / 2);
     stationLines.ys.add(n.station.y + n.station.height / 2);
-    close(grid, n.area, k, grid.ports[k]);
-    if (n.labelArea) close(grid, n.labelArea, k, grid.ports[k]);
+    close(grid, nodeCloseBox(n.area), k, grid.ports[k]);
+    if (n.labelArea) close(grid, nodeCloseBox(n.labelArea), k, grid.ports[k]);
   });
   for (const w of walls) {
     close(grid, w, -2);
