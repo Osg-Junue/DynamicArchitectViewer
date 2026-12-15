@@ -25,6 +25,16 @@ export interface Glances {
 }
 
 /**
+ * Pictures handed to other threads to draw in full (`RailsElsewhere`): `take(i)` gives picture
+ * `i` as drawn there, or `undefined` where it is to be drawn here; `done` once no more are asked
+ * for.
+ */
+export interface DrawnAhead {
+  take(i: number): Drawn | undefined;
+  done(): void;
+}
+
+/**
  * Swaps two nodes of one group where the drawn lines are better for it (`polish`). The places are
  * the rectangles of the nodes as laid out; two places of one group and size are tried in turn,
  * neighbours on one line first, each set in the order the places stand in the picture, so that
@@ -40,6 +50,11 @@ export function polishOrder(
   drawn: (layout: Layout) => Drawn,
   glance: ((swaps: readonly Swap[]) => Glances) | undefined,
   model: Model,
+  /**
+   * Hands pictures to other threads to draw in full, where there are any (`undefined` in place of
+   * one drawn here).
+   */
+  drawAhead?: (layouts: ReadonlyArray<Layout | undefined>) => DrawnAhead | undefined,
 ): { layout: Layout; drawn: Drawn; tried: number; looked: number; taken: number; swaps: string[] } {
   const swaps: string[] = [];
   const start = drawn(layout);
@@ -380,27 +395,50 @@ export function polishOrder(
     seen.sort((x, y) => Number(y.sure) - Number(x.sure) || y.gain - x.gain);
     const touched = new Set<string>();
     let any = false;
-    for (const s of seen) {
-      if (work <= 0) break;
-      // a glance at a picture that has changed since is looked at again in the next round
-      if (s.moved.some((id) => touched.has(id))) continue;
-      // a swap kept since may have moved the other end of a line
-      const next = swapped(cur.layout, s.a, s.b);
-      if (!next || !inOrder(cur.layout, next, s.moved)) continue;
-      work -= fullWork;
-      tried++;
-      const d = drawn(next);
-      if (!better(d, cur.drawn)) continue;
-      // Refused only here, where it would be kept: refused earlier, it would leave the work it
-      // takes to the other swaps, and pictures that never kept it would change.
-      if (!roomy(next, s.moved)) continue;
-      cur = { layout: next, drawn: d };
-      holder[s.p.a] = s.b;
-      holder[s.p.b] = s.a;
-      for (const id of s.moved) touched.add(id);
-      taken++;
-      swaps.push(s.a < s.b ? `${s.a}|${s.b}` : `${s.b}|${s.a}`);
-      any = true;
+    // Where other threads can draw, the swaps this round draws in full while none is kept are
+    // drawn there as well, all but the first, which is drawn here meanwhile: they are those below
+    // as long as the picture stays as it is, and a picture's lines are the same wherever they are
+    // drawn. Once one is kept, the rest are drawn here as they come.
+    const plan: Layout[] = [];
+    if (drawAhead) {
+      let left = work;
+      for (const s of seen) {
+        if (left <= 0) break;
+        const next = swapped(cur.layout, s.a, s.b);
+        if (!next || !inOrder(cur.layout, next, s.moved)) continue;
+        left -= fullWork;
+        plan.push(next);
+      }
+    }
+    const ahead =
+      plan.length > 1 ? drawAhead?.(plan.map((l, i) => (i === 0 ? undefined : l))) : undefined;
+    let planned = 0;
+    try {
+      for (const s of seen) {
+        if (work <= 0) break;
+        // a glance at a picture that has changed since is looked at again in the next round
+        if (s.moved.some((id) => touched.has(id))) continue;
+        // a swap kept since may have moved the other end of a line
+        const next = swapped(cur.layout, s.a, s.b);
+        if (!next || !inOrder(cur.layout, next, s.moved)) continue;
+        work -= fullWork;
+        tried++;
+        const d = (any ? undefined : ahead?.take(planned++)) ?? drawn(next);
+        if (!better(d, cur.drawn)) continue;
+        // Refused only here, where it would be kept: refused earlier, it would leave the work it
+        // takes to the other swaps, and pictures that never kept it would change.
+        if (!roomy(next, s.moved)) continue;
+        cur = { layout: next, drawn: d };
+        holder[s.p.a] = s.b;
+        holder[s.p.b] = s.a;
+        for (const id of s.moved) touched.add(id);
+        taken++;
+        swaps.push(s.a < s.b ? `${s.a}|${s.b}` : `${s.b}|${s.a}`);
+        any = true;
+        ahead?.done();
+      }
+    } finally {
+      ahead?.done();
     }
     if (!any) break;
   }

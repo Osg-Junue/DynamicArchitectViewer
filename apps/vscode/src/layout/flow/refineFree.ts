@@ -12,7 +12,7 @@
  */
 import type { DavDocument } from '../../model/types';
 import type { Layout, Rect } from '../metrics';
-import type { RailMeasure } from '../routerHook';
+import type { RailMeasure, RailsHandedOver } from '../routerHook';
 import type { Engine } from './engine';
 import { type Drawn, drawnBetter, type FlowLayoutStats } from './judge';
 import type { Edge, Model } from './model';
@@ -270,6 +270,11 @@ export function refineFree(
     flow: ReadonlyArray<readonly [string, string]>,
   ) => RailMeasure,
   over: (layout: Layout) => number,
+  /**
+   * Hands pictures to other threads to draw, where there are any (`RailsElsewhere`, with `doc` and
+   * `flow`): the second picture of a round is drawn there while the first is drawn here.
+   */
+  elsewhere?: (layouts: ReadonlyArray<Layout | undefined>) => RailsHandedOver | undefined,
 ): RefineResult | undefined {
   const { eng } = ctx;
   const model = eng.m;
@@ -580,20 +585,31 @@ export function refineFree(
       );
 
       let winner: (Candidate & { drawn: Drawn }) | undefined;
-      for (const c of cands.slice(0, MAX_DRAW_PER_ROUND)) {
-        drawnCount++;
-        const lines = draw(doc, c.wholeLayout, flow);
-        const d: Drawn = { lines, over: c.ov };
-        const strictBetter =
-          drawnBetter(d, curDrawn, prm.bendFor, prm.unseen, 0) &&
-          (lines.flowAgainst ?? 0) <= (curDrawn.lines.flowAgainst ?? 0) * 1.01 + 1 &&
-          (lines.crowdedEnds ?? 0) <= (curDrawn.lines.crowdedEnds ?? 0) &&
-          (lines.crossings < curDrawn.lines.crossings ||
-            lines.railBends < curDrawn.lines.railBends);
-        if (!strictBetter) continue;
-        if (!winner || drawnBetter(d, winner.drawn, prm.bendFor, prm.unseen, 0)) {
-          winner = { ...c, drawn: d };
+      const toDraw = cands.slice(0, MAX_DRAW_PER_ROUND);
+      // Where other threads can draw, the second picture is drawn there while this one draws the
+      // first: a picture's lines are the same wherever they are drawn (`computeFlowLayout`).
+      const handed =
+        toDraw.length > 1
+          ? elsewhere?.(toDraw.map((c, i) => (i === 0 ? undefined : c.wholeLayout)))
+          : undefined;
+      try {
+        for (const [i, c] of toDraw.entries()) {
+          drawnCount++;
+          const lines = handed?.take(i) ?? draw(doc, c.wholeLayout, flow);
+          const d: Drawn = { lines, over: c.ov };
+          const strictBetter =
+            drawnBetter(d, curDrawn, prm.bendFor, prm.unseen, 0) &&
+            (lines.flowAgainst ?? 0) <= (curDrawn.lines.flowAgainst ?? 0) * 1.01 + 1 &&
+            (lines.crowdedEnds ?? 0) <= (curDrawn.lines.crowdedEnds ?? 0) &&
+            (lines.crossings < curDrawn.lines.crossings ||
+              lines.railBends < curDrawn.lines.railBends);
+          if (!strictBetter) continue;
+          if (!winner || drawnBetter(d, winner.drawn, prm.bendFor, prm.unseen, 0)) {
+            winner = { ...c, drawn: d };
+          }
         }
+      } finally {
+        handed?.done();
       }
 
       if (!winner) break;

@@ -28,6 +28,8 @@ import {
   getQuickRailEvaluator,
   getRailEvaluator,
   getRailsElsewhere,
+  type RailMeasure,
+  type RailsHandedOver,
 } from './routerHook';
 
 export { Engine, type EngineOptions } from './flow/engine';
@@ -176,8 +178,67 @@ export function computeFlowLayout(
   for (const e of model.edges) {
     if (e.kind === 0) flow.push([model.ids[e.u] as string, model.ids[e.v] as string]);
   }
+  /**
+   * The lines of each picture drawn so far, by the lines asked about and the picture. Now and then
+   * a picture is drawn again: one that refining drew in a round, in its next; a swap polishing drew
+   * in full, in its next round against the same picture. Its lines are the same, and taken again
+   * they are pinned: the router keeps that picture's routing, as it would drawing it again.
+   */
+  const known = new Map<ReadonlyArray<readonly [string, string]>, Map<string, RailMeasure>>();
+  const remember = (
+    layout: Layout,
+    lines: ReadonlyArray<readonly [string, string]>,
+    measure: RailMeasure | undefined,
+  ): RailMeasure | undefined => {
+    if (!measure?.pin) return measure;
+    let byLayout = known.get(lines);
+    if (!byLayout) {
+      byLayout = new Map();
+      known.set(lines, byLayout);
+    }
+    byLayout.set(JSON.stringify(layout), measure);
+    return measure;
+  };
+  const drawOnce = (
+    layout: Layout,
+    lines: ReadonlyArray<readonly [string, string]>,
+  ): RailMeasure => {
+    const was = known.get(lines)?.get(JSON.stringify(layout));
+    if (was) {
+      was.pin?.();
+      return was;
+    }
+    const measure = draw(doc, layout, lines);
+    remember(layout, lines, measure);
+    return measure;
+  };
+  /**
+   * Hands the pictures not drawn yet to other threads, where there are any (`undefined` in place
+   * of one drawn here); what they draw is remembered.
+   */
+  const elsewhere = getRailsElsewhere();
+  const handOver =
+    elsewhere &&
+    ((
+      layouts: ReadonlyArray<Layout | undefined>,
+      lines: ReadonlyArray<readonly [string, string]>,
+    ): RailsHandedOver | undefined => {
+      const byLayout = known.get(lines);
+      const handed = elsewhere(
+        doc,
+        layouts.map((l) => (l && !byLayout?.has(JSON.stringify(l)) ? l : undefined)),
+        lines,
+      );
+      return (
+        handed && {
+          take: (i) => remember(layouts[i] as Layout, lines, handed.take(i)),
+          skip: (i) => handed.skip(i),
+          done: () => handed.done(),
+        }
+      );
+    });
   const drawn = (layout: Layout): Drawn => ({
-    lines: draw(doc, layout, flow),
+    lines: drawOnce(layout, flow),
     over: over(layout),
   });
   let judged: NonNullable<FlowLayoutStats['judged']> | undefined;
@@ -216,7 +277,10 @@ export function computeFlowLayout(
           judged.tried.push({ what: t.what, box: t.box, taken: false });
           continue;
         }
-        const d: Drawn = { lines: handed?.take(i) ?? draw(doc, t.layout, flow), over: size };
+        const d: Drawn = {
+          lines: remember(t.layout, flow, handed?.take(i)) ?? drawOnce(t.layout, flow),
+          over: size,
+        };
         const taken =
           apart !== 0
             ? apart < 0
@@ -248,8 +312,9 @@ export function computeFlowLayout(
       prm,
       doc,
       flow,
-      draw,
+      (_doc, layout, lines) => drawOnce(layout, lines),
       over,
+      handOver && ((layouts) => handOver(layouts, flow)),
     );
     if (ref) {
       best = {
@@ -300,11 +365,25 @@ export function computeFlowLayout(
       prm,
       best.layout,
       (layout: Layout): Drawn => ({
-        lines: draw(doc, layout, kept),
+        lines: drawOnce(layout, kept),
         over: over(layout),
       }),
       glance,
       model,
+      // where other threads can draw, the swaps of a round are drawn in full there as well
+      handOver &&
+        ((layouts) => {
+          const handed = handOver(layouts, kept);
+          return (
+            handed && {
+              take: (i) => {
+                const lines = handed.take(i);
+                return lines && { lines, over: over(layouts[i] as Layout) };
+              },
+              done: () => handed.done(),
+            }
+          );
+        }),
     );
     best = { ...best, layout: p.layout, drawn: p.drawn };
     polished = { tried: p.tried, looked: p.looked, taken: p.taken, swaps: p.swaps };
