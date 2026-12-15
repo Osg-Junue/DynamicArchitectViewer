@@ -31,7 +31,10 @@ export interface FlowParams {
   mix: number;
   /** Cost of a node whose first line onward does not run straight to the right. */
   main: number;
-  /** How much of the direction costs a static line takes. */
+  /**
+   * How much of the direction costs a static line or a response takes. A response is drawn back to
+   * the one who asked, who stands before the one who answers as far as the lines of the flow let it.
+   */
   staticDir: number;
   /** Gap between two boxes joined by a line that ends at a box itself. */
   gapLinked: number;
@@ -68,9 +71,9 @@ export interface FlowParams {
   /** How much of the way back across a line to the start of the next row costs: the eye jumps there. */
   sweepLen: number;
   /**
-   * A static line between two boxes standing one above the other does not end to the left of its
-   * start either, like a line of the flow: asked after the lines of the flow, and left out where
-   * it cannot hold. 0 leaves static lines out of this, as the pictures were before the rule.
+   * A static line or a response between two boxes standing one above the other does not end to the
+   * left of its start either, like a line of the flow: asked after the lines of the flow, and left
+   * out where it cannot hold. 0 leaves both out of this, as the pictures were before the rule.
    */
   staticRule: number;
   /**
@@ -125,6 +128,15 @@ export interface FlowParams {
    */
   bendPerCross: number;
   /**
+   * 1: a line back (a response, or a line that closes a loop) is judged as a line drawn round what
+   * stands between its ends (`Engine.roundabout`). On straight lines alone such a line looks short
+   * where it is drawn long, and the rows it has to cross are not seen. The diagram is then also
+   * laid out with those lines judged straight, like the others, and that picture is taken where
+   * its drawn lines are no worse in any respect: short lines back are often straight. 0: they are
+   * judged straight.
+   */
+  round: number;
+  /**
    * What is not seen when two pictures are compared: this part more (a tenth) of the way the flow
    * leads against its natural direction, and of the size against the screen, and a tenth of it
    * (a hundredth) more of the crossings counted with the crossed bundles. 0: a node's pitch, a
@@ -154,6 +166,7 @@ export interface FlowParams {
    */
   refineFree: number;
   wFlow: number;
+  /** Weight of the length of a line back: a response, or a line that closes a loop. */
   wBack: number;
   wStatic: number;
   rounds: number;
@@ -205,6 +218,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   sharedTries: 2,
   bendFor: 0.1,
   bendPerCross: 1,
+  round: 1,
   unseen: 0.1,
   polish: 4,
   reach: 1,

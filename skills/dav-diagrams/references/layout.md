@@ -13,8 +13,10 @@ The layout is written from this one sentence. It does not place by rules such as
 | In the sentence | What the layout counts |
 | :--- | :--- |
 | Short lines | The length of every line, from end to end; a step down costs a little more than a step across |
-| A natural flow | Lines of the flow that lead to the left, or up to something standing above. A way back is not counted |
+| A natural flow | Lines of the flow that lead to the left, or up to something standing above. A line that closes a loop is not counted |
 | No cluttered complexity | Lines that cross, nodes that stand in the way of a line, boxes where the flow turns between across and down, room left unused, and the size of the whole |
+
+A line of the flow mostly joins neighbours, so it is judged as a straight line. A way back leads past everything between its two ends and is drawn round it, so it is judged that way: straight, over what stands between, or under it, whichever crosses and meets the least.
 
 A few things hold whatever the lines say:
 
@@ -76,7 +78,7 @@ step "Order placed" {
 
 The arrow points the way the packet goes, as the facts give it: `animate client --> api` says that a packet goes from `client` to `api`, and puts `client` before `api`. Through a queue, a topic or a stream, that is the way messages travel: from the producer to whatever consumes them. A two-way arrow (`animate client <-> api`, or `<.>`) sends a packet to the second node and back; it counts from the first node named to the second.
 
-A response arrow (`animate client <-- api`, or `<..`) is a message the second node sends back to the first: an answer, a result, a callback. Its packet goes from `api` to `client`, and it is always a way back: it is drawn against the flow and does not set where its two ends stand, whatever the order of the steps. Where no other line sets their order, the node that asked, `client`, stands before the one that answers.
+A response arrow (`animate client <-- api`, or `<..`) is a message the second node sends back to the first: an answer, a result, a callback. Its packet goes from `api` to `client`, and it is always a way back, drawn against the flow. The connections that move the work on (`-->`, `<->`) decide first what stands before what, in the order of the steps. A response follows them: it never turns the work round, whichever step it is written in, and where the work does not set the order of its two ends, the node that asked, `client`, stands before the one that answers. This holds only for what is written `<--`: `-->` always moves the work on, whichever zone it leads to.
 
 ### Loops
 

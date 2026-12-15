@@ -67,7 +67,7 @@ describe('the longest line tried shorter', () => {
 });
 
 describe('comparing two arrangements on their drawn lines', () => {
-  const pic = (crossings: number, bends: number, railLen: number): Drawn => ({
+  const pic = (crossings: number, bends: number, railLen: number, over = 1): Drawn => ({
     lines: {
       crossings,
       sharedCrossings: 0,
@@ -77,7 +77,7 @@ describe('comparing two arrangements on their drawn lines', () => {
       flowAgainst: 0,
       y1: 0,
     },
-    over: 1,
+    over,
   });
 
   it('lets a bend more pass for each crossing fewer where asked to', () => {
@@ -91,5 +91,13 @@ describe('comparing two arrangements on their drawn lines', () => {
   it('still lets a bend more pass for each tenth the lines get shorter by', () => {
     expect(drawnBetter(pic(6, 11, 89), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(true);
     expect(drawnBetter(pic(6, 12, 89), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(false);
+  });
+
+  it('lets a picture be larger by as much as its lines are shorter', () => {
+    // a tenth larger is not seen; with lines a fifth shorter, three tenths are let pass
+    expect(drawnBetter(pic(5, 10, 100, 1.09), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(true);
+    expect(drawnBetter(pic(5, 10, 100, 1.25), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(false);
+    expect(drawnBetter(pic(5, 10, 80, 1.25), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(true);
+    expect(drawnBetter(pic(5, 10, 80, 1.35), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(false);
   });
 });

@@ -126,8 +126,8 @@ step "Train" {
   static aurora_pri ..> aurora_rep
   static redis_pri ..> redis_rep
   animate sm_train_c --> train_vpce
-  animate train_vpce --> ecr_models
-  animate train_vpce --> s3_models [parallel: true]
+  animate ecr_models <-- train_vpce
+  animate s3_models <-- train_vpce [parallel: true]
 }
 step "Serve" {
   animate app_clients --> waf

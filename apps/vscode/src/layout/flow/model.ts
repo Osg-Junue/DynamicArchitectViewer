@@ -6,11 +6,20 @@ import { SELF_LOOP_ROOM, zoneMinWidth, zoneNeededWidth } from '../metrics';
 import { arrangeAlike, type Follower, likePlaces, shareRoom, type TwinPair } from './alike';
 import { type FlowParams, NW } from './params';
 
-/** kind 0: runs with the flow from u to v. 1: closes a loop (a response or a retry). 2: static. */
+/**
+ * How a line counts, its ends in the order they stand: u before v.
+ * 0: the work runs from u to v, or u asks and v answers on one two-way line.
+ * 1: a line from u to v that closes a loop: the flow already led from v to u.
+ * 2: static.
+ * 3: a response, drawn from v, which answers, back to u, which asked. Where the work already leads
+ *    from the one who answers to the one who asked, that order stays: u is then the one who answers.
+ */
+export type EdgeKind = 0 | 1 | 2 | 3;
+
 export interface Edge {
   u: number;
   v: number;
-  kind: 0 | 1 | 2;
+  kind: EdgeKind;
   w: number;
   lca: number;
   cu: number;
@@ -72,10 +81,11 @@ export interface Model {
   closing: Array<{ u: number; v: number; way: number[] }>;
   /**
    * Every line as it is written, static ones too, as the two siblings it joins under the box where
-   * its ends meet: the one it comes from and the one it goes to. A two-way line runs both ways,
-   * and a line written both ways, or one that closes a loop, is here each time and the way it is
-   * written (the lines of the flow, `edges`, keep one line for each pair, the way the flow runs).
-   * A line within one child of that box, or from that box itself, is not here.
+   * its ends meet: the one it comes from and the one it goes to. A two-way line runs both ways, and
+   * so does a response, which the one it goes to asked for. A line written both ways, or one that
+   * closes a loop, is here each time and the way it is written (the lines of the flow, `edges`,
+   * keep one line for each pair, the way the flow runs). A line within one child of that box, or
+   * from that box itself, is not here.
    */
   feeds: Array<readonly [number, number]>;
   /** For each group s: edge indices (ascending) with node endpoints and e.lca inside s, e.cu/cv !== e.lca. */
@@ -92,6 +102,10 @@ export interface Model {
   eLca: Int32Array;
   eKind: Uint8Array;
   eMain: Uint8Array;
+  /** 1 for a line back between two nodes: a response, or a line that closes a loop. */
+  eBack: Uint8Array;
+  /** Whether there is such a line. */
+  hasBack: boolean;
   eW: Float64Array;
 }
 
@@ -250,109 +264,72 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     }
     return [a, ca, cb];
   };
-  const add = (u: number, v: number, kind: 0 | 1 | 2, reply = false): void => {
+  const add = (u: number, v: number, kind: EdgeKind, reply = false): void => {
     const [lca, cu, cv] = meet(u, v);
-    const w = kind === 0 ? prm.wFlow : kind === 1 ? prm.wBack : prm.wStatic;
+    const w = kind === 0 ? prm.wFlow : kind === 2 ? prm.wStatic : prm.wBack;
     const main = kind === 0 && !hasMain[u];
     if (main) hasMain[u] = 1;
     edges.push({ u, v, kind, w, lca, cu, cv, main, reply });
   };
-  const seenPair = new Set<number>();
-  const hasOutAnim = new Uint8Array(n);
-  for (const st of doc.steps) {
-    for (const a of st.animations) {
-      const u = index.get(a.from);
-      const v = index.get(a.to);
-      if (u === undefined || v === undefined || u === v) continue;
-      hasOutAnim[u] = 1;
-      if (a.direction === 'bidirectional') hasOutAnim[v] = 1;
-    }
-  }
-  const inFlow = new Uint8Array(n);
-  const revDag: number[][] = Array.from({ length: n }, () => []);
-  /** Whether the forward flow read so far already led from inside `box` to `target`. */
-  const reachFromBox = (box: number, target: number): boolean => {
-    const tinB = tin[box] as number;
-    const toutB = tout[box] as number;
-    search++;
-    const st = [target];
-    met[target] = search;
-    while (st.length > 0) {
-      const x = st.pop() as number;
-      for (const y of revDag[x] as number[]) {
-        if ((tin[y] as number) >= tinB && (tout[y] as number) <= toutB) return true;
-        if (met[y] !== search) {
-          met[y] = search;
-          st.push(y);
-        }
-      }
-    }
-    return false;
+  const pairOf = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
+  /** The ends of a line, the one it is written from first; nothing for one that joins no two boxes. */
+  const endsOf = (line: { from: string; to: string }): [number, number] | undefined => {
+    const u = index.get(line.from);
+    const v = index.get(line.to);
+    return u === undefined || v === undefined || u === v ? undefined : [u, v];
   };
+  // One line for each pair, kept where the pair is first written: that is the order in which the
+  // flow meets the boxes. The lines that move the work on decide first which box stands before
+  // which, in the order of the steps. A response then follows them: it sets an order only where
+  // the work has set none, so it never turns the work round, whichever step it is written in.
+  const lines = new Map<number, (() => void) | undefined>();
+  const responses: Array<[asker: number, sender: number]> = [];
   for (const st of doc.steps) {
     for (const a of st.animations) {
-      const u = index.get(a.from);
-      const v = index.get(a.to);
-      if (u === undefined || v === undefined || u === v) continue;
-      const key = u < v ? u * n + v : v * n + u;
-      if (seenPair.has(key)) continue;
-      seenPair.add(key);
+      const ends = endsOf(a);
+      if (!ends) continue;
+      const [u, v] = ends;
+      const pair = pairOf(u, v);
+      if (!lines.has(pair)) lines.set(pair, undefined);
       if (a.response) {
-        // A response (`v <-- u`) is a way back: from its sender u to the node it answers, v. It
-        // sets the order only where nothing has: then v, which asked, stands before u.
-        add(u, v, 1);
-        if (!reach(u, v) && !reach(v, u)) {
-          (dag[v] as number[]).push(u);
-          (revDag[u] as number[]).push(v);
-          inFlow[u] = 1;
-        }
+        responses.push([v, u]);
         continue;
       }
-      if (reach(v, u)) {
-        if (a.direction === 'bidirectional') {
-          add(v, u, 0, true);
-          (dag[v] as number[]).push(u);
-          (revDag[u] as number[]).push(v);
-          inFlow[u] = 1;
-        } else {
-          closing.push({ u, v, way: wayFrom(v, u) });
-          add(u, v, 1);
-        }
-      } else {
-        const [lcaB, cuB, cvB] = meet(u, v);
-        // A one-way line back into a terminal node of a group that already feeds u is a return
-        // to that group (e.g. pushing artifacts back to a registry in the initiating group).
-        if (
-          a.direction !== 'bidirectional' &&
-          !isGroup[v] &&
-          !hasOutAnim[v] &&
-          !inFlow[v] &&
-          cuB !== cvB &&
-          cuB !== lcaB &&
-          cvB !== lcaB &&
-          isGroup[cvB] &&
-          reachFromBox(cvB, u)
-        ) {
-          add(u, v, 1);
-          continue;
-        }
-        add(u, v, 0);
+      if (lines.get(pair)) continue;
+      if (!reach(v, u)) {
+        lines.set(pair, () => add(u, v, 0));
         (dag[u] as number[]).push(v);
-        (revDag[v] as number[]).push(u);
-        inFlow[v] = 1;
+      } else if (a.direction === 'bidirectional') {
+        lines.set(pair, () => add(v, u, 0, true));
+        (dag[v] as number[]).push(u);
+      } else {
+        closing.push({ u, v, way: wayFrom(v, u) });
+        lines.set(pair, () => add(u, v, 1));
       }
     }
   }
+  /** A response: the one who asked stands first, unless the work leads the other way. */
+  const answer = (asker: number, sender: number): (() => void) => {
+    const [u, v] = reach(sender, asker) ? [sender, asker] : [asker, sender];
+    (dag[u] as number[]).push(v);
+    return () => add(u, v, 3);
+  };
+  for (const [asker, sender] of responses) {
+    const pair = pairOf(asker, sender);
+    if (!lines.get(pair)) lines.set(pair, answer(asker, sender));
+  }
+  for (const line of lines.values()) line?.();
   for (const st of doc.steps) {
     for (const s of st.statics) {
-      // A static response (`a <-- b`) is placed as a line from the node it answers.
-      const u = index.get(s.response ? s.to : s.from);
-      const v = index.get(s.response ? s.from : s.to);
-      if (u === undefined || v === undefined || u === v) continue;
-      const key = u < v ? u * n + v : v * n + u;
-      if (seenPair.has(key)) continue;
-      seenPair.add(key);
-      if (reach(v, u)) {
+      const ends = endsOf(s);
+      if (!ends) continue;
+      const [u, v] = ends;
+      const pair = pairOf(u, v);
+      if (lines.has(pair)) continue;
+      lines.set(pair, undefined);
+      if (s.response) {
+        answer(v, u)();
+      } else if (reach(v, u)) {
         closing.push({ u, v, way: wayFrom(v, u) });
         add(v, u, 2);
         (dag[v] as number[]).push(u);
@@ -369,7 +346,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
       const v = index.get(line.to);
       if (u === undefined || v === undefined || u === v) continue;
       const ways: Array<readonly [number, number]> = [[u, v]];
-      if (line.direction === 'bidirectional') ways.push([v, u]);
+      if (line.direction === 'bidirectional' || line.response) ways.push([v, u]);
       for (const [x, y] of ways) {
         const [lca, cx, cy] = meet(x, y);
         if (cx !== cy && cx !== lca && cy !== lca) feeds.push([cx, cy]);
@@ -536,6 +513,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const eLca = new Int32Array(ne);
   const eKind = new Uint8Array(ne);
   const eMain = new Uint8Array(ne);
+  const eBack = new Uint8Array(ne);
   const eW = new Float64Array(ne);
   for (let ei = 0; ei < ne; ei++) {
     const e = edges[ei] as Edge;
@@ -546,6 +524,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     eLca[ei] = e.lca;
     eKind[ei] = e.kind;
     eMain[ei] = e.main ? 1 : 0;
+    eBack[ei] = (e.kind === 1 || e.kind === 3) && !isGroup[e.u] && !isGroup[e.v] ? 1 : 0;
     eW[ei] = e.w;
   }
   return {
@@ -588,6 +567,8 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     eLca,
     eKind,
     eMain,
+    eBack,
+    hasBack: eBack.includes(1),
     eW,
   };
 }

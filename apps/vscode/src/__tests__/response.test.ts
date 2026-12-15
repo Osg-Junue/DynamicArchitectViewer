@@ -4,8 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { format, parse } from '../dsl';
 import { computeLayout } from '../layout';
-import { buildModel } from '../layout/flow/model';
-import { DEFAULT_FLOW_PARAMS } from '../layout/flow/params';
+import { flowLines, loopClosers } from '../layout/flow2d';
 import { runOutline } from '../skill/outline';
 
 /** The response arrows: `a <-- b` and `a <.. b`, a message that b sends back to a. */
@@ -59,18 +58,29 @@ describe('a response arrow', () => {
 });
 
 describe('the layout of a response', () => {
-  it('reads it as a way back: it sets no order against the flow', () => {
+  /** The lines as the layout counts them, each with the end that stands first first. */
+  const linesOf = (steps: string) =>
+    flowLines(parse(`node web\nnode api\nnode worker\n${steps}`).document);
+  const run = 'step "Run" {\n  animate web --> api\n  animate api --> worker\n}\n';
+
+  it('puts the one who asked before the one who answers', () => {
     // The work goes web -> api -> worker; the worker's result goes back to the web app.
-    const model = buildModel(
-      parse(
-        'node web\nnode api\nnode worker\nstep "Run" {\n  animate web --> api\n  animate api --> worker\n}\nstep "Report" {\n  animate web <-- worker : "Done"\n}\n',
-      ).document,
-      DEFAULT_FLOW_PARAMS,
-    );
-    const id = (i: number) => model.ids[i];
-    const result = model.edges.find((e) => id(e.u) === 'worker' && id(e.v) === 'web');
-    expect(result?.kind).toBe(1);
-    expect(model.closing).toEqual([]);
+    const steps = `${run}step "Report" {\n  animate web <-- worker : "Done"\n}\n`;
+    expect(linesOf(steps)).toContainEqual({ from: 'web', to: 'worker', kind: 'response' });
+    expect(loopClosers(parse(`node web\nnode api\nnode worker\n${steps}`).document)).toEqual([]);
+  });
+
+  it('never turns the work round, whichever step it is written in', () => {
+    // The worker is told something by the web app, where the work starts: the web app stays first.
+    const told = 'step "Tell" {\n  animate worker <-- web : "Notice"\n}\n';
+    for (const steps of [run + told, told + run]) {
+      const lines = linesOf(steps);
+      expect(lines).toContainEqual({ from: 'web', to: 'worker', kind: 'response' });
+      expect(lines.filter((l) => l.kind === 'flow')).toEqual([
+        { from: 'web', to: 'api', kind: 'flow' },
+        { from: 'api', to: 'worker', kind: 'flow' },
+      ]);
+    }
   });
 
   it('draws the same picture whatever the order of the steps', () => {
