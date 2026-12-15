@@ -539,32 +539,38 @@ describe('edge labels', () => {
   // l2-saas-gcp without its 21st step: "OIDC 認可リクエスト" over the name of テナント B の IdP once
   // the two lines into that node slid apart, and the two labels into SCIM 受付 over each other.
   // Each took a place over text before one that crosses a line and some frames. What is drawn is
-  // measured, the glyphs of the texts and the stations, not the room kept round them.
+  // measured, the glyphs of the texts and the stations, not the room kept round them. Each lays out
+  // a diagram of 54 to 65 nodes, about 2 to 3 s on CI and more on a slow runner: 15 s, as for the
+  // other tests of large layouts.
   it.each([
     ['gallery h4-streaming-aws.like', 'h4-streaming-aws.like.dav'],
     ['gallery l2-saas-gcp without step 21', 'l2-saas-gcp-without-step-21.dav'],
-  ])('%s: no label is written over a station, a text or another label', (_, file) => {
-    const doc = parse(readGallery(file)).document;
-    const layout = computeLayout(doc);
-    const view = resolveView(doc, layout, null, { showLabels: true });
-    const labels = view.edges.flatMap((e) =>
-      e.label && e.labelAt
-        ? [{ id: `${e.from}>${e.to}`, ink: edgeLabelInk(e.label, e.labelAt) }]
-        : [],
-    );
-    expect(labels.length).toBeGreaterThan(20);
-    const drawn = [
-      ...view.nodes.flatMap((n) => (n.visible ? nodeInk(n).map((r) => ({ of: n.id, r })) : [])),
-      ...view.groups.map((g) => ({ of: g.id, r: zoneNameInk(g.label, g.rect, Boolean(g.icon)) })),
-    ];
-    for (const { id, ink } of labels) {
-      const under = [
-        ...drawn.filter(({ r }) => rectOverlaps(ink, r)).map(({ of }) => of),
-        ...labels.filter((o) => o.id !== id && rectOverlaps(ink, o.ink)).map((o) => o.id),
+  ])(
+    '%s: no label is written over a station, a text or another label',
+    (_, file) => {
+      const doc = parse(readGallery(file)).document;
+      const layout = computeLayout(doc);
+      const view = resolveView(doc, layout, null, { showLabels: true });
+      const labels = view.edges.flatMap((e) =>
+        e.label && e.labelAt
+          ? [{ id: `${e.from}>${e.to}`, ink: edgeLabelInk(e.label, e.labelAt) }]
+          : [],
+      );
+      expect(labels.length).toBeGreaterThan(20);
+      const drawn = [
+        ...view.nodes.flatMap((n) => (n.visible ? nodeInk(n).map((r) => ({ of: n.id, r })) : [])),
+        ...view.groups.map((g) => ({ of: g.id, r: zoneNameInk(g.label, g.rect, Boolean(g.icon)) })),
       ];
-      expect(under, id).toEqual([]);
-    }
-  });
+      for (const { id, ink } of labels) {
+        const under = [
+          ...drawn.filter(({ r }) => rectOverlaps(ink, r)).map(({ of }) => of),
+          ...labels.filter((o) => o.id !== id && rectOverlaps(ink, o.ink)).map((o) => o.id),
+        ];
+        expect(under, id).toEqual([]);
+      }
+    },
+    15_000,
+  );
 });
 
 describe('a loop on a group', () => {
