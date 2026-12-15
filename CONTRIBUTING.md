@@ -46,9 +46,8 @@ The [architecture guide](docs/design/architecture.md) describes each module and 
 3. Add its artwork to `ICON_SHAPES` in `src/scene/icons.ts`, on a 24×24 grid.
 4. Add the name to `syntaxes/dav.tmLanguage.json`, in the same position.
 5. Update the list and counts in `docs/reference/specification.md`, and the count in `apps/vscode/README.md` and `CHANGELOG.md`.
-6. Add the name to the list in `skills/dav-diagrams/SKILL.md`.
 
-The type checker catches a missing step 2 or 3, and tests catch steps 4 and 6. Check that a misspelling of an existing icon still suggests the right name, because ties go to the earlier name in `ICON_NAMES`.
+The type checker catches a missing step 2 or 3, and tests catch steps 4 and 5. Check that a misspelling of an existing icon still suggests the right name, because ties go to the earlier name in `ICON_NAMES`.
 
 **Add a sample**
 
@@ -61,7 +60,7 @@ The type checker catches a missing step 2 or 3, and tests catch steps 4 and 6. C
 2. For a new attribute name, add it to `ATTRIBUTE_KEYS` in `src/dsl/complete.ts` and to the attribute pattern in `syntaxes/dav.tmLanguage.json`.
 3. Read it in `src/dsl/analyze.ts`, and add it to the model.
 4. If the layout reads it, add it to `shapeKey` in `src/layout/index.ts`, or to `drawnKey` if it only changes the rails the layout draws to compare arrangements. A layout is kept under these keys, and an attribute they lack leaves an old layout in place after an edit.
-5. Update `docs/reference/specification.md`, the in-app docs in `src/editor/docs/`, the prompt in `src/prompt/index.ts`, and `skills/dav-diagrams/SKILL.md`.
+5. Update `docs/reference/specification.md`, the in-app docs in `src/editor/docs/`, and the prompt in `src/prompt/index.ts`.
 
 Within a major version, only make [compatible changes](docs/reference/specification.md#compatibility) to the language: every `2.x` release reads `.dav` v2 as it is.
 

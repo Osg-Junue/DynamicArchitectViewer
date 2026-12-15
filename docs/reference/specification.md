@@ -2,6 +2,17 @@
 
 The normative definition of the `.dav` language, version 2: what a file may contain, and what it means. Three things are not part of it: where the nodes are placed, which [How diagrams are laid out](../layout/README.md) describes; how much of a long text is shown before it is cut off, which `dav check --detail` reports as `text-cut` for the texts of nodes, `static` labels and packets, though not for the language and title of code, in a file without errors and warnings; and how the viewer presents a step beyond what this page says it shows, such as where its camera looks and how it marks the zones a packet crosses.
 
+- [Design goals](#design-goals)
+- [Lexical structure](#lexical-structure): whitespace, comments, keywords, identifiers, strings, code fences, arrows
+- [Grammar](#grammar)
+- [Semantics](#semantics)
+  - [The file](#the-file), [Identifiers and references](#identifiers-and-references), [Attributes](#attributes)
+  - [`group`](#group), with `like`; [`node`](#node), with the 60 icons; [Overview](#overview)
+  - [`step`](#step): [`state`](#state), [What a step shows](#what-a-step-shows), [`animate`](#animate), [`static`](#static), [`code`](#code)
+- [Formatting](#formatting)
+- [Diagnostics](#diagnostics): every code, its severity, and when it is reported
+- [Compatibility](#compatibility)
+
 ## Design goals
 
 1. **System definitions for AI; animations for people.** Authors (especially AI agents) describe true system boundaries, components, and step-by-step behavior without layout tricks or coordinate hints; the renderer turns those facts into a clear overview and animation.
