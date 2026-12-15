@@ -3,7 +3,8 @@
 /**
  * Minimizes sum(weight * (x[head] - x[tail])) subject to x[head] - x[tail] >= len on a connected
  * constraint graph (Gansner et al., network simplex). Returns the positions, or nothing where the
- * rules cannot hold together: they turn in a circle longer than 0.
+ * rules cannot hold together: they turn in a circle longer than 0, or any circle when
+ * `forbidCycle` is set.
  */
 export function networkSimplex(
   nv: number,
@@ -12,6 +13,7 @@ export function networkSimplex(
   len: number[],
   weight: number[],
   maxIter: number,
+  forbidCycle = false,
 ): Float64Array | null {
   const m = tail.length;
   const start = new Int32Array(nv + 1);
@@ -52,6 +54,7 @@ export function networkSimplex(
       }
     }
     if (q.length < nv) {
+      if (forbidCycle) return null;
       // Rules in a circle (parts of a box set at fixed places): the longest path, in rounds. A
       // circle longer than 0 never settles.
       x.fill(0);

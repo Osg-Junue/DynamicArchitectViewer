@@ -361,4 +361,101 @@ describe('DocumentSession', () => {
       vi.useRealTimers();
     }
   });
+
+  it('skips view.show() on comment and whitespace edits while refreshing sourceMap for cursor highlights', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///a.dav', version: 1 });
+    worker.answer();
+    told.length = 0;
+
+    const leading = '// architecture notes\n\n  // spacing\n';
+    const commented = `${leading}${SEARCHED}`;
+    session.docChanged({ dsl: commented, uri: 'file:///a.dav', version: 2 });
+
+    expect(told).toEqual(['text ok']);
+    expect(worker.posted).toHaveLength(1);
+    expect(session.valid.dsl).toBe(commented);
+
+    // Cursor highlight and double-click source lookup must use the refreshed offsets.
+    const stepOffset = commented.indexOf('step "Reserve stock"') + 8;
+    session.cursorMoved(stepOffset);
+    expect(told).toEqual(['text ok', 'cursor null step 1']);
+
+    const firstNode = session.valid.document.nodes[0];
+    expect(firstNode).toBeDefined();
+    if (!firstNode) return;
+    const span = session.sourceOf(firstNode.id);
+    expect(span).toBeDefined();
+    expect(span?.from).toBeGreaterThanOrEqual(leading.length);
+  });
+
+  it('cancels an in-flight structural search on undo back to the shown document and prevents stale overwrite', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///a.dav', version: 1 });
+    worker.answer();
+    told.length = 0;
+
+    // Structural edit B starts a worker while valid still holds A.
+    const structuralB = `${SEARCHED}\nnode audit "Audit log"\n`;
+    session.docChanged({ dsl: structuralB, uri: 'file:///a.dav', version: 2 });
+    expect(told).toEqual(['text ok']);
+    expect(worker.posted).toHaveLength(2);
+    expect(session.valid.dsl).toBe(SEARCHED);
+
+    // Cursor moved inside pending B is held (must not apply stale B offsets to A).
+    session.cursorMoved(structuralB.indexOf('node audit') + 5);
+    expect(told).toEqual(['text ok']);
+
+    // Undo back to semantically identical A before worker B finishes.
+    const restoredA = `// restored\n${SEARCHED}`;
+    session.docChanged({ dsl: restoredA, uri: 'file:///a.dav', version: 3 });
+    expect(told).toEqual(['text ok', 'text ok']);
+    expect(session.valid.dsl).toBe(restoredA);
+
+    // Stale worker B finishes: must neither redraw nor overwrite A.
+    worker.answer();
+    expect(told).toEqual(['text ok', 'text ok']);
+    expect(session.valid.dsl).toBe(restoredA);
+    expect(session.valid.document.nodes).toHaveLength(9);
+
+    // #awaitingLayout was cleared: cursor moves and whenDrawn work immediately.
+    session.cursorMoved(restoredA.indexOf('step "Reserve stock"') + 8);
+    expect(told).toEqual(['text ok', 'text ok', 'cursor null step 1']);
+    let drawnCalled = 0;
+    session.whenDrawn(() => drawnCalled++);
+    expect(drawnCalled).toBe(1);
+  });
+
+  it('keeps comment edits intact when a provisional layout search finishes with a new layout', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///a.dav', version: 1 });
+    worker.answer();
+    told.length = 0;
+
+    const renamed = renameFirst(SEARCHED, WIDER);
+    session.docChanged({ dsl: renamed, uri: 'file:///a.dav', version: 2 });
+    expect(told).toEqual(['text ok', 'show 9 nodes']);
+    expect(worker.posted).toHaveLength(2);
+
+    // Comment edit while the renamed diagram's search is still in-flight.
+    const renamedCommented = `// note\n${renamed}`;
+    session.docChanged({ dsl: renamedCommented, uri: 'file:///a.dav', version: 3 });
+    expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok']);
+    expect(session.valid.dsl).toBe(renamedCommented);
+
+    // Worker completes with a shifted layout: must draw it while keeping the commented DSL/sourceMap.
+    const request = worker.posted.at(-1);
+    if (!request) throw new Error('nothing posted');
+    const own = planLayout(request.doc);
+    const [id, rect] = Object.entries(own.nodes)[0] ?? [];
+    if (!id || !rect) throw new Error('no node');
+    own.nodes[id] = { ...rect, y: rect.y + 1000 };
+    worker.onmessage?.({ data: { key: request.key, layout: own } });
+
+    expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok', 'show 9 nodes']);
+    expect(session.valid.dsl).toBe(renamedCommented);
+    expect(session.valid.layout).toEqual(own);
+    session.cursorMoved(renamedCommented.indexOf('step "Reserve stock"') + 8);
+    expect(told.at(-1)).toBe('cursor null step 1');
+  });
 });

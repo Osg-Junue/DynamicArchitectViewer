@@ -12,6 +12,53 @@ describe('the exact alignment of the final coordinates', () => {
     expect(x[2]).toBe(x[1]);
     // x0 - x2 >= -9 asks a circle of length 1: no positions keep it
     expect(networkSimplex(3, [0, 1, 2], [1, 2, 0], [10, 0, -9], [1, 1, 1], 100)).toBeNull();
+    // explicit forbidCycle = false preserves the default cycle behavior
+    expect(networkSimplex(3, [0, 1, 2], [1, 2, 0], [10, 0, -10], [1, 1, 1], 100, false)).toEqual(x);
+    expect(networkSimplex(3, [0, 1, 2], [1, 2, 0], [10, 0, -9], [1, 1, 1], 100, false)).toBeNull();
+  });
+
+  it('rejects any cycle when forbidCycle is true, while matching acyclic graphs bit-for-bit', () => {
+    // Zero-length, negative-length, and positive-length cycles are all rejected when forbidCycle = true
+    expect(networkSimplex(3, [0, 1, 2], [1, 2, 0], [10, 0, -10], [1, 1, 1], 100, true)).toBeNull();
+    expect(networkSimplex(2, [0, 1], [1, 0], [-1, -1], [1, 1], 100, true)).toBeNull();
+    expect(networkSimplex(3, [0, 1, 2], [1, 2, 0], [10, 0, -9], [1, 1, 1], 100, true)).toBeNull();
+    // Negative-length cycle still solves when forbidCycle = false
+    const negCycle = networkSimplex(2, [0, 1], [1, 0], [-1, -1], [1, 1], 100, false);
+    expect(negCycle).not.toBeNull();
+
+    // Self-loops are rejected when forbidCycle = true; when false, 0-length solves and positive-length fails
+    expect(networkSimplex(1, [0], [0], [0], [1], 100, true)).toBeNull();
+    expect(networkSimplex(1, [0], [0], [1], [1], 100, true)).toBeNull();
+    expect(networkSimplex(1, [0], [0], [0], [1], 100, false)).toEqual(new Float64Array([0]));
+    expect(networkSimplex(1, [0], [0], [1], [1], 100, false)).toBeNull();
+
+    // Disconnected graph with a cycle in one component is rejected when forbidCycle = true
+    expect(networkSimplex(4, [0, 2, 3], [1, 3, 2], [5, 0, 0], [1, 1, 1], 100, true)).toBeNull();
+
+    // Empty graph (nv === 0) and empty arcs (m === 0) succeed identically under both modes
+    for (const nv of [0, 1, 3]) {
+      const a = networkSimplex(nv, [], [], [], [], 100, false);
+      const b = networkSimplex(nv, [], [], [], [], 100, true);
+      expect(a).toEqual(new Float64Array(nv));
+      expect(b).toEqual(a);
+    }
+
+    // Acyclic graph with negative, zero, and positive edge lengths matches bit-for-bit
+    const dagA = networkSimplex(4, [0, 0, 1, 2], [1, 2, 3, 3], [-5, 10, 0, 4], [2, 1, 3, 1], 100);
+    const dagB = networkSimplex(
+      4,
+      [0, 0, 1, 2],
+      [1, 2, 3, 3],
+      [-5, 10, 0, 4],
+      [2, 1, 3, 1],
+      100,
+      true,
+    );
+    expect(dagA).not.toBeNull();
+    expect(dagB).not.toBeNull();
+    if (dagA && dagB) {
+      expect(Array.from(dagB).every((v, i) => Object.is(v, dagA[i]))).toBe(true);
+    }
   });
 
   it('keeps every rule and leaves no node a place where the lines cost less', () => {
@@ -43,6 +90,11 @@ describe('the exact alignment of the final coordinates', () => {
       }
       const x = networkSimplex(nv, tail, head, len, weight, 4 * nv + 200);
       if (!x) throw new Error('no positions for rules without a circle');
+      const xStrict = networkSimplex(nv, tail, head, len, weight, 4 * nv + 200, true);
+      expect(xStrict).not.toBeNull();
+      if (xStrict) {
+        expect(Array.from(xStrict).every((v, i) => Object.is(v, x[i]))).toBe(true);
+      }
       const cost = (at: Float64Array): number =>
         tail.reduce(
           (sum, t, e) =>

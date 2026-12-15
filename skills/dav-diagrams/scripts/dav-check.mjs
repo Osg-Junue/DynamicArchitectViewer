@@ -4250,154 +4250,155 @@ function xr(e, t, n) {
 	}
 }
 // src/layout/flow/networkSimplex.ts
-function Sr(e, t, n, r, i, a) {
-	let o = t.length, s = new Int32Array(e + 1);
-	for (let e = 0; e < o; e++) s[t[e] + 1] = s[t[e] + 1] + 1, s[n[e] + 1] = s[n[e] + 1] + 1;
-	for (let t = 0; t < e; t++) s[t + 1] = s[t + 1] + s[t];
-	let c = new Int32Array(2 * o);
+function Sr(e, t, n, r, i, a, o = !1) {
+	let s = t.length, c = new Int32Array(e + 1);
+	for (let e = 0; e < s; e++) c[t[e] + 1] = c[t[e] + 1] + 1, c[n[e] + 1] = c[n[e] + 1] + 1;
+	for (let t = 0; t < e; t++) c[t + 1] = c[t + 1] + c[t];
+	let l = new Int32Array(2 * s);
 	{
-		let r = s.slice(0, e);
-		for (let e = 0; e < o; e++) {
+		let r = c.slice(0, e);
+		for (let e = 0; e < s; e++) {
 			let i = t[e], a = n[e];
-			c[r[i]] = e, r[i] = r[i] + 1, c[r[a]] = e, r[a] = r[a] + 1;
+			l[r[i]] = e, r[i] = r[i] + 1, l[r[a]] = e, r[a] = r[a] + 1;
 		}
 	}
-	let l = new Float64Array(e);
+	let u = new Float64Array(e);
 	{
 		let i = new Int32Array(e);
-		for (let e = 0; e < o; e++) i[n[e]] = i[n[e]] + 1;
+		for (let e = 0; e < s; e++) i[n[e]] = i[n[e]] + 1;
 		let a = [];
 		for (let t = 0; t < e; t++) i[t] === 0 && a.push(t);
 		for (let e = 0; e < a.length; e++) {
 			let o = a[e];
-			for (let e = s[o]; e < s[o + 1]; e++) {
-				let s = c[e];
+			for (let e = c[o]; e < c[o + 1]; e++) {
+				let s = l[e];
 				if (t[s] !== o) continue;
-				let u = n[s], d = l[o] + r[s];
-				d > l[u] && (l[u] = d), i[u] = i[u] - 1, i[u] === 0 && a.push(u);
+				let c = n[s], d = u[o] + r[s];
+				d > u[c] && (u[c] = d), i[c] = i[c] - 1, i[c] === 0 && a.push(c);
 			}
 		}
 		if (a.length < e) {
-			l.fill(0);
+			if (o) return null;
+			u.fill(0);
 			for (let i = 0;; i++) {
 				let a = !1;
-				for (let e = 0; e < o; e++) {
-					let i = l[t[e]] + r[e];
-					i > l[n[e]] + 1e-6 && (l[n[e]] = i, a = !0);
+				for (let e = 0; e < s; e++) {
+					let i = u[t[e]] + r[e];
+					i > u[n[e]] + 1e-6 && (u[n[e]] = i, a = !0);
 				}
 				if (!a) break;
 				if (i >= e) return null;
 			}
 		}
 	}
-	if (e <= 1 || o === 0) return l;
-	let u = (e) => l[n[e]] - l[t[e]] - r[e], d = new Uint8Array(e), f = new Uint8Array(o), p = new Int32Array(e), m = new Int32Array(o), h = new Int32Array(e), g = 0, _ = 1;
-	d[0] = 1, p[0] = 0;
-	let v = [0], y = new Uint8Array(e);
+	if (e <= 1 || s === 0) return u;
+	let d = (e) => u[n[e]] - u[t[e]] - r[e], f = new Uint8Array(e), p = new Uint8Array(s), m = new Int32Array(e), h = new Int32Array(s), g = new Int32Array(e), _ = 0, v = 1;
+	f[0] = 1, m[0] = 0;
+	let y = [0], b = new Uint8Array(e);
 	for (let r = 1;; r++) {
-		for (; v.length > 0;) {
-			let e = v.pop(), r = !y[e];
-			y[e] = 1;
-			for (let i = s[e]; i < s[e + 1]; i++) {
-				let a = c[i], o = t[a] === e ? n[a] : t[a];
-				d[o] || (u(a) === 0 ? (d[o] = 1, f[a] = 1, p[_++] = o, v.push(o)) : r && (m[g++] = a));
+		for (; y.length > 0;) {
+			let e = y.pop(), r = !b[e];
+			b[e] = 1;
+			for (let i = c[e]; i < c[e + 1]; i++) {
+				let a = l[i], o = t[a] === e ? n[a] : t[a];
+				f[o] || (d(a) === 0 ? (f[o] = 1, p[a] = 1, m[v++] = o, y.push(o)) : r && (h[_++] = a));
 			}
 		}
-		if (_ >= e) break;
+		if (v >= e) break;
 		let i = -1, a = 1e400, o = 0;
-		for (let e = 0; e < g; e++) {
-			let r = m[e];
-			if (d[t[r]] === d[n[r]]) continue;
-			m[o++] = r;
-			let s = u(r);
+		for (let e = 0; e < _; e++) {
+			let r = h[e];
+			if (f[t[r]] === f[n[r]]) continue;
+			h[o++] = r;
+			let s = d(r);
 			(s < a || s === a && r < i) && (a = s, i = r);
 		}
-		if (g = o, i < 0) break;
-		let b = d[t[i]] ? a : -a;
-		for (let e = 0; e < _; e++) {
-			let t = p[e];
-			l[t] = l[t] + b;
+		if (_ = o, i < 0) break;
+		let s = f[t[i]] ? a : -a;
+		for (let e = 0; e < v; e++) {
+			let t = m[e];
+			u[t] = u[t] + s;
 		}
 		let x = [];
-		for (let e = 0; e < g; e++) {
-			let i = m[e];
-			if (u(i) !== 0) continue;
-			let a = d[t[i]] ? t[i] : n[i];
-			h[a] !== r && (h[a] = r, x.push(a));
+		for (let e = 0; e < _; e++) {
+			let i = h[e];
+			if (d(i) !== 0) continue;
+			let a = f[t[i]] ? t[i] : n[i];
+			g[a] !== r && (g[a] = r, x.push(a));
 		}
 		x.sort((e, t) => e - t);
-		for (let e of x) v.push(e);
+		for (let e of x) y.push(e);
 	}
-	if (_ < e) return l;
-	let b = new Int32Array(e).fill(-1), x = new Int32Array(e).fill(-1), S = new Int32Array(e), C = new Int32Array(e), w = new Int32Array(e), T = new Float64Array(o), E = (e, i) => {
-		let a = i, o = [e], u = [s[e]];
-		for (S[e] = i; o.length > 0;) {
-			let e = o[o.length - 1], i = u[u.length - 1], d = !1;
-			for (; i < s[e + 1];) {
-				let p = c[i];
-				if (i++, !f[p] || p === x[e]) continue;
-				let m = t[p] === e ? n[p] : t[p];
-				b[m] = e, x[m] = p, l[m] = t[p] === e ? l[e] + r[p] : l[e] - r[p], S[m] = a, u[u.length - 1] = i, o.push(m), u.push(s[m]), d = !0;
+	if (v < e) return u;
+	let x = new Int32Array(e).fill(-1), S = new Int32Array(e).fill(-1), C = new Int32Array(e), w = new Int32Array(e), T = new Int32Array(e), E = new Float64Array(s), D = (e, i) => {
+		let a = i, o = [e], s = [c[e]];
+		for (C[e] = i; o.length > 0;) {
+			let e = o[o.length - 1], i = s[s.length - 1], d = !1;
+			for (; i < c[e + 1];) {
+				let f = l[i];
+				if (i++, !p[f] || f === S[e]) continue;
+				let m = t[f] === e ? n[f] : t[f];
+				x[m] = e, S[m] = f, u[m] = t[f] === e ? u[e] + r[f] : u[e] - r[f], C[m] = a, s[s.length - 1] = i, o.push(m), s.push(c[m]), d = !0;
 				break;
 			}
-			d || (C[e] = a, w[a - 1] = e, a++, o.pop(), u.pop());
+			d || (w[e] = a, T[a - 1] = e, a++, o.pop(), s.pop());
 		}
 		return a;
 	};
-	E(0, 1);
+	D(0, 1);
 	for (let r = 0; r < e; r++) {
-		let e = w[r];
+		let e = T[r];
 		if (e === 0) continue;
-		let a = x[e], o = t[a] === e, l = i[a];
-		for (let r = s[e]; r < s[e + 1]; r++) {
-			let s = c[r];
-			if (s === a) continue;
-			let u = t[s] === e, d = u ? n[s] : t[s], p = u === o;
-			if (l += p ? i[s] : -i[s], f[s] && b[d] === e && x[d] === s) {
-				let e = T[s];
-				l += p ? -e : e;
+		let a = S[e], o = t[a] === e, s = i[a];
+		for (let r = c[e]; r < c[e + 1]; r++) {
+			let c = l[r];
+			if (c === a) continue;
+			let u = t[c] === e, d = u ? n[c] : t[c], f = u === o;
+			if (s += f ? i[c] : -i[c], p[c] && x[d] === e && S[d] === c) {
+				let e = E[c];
+				s += f ? -e : e;
 			}
 		}
-		T[a] = l;
+		E[a] = s;
 	}
-	let D = (e, t) => S[t] <= C[e] && C[e] <= C[t], O = (e, n, r, i) => {
+	let O = (e, t) => C[t] <= w[e] && w[e] <= w[t], k = (e, n, r, i) => {
 		let a = e;
-		for (; !D(n, a);) {
-			let e = x[a];
-			t[e] === a === i ? T[e] = T[e] + r : T[e] = T[e] - r, a = b[a];
+		for (; !O(n, a);) {
+			let e = S[a];
+			t[e] === a === i ? E[e] = E[e] + r : E[e] = E[e] - r, a = x[a];
 		}
 		return a;
 	};
 	for (let r = 0; r < a; r++) {
 		let r = -1;
-		for (let t = 1; t < e; t++) if (T[x[t]] < -1e-9) {
+		for (let t = 1; t < e; t++) if (E[S[t]] < -1e-9) {
 			r = t;
 			break;
 		}
 		if (r < 0) break;
-		let i = x[r], a = n[i] === r, o = 2 * (C[r] - S[r] + 1) <= e, l = -1, d = 1e400, p = o ? S[r] : 1, m = o ? C[r] : e;
-		for (let e = p; e <= m; e++) {
-			if (!o && e === S[r]) {
-				e = C[r];
+		let i = S[r], a = n[i] === r, o = 2 * (w[r] - C[r] + 1) <= e, s = -1, u = 1e400, f = o ? C[r] : 1, m = o ? w[r] : e;
+		for (let e = f; e <= m; e++) {
+			if (!o && e === C[r]) {
+				e = w[r];
 				continue;
 			}
-			let i = w[e - 1];
-			for (let e = s[i]; e < s[i + 1]; e++) {
-				let i = c[e];
-				if (!f[i] && a === D(t[i], r) && a !== D(n[i], r)) {
-					let e = u(i);
-					(e < d || e === d && i < l) && (d = e, l = i);
+			let i = T[e - 1];
+			for (let e = c[i]; e < c[i + 1]; e++) {
+				let i = l[e];
+				if (!p[i] && a === O(t[i], r) && a !== O(n[i], r)) {
+					let e = d(i);
+					(e < u || e === u && i < s) && (u = e, s = i);
 				}
 			}
 		}
-		if (l < 0) break;
-		let h = T[i], g = O(t[l], n[l], h, !0);
-		O(n[l], t[l], h, !1), T[l] = -h, T[i] = 0, f[i] = 0, f[l] = 1, E(g, S[g]);
+		if (s < 0) break;
+		let h = E[i], g = k(t[s], n[s], h, !0);
+		k(n[s], t[s], h, !1), E[s] = -h, E[i] = 0, p[i] = 0, p[s] = 1, D(g, C[g]);
 	}
-	let k = 1e400;
-	for (let t = 0; t < e; t++) l[t] < k && (k = l[t]);
-	for (let t = 0; t < e; t++) l[t] = l[t] - k;
-	return l;
+	let A = 1e400;
+	for (let t = 0; t < e; t++) u[t] < A && (A = u[t]);
+	for (let t = 0; t < e; t++) u[t] = u[t] - A;
+	return u;
 }
 // src/layout/flow/order.ts
 function Cr(e, t, n) {
@@ -6950,16 +6951,7 @@ var Ar = tn.width, jr = tn.height, Mr = 16, Nr = 16 + tn.width / 2, Pr = {
 				if (m) return null;
 				let y = new Int32Array(_).fill(-1), b = 0, x = (e) => (y[e] < 0 && (y[e] = b++), y[e]);
 				x(0);
-				let S = u.map(x), C = d.map(x);
-				{
-					let e = new Int32Array(b), t = Array.from({ length: b }, () => []);
-					for (let n = 0; n < S.length; n++) e[C[n]] = e[C[n]] + 1, t[S[n]].push(C[n]);
-					let n = [];
-					for (let t = 0; t < b; t++) e[t] === 0 && n.push(t);
-					for (let r = 0; r < n.length; r++) for (let i of t[n[r]]) e[i] = e[i] - 1, e[i] === 0 && n.push(i);
-					if (n.length < b && !l) return null;
-				}
-				let E = Sr(b, S, C, f, p, 4 * b + 200);
+				let S = u.map(x), C = d.map(x), E = Sr(b, S, C, f, p, 4 * b + 200, !l);
 				if (!E) return null;
 				let D = new Float64Array(2 * n);
 				for (let e = 0; e < 2 * n; e++) {

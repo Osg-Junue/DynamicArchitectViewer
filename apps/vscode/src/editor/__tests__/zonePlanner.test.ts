@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from '../../dsl';
 import { adoptLayout, computeLayout, type Layout, pendingLayout } from '../../layout';
 import type { DavDocument } from '../../model/types';
-import { END_UNWAITED_AFTER_MS, SETTLE_MS, ZonePlanner } from '../zonePlanner';
+import {
+  END_UNWAITED_AFTER_MS,
+  LAYOUT_CACHE_LIMIT,
+  SETTLE_FROM_LINKS,
+  SETTLE_MS,
+  ZonePlanner,
+} from '../zonePlanner';
 import { FakeWorker } from './fakeWorker';
 import { largeDiagram } from './largeDiagram';
 
@@ -228,6 +234,143 @@ describe('ZonePlanner', () => {
     expect(pendingLayout(doc)).toBeDefined();
   });
 
+  it('reuses a cached worker plan on A -> B -> A without starting a new worker job', () => {
+    const docA = searched('node lru_a "A"');
+    const docB = searched('node lru_b "B"');
+    const expectedA = computeLayout(docA);
+    adoptLayout('', undefined);
+
+    const { planner, worker } = setup();
+    let ready = 0;
+    planner.whenPlanned(docA, () => ready++);
+    expect(worker.posted).toHaveLength(1);
+    worker.answer();
+    expect(ready).toBe(1);
+
+    // B evicts layout/index.ts's 1-slot `known` cache.
+    planner.whenPlanned(docB, () => ready++);
+    expect(worker.posted).toHaveLength(2);
+    worker.answer();
+    expect(ready).toBe(2);
+    expect(pendingLayout(docA)).toBeDefined();
+
+    // Switching back to A hits ZonePlanner's LRU synchronously with zero worker work.
+    planner.whenPlanned(docA, () => ready++);
+    expect(ready).toBe(3);
+    expect(worker.posted).toHaveLength(2);
+    expect(pendingLayout(docA)).toBeUndefined();
+    expect(computeLayout(docA)).toEqual(expectedA);
+  });
+
+  it('evicts the least-recently-used plan beyond LAYOUT_CACHE_LIMIT and promotes cache hits to MRU', () => {
+    const docs = Array.from({ length: LAYOUT_CACHE_LIMIT + 1 }, (_, i) =>
+      searched(`node lru_cap_${i} "N${i}"`),
+    );
+    const worker = new FakeWorker(false);
+    const planner = new ZonePlanner(() => worker);
+    const answerWith = (tag: number) => {
+      const req = worker.posted.at(-1);
+      if (!req) throw new Error('nothing posted');
+      worker.answered = worker.posted.length;
+      worker.onmessage?.({
+        data: {
+          key: req.key,
+          layout: {
+            nodes: { [`n${tag}`]: { x: tag, y: 0, width: 10, height: 10 } },
+            groups: {},
+          },
+        },
+      });
+    };
+
+    // Fill cache to capacity: [0, 1, ..., LAYOUT_CACHE_LIMIT - 1].
+    for (let i = 0; i < LAYOUT_CACHE_LIMIT; i++) {
+      let ready = 0;
+      planner.whenPlanned(docs[i] as DavDocument, () => ready++);
+      answerWith(i);
+      expect(ready).toBe(1);
+    }
+    expect(worker.posted).toHaveLength(LAYOUT_CACHE_LIMIT);
+
+    // Touch docs[0] to promote it to MRU: order becomes [1, 2, ..., 7, 0].
+    let ready = 0;
+    planner.whenPlanned(docs[0] as DavDocument, () => ready++);
+    expect(ready).toBe(1);
+    expect(worker.posted).toHaveLength(LAYOUT_CACHE_LIMIT);
+
+    // Adding docs[8] evicts docs[1] (oldest), keeping docs[0].
+    planner.whenPlanned(docs[LAYOUT_CACHE_LIMIT] as DavDocument, () => ready++);
+    expect(worker.posted).toHaveLength(LAYOUT_CACHE_LIMIT + 1);
+    answerWith(LAYOUT_CACHE_LIMIT);
+    expect(ready).toBe(2);
+
+    // docs[0] still hits LRU synchronously.
+    planner.whenPlanned(docs[0] as DavDocument, () => ready++);
+    expect(ready).toBe(3);
+    expect(worker.posted).toHaveLength(LAYOUT_CACHE_LIMIT + 1);
+
+    // docs[1] was evicted and requires a new worker search.
+    planner.whenPlanned(docs[1] as DavDocument, () => ready++);
+    expect(ready).toBe(3);
+    expect(worker.posted).toHaveLength(LAYOUT_CACHE_LIMIT + 2);
+  });
+
+  it('cancels an in-flight search cleanly when a subsequent request hits the LRU cache', () => {
+    const docA = searched('node lru_cancel_a "A"');
+    const docB = searched('node lru_cancel_b "B"');
+    const docC = searched('node lru_cancel_c "C"');
+    const { planner, worker } = setup();
+    const called: string[] = [];
+
+    planner.whenPlanned(docA, () => called.push('A1'));
+    worker.answer();
+    planner.whenPlanned(docB, () => called.push('B'));
+    worker.answer();
+
+    // Start an uncached search for C, then switch back to cached A before C completes.
+    planner.whenPlanned(docC, () => called.push('C'));
+    expect(worker.posted).toHaveLength(3);
+    planner.whenPlanned(docA, () => called.push('A2'));
+    expect(called).toEqual(['A1', 'B', 'A2']);
+    expect(pendingLayout(docA)).toBeUndefined();
+
+    // Stale worker completion for C must neither call back nor overwrite A.
+    worker.answer();
+    expect(called).toEqual(['A1', 'B', 'A2']);
+    expect(pendingLayout(docA)).toBeUndefined();
+  });
+
+  it('clears the LRU cache on dispose()', () => {
+    const docA = searched('node lru_disp_a "A"');
+    const docB = searched('node lru_disp_b "B"');
+    const freshA = computeLayout(docA);
+    adoptLayout('', undefined);
+
+    const { planner, worker } = setup();
+    let ready = 0;
+    planner.whenPlanned(docA, () => ready++);
+    const reqA = worker.posted[0];
+    if (!reqA) throw new Error('nothing posted');
+    const sentinelA: Layout = {
+      nodes: { __sentinel__: { x: 1, y: 1001, width: 10, height: 10 } },
+      groups: {},
+    };
+    worker.answered = 1;
+    worker.onmessage?.({ data: { key: reqA.key, layout: sentinelA } });
+    expect(ready).toBe(1);
+
+    // Move `known` to B so A exists only in ZonePlanner's LRU.
+    planner.whenPlanned(docB, () => ready++);
+    worker.answer();
+    expect(ready).toBe(2);
+
+    // Disposing clears the LRU; planning A afterwards must recompute instead of adopting sentinelA.
+    planner.dispose();
+    planner.whenPlanned(docA, () => ready++);
+    expect(ready).toBe(3);
+    expect(computeLayout(docA)).toEqual(freshA);
+  });
+
   it('zoneSearch.worker entrypoint computes and posts placement matching computeLayout', async () => {
     const doc = searched('node worker_entry "W"');
     const expected = computeLayout(doc);
@@ -285,8 +428,38 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it('uses a diagram with >= 50 links between zones', () => {
-    expect(pendingLayout(large())?.links).toBeGreaterThanOrEqual(50);
+  it('uses a diagram with >= SETTLE_FROM_LINKS links between zones', () => {
+    expect(pendingLayout(large())?.links).toBeGreaterThanOrEqual(SETTLE_FROM_LINKS);
+  });
+
+  it('cancels a pending settling timer when a subsequent request hits the LRU cache', () => {
+    const docA = large('node lru_settle_a');
+    const docB = large('node lru_settle_b');
+    const docC = large('node lru_settle_c');
+    const { planner, workers } = setupLarge(false);
+    const answerWithLayout = () => {
+      const worker = workers.at(-1);
+      const req = worker?.posted.at(-1);
+      if (!worker || !req) throw new Error('nothing posted');
+      worker.answered = worker.posted.length;
+      worker.onmessage?.({ data: { key: req.key, layout: { nodes: {}, groups: {} } } });
+    };
+
+    const called: string[] = [];
+    planner.whenPlanned(docA, () => called.push('A1'), true);
+    answerWithLayout();
+    planner.whenPlanned(docB, () => called.push('B'), true);
+    answerWithLayout();
+
+    // Non-urgent large edit C schedules a settling timer; returning to cached A cancels it.
+    planner.whenPlanned(docC, () => called.push('C'), false);
+    expect(vi.getTimerCount()).toBe(1);
+
+    planner.whenPlanned(docA, () => called.push('A2'), false);
+    expect(called).toEqual(['A1', 'B', 'A2']);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(SETTLE_MS);
+    expect(workers[0]?.posted).toHaveLength(2);
   });
 
   it('runs a large diagram in a single worker and matches computeLayout', () => {
