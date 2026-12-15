@@ -1,7 +1,7 @@
 import { type ElementSource, findAtOffset, hasFatalError, parse, type SourceMap } from '../dsl';
 import { computeLayout, type Layout, provisionalLayout, type Rect } from '../layout';
 import type { DavDocument } from '../model/types';
-import { countLinks, SETTLE_FROM_LINKS, type ZonePlanner } from './zonePlanner';
+import type { ZonePlanner } from './zonePlanner';
 
 /** A text that can be drawn, with what was worked out from it. */
 export interface ValidState {
@@ -209,12 +209,7 @@ export class DocumentSession {
     this.#awaitingLayout = true;
     // A node renamed or a line made dashed can move nodes, but the layout the diagram had still
     // places all of it: the text is drawn on that at once, and again only if its own differs.
-    // On large diagrams (`>= SETTLE_FROM_LINKS` links), skip the provisional redraw so typing does
-    // not stall the main thread with re-routing and SVG rebuilds before the layout settles.
-    const early =
-      countLinks(parsed.document) < SETTLE_FROM_LINKS
-        ? provisionalLayout(parsed.document)
-        : undefined;
+    const early = provisionalLayout(parsed.document);
     if (early) draw(early, true);
     // With no diagram of this document on screen yet, the preview is empty until this one is.
     this.#planner.whenPlanned(

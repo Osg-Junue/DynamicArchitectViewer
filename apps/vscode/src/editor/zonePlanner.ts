@@ -6,7 +6,6 @@ import {
   pendingLayout,
   planLayout,
 } from '../layout';
-import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
 import { type RoutedAhead, seedRoutedAhead } from '../scene/rails';
 import type { ZoneSearchRequest, ZoneSearchResult } from './zoneSearch.worker';
@@ -24,10 +23,6 @@ export const SETTLE_FROM_LINKS = 50;
 /** How many completed layouts each planner keeps so switching back skips worker and routing. */
 export const LAYOUT_CACHE_LIMIT = 8;
 
-/** Counts synthesized overview links, matching `pendingLayout`'s `links` threshold metric. */
-export function countLinks(doc: Pick<DavDocument, 'steps'>): number {
-  return synthesizedConnections(doc).length;
-}
 /** How long the text has to stay as it is before a large non-urgent search starts, while a diagram is shown. */
 export const SETTLE_MS = 200;
 /**

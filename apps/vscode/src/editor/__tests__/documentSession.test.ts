@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasFatalError, parse } from '../../dsl';
-import { adoptLayout, planLayout, provisionalLayout } from '../../layout';
+import { adoptLayout, planLayout } from '../../layout';
 import { DocumentSession, type SessionView } from '../documentSession';
-import { countLinks, SETTLE_FROM_LINKS, SETTLE_MS, ZonePlanner } from '../zonePlanner';
+import { SETTLE_MS, ZonePlanner } from '../zonePlanner';
 import { FakeWorker } from './fakeWorker';
 import { largeDiagram } from './largeDiagram';
 
@@ -357,75 +357,6 @@ describe('DocumentSession', () => {
 
       workers[1]?.answer();
       expect(told).toEqual(['show 41 nodes']);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('skips provisional draw at >= SETTLE_FROM_LINKS links while keeping it below the threshold', () => {
-    vi.useFakeTimers();
-    try {
-      const makeDiagramWithLinks = (links: number): string => {
-        const lines = ['dav 1'];
-        for (let i = 0; i < 11; i++) lines.push(`node n${i} "N${i}"`);
-        lines.push('step "Flow" {');
-        let added = 0;
-        for (let i = 0; i < 11 && added < links; i++) {
-          for (let j = i + 1; j < 11 && added < links; j++) {
-            lines.push(`  static n${i} --> n${j}`);
-            added++;
-          }
-        }
-        lines.push('}');
-        return `${lines.join('\n')}\n`;
-      };
-
-      const runBoundaryCase = (links: number) => {
-        adoptLayout('', undefined);
-        const worker = new FakeWorker(false);
-        const told: string[] = [];
-        const session = new DocumentSession(new ZonePlanner(() => worker), {
-          switched: () => {},
-          textChanged: (_dsl, fatal) => told.push(`text ${fatal ? 'fatal' : 'ok'}`),
-          show: (valid) => told.push(`show ${valid.document.nodes.length} nodes`),
-          cursorAt: () => {},
-        });
-        const answerWithStub = () => {
-          const req = worker.posted.at(-1);
-          if (!req) throw new Error('nothing posted');
-          worker.answered = worker.posted.length;
-          worker.onmessage?.({ data: { key: req.key, layout: { nodes: {}, groups: {} } } });
-        };
-
-        const base = makeDiagramWithLinks(links);
-        expect(countLinks(parse(base).document)).toBe(links);
-        session.docChanged({ dsl: base, uri: `file:///links-${links}.dav`, version: 1 });
-        answerWithStub();
-        told.length = 0;
-
-        const renamed = renameFirst(base, WIDER);
-        // Confirm provisionalLayout itself would return a layout if not gated by A1.
-        expect(provisionalLayout(parse(renamed).document)).toBeDefined();
-        session.docChanged({ dsl: renamed, uri: `file:///links-${links}.dav`, version: 2 });
-        return { session, worker, told, base, renamed, answerWithStub };
-      };
-
-      // Below threshold (49 links): draws provisionally right away.
-      const below = runBoundaryCase(SETTLE_FROM_LINKS - 1);
-      expect(below.told).toEqual(['text ok', 'show 11 nodes']);
-      expect(below.session.valid.dsl).toBe(below.renamed);
-      expect(below.worker.posted).toHaveLength(2);
-
-      // At threshold (50 links): skips provisional draw and waits for settle + worker.
-      const atThreshold = runBoundaryCase(SETTLE_FROM_LINKS);
-      expect(atThreshold.told).toEqual(['text ok']);
-      expect(atThreshold.session.valid.dsl).toBe(atThreshold.base);
-      expect(atThreshold.worker.posted).toHaveLength(1);
-      vi.advanceTimersByTime(SETTLE_MS);
-      expect(atThreshold.worker.posted).toHaveLength(2);
-      atThreshold.answerWithStub();
-      expect(atThreshold.told).toEqual(['text ok', 'show 11 nodes']);
-      expect(atThreshold.session.valid.dsl).toBe(atThreshold.renamed);
     } finally {
       vi.useRealTimers();
     }
