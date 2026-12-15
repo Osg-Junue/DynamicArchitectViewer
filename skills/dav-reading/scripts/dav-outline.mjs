@@ -167,7 +167,7 @@ function E(e, t) {
 	}
 	return n[t.length] ?? 0;
 }
-// ../../../prc/node_modules/@lezer/common/dist/index.js
+// ../../node_modules/@lezer/common/dist/index.js
 var D = 1024, O = 0, k = class {
 	constructor(e, t) {
 		this.from = e, this.to = t;
@@ -1012,7 +1012,7 @@ var pe = class {
 	}
 };
 new A({ perNode: !0 });
-// ../../../prc/node_modules/@lezer/lr/dist/index.js
+// ../../node_modules/@lezer/lr/dist/index.js
 var he = class e {
 	constructor(e, t, n, r, i, a, o, s, c, l = 0, u) {
 		this.p = e, this.stack = t, this.state = n, this.reducePos = r, this.pos = i, this.score = a, this.buffer = o, this.bufferBase = s, this.curContext = c, this.lookAhead = l, this.parent = u;
