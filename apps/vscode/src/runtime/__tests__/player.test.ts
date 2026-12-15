@@ -749,4 +749,115 @@ step "S2" {
       player.destroy();
     }
   });
+
+  it('frames immediately on initial mount without starting smooth easing or RAF, while keeping smooth glide on step transitions', () => {
+    const staticDsl = `title "Static Mount"
+node a "A"
+node b "B"
+step "Static" {
+  static a --> b : "Link"
+}
+`;
+    const rafStatic = vi.fn(() => 1);
+    (globalThis as Record<string, unknown>).requestAnimationFrame = rafStatic;
+    const mountedStatic = mountPlayer(staticDsl);
+    try {
+      const world = mountedStatic.player.getWorldElement() as unknown as FakeElement;
+      expect(world.getAttribute('transform')).toMatch(/^translate\(.+\) scale\(.+\)$/);
+      // No animated phases and no initial smooth camera easing -> no RAF scheduled at all.
+      expect(rafStatic).not.toHaveBeenCalled();
+    } finally {
+      mountedStatic.player.destroy();
+    }
+
+    // Animated step: initial mount still frames synchronously before RAF runs and does not ease.
+    const frames: Array<(now: number) => void> = [];
+    const transformsWhenRafScheduled: Array<string | null> = [];
+    const container = new FakeElement('div');
+    (globalThis as Record<string, unknown>).requestAnimationFrame = (cb: (now: number) => void) => {
+      transformsWhenRafScheduled.push(
+        container.querySelector('.dav-world')?.getAttribute('transform') ?? null,
+      );
+      return frames.push(cb);
+    };
+    const player = new Player(container as unknown as HTMLElement, makeData(ROW));
+    try {
+      const world = player.getWorldElement() as unknown as FakeElement;
+      const initialTransform = world.getAttribute('transform');
+      expect(initialTransform).toMatch(/^translate\(.+\) scale\(.+\)$/);
+      // Instant framing ran before #ensureLoop scheduled the packet RAF.
+      expect(transformsWhenRafScheduled).toEqual([initialTransform]);
+      // Advancing a frame does not move the camera (no initial easing in progress).
+      const now = performance.now() + 100;
+      frames.shift()?.(now);
+      expect(world.getAttribute('transform')).toBe(initialTransform);
+
+      // Step transitions preserve smooth camera easing across frames.
+      player.next();
+      expect(world.getAttribute('transform')).toBe(initialTransform);
+      frames.shift()?.(now + 100);
+      expect(world.getAttribute('transform')).not.toBe(initialTransform);
+    } finally {
+      player.destroy();
+    }
+  });
+
+  it('populates step description text before the first getBoundingClientRect() measurement on mount', () => {
+    const dsl = `title "Mount Order"
+node a "A"
+node b "B"
+step "First" {
+  desc "Initial step description rendered before viewport measurement"
+  static a --> b : "Link"
+}
+`;
+    const container = new FakeElement('div');
+    const seenDescriptions: Array<string | null> = [];
+    const rectSpy = vi
+      .spyOn(FakeElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => {
+        seenDescriptions.push(container.querySelector('.dav-step-desc')?.textContent ?? null);
+        return { left: 0, top: 0, width: 960, height: 600 };
+      });
+    const player = new Player(container as unknown as HTMLElement, makeData(dsl));
+    try {
+      expect(seenDescriptions.length).toBeGreaterThan(0);
+      expect(seenDescriptions[0]).toBe(
+        'Initial step description rendered before viewport measurement',
+      );
+    } finally {
+      rectSpy.mockRestore();
+      player.destroy();
+    }
+  });
+
+  it('updates step progress using refreshed phaseDurations when update() preserves phase', () => {
+    const twoPhase = `title "Progress"
+node a "A"
+node b "B"
+node c "C"
+step "Flow" {
+  animate a --> b : "One"
+  animate b --> c : "Two"
+}
+`;
+    const { player, container } = mountPlayer(twoPhase);
+    try {
+      player.selectPhase(1);
+
+      player.toggleLabels();
+      const [l0 = 0, l1 = 0] = player.getView().phaseDurations;
+      expect(container.querySelector('.dav-tick-fill')?.style.transform).toBe(
+        `scaleX(${(l0 / (l0 + l1)).toFixed(3)})`,
+      );
+
+      player.update(makeData(twoPhase.replace('"Two"', '"Two Updated"')));
+      const [u0 = 0, u1 = 0] = player.getView().phaseDurations;
+      expect(container.querySelector('.dav-tick-fill')?.style.transform).toBe(
+        `scaleX(${(u0 / (u0 + u1)).toFixed(3)})`,
+      );
+    } finally {
+      player.destroy();
+    }
+  });
 });

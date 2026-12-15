@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hasFatalError, parse } from '../../dsl';
-import { adoptLayout, planLayout } from '../../layout';
+import { adoptLayout, planLayout, provisionalLayout } from '../../layout';
 import { DocumentSession, type SessionView } from '../documentSession';
-import { SETTLE_MS, ZonePlanner } from '../zonePlanner';
+import { countLinks, SETTLE_FROM_LINKS, SETTLE_MS, ZonePlanner } from '../zonePlanner';
 import { FakeWorker } from './fakeWorker';
 import { largeDiagram } from './largeDiagram';
 
@@ -360,5 +360,171 @@ describe('DocumentSession', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('skips provisional draw at >= SETTLE_FROM_LINKS links while keeping it below the threshold', () => {
+    vi.useFakeTimers();
+    try {
+      const makeDiagramWithLinks = (links: number): string => {
+        const lines = ['dav 1'];
+        for (let i = 0; i < 11; i++) lines.push(`node n${i} "N${i}"`);
+        lines.push('step "Flow" {');
+        let added = 0;
+        for (let i = 0; i < 11 && added < links; i++) {
+          for (let j = i + 1; j < 11 && added < links; j++) {
+            lines.push(`  static n${i} --> n${j}`);
+            added++;
+          }
+        }
+        lines.push('}');
+        return `${lines.join('\n')}\n`;
+      };
+
+      const runBoundaryCase = (links: number) => {
+        adoptLayout('', undefined);
+        const worker = new FakeWorker(false);
+        const told: string[] = [];
+        const session = new DocumentSession(new ZonePlanner(() => worker), {
+          switched: () => {},
+          textChanged: (_dsl, fatal) => told.push(`text ${fatal ? 'fatal' : 'ok'}`),
+          show: (valid) => told.push(`show ${valid.document.nodes.length} nodes`),
+          cursorAt: () => {},
+        });
+        const answerWithStub = () => {
+          const req = worker.posted.at(-1);
+          if (!req) throw new Error('nothing posted');
+          worker.answered = worker.posted.length;
+          worker.onmessage?.({ data: { key: req.key, layout: { nodes: {}, groups: {} } } });
+        };
+
+        const base = makeDiagramWithLinks(links);
+        expect(countLinks(parse(base).document)).toBe(links);
+        session.docChanged({ dsl: base, uri: `file:///links-${links}.dav`, version: 1 });
+        answerWithStub();
+        told.length = 0;
+
+        const renamed = renameFirst(base, WIDER);
+        // Confirm provisionalLayout itself would return a layout if not gated by A1.
+        expect(provisionalLayout(parse(renamed).document)).toBeDefined();
+        session.docChanged({ dsl: renamed, uri: `file:///links-${links}.dav`, version: 2 });
+        return { session, worker, told, base, renamed, answerWithStub };
+      };
+
+      // Below threshold (49 links): draws provisionally right away.
+      const below = runBoundaryCase(SETTLE_FROM_LINKS - 1);
+      expect(below.told).toEqual(['text ok', 'show 11 nodes']);
+      expect(below.session.valid.dsl).toBe(below.renamed);
+      expect(below.worker.posted).toHaveLength(2);
+
+      // At threshold (50 links): skips provisional draw and waits for settle + worker.
+      const atThreshold = runBoundaryCase(SETTLE_FROM_LINKS);
+      expect(atThreshold.told).toEqual(['text ok']);
+      expect(atThreshold.session.valid.dsl).toBe(atThreshold.base);
+      expect(atThreshold.worker.posted).toHaveLength(1);
+      vi.advanceTimersByTime(SETTLE_MS);
+      expect(atThreshold.worker.posted).toHaveLength(2);
+      atThreshold.answerWithStub();
+      expect(atThreshold.told).toEqual(['text ok', 'show 11 nodes']);
+      expect(atThreshold.session.valid.dsl).toBe(atThreshold.renamed);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips view.show() on comment and whitespace edits while refreshing sourceMap for cursor highlights', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///a.dav', version: 1 });
+    worker.answer();
+    told.length = 0;
+
+    const leading = '// architecture notes\n\n  // spacing\n';
+    const commented = `${leading}${SEARCHED}`;
+    session.docChanged({ dsl: commented, uri: 'file:///a.dav', version: 2 });
+
+    expect(told).toEqual(['text ok']);
+    expect(worker.posted).toHaveLength(1);
+    expect(session.valid.dsl).toBe(commented);
+
+    // Cursor highlight and double-click source lookup must use the refreshed offsets.
+    const stepOffset = commented.indexOf('step "Reserve stock"') + 8;
+    session.cursorMoved(stepOffset);
+    expect(told).toEqual(['text ok', 'cursor null step 1']);
+
+    const firstNode = session.valid.document.nodes[0];
+    expect(firstNode).toBeDefined();
+    if (!firstNode) return;
+    const span = session.sourceOf(firstNode.id);
+    expect(span).toBeDefined();
+    expect(span?.from).toBeGreaterThanOrEqual(leading.length);
+  });
+
+  it('cancels an in-flight structural search on undo back to the shown document and prevents stale overwrite', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///a.dav', version: 1 });
+    worker.answer();
+    told.length = 0;
+
+    // Structural edit B starts a worker while valid still holds A.
+    const structuralB = `${SEARCHED}\nnode audit "Audit log"\n`;
+    session.docChanged({ dsl: structuralB, uri: 'file:///a.dav', version: 2 });
+    expect(told).toEqual(['text ok']);
+    expect(worker.posted).toHaveLength(2);
+    expect(session.valid.dsl).toBe(SEARCHED);
+
+    // Cursor moved inside pending B is held (must not apply stale B offsets to A).
+    session.cursorMoved(structuralB.indexOf('node audit') + 5);
+    expect(told).toEqual(['text ok']);
+
+    // Undo back to semantically identical A before worker B finishes.
+    const restoredA = `// restored\n${SEARCHED}`;
+    session.docChanged({ dsl: restoredA, uri: 'file:///a.dav', version: 3 });
+    expect(told).toEqual(['text ok', 'text ok']);
+    expect(session.valid.dsl).toBe(restoredA);
+
+    // Stale worker B finishes: must neither redraw nor overwrite A.
+    worker.answer();
+    expect(told).toEqual(['text ok', 'text ok']);
+    expect(session.valid.dsl).toBe(restoredA);
+    expect(session.valid.document.nodes).toHaveLength(9);
+
+    // #awaitingLayout was cleared: cursor moves and whenDrawn work immediately.
+    session.cursorMoved(restoredA.indexOf('step "Reserve stock"') + 8);
+    expect(told).toEqual(['text ok', 'text ok', 'cursor null step 1']);
+    let drawnCalled = 0;
+    session.whenDrawn(() => drawnCalled++);
+    expect(drawnCalled).toBe(1);
+  });
+
+  it('keeps comment edits intact when a provisional layout search finishes with a new layout', () => {
+    const { session, worker, told } = setup();
+    session.docChanged({ dsl: SEARCHED, uri: 'file:///a.dav', version: 1 });
+    worker.answer();
+    told.length = 0;
+
+    const renamed = renameFirst(SEARCHED, WIDER);
+    session.docChanged({ dsl: renamed, uri: 'file:///a.dav', version: 2 });
+    expect(told).toEqual(['text ok', 'show 9 nodes']);
+    expect(worker.posted).toHaveLength(2);
+
+    // Comment edit while the renamed diagram's search is still in-flight.
+    const renamedCommented = `// note\n${renamed}`;
+    session.docChanged({ dsl: renamedCommented, uri: 'file:///a.dav', version: 3 });
+    expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok']);
+    expect(session.valid.dsl).toBe(renamedCommented);
+
+    // Worker completes with a shifted layout: must draw it while keeping the commented DSL/sourceMap.
+    const request = worker.posted.at(-1);
+    if (!request) throw new Error('nothing posted');
+    const own = planLayout(request.doc);
+    const [id, rect] = Object.entries(own.nodes)[0] ?? [];
+    if (!id || !rect) throw new Error('no node');
+    own.nodes[id] = { ...rect, y: rect.y + 1000 };
+    worker.onmessage?.({ data: { key: request.key, layout: own } });
+
+    expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok', 'show 9 nodes']);
+    expect(session.valid.dsl).toBe(renamedCommented);
+    expect(session.valid.layout).toEqual(own);
+    session.cursorMoved(renamedCommented.indexOf('step "Reserve stock"') + 8);
+    expect(told.at(-1)).toBe('cursor null step 1');
   });
 });

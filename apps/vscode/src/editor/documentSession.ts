@@ -1,12 +1,13 @@
 import { type ElementSource, findAtOffset, hasFatalError, parse, type SourceMap } from '../dsl';
 import { computeLayout, type Layout, provisionalLayout, type Rect } from '../layout';
 import type { DavDocument } from '../model/types';
-import type { ZonePlanner } from './zonePlanner';
+import { countLinks, SETTLE_FROM_LINKS, type ZonePlanner } from './zonePlanner';
 
 /** A text that can be drawn, with what was worked out from it. */
 export interface ValidState {
   dsl: string;
   document: DavDocument;
+  docJson: string;
   layout: Layout;
   sourceMap: SourceMap;
 }
@@ -37,6 +38,7 @@ function emptyState(): ValidState {
     empty = {
       dsl: '',
       document: parsed.document,
+      docJson: JSON.stringify(parsed.document),
       layout: computeLayout(parsed.document),
       sourceMap: parsed.sourceMap,
     };
@@ -64,6 +66,7 @@ export class DocumentSession {
   #dsl = '';
   #valid: ValidState | null = null;
   #awaitingLayout = false;
+  #provisional = false;
   #heldCursorOffset: number | null = null;
   /** What waits for the first diagram of this document (`whenDrawn`). */
   #heldUntilDrawn: (() => void) | null = null;
@@ -103,6 +106,7 @@ export class DocumentSession {
       this.#uri = uri;
       this.#planner.cancel();
       this.#awaitingLayout = false;
+      this.#provisional = false;
       this.#heldCursorOffset = null;
       this.#heldUntilDrawn = null;
       this.#valid = null;
@@ -159,9 +163,37 @@ export class DocumentSession {
       this.#view.show(this.valid);
       return;
     }
-    const draw = (layout: Layout) => {
+    const docJson = JSON.stringify(parsed.document);
+    if (
+      this.#valid &&
+      !(this.#provisional && this.#awaitingLayout) &&
+      docJson === this.#valid.docJson
+    ) {
+      this.#valid = { ...this.#valid, dsl, sourceMap: parsed.sourceMap };
+      if (this.#awaitingLayout) {
+        // Cancel any in-flight search for a superseded edit so a stale answer cannot overwrite this diagram.
+        this.#planner.cancel();
+        this.#awaitingLayout = false;
+        // A held offset belonged to the superseded pending text, not this one.
+        this.#heldCursorOffset = null;
+        const held = this.#heldUntilDrawn;
+        this.#heldUntilDrawn = null;
+        held?.();
+      }
+      return;
+    }
+    const draw = (layout: Layout, provisional = false) => {
       this.#awaitingLayout = false;
-      this.#valid = { dsl, document: parsed.document, layout, sourceMap: parsed.sourceMap };
+      this.#provisional = provisional;
+      // Preserve newer text/sourceMap if a semantic no-op edit arrived while a provisional draw's search ran.
+      const latest = this.#valid?.docJson === docJson ? this.#valid : null;
+      this.#valid = {
+        dsl: latest ? latest.dsl : dsl,
+        document: parsed.document,
+        docJson,
+        layout,
+        sourceMap: latest ? latest.sourceMap : parsed.sourceMap,
+      };
       this.#view.show(this.#valid);
       if (this.#heldCursorOffset !== null) {
         const offset = this.#heldCursorOffset;
@@ -177,14 +209,20 @@ export class DocumentSession {
     this.#awaitingLayout = true;
     // A node renamed or a line made dashed can move nodes, but the layout the diagram had still
     // places all of it: the text is drawn on that at once, and again only if its own differs.
-    const early = provisionalLayout(parsed.document);
-    if (early) draw(early);
+    // On large diagrams (`>= SETTLE_FROM_LINKS` links), skip the provisional redraw so typing does
+    // not stall the main thread with re-routing and SVG rebuilds before the layout settles.
+    const early =
+      countLinks(parsed.document) < SETTLE_FROM_LINKS
+        ? provisionalLayout(parsed.document)
+        : undefined;
+    if (early) draw(early, true);
     // With no diagram of this document on screen yet, the preview is empty until this one is.
     this.#planner.whenPlanned(
       parsed.document,
       () => {
+        this.#provisional = false;
         const layout = computeLayout(parsed.document);
-        if (!early || !sameLayout(early, layout)) draw(layout);
+        if (!early || !sameLayout(early, layout)) draw(layout, false);
       },
       this.#valid === null,
     );

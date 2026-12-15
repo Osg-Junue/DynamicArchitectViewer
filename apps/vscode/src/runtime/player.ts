@@ -272,8 +272,7 @@ export class Player {
     this.#renderChrome();
     this.#updateMotionButton();
     setButtonPressed(this.#controls.labelsBtn, this.#showLabels);
-    this.#applyView(this.#view);
-    this.#frameStep(false);
+    this.#applyView(this.#view, {}, false);
   }
 
   /** Replaces the diagram (e.g. after an edit) while keeping the current step if possible. */
@@ -566,7 +565,7 @@ export class Player {
     this.#applyView(this.#resolveStep(index), opts);
   }
 
-  #applyView(view: ResolvedView, opts: { keepPhase?: boolean } = {}): void {
+  #applyView(view: ResolvedView, opts: { keepPhase?: boolean } = {}, smooth = true): void {
     this.#view = view;
     this.#stepIndex = view.stepIndex;
     // A step shown after a pause is shown as on opening, its first phase repeating: what was
@@ -583,6 +582,7 @@ export class Player {
       this.#sceneLayer.append(drawn.scene);
     }
     this.#targets = drawn.targets;
+    this.#updateDock();
     this.#updateCameraOverlays();
     this.#minimap.showStep(this.#view);
     if (!opts.keepPhase) this.#holdFrame = false;
@@ -592,12 +592,13 @@ export class Player {
       this.#pinned = false;
     }
     this.#pace(0);
+    // Keep after #pace(0): keepPhase: true during update() relies on updated phaseDurations.
+    this.#updateStepProgress();
     const framing = !opts.keepPhase && !this.#followAnim && !this.#userMoved;
     this.#framing = framing;
     this.#renderPackets();
     this.#framing = false;
-    this.#updateDock();
-    if (framing) this.#frameStep(true);
+    if (framing) this.#frameStep(smooth);
     this.#ensureLoop();
   }
 
@@ -726,7 +727,6 @@ export class Player {
       index === null ? 'overview' : String(index),
     );
     this.#dock.showStep(this.#view, this.#data.document.steps.length);
-    this.#updateStepProgress();
     this.#updatePlayButton();
   }
 
