@@ -9,7 +9,6 @@ import { SAMPLE_TEMPLATES } from '../../samples';
 import { anchorsOf, carriedText, REPOSITORY_URL } from '../carriedDocs';
 import { crossingsByZone, layoutReport, NOTE_CODES } from '../layoutReport';
 import { HINT_CODES, reviewDetail } from '../review';
-import { specificationForSkill, withSpecification } from '../specificationText';
 
 const ROOT = resolve(__dirname, '../../../../..');
 const WRITING = join(ROOT, 'skills/dav-diagrams');
@@ -177,14 +176,14 @@ describe('crossings by zone', () => {
 });
 
 describe('dav-diagrams/SKILL.md', () => {
-  it('carries the rules of the specification as they are, not retold', () => {
-    // docs/reference/specification.md is checked against the language; SKILL.md is its copy.
-    const specification = readFileSync(join(ROOT, 'docs/reference/specification.md'), 'utf8');
-    const carried = readdirSync(join(WRITING, 'references'));
-    const rules = specificationForSkill(specification, carried);
-    expect(withSpecification(skill, rules)).toBe(skill);
-    expect(rules).toContain('Keywords are lowercase and reserved');
-    expect(rules).not.toMatch(/^`{3,4}dav$/m);
+  it('has the agent read the specification it carries, and does not retell it', () => {
+    // docs/reference/specification.md is checked against the language; the skill carries a copy.
+    const workflow = /\n## Workflow\n[\s\S]*?(?=\n## )/.exec(skill)?.[0] ?? '';
+    expect(workflow).toContain('](references/specification.md)');
+    expect(readFileSync(join(WRITING, 'references/specification.md'), 'utf8')).toContain(
+      'Keywords are lowercase and reserved',
+    );
+    expect(skill).not.toMatch(/^#+ (Lexical structure|Grammar|Diagnostics)$/m);
   });
 
   it('has only examples that compile cleanly and are as detailed as it asks for', () => {
