@@ -60,7 +60,7 @@ function renderSkill(ctx: DocContext): Node[] {
     html(
       'div',
       { class: 'doc-commands', 'data-testid': 'doc-skill-commands' },
-      commandLine(t, 'claude plugin marketplace add Osg-Junue/DynamicArchitectViewer'),
+      commandLine(t, 'claude plugin marketplace add Osg-Junue/DynamicArchitectViewer#main'),
       commandLine(t, 'claude plugin install dynamic-architect-viewer@osg-junue'),
     ),
     h2(t('その他のエージェント', 'Other agents')),
@@ -73,9 +73,18 @@ function renderSkill(ctx: DocContext): Node[] {
     html(
       'div',
       { class: 'doc-commands' },
-      commandLine(t, 'npx skills add Osg-Junue/DynamicArchitectViewer --skill dav-diagrams'),
-      commandLine(t, 'npx skills add Osg-Junue/DynamicArchitectViewer --skill dav-reading'),
-      commandLine(t, 'npx skills add Osg-Junue/DynamicArchitectViewer --skill dav-cli'),
+      commandLine(
+        t,
+        'npx skills add https://github.com/Osg-Junue/DynamicArchitectViewer/tree/main/skills/dav-diagrams',
+      ),
+      commandLine(
+        t,
+        'npx skills add https://github.com/Osg-Junue/DynamicArchitectViewer/tree/main/skills/dav-reading',
+      ),
+      commandLine(
+        t,
+        'npx skills add https://github.com/Osg-Junue/DynamicArchitectViewer/tree/main/skills/dav-cli',
+      ),
     ),
     h2(t('使い方', 'Using it')),
     p(
