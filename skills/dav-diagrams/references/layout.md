@@ -45,7 +45,7 @@ step "Charge the card" {
 }
 ```
 
-![Customer, Web shop, Order API and Orders in one row from left to right; Payments below Orders, reached from Order API by a line that turns right](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/first-look.svg)
+*Figure: Customer, Web shop, Order API and Orders in one row from left to right; Payments below Orders, reached from Order API by a line that turns right*
 
 Nothing in the text says where a node goes. The steps say that the customer calls the web shop, which calls the order API, which writes the order and then charges the card. So the nodes stand in that order from left to right, each after the node that leads to it. Orders and Payments both follow the order API: they stand at the same place in the flow, one above the other in one column. The overview has no labels on its lines; the labels show in the steps that play them.
 
@@ -70,7 +70,7 @@ step "Order placed" {
 }
 ```
 
-![Order service, then the topic, then a column of Mailer, Stock and Points; the lines to Stock and Points leave the topic on one shared trunk](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/fan-out.svg)
+*Figure: Order service, then the topic, then a column of Mailer, Stock and Points; the lines to Stock and Points leave the topic on one shared trunk*
 
 ### Which way an arrow points
 
@@ -112,7 +112,7 @@ step "Submit" {
 
 | Submit written first | Report written first |
 | :---: | :---: |
-| ![Web app, Jobs and Worker from left to right; the line from Worker back to Web app runs over the top](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/loop-submit-first.svg) | ![Worker, Web app and Jobs from left to right; the line from Jobs back to Worker runs over the top](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/loop-report-first.svg) |
+| *Figure: Web app, Jobs and Worker from left to right; the line from Worker back to Web app runs over the top* | *Figure: Worker, Web app and Jobs from left to right; the line from Jobs back to Worker runs over the top* |
 
 All statements that join the same two ends are one line, so a request and its response close no loop. Where any of them is `animate`, the line counts as the first `animate` that joins the two; where all are `static`, as the first `static`. A two-way arrow that would close a loop counts the other way instead, as a line of the flow. A self-loop (`a --> a`) is no line of the flow: it sets no direction.
 
@@ -149,7 +149,7 @@ Written as `animate` ([source](https://github.com/Osg-Junue/DynamicArchitectView
 
 | Written as `static` | Written as `animate` |
 | :---: | :---: |
-| ![The order flow in one straight row, with Logs below it, reached by two dashed lines (drawn as dots) that join before its one arrowhead](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/logs-static.svg) | ![Logs in the row of the flow after Order API, and Orders pushed below it](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/logs-animate.svg) |
+| *Figure: The order flow in one straight row, with Logs below it, reached by two dashed lines (drawn as dots) that join before its one arrowhead* | *Figure: Logs in the row of the flow after Order API, and Orders pushed below it* |
 
 As `static`, the order flow stays one straight row, and the logs stand below it, in the column after Order API. As `animate`, the logs are a stage of the flow and take the place of the orders. Each picture shows what its file says.
 
@@ -185,7 +185,7 @@ step "Place an order" {
 }
 ```
 
-![The Cloud frame holds the VPC frame and Files; the VPC holds the public and private subnets side by side; the Gateway sits on the left border of the VPC, facing the Customer outside](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/zones.svg)
+*Figure: The Cloud frame holds the VPC frame and Files; the VPC holds the public and private subnets side by side; the Gateway sits on the left border of the VPC, facing the Customer outside*
 
 - **A node written `[mount: border]`** stands on the border of its group, on the side that gives the whole diagram the best layout: here the gateway faces the customer. You do not choose the side.
 - **A group can be an endpoint** of `static` or `animate`, for a connection of the whole group, such as its logs. The line ends on the group's border.
@@ -240,7 +240,7 @@ step "Pay" {
 }
 ```
 
-![Zone A above Zone C, frames of one size; in both, the public subnet stands above the private subnet, with Web, App and the database at the same places; Zone C has an empty place where Zone A has its NAT; the writes and charges from Zone C's app run round the right side up to Zone A](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/zones-alike.svg)
+*Figure: Zone A above Zone C, frames of one size; in both, the public subnet stands above the private subnet, with Web, App and the database at the same places; Zone C has an empty place where Zone A has its NAT; the writes and charges from Zone C's app run round the right side up to Zone A*
 
 What the picture then holds to:
 
@@ -258,7 +258,7 @@ group az_c "Zone C" [border: dashed] {
 
 draws each zone for its own lines:
 
-![Zone C on the left, lower down, its public and private subnets side by side; Zone A on the right, its public subnet above its private subnet](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/zones-apart.svg)
+*Figure: Zone C on the left, lower down, its public and private subnets side by side; Zone A on the right, its public subnet above its private subnet*
 
 A group or node shared by groups drawn alike (two or more of them have lines with it, and it feeds none of them, such as a bus or shared services) is no stage of the flow. The layout also tries it between two of those groups, and keeps that picture where the comparison of whole pictures takes it.
 
@@ -277,7 +277,7 @@ step "Charge the card" {
 
 | Before | With the one line more |
 | :---: | :---: |
-| ![Customer, Web shop, Order API and Orders in one row; Payments below Orders](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/first-look.svg) | ![All five nodes in one row: Customer, Web shop, Order API, Payments, Orders; a line from Order API runs over the top to Orders](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/one-more-line.svg) |
+| *Figure: Customer, Web shop, Order API and Orders in one row; Payments below Orders* | *Figure: All five nodes in one row: Customer, Web shop, Order API, Payments, Orders; a line from Order API runs over the top to Orders* |
 
 Payments now leads to Orders, so the orders move to the end of the row, after the payments, and the line from the API to the orders runs over the top.
 
@@ -324,7 +324,7 @@ step "Release" {
 }
 ```
 
-![Thirteen stages in two rows: Commit to Publish in the first, Staging to Monitor in the second; the line from Publish runs down and back to the start of the second row](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/long-pipeline.svg)
+*Figure: Thirteen stages in two rows: Commit to Publish in the first, Staging to Monitor in the second; the line from Publish runs down and back to the start of the second row*
 
 ## How the lines are drawn
 
@@ -358,7 +358,7 @@ step "Sign in" {
 }
 ```
 
-![Web and Mobile app in the Clients zone, Front door and Sign-in in the Edge zone; the two crossing lines stand well apart, one of them inside the Edge zone, like the two rails of a ladder; each target has one arrowhead](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/two-clients.svg)
+*Figure: Web and Mobile app in the Clients zone, Front door and Sign-in in the Edge zone; the two crossing lines stand well apart, one of them inside the Edge zone, like the two rails of a ladder; each target has one arrowhead*
 
 Lines never share a track where that would read as a connection that is not written.
 
@@ -391,7 +391,7 @@ step "Answers" {
 }
 ```
 
-![Five nodes in a row; two ways back run over the top, well apart: Bank to Gateway higher, Payments to Customer lower; where the higher one comes down to the Gateway it passes under the lower one, with a small gap](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/way-back-pair.svg)
+*Figure: Five nodes in a row; two ways back run over the top, well apart: Bank to Gateway higher, Payments to Customer lower; where the higher one comes down to the Gateway it passes under the lower one, with a small gap*
 
 - **Ends slid along a node.** Two lines that run into one side of a node, or leave it, a few units apart read as two hooks. Their ends slide a little along the side of the node, so that each arrowhead stands clear:
 
@@ -415,7 +415,7 @@ step "Shop" {
 }
 ```
 
-![Storefront and Mobile API on the left; Carts receives two arrowheads on its left side, one above the other, one from each; the trunk leaving Mobile API also starts below the middle of its node](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/arrowheads-apart.svg)
+*Figure: Storefront and Mobile API on the left; Carts receives two arrowheads on its left side, one above the other, one from each; the trunk leaving Mobile API also starts below the middle of its node*
 
 ### Crossing gaps
 
@@ -448,7 +448,7 @@ step "Retry" {
 }
 ```
 
-![Shop, then the Payment service frame holding Check and Charge, then Bank, in one row; the loop goes round the upper right corner of the frame with its label above it; each line has its label above its longest clear stretch](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/group-loop.svg)
+*Figure: Shop, then the Payment service frame holding Check and Charge, then Bank, in one row; the loop goes round the upper right corner of the frame with its label above it; each line has its label above its longest clear stretch*
 
 This picture is drawn with labels (`dav export --still --labels`): the overview shows none by default. A label takes the longest clear stretch of its line, clear of nodes, their names, zone names, other lines and other labels. Where no stretch is clear, it takes the place that covers least.
 
@@ -476,7 +476,7 @@ step "Failover" {
 }
 ```
 
-![An animation of two steps: the order goes to the primary database; then the primary is marked down, and the standby appears below it in its own place and takes the write; nothing else moves](https://github.com/Osg-Junue/DynamicArchitectViewer/raw/main/docs/layout/figures/standby.svg)
+*Figure: An animation of two steps: the order goes to the primary database; then the primary is marked down, and the standby appears below it in its own place and takes the write; nothing else moves*
 
 ## What the layout does not do
 
