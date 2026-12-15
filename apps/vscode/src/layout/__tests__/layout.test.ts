@@ -232,8 +232,8 @@ step "S" {
     ).toEqual([]);
   });
 
-  it('treats a one-way return to a terminal node in the initiating group as a return edge', () => {
-    const dsl = `
+  it('reads what comes back to the group it was asked from as a response only where it is written as one', () => {
+    const dsl = (result: string) => `
 group orch "Orchestrator" {
   node pipe "Pipeline" [icon: logic]
   node reg "Registry" [icon: storage]
@@ -247,18 +247,21 @@ group downstream "Downstream" {
 }
 step "Run" {
   animate pipe --> worker
-  animate worker --> reg
+  animate ${result}
   animate worker --> relay
   animate relay --> sink
 }
 `;
-    const { document } = layoutOf(dsl);
-    const lines = flowLines(document);
-    expect(lines.find((l) => l.from === 'worker' && l.to === 'reg')?.kind).toBe('return');
-    // A node with outgoing flow continues the forward chain rather than closing a group return.
-    expect(lines.find((l) => l.from === 'worker' && l.to === 'relay')?.kind).toBe('flow');
-    // Group-level return into a distinct sink node does not report a broken node loop.
-    expect(loopClosers(document)).toEqual([]);
+    // `-->` moves the work on, whichever group it leads to.
+    const work = layoutOf(dsl('worker --> reg')).document;
+    expect(flowLines(work)).toContainEqual({ from: 'worker', to: 'reg', kind: 'flow' });
+    expect(flowLines(work)).toContainEqual({ from: 'worker', to: 'relay', kind: 'flow' });
+    expect(loopClosers(work)).toEqual([]);
+    // `<--` is a response: the registry stands before the worker that fills it.
+    const answer = layoutOf(dsl('reg <-- worker')).document;
+    expect(flowLines(answer)).toContainEqual({ from: 'reg', to: 'worker', kind: 'response' });
+    expect(flowLines(answer)).toContainEqual({ from: 'worker', to: 'relay', kind: 'flow' });
+    expect(loopClosers(answer)).toEqual([]);
   });
 
   it('wraps groups around their (nested) members', () => {

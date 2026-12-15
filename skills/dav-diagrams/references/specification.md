@@ -35,7 +35,7 @@ A file is UTF-8 text. Lines end with `\n` or `\r\n`. A `\r` on its own does not 
 | Number | An optional `-`, digits, and optionally `.` and more digits. Read in attribute values only so that a number where another type is expected reports `invalid-attribute-value` |
 | String | Text between double quotes, which cannot hold a line feed: one in it is a `syntax-error`, though in a file with `\n` line endings one right after a `\` is an `invalid-escape` instead. The escapes are `\"`, `\\`, `\n` (a line break) and `\t` (a tab). A description and the text of code show a line break as one; in any other text, such as a label, a `sub`, a badge or the title of code, how it shows is not defined: leave it out of such texts. Any other sequence that starts with `\` reports `invalid-escape` and is kept as written. A string that is not read, such as the value of an attribute that is ignored, is not checked |
 | Code fence | Text between two runs of three backticks, ```` ``` ... ``` ````, on one line or over several. Its text is taken as written, without escapes, from just after the opening backticks: in ```` ```json ````, `json` is the first line of the code, not its language. The text cannot contain three backticks in a row, nor end with a backtick |
-| Arrow | `-->`, `..>`, `<->`, `<.>` |
+| Arrow | `-->`, `..>`, `<->`, `<.>`, `<--`, `<..` |
 | Hex color | `#` followed by letters and digits, such as `#ff0000`. It is read only so that it can be reported: no attribute takes it |
 | Punctuation | `{`, `}`, `[`, `]`, `,`, `:` |
 
@@ -70,7 +70,7 @@ Anything else is a `syntax-error`, or an `unexpected-eof` when the file ends bef
 - **The label of an `animate` or a `static` follows a colon.** `animate a --> b : "Label"` and `static a ..> b : "Label"`; without the `:`, the string is a syntax error. That of a `node` or a `group` takes none: `node a "Label"`, where `node a : "Label"` is a syntax error.
 - **A `code` string takes no title.** The title string is followed by a code fence: `code json "Title" "{ ... }"` is a syntax error, and its message says so.
 
-The grammar is looser than the language in a few places, so that a mistake gets a message of its own: a two-way arrow on a self-loop, or a number or a hex color as a value. The semantics below say which of these are errors.
+The grammar is looser than the language in a few places, so that a mistake gets a message of its own: a two-way arrow or a response arrow on a self-loop, or a number or a hex color as a value. The semantics below say which of these are errors.
 
 ## Semantics
 
@@ -182,8 +182,8 @@ Before step 1 comes the overview: the structural map of the system with nothing 
 - **Nodes and groups:** Every group and every node whose declared `visible` is `true` is shown with its declared attributes. Nodes with `visible: false` reserve their space in the layout so nothing moves when a step reveals them, and are omitted from the overview until a step shows them.
 - **Aggregated connections:** Overview lines are synthesized automatically from the `animate` and `static` statements across all steps whose both endpoints are visible in the overview.
   - All statements joining the same unordered pair of endpoints `{a, b}` (or self-loop `{a, a}`) collapse into a single rail.
-  - **Arrowheads:** If both directions between `a` and `b` appear (either as `a --> b` and `b --> a` across statements, or as `<->` / `<.>`), the overview rail carries arrowheads at both ends. Otherwise it carries an arrowhead only at the target.
-  - **Line style:** Solid if any `animate` or `static` on the pair uses a solid arrow (`-->` or `<->`); dashed if all use dashed arrows (`..>` or `<.>`).
+  - **Arrowheads:** If both directions between `a` and `b` appear (either as `a --> b` and `b --> a` across statements, a response `a <-- b` counting as `b --> a`, or as `<->` / `<.>`), the overview rail carries arrowheads at both ends. Otherwise it carries an arrowhead only at the target.
+  - **Line style:** Solid if any `animate` or `static` on the pair uses a solid arrow (`-->`, `<->` or `<--`); dashed if all use dashed arrows (`..>`, `<.>` or `<..`).
   - **Labels:** Overview rails carry no text labels by default; specific request, event, and relation names belong to each step. Still SVG exports can opt in (`--still --labels`), which displays each endpoint pair's first non-empty label across steps (checking `animate` before `static` within each step; on a single-step still `--still --step <n> --labels`, a step's `static` label takes precedence over its `animate` label on the same pair).
 
 ### `step`
@@ -245,6 +245,8 @@ A step emphasizes the nodes and groups named in its `focus`, the targets of its 
 | `..>` | Dashed | Goes from the first endpoint to the second |
 | `<->` | Solid | Goes to the second endpoint, rests there a moment, and comes back: about twice as long as a one-way packet on the same way |
 | `<.>` | Dashed | Goes to the second endpoint, rests there a moment, and comes back: about twice as long as a one-way packet on the same way |
+| `<--` | Solid | Goes from the second endpoint to the first: a response |
+| `<..` | Dashed | Goes from the second endpoint to the first: a response |
 
 | Attribute | Type | Default | Effect |
 | :--- | :--- | :--- | :--- |
@@ -255,8 +257,9 @@ A step emphasizes the nodes and groups named in its `focus`, the targets of its 
 | `code` | string | none | A code snippet in the callout. See [`code`](#code) |
 
 - **The label** after `:` names what the packet carries, and is shown with it. A label of whitespace only, `""` included, is no label.
-- **The rail** follows the layout's routed path between the two endpoints; in the step, its line takes the arrow style (`-->`/`<->` solid, `..>`/`<.>` dashed) of the `animate`.
-- **On a self-loop,** `animate a --> a` and `animate a ..> a` go round the loop of the endpoint once: at the upper right of a node; round a corner of a group's frame, the upper right first, where the loop and its label keep clear of other zones, nodes, the names of zones and the loops of other groups, inside the frame of the group's parent where a corner has room there; where no corner has room for the label, round the first with room for the loop alone. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
+- **The rail** follows the layout's routed path between the two endpoints; in the step, its line takes the arrow style (`-->`/`<->`/`<--` solid, `..>`/`<.>`/`<..` dashed) of the `animate`.
+- **A response,** `animate a <-- b` or `animate a <.. b`, is a message that `b` sends back to `a`: an answer, a result, a callback, data that `a` asked for. Its packet goes from `b` to `a`, as that of `animate b --> a` does, and the line is drawn the same way, with its arrowhead at `a`. A one-way arrow (`-->`, `..>`) is a message that moves the work on, and a two-way arrow a request and its answer, one right after the other. How the layout reads each is in [How diagrams are laid out](layout.md#which-way-an-arrow-points).
+- **On a self-loop,** `animate a --> a` and `animate a ..> a` go round the loop of the endpoint once: at the upper right of a node; round a corner of a group's frame, the upper right first, where the loop and its label keep clear of other zones, nodes, the names of zones and the loops of other groups, inside the frame of the group's parent where a corner has room there; where no corner has room for the label, round the first with room for the loop alone. A two-way arrow (`<->`, `<.>`) or a response arrow (`<--`, `<..`) on a self-loop reports `invalid-self-arrow`.
 - **Phases.** The `animate` statements of a step play one after another, each in a phase of its own. `parallel: true` puts an `animate` in the phase of the one before it, so that they leave together; on the first `animate` of a step it has no effect. A packet takes longer the longer its way on screen is and the more packets share its phase, and a phase lasts until its last packet arrives, with a short pause after it. A packet, its callout and the color it gives its line last for its phase; when packets of one phase run on the same pair, the line takes the color of the first. When a step has more than one phase, each packet is numbered by its phase, with a letter for each of several in one phase: `1`, `2a`, `2b`, and after `2z` two letters, `2aa`, `2ab`. The number shows on its callout and at a stop halfway along its way.
 - **Still pictures.** Where nothing moves, in a still export of a step or in the viewer with motion stopped, no packet and no callout is drawn: the lines the step's packets run on are lit, each in the color of the first packet on it. In a stopped viewer, picking a node shows, stopped on their way and with their callouts, the packets of a phase in which it sends a packet, or, if it sends none, in which it receives one: the first such phase, or, while one of them is shown after a pick, however it was picked, the next one, and after the last one the still picture again. A reader who asks for reduced motion gets a viewer that is always stopped.
 - **Its description** is the `desc` attribute followed by the `desc` statements of its body, joined with line breaks. In a description, the whitespace at the start and the end of each line is dropped, so it cannot be indented, and whitespace in a row shows as one space, though the viewer's playback bar counts only spaces and tabs as whitespace here; a packet's callout, and a step's description in an exported picture, leave out empty lines. A packet's callout shows up to four lines; the lines after the fourth run on at the end of it. A packet with no label, `desc` or `code` has no callout.
@@ -276,13 +279,15 @@ static api --> metrics [color: teal]
 | `..>` | Dashed | At the second endpoint |
 | `<->` | Solid | At both endpoints |
 | `<.>` | Dashed | At both endpoints |
+| `<--` | Solid | At the first endpoint: a response, from the second endpoint to the first |
+| `<..` | Dashed | At the first endpoint: a response, from the second endpoint to the first |
 
 | Attribute | Type | Default | Effect |
 | :--- | :--- | :--- | :--- |
 | `color` | color | default edge color | Color of the line during this step |
 
 - **The label** after `:` is drawn on the line during this step only. It is not shown in the overview. A label of whitespace only, `""` included, is no label.
-- **On a self-loop,** `static a --> a` and `static a ..> a` draw a static loop at the upper right of a node, or round a corner of a group's frame, the upper right first, where the loop and its label keep clear of other zones, nodes, the names of zones and the loops of other groups, inside the frame of the group's parent where a corner has room there; where no corner has room for the label, round the first with room for the loop alone. A two-way arrow (`<->` or `<.>`) on a self-loop reports `invalid-self-arrow`.
+- **On a self-loop,** `static a --> a` and `static a ..> a` draw a static loop at the upper right of a node, or round a corner of a group's frame, the upper right first, where the loop and its label keep clear of other zones, nodes, the names of zones and the loops of other groups, inside the frame of the group's parent where a corner has room there; where no corner has room for the label, round the first with room for the loop alone. A two-way arrow (`<->`, `<.>`) or a response arrow (`<--`, `<..`) on a self-loop reports `invalid-self-arrow`.
 - **Both endpoints** are visible and emphasized during this step, just as for `animate`.
 
 #### `code`
@@ -344,7 +349,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 | `empty-state` | Warning | A `state` has an empty attribute block |
 | `unknown-icon` | Error | The icon is not one of the 60. A name within reach is suggested, as [Attributes](#attributes) says |
 | `invalid-color` | Error | The color is not one of the nine names, or `none` outside `state`, or a hex color. A name within reach is suggested, as [Attributes](#attributes) says |
-| `invalid-self-arrow` | Error | An `animate` or `static` from an endpoint to itself uses `<->` or `<.>` |
+| `invalid-self-arrow` | Error | An `animate` or `static` from an endpoint to itself uses `<->`, `<.>`, `<--` or `<..` |
 | `invalid-escape` | Error | A string contains an escape other than `\"`, `\\`, `\n` and `\t` |
 | `unexpected-eof` | Error | The file ends before a statement or a `{ }` or `[ ]` block is complete, outside a string and a code fence, and no `syntax-error` came before |
 | `syntax-error` | Error | Anything else the grammar does not allow, such as a `dav` header, top-level edge syntax, a string or a code fence that the file ends inside. For a `code` string given a title on the same line, the message says that only a code fence takes one. A line that `.dav` v1 wrote, the `dav 1` header or a connection without `animate` or `static`, gets one error that says how v2 writes it, and the rest of the file is read as if the line were not there |
@@ -357,6 +362,7 @@ A diagnostic does not stop the rest of the file from being read, and the table s
 - Top-level edge statements (`a --> b`), edge `id`/`visible` attributes, and edge targets in `state` are removed.
 - `static` is added: a reserved keyword, and a statement inside `step`.
 - `animate` permits dashed arrows (`..>`, `<.>`).
+- `animate` and `static` take the response arrows `<--` and `<..`: a message from the second endpoint back to the first.
 - `state` no longer accumulates across steps.
 - Documents without a `step` are rejected with `missing-step`.
 

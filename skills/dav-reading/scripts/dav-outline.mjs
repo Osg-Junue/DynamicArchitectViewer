@@ -115,7 +115,9 @@ var b = {
 	"-->",
 	"..>",
 	"<->",
-	"<.>"
+	"<.>",
+	"<--",
+	"<.."
 ], C = {
 	"-->": {
 		style: "solid",
@@ -132,6 +134,16 @@ var b = {
 	"<.>": {
 		style: "dashed",
 		direction: "bidirectional"
+	},
+	"<--": {
+		style: "solid",
+		direction: "forward",
+		response: !0
+	},
+	"<..": {
+		style: "dashed",
+		direction: "forward",
+		response: !0
 	}
 }, w = new Set(p);
 // src/dsl/suggest.ts
@@ -1879,7 +1891,7 @@ var Fe = {
 	]],
 	skippedNodes: [0, 1],
 	repeatNodeCount: 6,
-	tokenData: "*h~RkX^!vpq!vrs#kst%_|}%y}!O&O!O!P&}!P!Q'T!Q![&d![!]'r!^!_'w!c!}(Q!}#O(c#P#Q(h#R#S(Q#S#T(m#T#o(Q#o#p*^#q#r*c#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~!{Y!Z~X^!vpq!v#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~#nWOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X<%lO#k~$]OU~~$`RO;'S#k;'S;=`$i;=`O#k~$lXOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X;=`<%l#k<%lO#k~%[P;=`<%l#k~%bR!Q![%k!c!}%k#T#o%k~%pRd~!Q![%k!c!}%k#T#o%k~&OOh~~&RQ}!O&X!Q![&d~&[P!`!a&_~&dOx~~&iQc~!O!P&o!Q![&d~&rP!Q![&u~&zPc~!Q![&u~'QP!O!P&X~'WP!P!Q'Z~'`SP~OY'ZZ;'S'Z;'S;=`'l<%lO'Z~'oP;=`<%l'Z~'wOb~~'zQ}!O&X!O!P&X~(VSS~!Q![(Q!c!}(Q#R#S(Q#T#o(Q~(hO]~~(mO[~~(pP#S#T(s~(vP#S#T(y~(|TO#S(y#S#T)]#T;'S(y;'S;=`*W<%lO(y~)`TO#S(y#S#T)o#T;'S(y;'S;=`*W<%lO(y~)rTO#S(y#S#T*R#T;'S(y;'S;=`*W<%lO(y~*WO!O~~*ZP;=`<%l(y~*cOj~~*hOi~",
+	tokenData: "*z~RkX^!vpq!vrs#kst%_|}%y}!O&O!O!P&}!P!Q'T!Q![&d![!]'r!^!_'w!c!}(d!}#O(u#P#Q(z#R#S(d#S#T)P#T#o(d#o#p*p#q#r*u#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~!{Y!Z~X^!vpq!v#y#z!v$f$g!v#BY#BZ!v$IS$I_!v$I|$JO!v$JT$JU!v$KV$KW!v&FU&FV!v~#nWOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X<%lO#k~$]OU~~$`RO;'S#k;'S;=`$i;=`O#k~$lXOY#kZr#krs$Ws#O#k#O#P$]#P;'S#k;'S;=`%X;=`<%l#k<%lO#k~%[P;=`<%l#k~%bR!Q![%k!c!}%k#T#o%k~%pRd~!Q![%k!c!}%k#T#o%k~&OOh~~&RQ}!O&X!Q![&d~&[P!`!a&_~&dOx~~&iQc~!O!P&o!Q![&d~&rP!Q![&u~&zPc~!Q![&u~'QP!O!P&X~'WP!P!Q'Z~'`SP~OY'ZZ;'S'Z;'S;=`'l<%lO'Z~'oP;=`<%l'Z~'wOb~~'zQ}!O(Q!O!P(Z~(TQ}!O&_!`!a&_~(^Q!O!P&_!`!a&_~(iSS~!Q![(d!c!}(d#R#S(d#T#o(d~(zO]~~)PO[~~)SP#S#T)V~)YP#S#T)]~)`TO#S)]#S#T)o#T;'S)];'S;=`*j<%lO)]~)rTO#S)]#S#T*R#T;'S)];'S;=`*j<%lO)]~*UTO#S)]#S#T*e#T;'S)];'S;=`*j<%lO)]~*jO!O~~*mP;=`<%l)]~*uOj~~*zOi~",
 	tokenizers: [0],
 	topRules: { Document: [0, 2] },
 	specialized: [{
@@ -2359,20 +2371,20 @@ var et = class {
 	readConnection(e, t) {
 		let [n, r] = e.getChildren("Identifier"), a = e.getChild("Arrow");
 		if (!n || !r || !a) return;
-		let o = Z(this.text, n), s = Z(this.text, r), c = Z(this.text, a), l = C[c] ?? Ye;
-		o === s && l.direction === "bidirectional" && this.report("invalid-self-arrow", "error", a, {
-			arrow: c,
-			suggestion: l.style === "dashed" ? "..>" : "-->"
+		let o = Z(this.text, a), s = C[o] ?? Ye, [c, l] = "response" in s ? [r, n] : [n, r], u = Z(this.text, c), d = Z(this.text, l);
+		u === d && (s.direction === "bidirectional" || "response" in s) && this.report("invalid-self-arrow", "error", a, {
+			arrow: o,
+			suggestion: s.style === "dashed" ? "..>" : "-->"
 		});
-		let u = this.readAttributes(e.getChild("Attributes"), t), d = this.readChildString(e, "EdgeLabel"), f = {
-			from: o,
-			to: s,
-			ends: [Q(n), Q(r)],
-			style: l.style,
-			direction: l.direction,
-			attrs: u
+		let f = this.readAttributes(e.getChild("Attributes"), t), p = this.readChildString(e, "EdgeLabel"), m = {
+			from: u,
+			to: d,
+			ends: [Q(c), Q(l)],
+			style: s.style,
+			direction: s.direction,
+			attrs: f
 		};
-		return d !== void 0 && !i(d) && (f.label = d), f;
+		return "response" in s && (m.response = !0), p !== void 0 && !i(p) && (m.label = p), m;
 	}
 	readStatic(e, t) {
 		let n = this.readConnection(e, "static");
@@ -2383,7 +2395,7 @@ var et = class {
 			style: n.style,
 			direction: n.direction
 		};
-		n.label !== void 0 && (r.label = n.label);
+		n.response && (r.response = !0), n.label !== void 0 && (r.label = n.label);
 		let i = n.attrs.value("color");
 		i !== void 0 && (r.color = i), t.statics.push(r), this.referToEnds(n, r);
 	}
@@ -2411,7 +2423,7 @@ var et = class {
 			direction: n.direction,
 			parallel: r.value("parallel") ?? !1
 		};
-		n.label !== void 0 && (a.label = n.label);
+		n.response && (a.response = !0), n.label !== void 0 && (a.label = n.label);
 		let o = r.value("color");
 		o !== void 0 && (a.color = o);
 		let s = r.value("icon");
@@ -2527,7 +2539,7 @@ var nt = {
 		"invalid-attribute-value": "属性 \"{name}\" の値が不正です（期待: {expected}）",
 		"unknown-icon": "アイコン \"{icon}\" は存在しません{suggestion}",
 		"invalid-color": "色 \"{value}\" は不正です{suggestion}（使用可: {names}）",
-		"invalid-self-arrow": "自己ループに双方向の矢印 \"{arrow}\" は使えません{suggestion}",
+		"invalid-self-arrow": "自己ループに矢印 \"{arrow}\" は使えません{suggestion}",
 		"invalid-escape": "エスケープシーケンス \"{sequence}\" は使えません（使用可: \\\" \\\\ \\n \\t）",
 		"attribute-not-applicable": "属性 \"{name}\" は{kind}には適用されません",
 		"empty-state": "state に属性が指定されていません",
@@ -2547,7 +2559,7 @@ var nt = {
 		"invalid-attribute-value": "Invalid value for attribute \"{name}\" (expected {expected})",
 		"unknown-icon": "Unknown icon \"{icon}\"{suggestion}",
 		"invalid-color": "Invalid color \"{value}\"{suggestion}. Use one of: {names}",
-		"invalid-self-arrow": "Bidirectional arrow \"{arrow}\" cannot form a self-loop{suggestion}",
+		"invalid-self-arrow": "Arrow \"{arrow}\" cannot form a self-loop{suggestion}",
 		"invalid-escape": "Invalid escape sequence \"{sequence}\" (allowed: \\\" \\\\ \\n \\t)",
 		"attribute-not-applicable": "Attribute \"{name}\" does not apply to {kind}",
 		"empty-state": "state has no attributes",
@@ -2704,7 +2716,7 @@ function bt(e, t) {
 	};
 }
 // src/skill/outline.ts
-var xt = "Usage: node dav-outline.mjs [--json] [--] <file.dav>", St = 0, Ct = 1, wt = 2, $ = (e) => e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
+var xt = "Usage: node dav-outline.mjs [--json] [--] <file.dav>", St = 0, Ct = 1, wt = 2, $ = (e) => e.response ? e.style === "dashed" ? "<.." : "<--" : e.direction === "bidirectional" ? e.style === "dashed" ? "<.>" : "<->" : e.style === "dashed" ? "..>" : "-->";
 function Tt(e, t) {
 	return e.findIndex((e) => e.has(t)) + 1;
 }
@@ -2722,7 +2734,7 @@ function Et(e) {
 			arrow: $(n),
 			roundTrip: n.direction === "bidirectional"
 		};
-		return n.label && (i.label = n.label), n.description && (i.desc = n.description), n.icon && (i.icon = n.icon), n.color && (i.color = n.color), n.code?.body.trim() && (i.code = { body: o(n.code.body, { stripAllOuterBlankLines: !0 }) }, n.code.lang && (i.code.lang = n.code.lang), n.code.title && (i.code.title = n.code.title)), i;
+		return n.response && (i.response = !0), n.label && (i.label = n.label), n.description && (i.desc = n.description), n.icon && (i.icon = n.icon), n.color && (i.color = n.color), n.code?.body.trim() && (i.code = { body: o(n.code.body, { stripAllOuterBlankLines: !0 }) }, n.code.lang && (i.code.lang = n.code.lang), n.code.title && (i.code.title = n.code.title)), i;
 	}));
 }
 function Dt(e) {
@@ -2756,7 +2768,7 @@ function Dt(e) {
 				to: e.to,
 				arrow: $(e)
 			};
-			return e.label && (t.label = e.label), e.color && (t.color = e.color), t;
+			return e.response && (t.response = !0), e.label && (t.label = e.label), e.color && (t.color = e.color), t;
 		}), i = {
 			number: t,
 			title: e.title,
@@ -2820,16 +2832,16 @@ function Ot(e, t, n) {
 			for (let t of e.changes) o.push(`State in this step: ${t}`);
 			for (let t of e.statics) {
 				let e = t.color ? ` [${t.color}]` : "";
-				o.push(`Static link: ${i(t.from)} ${t.arrow} ${i(t.to)}${t.label ? ` : "${t.label}"` : ""}${e}`);
+				o.push(`Static link: ${t.response ? `${i(t.to)} ${t.arrow} ${i(t.from)}` : `${i(t.from)} ${t.arrow} ${i(t.to)}`}${t.label ? ` : "${t.label}"` : ""}${e}`);
 			}
 			e.focus.length + e.changes.length + e.statics.length > 0 && o.push("");
 			for (let t of e.phases) {
-				let e = t.arrow === "..>" || t.arrow === "<.>" ? "dashed" : "", n = [
+				let e = t.arrow === "..>" || t.arrow === "<.>" || t.arrow === "<.." ? "dashed" : "", n = [
 					t.icon ? `carries ${t.icon}` : "",
 					t.color ?? "",
 					e
 				].filter(Boolean).join("; ");
-				if (o.push(`${t.number}. ${a(t)}${t.label ? ` : "${t.label}"` : ""}${t.roundTrip ? " (there and back)" : ""}${n ? ` [${n}]` : ""}`), t.desc && o.push(`   ${t.desc.replace(/\n/g, " ")}`), t.code) {
+				if (o.push(`${t.number}. ${a(t)}${t.label ? ` : "${t.label}"` : ""}${t.roundTrip ? " (there and back)" : ""}${t.response ? " (a response)" : ""}${n ? ` [${n}]` : ""}`), t.desc && o.push(`   ${t.desc.replace(/\n/g, " ")}`), t.code) {
 					let e = [t.code.lang, t.code.title].filter(Boolean).join(" · ");
 					o.push(`   code${e ? ` (${e})` : ""}:`);
 					for (let e of t.code.body.split("\n")) o.push(`     ${e}`);

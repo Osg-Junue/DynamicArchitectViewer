@@ -37,15 +37,19 @@ export type { Counted, FlowLayoutStats } from './flow/judge';
 export { buildModel } from './flow/model';
 export { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
 
-/** How each line of a diagram counts for the layout: with the flow (as it runs), closing a loop, or static. */
+/**
+ * How each line of a diagram counts for the layout: with the flow, closing a loop, static, or a
+ * response. `from` is the end that stands before the other; a line that closes a loop is given as
+ * it is written.
+ */
 export function flowLines(
   doc: DavDocument,
-): Array<{ from: string; to: string; kind: 'flow' | 'return' | 'static' }> {
+): Array<{ from: string; to: string; kind: 'flow' | 'return' | 'static' | 'response' }> {
   const m = buildModel(doc, DEFAULT_FLOW_PARAMS);
   return m.edges.map((e) => ({
     from: m.ids[e.u] as string,
     to: m.ids[e.v] as string,
-    kind: e.kind === 0 ? 'flow' : e.kind === 1 ? 'return' : 'static',
+    kind: (['flow', 'return', 'static', 'response'] as const)[e.kind],
   }));
 }
 
@@ -73,7 +77,9 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
  * Where sibling groups are copies of one another at the same stage of the flow, the diagram is
  * laid out a second time with the copies one above the other; where groups drawn alike share a
  * box, with that box between them. The longest line is also tried shorter, the boxes inside
- * following (`Engine.reachLines`). The lines of each picture are drawn, and another picture is
+ * following (`Engine.reachLines`). Where lines lead back, as a response does, it is laid out with
+ * those lines judged round the boxes in their way, and once with them judged straight
+ * (`Engine.roundabout`). The lines of each picture are drawn, and another picture is
  * taken only if its lines are no worse in any respect and better in one (`drawnBetter`; a bend
  * more passes for each crossing fewer).
  *
@@ -138,6 +144,7 @@ export function computeFlowLayout(
   const compare =
     (prm.peerCost > 0 && prm.usePeers <= 0) ||
     (prm.shared > 0 && prm.useShared <= 0) ||
+    (prm.round > 0 && model.hasBack) ||
     prm.likeLate > 0;
   const draw = compare || prm.polish > 0 || prm.refineFree > 0 ? getRailEvaluator() : undefined;
   const firstStats: FlowLayoutStats = {};
@@ -420,22 +427,30 @@ function layoutOnce(
       if (!wantOthers) return;
       base.collectOthers(into);
       if (own.evals !== undefined) stats.evals = own.evals;
+      /** The diagram laid out anew another way; `more` takes the pictures that follow from that. */
+      const anew = (what: 'late' | 'straight', p: FlowParams, more: Tried[]): Tried => {
+        const of: FlowLayoutStats = {};
+        const other = layoutWith(p, what === 'late', of, true, model, options);
+        other.collectOthers(more);
+        const sides = of.mountSides;
+        return {
+          what,
+          box: '',
+          layout: other.layout,
+          stats: { ...(sides ? { mountSides: sides } : {}), unstacked: of.unstacked ?? 0 },
+          repair: other.repair,
+          refine: other.refine,
+        };
+      };
       if (prm.likeLate > 0 && (own.alike ?? 0) > 0) {
         // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
-        const lateStats: FlowLayoutStats = {};
         const more: Tried[] = [];
-        const late = layoutWith(prm, true, lateStats, true, model, options);
-        late.collectOthers(more);
-        const sides = lateStats.mountSides;
-        into.unshift({
-          what: 'late',
-          box: '',
-          layout: late.layout,
-          stats: { ...(sides ? { mountSides: sides } : {}), unstacked: lateStats.unstacked ?? 0 },
-          repair: late.repair,
-          refine: late.refine,
-        });
+        into.unshift(anew('late', prm, more));
         into.push(...more);
+      }
+      if (prm.round > 0 && model.hasBack) {
+        const more: Tried[] = [];
+        into.push(anew('straight', { ...prm, round: 0 }, more), ...more);
       }
     },
   };

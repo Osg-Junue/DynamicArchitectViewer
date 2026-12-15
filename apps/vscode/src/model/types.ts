@@ -173,6 +173,11 @@ export interface Animation {
   to: string;
   style: LineStyle;
   direction: Direction;
+  /**
+   * Written `a <-- b` or `a <.. b`: a response, which `from` (b) sends back to `to` (a). It
+   * travels and is drawn as a one-way line from `from` to `to`; the layout reads it as a way back.
+   */
+  response?: true;
   label?: string;
   description?: string;
   code?: CodeBlock;
@@ -187,6 +192,8 @@ export interface StaticLink {
   to: string;
   style: LineStyle;
   direction: Direction;
+  /** Written `a <-- b` or `a <.. b`: a response from `from` (b) back to `to` (a), as on `Animation`. */
+  response?: true;
   label?: string;
   color?: ColorName;
 }

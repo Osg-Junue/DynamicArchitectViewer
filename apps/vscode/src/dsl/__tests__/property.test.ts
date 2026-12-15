@@ -136,7 +136,14 @@ function buildDsl(spec: GenSpec): string {
   }
 
   const safeArrow = (from: string, to: string, arrow: (typeof ARROWS)[number]) =>
-    from === to ? (arrow === '<->' ? '-->' : arrow === '<.>' ? '..>' : arrow) : arrow;
+    // A self-loop takes only a one-way arrow written forward.
+    from === to
+      ? arrow === '<->' || arrow === '<--'
+        ? '-->'
+        : arrow === '<.>' || arrow === '<..'
+          ? '..>'
+          : arrow
+      : arrow;
 
   for (const s of spec.steps) {
     const focusTarget = nodeIds[s.focusIdx % nodeIds.length] ?? 'n0';

@@ -278,8 +278,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
         live(ctx, SELF_LOOP_DSL, { phases: true }),
         list([
           t(
-            '双方向の矢印 `<->` と `<.>` は自己ループには使えません（`invalid-self-arrow`）。',
-            'The bidirectional arrows `<->` and `<.>` cannot form a self-loop (`invalid-self-arrow`).',
+            '往復の矢印 `<->` `<.>` と応答の矢印 `<--` `<..` は自己ループには使えません（`invalid-self-arrow`）。',
+            'The round-trip arrows `<->` `<.>` and the response arrows `<--` `<..` cannot form a self-loop (`invalid-self-arrow`).',
           ),
           t(
             '1つのノードの自己ループは、ラベルが違っても1本のループにまとまります。',
@@ -465,7 +465,7 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
       const { t } = ctx;
       return [
         syntax(
-          'animate <from> (--> | ..> | <-> | <.>) <to> (: "label")? [attributes]? { (desc "…" | code …)* }?',
+          'animate <from> (--> | ..> | <-> | <.> | <-- | <..) <to> (: "label")? [attributes]? { (desc "…" | code …)* }?',
         ),
         attrTable(t, [
           [
@@ -521,8 +521,8 @@ export const LANGUAGE_PAGES: readonly DocPage[] = [
         h2(t('片道と往復', 'One way and round trip')),
         p(
           t(
-            '`-->` / `..>` は片道、`<->` / `<.>` は往復です。往復は向こうで少し止まってから戻るので、片道のおよそ2倍の時間がかかります。',
-            '`-->` and `..>` go one way; `<->` and `<.>` go there and back. A round trip rests a moment at the far end before it comes back, so it takes about twice as long as one way.',
+            '`-->` / `..>` は片道（処理を先へ進めるもの）、`<--` / `<..` は応答（後に書いたノードから先に書いたノードへ戻るもの）、`<->` / `<.>` は往復です。往復は向こうで少し止まってから戻るので、片道のおよそ2倍の時間がかかります。応答は、ステップの順に関係なく、流れを戻る線として描かれます。',
+            '`-->` and `..>` go one way, moving the work on; `<--` and `<..` are a response, going back from the node named second to the node named first; `<->` and `<.>` go there and back. A round trip rests a moment at the far end before it comes back, so it takes about twice as long as one way. A response is drawn as a way back, whatever the order of the steps.',
           ),
         ),
         live(ctx, ROUND_TRIP_DSL, { phases: true }),

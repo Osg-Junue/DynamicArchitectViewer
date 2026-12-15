@@ -1068,28 +1068,27 @@ step "Flow" {
 `;
     expect(computeLayout(parse(p58).document)).toEqual({
       nodes: {
-        e3: { x: 345, y: 786, width: 176, height: 118 },
-        e2: { x: 345, y: 40, width: 176, height: 118 },
+        // 18 crossings and 44 bends drawn; 22 and 45 before lines back were judged round the boxes.
+        e3: { x: 345, y: 654, width: 176, height: 118 },
+        e2: { x: 557, y: 654, width: 176, height: 118 },
         e1: { x: 40, y: 356, width: 176, height: 118 },
-        e0: { x: 557, y: 786, width: 176, height: 118 },
-        // The copy's lines pull on the places it shares with g: the database stands level with
-        // the third node on the border (24 crossings, 47 bends drawn before; 22 and 45 now).
-        hc1: { x: 557, y: 1234, width: 176, height: 118 },
-        hc0: { x: 557, y: 970, width: 176, height: 118 },
-        hp3: { x: 345, y: 1366, width: 176, height: 118 },
-        hp2: { x: 345, y: 1234, width: 176, height: 118 },
-        hp1: { x: 345, y: 1102, width: 176, height: 118 },
-        hp0: { x: 345, y: 970, width: 176, height: 118 },
-        gc1: { x: 557, y: 488, width: 176, height: 118 },
-        gc0: { x: 557, y: 224, width: 176, height: 118 },
-        gp3: { x: 345, y: 620, width: 176, height: 118 },
-        gp2: { x: 345, y: 488, width: 176, height: 118 },
+        e0: { x: 660, y: 40, width: 176, height: 118 },
+        hc1: { x: 660, y: 970, width: 176, height: 118 },
+        hc0: { x: 557, y: 1102, width: 176, height: 118 },
+        hp3: { x: 345, y: 1102, width: 176, height: 118 },
+        hp2: { x: 660, y: 838, width: 176, height: 118 },
+        hp1: { x: 345, y: 970, width: 176, height: 118 },
+        hp0: { x: 448, y: 838, width: 176, height: 118 },
+        gc1: { x: 660, y: 356, width: 176, height: 118 },
+        gc0: { x: 557, y: 488, width: 176, height: 118 },
+        gp3: { x: 345, y: 488, width: 176, height: 118 },
+        gp2: { x: 660, y: 224, width: 176, height: 118 },
         gp1: { x: 345, y: 356, width: 176, height: 118 },
-        gp0: { x: 345, y: 224, width: 176, height: 118 },
+        gp0: { x: 448, y: 224, width: 176, height: 118 },
       },
       groups: {
-        h: { x: 433, y: 936, width: 316, height: 564 },
-        g: { x: 433, y: 190, width: 316, height: 564 },
+        h: { x: 433, y: 888, width: 419, height: 348 },
+        g: { x: 433, y: 274, width: 419, height: 348 },
       },
     });
 
@@ -1123,18 +1122,21 @@ step "Flow" {
 `;
     expect(computeLayout(parse(p2575).document)).toEqual({
       nodes: {
-        e3: { x: 753, y: 504, width: 176, height: 118 },
-        e2: { x: 965, y: 504, width: 176, height: 118 },
-        e1: { x: 1189, y: 74, width: 176, height: 118 },
-        e0: { x: 40, y: 74, width: 176, height: 118 },
-        gc0: { x: 965, y: 206, width: 176, height: 118 },
-        gp4: { x: 965, y: 338, width: 176, height: 118 },
-        gp3: { x: 264, y: 206, width: 176, height: 118 },
-        gp2: { x: 965, y: 74, width: 176, height: 118 },
-        gp1: { x: 753, y: 338, width: 176, height: 118 },
-        gp0: { x: 753, y: 74, width: 176, height: 118 },
+        // No crossing drawn; one before lines back were judged round the boxes in their way.
+        e3: { x: 1224, y: 654, width: 176, height: 118 },
+        e2: { x: 1224, y: 40, width: 176, height: 118 },
+        e1: { x: 567, y: 654, width: 176, height: 118 },
+        e0: { x: 523, y: 40, width: 176, height: 118 },
+        gc0: { x: 1224, y: 356, width: 176, height: 118 },
+        gp4: { x: 1224, y: 224, width: 176, height: 118 },
+        gp3: { x: 1012, y: 224, width: 176, height: 118 },
+        gp2: { x: 523, y: 356, width: 176, height: 118 },
+        gp1: { x: 1224, y: 488, width: 176, height: 118 },
+        gp0: { x: 567, y: 488, width: 176, height: 118 },
       },
-      groups: { g: { x: 352, y: 124, width: 805, height: 264 } },
+      groups: {
+        g: { x: 611, y: 274, width: 805, height: 264 },
+      },
     });
 
     // Deterministic multi-kind fuzz (single, nested, two groups, like twins, subgroup) confirming
@@ -1279,5 +1281,6 @@ step "Flow" {
     expect(mixedCount).toBeGreaterThan(0);
     expect(defectFreeChecked).toBeGreaterThan(0);
     expect(repairedCount).toBeGreaterThan(0);
-  });
+    // some 70 diagrams laid out, most of them with lines back, each then tried a second way
+  }, 15_000);
 });

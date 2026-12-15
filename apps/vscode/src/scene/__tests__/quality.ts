@@ -52,7 +52,7 @@ export interface Quality {
 }
 
 type Stretch = readonly [Point, Point];
-type Role = 'flow' | 'return' | 'static';
+type Role = ReturnType<typeof flowLines>[number]['kind'];
 
 interface RailEntry {
   edge: ResolvedView['edges'][number];
@@ -229,7 +229,14 @@ export function qualityOf(dsl: string): Quality {
   const between = lines.flatMap((l) => {
     const from = stationOf.get(l.from);
     const to = stationOf.get(l.to);
-    if (l.kind === 'return' || ownerOf(l.from) === ownerOf(l.to) || !from || !to) return [];
+    if (
+      l.kind === 'return' ||
+      l.kind === 'response' ||
+      ownerOf(l.from) === ownerOf(l.to) ||
+      !from ||
+      !to
+    )
+      return [];
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     return [{ kind: l.kind, forward: dx > 8 || (Math.abs(dx) <= 8 && dy > 0) }];

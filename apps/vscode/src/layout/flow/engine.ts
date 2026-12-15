@@ -16,8 +16,8 @@
  *   `dirtyYGroup`, `ensureXCap`; the full rules it stands for: `gapX`, `gapY`, `consX`, `consY`,
  *   `rulesX`, `longest` (`packing.test.ts` holds the two to the same places).
  * - Solving and judging a subtree: `solve`, `ensureNodeIndex`, `rebuildNodeIndex`, `indexByY`,
- *   `indexByX`; `cost`, `cut`, `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`; `evaluate`
- *   (both), `over`.
+ *   `indexByX`; `cost`, `roundabout`, `cut`, `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`;
+ *   `evaluate` (both), `over`.
  * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
  *   `candidates`, `fitOrder`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`;
  *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the longest
@@ -47,11 +47,12 @@
  *   side is a whole number. A write of `active` past `setActive` leaves a stale list in use: the
  *   option `verifyCaches` (tests) walks the boxes again and adds the room up box by box, and throws
  *   where either differs.
- * - `cost` reuses what it worked out per line (`lastHit`) and the crossings (`lastCrossings`) only
- *   when it last ran on the same subtree after a fast `solve`, and no node has moved since
- *   (`lastCostValid`, `lastCostS`): `solve` clears that whenever a node moves or the boxes differ,
- *   `rulesX` clears it with `lastSolveFast`, and a line that turns between rows (`sweepTurnMark`,
- *   `curHasSweepTurn`, set by `rulesX`/`rulesXFast`) stops the reuse.
+ * - `cost` reuses what it worked out per line (`lastHit`), the crossings (`lastCrossings`) and
+ *   what the lines back cost (`lastRound`) only when it last ran on the same subtree after a fast
+ *   `solve`, and no node has moved since (`lastCostValid`, `lastCostS`): `solve` clears that
+ *   whenever a node moves or the boxes differ, `rulesX` clears it with `lastSolveFast`, and a line
+ *   that turns between rows (`sweepTurnMark`, `curHasSweepTurn`, set by `rulesX`/`rulesXFast`)
+ *   stops the reuse.
  * - The order of segments of the last cost (`ordBuf`, `lastSegS`, `lastSegN`) is only where the
  *   next sort starts: any order is right, the speed depends on it.
  * - `cost` with a cutoff (`evaluate(s, cutoff)`, the cost a caller takes an arrangement under)
@@ -340,6 +341,9 @@ export class Engine {
   private lastCostS = -1;
   private lastCrossings = 0;
   private readonly lastHit: Int32Array;
+  /** The lines back of the last cost, and what they cost besides their length (`roundabout`). */
+  private readonly backBuf: Int32Array;
+  private lastRound = 0;
   /**
    * What the node index needs since the last `solve`, done where it is read (`ensureNodeIndex`):
    * to be built anew from the `pendingNN` nodes listed at `pendingStamp`, or sorted again along
@@ -413,8 +417,8 @@ export class Engine {
       }
     }
     {
-      // The stage of a child in its box: one after the last sibling that feeds it. A static line
-      // feeds only a child that no line of the flow reaches.
+      // The stage of a child in its box: one after the last sibling that feeds it. A static line or a
+      // response feeds only a child that no line of the flow reaches.
       const fedBy: number[][] = Array.from({ length: n }, () => []);
       const reached = new Uint8Array(n);
       const between = (e: Edge): boolean => e.cu !== e.cv && e.cu !== e.lca && e.cv !== e.lca;
@@ -432,7 +436,7 @@ export class Engine {
       for (const e of m.edges) {
         if (e.kind === 1 || !between(e)) continue;
         if (e.kind === 0 && !e.reply) (flowFrom[e.cv] as number[]).push(e.cu);
-        if (e.kind === 2 && reached[e.cv]) continue;
+        if (e.kind !== 0 && reached[e.cv]) continue;
         (fedBy[e.cv] as number[]).push(e.cu);
       }
       const stage = new Int32Array(n).fill(-1);
@@ -800,6 +804,7 @@ export class Engine {
     this.pDy = new Float64Array(maxE);
     this.pC = new Float64Array(maxE);
     this.lastHit = new Int32Array(maxE);
+    this.backBuf = new Int32Array(maxE);
     // Top-level parts joined by lines form one piece; each piece is laid out on its own. Parts
     // that hold groups written alike stay together, so that the groups can be made the same. The
     // rule is the one twins are found by (`topPieces`): twins at the top level share a piece.
@@ -1153,7 +1158,7 @@ export class Engine {
         if (kind === 0) {
           flowBuf[nFlow++] = ei;
           if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
-        } else if (kind === 2 && staticRule > 0) {
+        } else if (kind !== 1 && staticRule > 0) {
           stillBuf[nStill++] = ei;
           if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
         }
@@ -2409,9 +2414,10 @@ export class Engine {
    * The rules across (x) for the placed boxes of the subtree of s, packed to the left. Besides the
    * rules of the arrangement: a line coming down into a group passes to the right of the group's
    * name, and a line between two boxes standing one above the other does not end to the left of
-   * its start (the lines of the flow are asked first, then the static ones). A rule of the last
-   * kind that cannot hold together with the others is left out. `circle` where the variables made
-   * one (`pinRep`) turn the rules in a circle: the rules are then not worked out to the end.
+   * its start (the lines of the flow are asked first, then the static ones and the responses). A
+   * rule of the last kind that cannot hold together with the others is left out. `circle` where the
+   * variables made one (`pinRep`) turn the rules in a circle: the rules are then not worked out to
+   * the end.
    */
   rulesX(
     s: number,
@@ -2432,7 +2438,7 @@ export class Engine {
       c.soft.push(0);
     };
     const flow: number[] = [];
-    /** Static lines between two boxes standing one above the other: asked after the lines of the flow. */
+    /** Static lines and responses between two such boxes: asked after the lines of the flow. */
     const still: number[] = [];
     const swStamp = ++this.sweepStamp;
     let hasTurn = false;
@@ -2482,7 +2488,7 @@ export class Engine {
         }
       } else if (this.prm.useShared > 0 && this.sharedLine[ei] === this.prm.useShared) {
       } else if (e.kind === 0) flow.push(ei);
-      else if (e.kind === 2 && this.prm.staticRule > 0) still.push(ei);
+      else if (e.kind !== 1 && this.prm.staticRule > 0) still.push(ei);
     }
     this.curHasSweepTurn = hasTurn;
     for (const ei of still) flow.push(ei);
@@ -3039,6 +3045,10 @@ export class Engine {
     const eCv = m.eCv;
     const eKind = m.eKind;
     const eMain = m.eMain;
+    const eBack = m.eBack;
+    const round = prm.round > 0 && m.hasBack;
+    const backBuf = this.backBuf;
+    let nBack = 0;
     const eW = m.eW;
     const subEdges = m.subtreeEdges[s] as Int32Array;
     const subMask = m.subtreeEdgeMask[s] as Uint8Array;
@@ -3264,7 +3274,9 @@ export class Engine {
         total +=
           (eW[ei] as number) *
           (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
-        if (!turn) {
+        if (!turn && round && eBack[ei] === 1) {
+          backBuf[nBack++] = ei;
+        } else if (!turn) {
           let hit: number;
           if (reuseGeom) {
             hit = lastHit[si] as number;
@@ -3526,6 +3538,10 @@ export class Engine {
     } else {
       this.lastCrossings = 0;
     }
+    if (nBack > 0) {
+      if (!reuseGeom) this.lastRound = this.roundabout(nBack, ns);
+      total += this.lastRound;
+    }
     // Groups written `like` one another stand one above the other, the first on top.
     for (const [a, b] of this.alike) {
       if (prm.likeOff > 0) break;
@@ -3600,6 +3616,83 @@ export class Engine {
       this.lastCostValid = false;
     }
     return total;
+  }
+
+  /**
+   * What the lines back cost besides their length, for `cost`: what they run through (`block`) and
+   * the lines they cross (`cross`).
+   *
+   * A line of the flow mostly joins neighbours and is drawn straight, so it is judged as a straight
+   * line. A line back leads over several stages of the flow, whose boxes stand in its way, and is
+   * drawn round them. So it is judged the way that costs least: straight or with one turn, over
+   * the upper of its ends, or under the lower.
+   */
+  private roundabout(nBack: number, ns: number): number {
+    const { m, prm, gx, gy, segAy, segBy, segMaxX } = this;
+    const segMinX = this.minxBuf;
+    const py = NH + prm.gapFlowY;
+    /** The lines of the flow and the static ones that a stretch across at height y crosses. */
+    const across = (y: number, x0: number, x1: number): number => {
+      let c = 0;
+      for (let i = 0; i < ns; i++) {
+        const ay = segAy[i] as number;
+        const by = segBy[i] as number;
+        if ((ay - y) * (by - y) >= 0) continue;
+        const ax = segMinX[i] as number;
+        const x = ax + ((y - ay) / (by - ay)) * ((segMaxX[i] as number) - ax);
+        if (x > x0 && x < x1) c++;
+      }
+      return c;
+    };
+    /** Those that a stretch down at x crosses. */
+    const down = (x: number, ya: number, yb: number): number => {
+      const y0 = Math.min(ya, yb);
+      const y1 = Math.max(ya, yb);
+      let c = 0;
+      for (let i = 0; i < ns; i++) {
+        const ax = segMinX[i] as number;
+        const bx = segMaxX[i] as number;
+        if (ax >= x || bx <= x) continue;
+        const ay = segAy[i] as number;
+        const y = ay + ((x - ax) / (bx - ax)) * ((segBy[i] as number) - ay);
+        if (y > y0 && y < y1) c++;
+      }
+      return c;
+    };
+    const price = (blocks: number, crossings: number): number =>
+      (blocks > 0 ? prm.block * (1 + 0.25 * (blocks - 1)) : 0) + prm.cross * crossings;
+    let sum = 0;
+    for (let k = 0; k < nBack; k++) {
+      const ei = this.backBuf[k] as number;
+      const u = m.eU[ei] as number;
+      const v = m.eV[ei] as number;
+      const ux = (gx[u] as number) + NW / 2;
+      const uy = (gy[u] as number) + CY;
+      const vx = (gx[v] as number) + NW / 2;
+      const vy = (gy[v] as number) + CY;
+      const x0 = Math.min(ux, vx);
+      const x1 = Math.max(ux, vx);
+      /** From u up or down to height y, across to v's column, and from there to v. */
+      const by = (y: number): number =>
+        price(
+          this.hitV(u, v, ux, uy, y) + this.hitH(u, v, y, x0, x1) + this.hitV(u, v, vx, y, vy),
+          down(ux, uy, y) + across(y, x0, x1) + down(vx, y, vy),
+        );
+      let best = by(uy);
+      if (best > 0 && uy !== vy) best = Math.min(best, by(vy));
+      if (best > 0 && x0 !== x1) {
+        const over = Math.min(uy, vy) - CY - 8;
+        const under = Math.max(uy, vy) - CY + NH + 8;
+        // there and back, besides the height between the two ends
+        best = Math.min(
+          best,
+          (2 * prm.mu * (CY + 8)) / py + by(over),
+          (2 * prm.mu * (NH - CY + 8)) / py + by(under),
+        );
+      }
+      sum += best;
+    }
+    return sum;
   }
 
   /**

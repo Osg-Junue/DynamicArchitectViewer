@@ -60,6 +60,8 @@ interface ParsedConnection<O extends 'animate' | 'static'> {
   ends: [SourceRange, SourceRange];
   style: LineStyle;
   direction: Direction;
+  /** Written `<--` or `<..`: `from` is the node named second, which answers the first. */
+  response?: true;
   label?: string;
   attrs: ParsedAttrs<O>;
 }
@@ -439,11 +441,13 @@ class Analyzer {
     const arrowNode = stmt.getChild('Arrow');
     if (!fromNode || !toNode || !arrowNode) return undefined;
 
-    const from = sliceOf(this.text, fromNode);
-    const to = sliceOf(this.text, toNode);
     const arrowText = sliceOf(this.text, arrowNode);
     const arrow = ARROW_SPECS[arrowText] ?? DEFAULT_ARROW;
-    if (from === to && arrow.direction === 'bidirectional') {
+    // A response is read the way it travels: from the node named second to the node named first.
+    const [sender, receiver] = 'response' in arrow ? [toNode, fromNode] : [fromNode, toNode];
+    const from = sliceOf(this.text, sender);
+    const to = sliceOf(this.text, receiver);
+    if (from === to && (arrow.direction === 'bidirectional' || 'response' in arrow)) {
       this.report('invalid-self-arrow', 'error', arrowNode, {
         arrow: arrowText,
         suggestion: arrow.style === 'dashed' ? '..>' : '-->',
@@ -455,11 +459,12 @@ class Analyzer {
     const parsed: ParsedConnection<O> = {
       from,
       to,
-      ends: [rangeOf(fromNode), rangeOf(toNode)],
+      ends: [rangeOf(sender), rangeOf(receiver)],
       style: arrow.style,
       direction: arrow.direction,
       attrs,
     };
+    if ('response' in arrow) parsed.response = true;
     // A label of whitespace only is none. Kept, it drew an empty label box on its line, gave a
     // packet a callout with a blank heading, and as a `static` label hid the `animate` label of
     // its pair.
@@ -476,6 +481,7 @@ class Analyzer {
       style: conn.style,
       direction: conn.direction,
     };
+    if (conn.response) link.response = true;
     if (conn.label !== undefined) link.label = conn.label;
     const color = conn.attrs.value('color');
     if (color !== undefined) link.color = color;
@@ -507,6 +513,7 @@ class Analyzer {
       direction: conn.direction,
       parallel: attrs.value('parallel') ?? false,
     };
+    if (conn.response) animation.response = true;
     if (conn.label !== undefined) animation.label = conn.label;
     const color = attrs.value('color');
     if (color !== undefined) animation.color = color;

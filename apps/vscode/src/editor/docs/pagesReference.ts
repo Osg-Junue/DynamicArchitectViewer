@@ -217,6 +217,18 @@ export const REFERENCE_PAGES: readonly DocPage[] = [
               t('双方向', 'Both'),
               t('使用可（往復）', 'Yes (round trip)'),
             ],
+            [
+              '`<--`',
+              t('実線', 'Solid'),
+              t('2 つ目から 1 つ目へ（応答）', 'Second to first (a response)'),
+              t('使用可（応答）', 'Yes (a response)'),
+            ],
+            [
+              '`<..`',
+              t('破線', 'Dashed'),
+              t('2 つ目から 1 つ目へ（応答）', 'Second to first (a response)'),
+              t('使用可（応答）', 'Yes (a response)'),
+            ],
           ],
         ),
         h2(t('使える値', 'Allowed values')),
