@@ -111,7 +111,6 @@ export interface Model extends Names {
   eCv: Int32Array;
   eLca: Int32Array;
   eKind: Uint8Array;
-  eMain: Uint8Array;
   /** 1 for a line held to the rule of the arrows (`Edge.work`). */
   eWork: Uint8Array;
   /** 1 for a line back between two nodes: a response, or a line that closes a loop. */
@@ -544,7 +543,6 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const eCv = new Int32Array(ne);
   const eLca = new Int32Array(ne);
   const eKind = new Uint8Array(ne);
-  const eMain = new Uint8Array(ne);
   const eWork = new Uint8Array(ne);
   const eBack = new Uint8Array(ne);
   const eW = new Float64Array(ne);
@@ -556,7 +554,6 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     eCv[ei] = e.cv;
     eLca[ei] = e.lca;
     eKind[ei] = e.kind;
-    eMain[ei] = e.main ? 1 : 0;
     eWork[ei] = e.work ? 1 : 0;
     eBack[ei] = (e.kind === 1 || e.kind === 3) && !isGroup[e.u] && !isGroup[e.v] ? 1 : 0;
     eW[ei] = e.w;
@@ -600,7 +597,6 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     eCv,
     eLca,
     eKind,
-    eMain,
     eWork,
     eBack,
     hasBack: eBack.includes(1),

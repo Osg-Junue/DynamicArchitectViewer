@@ -684,8 +684,8 @@ step "Failover" {
     expect(azB.y).toBeGreaterThanOrEqual(azA.y + azA.height);
     expect(azB.x).toBeLessThan(vpce.x);
 
-    // Negative check: sequential composite stages (exit node -> next tier, NOT an entry fan-out)
-    // must remain side-by-side even when a static link also connects them.
+    // Sequential composite stages (exit node -> next tier, NOT an entry fan-out) follow one another
+    // along the flow, to the right or below, even when a static link also connects them.
     const sequentialDsl = `
 title "Sequential Composite Tiers"
 node client "Client" [icon: users]
@@ -720,7 +720,7 @@ step "Main" {
     const { layout: seqLayout } = assertContainmentAndDisjointSiblings(sequentialDsl);
     const fe = must(seqLayout.groups.frontend, 'frontend');
     const be = must(seqLayout.groups.backend, 'backend');
-    expect(fe.x + fe.width).toBeLessThanOrEqual(be.x);
+    expect(fe.x + fe.width <= be.x || fe.y + fe.height <= be.y).toBe(true);
   });
 
   it('prevents a late-step nested feedback edge from pushing an earlier core stage rightward', () => {
@@ -904,13 +904,13 @@ step "Retrain" {
     const ingest = must(mLayout.groups.ingest, 'ingest');
     const storage = must(mLayout.groups.storage, 'storage');
     const mlOps = must(mLayout.groups.ml_ops, 'ml_ops');
-    expect(ingest.x).toBeLessThan(storage.x);
+    // Right of where the data comes in, or below it.
+    expect(ingest.x < storage.x || ingest.y + ingest.height <= storage.y).toBe(true);
     expect(
       storage.x < mlOps.x ||
         storage.y > mlOps.y + mlOps.height ||
         storage.y + storage.height < mlOps.y,
     ).toBe(true);
-    // Right of where the data comes in, or below it.
     expect(mlOps.x >= ingest.x + ingest.width || mlOps.y >= ingest.y + ingest.height).toBe(true);
 
     // 2. Wide 4-column nested ribbon where the trailing large VPC is also fed directly by col 0

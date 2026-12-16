@@ -596,7 +596,7 @@ describe('exportSvg with step', () => {
   });
 
   it('combines single-step playback with camera: whole', () => {
-    const dsl = sampleDsl('enterprise-zero-trust-10anim');
+    const dsl = sampleDsl('dynamic-architect-viewer');
     const followOne = exportSvg(dsl, { step: 0 });
     const wholeOne = exportSvg(dsl, { step: 0, camera: 'whole' });
     const stillOne = exportSvg(dsl, { step: 0, animate: false });
@@ -857,7 +857,7 @@ describe('planCamera', () => {
   });
 
   it('times each phase by how far its packets move at the zoom the camera shows them at', () => {
-    const { document } = parse(sampleDsl('enterprise-zero-trust-10anim'));
+    const { document } = parse(sampleDsl('lan-office-network'));
     const layout = computeLayout(document);
     const plain = schedule(document, layout);
     const { steps, total } = schedule(
@@ -1061,14 +1061,14 @@ describe('planCamera', () => {
 
   it('keeps layout.nodes prototype-less after the last moves so a group named toString exports without NaN', () => {
     const base = readFileSync(
-      join(__dirname, '../../scene/__tests__/fixtures/04-event-bus.dav'),
+      join(__dirname, '../../scene/__tests__/fixtures/08-iot-edge-cloud.dav'),
       'utf8',
     );
     const dsl = base
-      .replace('group ops "運用"', 'group toString "運用"')
+      .replace('group fleet "運用・配信"', 'group toString "運用・配信"')
       .replace(
-        '  animate replay --> broker : "再投入"\n}',
-        '  animate replay --> broker : "再投入"\n  animate p_order --> toString : "報告"\n}',
+        '  animate operator --> fleetmgr : "点検記録"\n',
+        '  animate operator --> fleetmgr : "点検記録"\n  animate vision --> toString : "報告"\n',
       );
     const { document, diagnostics } = parse(dsl);
     expect(diagnostics).toEqual([]);

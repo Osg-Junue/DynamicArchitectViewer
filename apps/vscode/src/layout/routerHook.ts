@@ -72,6 +72,27 @@ export function registerRailsElsewhere(handOver: RailsElsewhere | undefined): vo
   railsElsewhere = handOver;
 }
 
-export function getRailsElsewhere(): RailsElsewhere | undefined {
-  return railsElsewhere;
+/**
+ * The lines of several pictures of one diagram, each drawn when it is asked for. Where other threads
+ * can draw, all but the first are drawn there meanwhile: a picture's lines are the same wherever they
+ * are drawn. `undefined` from `take` only where no evaluator is registered.
+ */
+export function drawInTurn(
+  doc: DavDocument,
+  layouts: readonly Layout[],
+  flow: ReadonlyArray<readonly [string, string]>,
+): RailsHandedOver {
+  const handed =
+    layouts.length > 1
+      ? railsElsewhere?.(
+          doc,
+          layouts.map((layout, i) => (i > 0 ? layout : undefined)),
+          flow,
+        )
+      : undefined;
+  return {
+    take: (i) =>
+      (i > 0 ? handed?.take(i) : undefined) ?? railEvaluator?.(doc, layouts[i] as Layout, flow),
+    done: () => handed?.done(),
+  };
 }

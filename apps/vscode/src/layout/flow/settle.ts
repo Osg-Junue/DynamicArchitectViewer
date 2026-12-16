@@ -8,9 +8,17 @@
  * taken where the drawing asks less of its reader as well (`readingCost`); else the next best.
  */
 import type { Layout } from '../metrics';
-import type { RailMeasure } from '../routerHook';
+import type { RailsHandedOver } from '../routerHook';
 import type { Engine } from './engine';
-import { asksOf, byRules, type Drawn, type FlowLayoutStats, readingCost, sizeOf } from './judge';
+import {
+  asksOf,
+  byRules,
+  type Drawn,
+  type FlowLayoutStats,
+  readingCost,
+  sizeOf,
+  type Tried,
+} from './judge';
 import type { FlowParams } from './params';
 
 /** The arrangement a picture was finished from, to go on from there. */
@@ -18,8 +26,8 @@ export interface Arrangement {
   eng: Engine;
   /** Brings the arrangement back into the engine. */
   restore: () => void;
-  /** 1 where copies were asked to stand one above the other (`FlowParams.usePeers`). */
-  usePeers: number;
+  /** Whether copies were asked to stand one above the other (`Engine.stackCopies`). */
+  stackCopies: boolean;
 }
 
 /** How often the picture the engine finished last breaks the rules that come before the lines. */
@@ -41,24 +49,41 @@ interface Candidate {
   move: { apply: () => void };
 }
 
+/** Where the moves from a picture ended, and how much was tried on the way. */
+export interface Settled {
+  from: Arrangement;
+  drawn: Drawn;
+  stats: FlowLayoutStats;
+  rounds: number;
+  tried: number;
+  taken: number;
+}
+
+/** Whether a picture keeps the rules better than another, or as well and is seen to be easier to read. */
+export const easier = (
+  a: { drawn: Drawn; stats: FlowLayoutStats },
+  b: { drawn: Drawn; stats: FlowLayoutStats },
+): boolean => (byRules(a.stats, b.stats) || readingCost(a.drawn) - readingCost(b.drawn) + SEEN) < 0;
+
 /**
  * Moves one part after another from the picture `first` while its lines get better, in `prm.settle`
- * rounds at most. `restore` brings the arrangement it ends in back into the engine.
+ * rounds at most.
  */
 export function settle(
-  from: Arrangement,
-  first: { layout: Layout; drawn: Drawn; stats: FlowLayoutStats },
+  first: Tried,
+  firstDrawn: Drawn,
   prm: FlowParams,
-  draw: (layout: Layout) => RailMeasure,
-): { restore: () => void; rounds: number; tried: number; taken: number } {
-  const { eng } = from;
-  let { restore } = from;
-  let { drawn, stats } = first;
+  draw: (layouts: readonly Layout[]) => RailsHandedOver,
+): Settled {
+  const { eng, stackCopies } = first.from;
+  let { restore } = first.from;
+  let { stats } = first;
+  let drawn = firstDrawn;
   let asks = asksOf(eng.m, first.layout, drawn.over, prm);
   const seen = new Set([JSON.stringify(first.layout)]);
   const count = { rounds: 0, tried: 0, taken: 0 };
   restore();
-  eng.prm.usePeers = from.usePeers;
+  eng.stackCopies = stackCopies;
   while (count.rounds < prm.settle) {
     count.rounds++;
     // Two that cost the same to a hair are one picture with like parts swapped: one of them is tried.
@@ -85,22 +110,26 @@ export function settle(
       restore();
     }
     better.sort((a, b) => byRules(a.stats, b.stats) || a.asks - b.asks);
-    let taken = false;
-    for (const next of better.slice(0, prm.settleDraw)) {
-      const lines: Drawn = { lines: draw(next.layout), over: next.over };
-      if ((byRules(next.stats, stats) || readingCost(lines) - readingCost(drawn) + SEEN) >= 0)
-        continue;
-      ({ stats, asks } = next);
-      drawn = lines;
-      next.move.apply();
+    const promising = better.slice(0, prm.settleDraw);
+    const drawings = draw(promising.map((next) => next.layout));
+    const taken = promising.find((next, i) => {
+      const lines = drawings.take(i);
+      if (!lines) return false;
+      const now: Drawn = { lines, over: next.over };
+      if (!easier({ drawn: now, stats: next.stats }, { drawn, stats })) return false;
+      drawn = now;
+      return true;
+    });
+    drawings.done();
+    if (taken) {
+      ({ stats, asks } = taken);
+      taken.move.apply();
       restore = eng.keep();
       count.taken++;
-      taken = true;
-      break;
     }
     restore();
     if (!taken) break;
   }
-  eng.prm.usePeers = 0;
-  return { restore, ...count };
+  eng.stackCopies = false;
+  return { from: { eng, restore, stackCopies }, drawn, stats, ...count };
 }

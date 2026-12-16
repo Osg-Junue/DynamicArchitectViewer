@@ -1020,40 +1020,23 @@ group h like g "Service" {
   node hc1 "Core h1" [icon: database]
 }
 step "Flow" {
-  animate gp0 --> e2
+  animate gp0 --> e3
   animate gp0 --> gc1
-  animate gp0 --> gc0
-  animate e3 --> gp0
-  animate gp1 --> e3
-  animate gc1 --> gp1
+  animate gp1 --> gc0
   animate gc0 --> gp1
-  animate e1 --> gp1
+  animate gp2 --> e3
   animate gp2 --> e0
-  animate gp2 --> gc1
-  animate e3 --> gp2
-  animate gp3 --> e3
   animate gp3 --> gc0
-  animate gp3 --> gc1
-  animate hp0 --> e2
+  animate hp0 --> e3
   animate hp0 --> hc1
-  animate hp0 --> hc0
-  animate e3 --> hp0
-  animate hp1 --> e3
-  animate hc1 --> hp1
+  animate hp1 --> hc0
   animate hc0 --> hp1
-  animate e1 --> hp1
+  animate hp2 --> e3
   animate hp2 --> e0
-  animate hp2 --> hc1
-  animate e3 --> hp2
-  animate hp3 --> e3
   animate hp3 --> hc0
-  animate hp3 --> hc1
-  animate e0 --> gc1
   animate e1 --> gc1
-  animate e2 --> gc0
-  animate e3 --> gc1
-  animate e0 --> e1
-  animate e1 --> e2
+  animate e0 --> gc0
+  animate e1 --> e3
 }
 `;
     assertAllBorderPinsValid(p58, 'p58');

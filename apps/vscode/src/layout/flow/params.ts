@@ -51,17 +51,16 @@ export interface FlowParams {
   starts: ReadonlyArray<Start>;
   /**
    * The weights of `estimate`, which foretells `readingCost` before the lines are drawn: of their
-   * length, of each turn, of each node met on the way, of each group run through, and of each
-   * crossing of their simplest routes (`crossed`) and of straight lines (`straight`), and of each
-   * node where the flow turns.
+   * length, of each turn, of each node met on the way, of each place where two lines without a
+   * common end cross (`crossed`) or run side by side (`beside`), and of each node where the flow
+   * turns.
    */
   estimate: {
     length: number;
     turn: number;
     met: number;
-    through: number;
     crossed: number;
-    straight: number;
+    beside: number;
     flowTurn: number;
   };
   /**
@@ -69,12 +68,8 @@ export interface FlowParams {
    * foretold to ask least of their reader (`asksOf`). Drawing takes most of the time.
    */
   drawMost: number;
-  /** How many arrangements of a box of groups are carried on while its children are placed. */
-  beam: number;
   /** Cost of the width and the height of what is judged, per step to the right or down (`mu`). */
   area: number;
-  /** Cost of a node whose first line onward does not run straight to the right. */
-  main: number;
   /**
    * How much of the direction costs a static line or a response takes. A response is drawn back to
    * the one who asked, who stands before the one who answers as far as the lines of the flow let it.
@@ -84,12 +79,6 @@ export interface FlowParams {
   gapLinked: number;
   /** Weight, in the final coordinates, of the first line onward of a node (other lines of the flow weigh 300). */
   mainAlign: number;
-  /** Cost of a line that has to run along the border its node stands on. */
-  mountTurn: number;
-  /** 1: a group of nodes with a line of the flow inside it is always laid left to right. */
-  chainRows: number;
-  /** Two nodes one above the other with no line between them keep the pitch of a row (1) or the wider gap (0). */
-  tightRows: number;
   /** Cost of a node where the flow turns: it comes in across and only leads on down, or the reverse. */
   flowTurn: number;
   /** Cost of each node that stands in the straight way of a line. */
@@ -98,8 +87,6 @@ export interface FlowParams {
   dead: number;
   /** Cost of two lines that cross (straight from station to station). */
   cross: number;
-  /** Whether the arrangement in stages (columns, or rows, in the order of the flow) is also tried for a box of groups. */
-  staged: number;
   /** A very wide strip, or a very tall picture, costs this much per unit of width-to-height beyond the limit. */
   strip: number;
   wide: number;
@@ -114,14 +101,6 @@ export interface FlowParams {
   fitH: number;
   fold: number;
   fit: number;
-  /** How much of the way back across a line to the start of the next row costs: the eye jumps there. */
-  sweepLen: number;
-  /**
-   * A static line or a response between two boxes standing one above the other does not end to the
-   * left of its start either, like a line of the flow: asked after the lines of the flow, and left
-   * out where it cannot hold. 0 leaves both out of this, as the pictures were before the rule.
-   */
-  staticRule: number;
   /**
    * Sibling groups built the same way that stand at the same stage of the flow are copies of one
    * another. With them standing one after the other along the flow, the line to the second runs
@@ -130,8 +109,6 @@ export interface FlowParams {
    * one of those to choose from.
    */
   peerCost: number;
-  /** 1: lay the diagram out with such groups one above the other, without comparing. */
-  usePeers: number;
   /**
    * Sibling groups written `like` one another stand one above the other, in the order they are
    * written: the writer has said they are to be drawn alike, so this is a rule and is not
@@ -146,8 +123,6 @@ export interface FlowParams {
    * arrangement, and that picture is one of those to choose from. 0 never tries.
    */
   likeLate: number;
-  /** 1 while the diagram is being arranged for its lines alone. */
-  likeOff: number;
   /**
    * 1: a line back (a response, or a line that closes a loop) is judged as a line drawn round what
    * stands between its ends (`Engine.roundabout`). On straight lines alone such a line looks short
@@ -163,6 +138,11 @@ export interface FlowParams {
   settlePlaces: number;
   settleTries: number;
   settleDraw: number;
+  /**
+   * The last moves start from one picture after another, the best first, until this much is tried:
+   * each picture tried counts as the square of the lines of the diagram, as its time grows.
+   */
+  effort: number;
   wFlow: number;
   /** Weight of the length of a line back: a response, or a line that closes a loop. */
   wBack: number;
@@ -179,10 +159,6 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   gapBox: 32,
   gapLinked: 64,
   mainAlign: 600,
-  mountTurn: 1.5,
-  chainRows: 0,
-  tightRows: 1,
-  main: 0,
   staticDir: 0.5,
   mu: 1.25,
   leftFix: 8,
@@ -200,22 +176,19 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
     { aheadFix: 1.5, block: 1 },
   ],
   estimate: {
-    length: 0.1,
-    turn: 0.2,
-    met: 0.25,
-    through: 0.15,
-    crossed: 0.28,
-    straight: 0.12,
-    flowTurn: 0.25,
+    length: 0.11,
+    turn: 0.31,
+    met: 0.43,
+    crossed: 0.49,
+    beside: 0.37,
+    flowTurn: 0.18,
   },
   drawMost: 3,
-  beam: 2,
   area: 0.02,
   flowTurn: 1,
   block: 4,
   dead: 0.12,
   cross: 3,
-  staged: 1,
   strip: 4,
   wide: 8,
   tall: 1.15,
@@ -223,23 +196,20 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   fitH: 1500,
   fold: 1,
   fit: 40,
-  sweepLen: 0.1,
-  staticRule: 1,
   peerCost: 12,
-  usePeers: 0,
   likeStack: 1_000_000,
   likeLate: 1,
-  likeOff: 0,
   round: 1,
   settle: 6,
   settlePlaces: 2,
-  settleTries: 32,
-  settleDraw: 2,
+  settleTries: 48,
+  settleDraw: 3,
+  effort: 100_000,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,
   rounds: 2,
-  fullSearchKids: 7,
+  fullSearchKids: 4,
 };
 
 export const LEFT = 0;

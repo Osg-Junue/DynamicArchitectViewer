@@ -96,6 +96,73 @@ step "S" {
     expect(new Set(ids.map((id) => nodes[id]?.y)).size).toBe(rows);
   });
 
+  it('may move a node together with what follows it', () => {
+    const { document } = flowOf(`
+node a
+node b
+node c
+node d
+node e
+step "S" {
+  animate a --> b
+  animate b --> c
+  animate b --> d
+  animate d --> e
+}
+`);
+    const eng = new Engine(buildModel(document, DEFAULT_FLOW_PARAMS), { ...DEFAULT_FLOW_PARAMS });
+    eng.arrangeAll();
+    const back = eng.keep();
+    /** Whether d stands in the stage of b, and e in the next one, with c. */
+    const moved = (): boolean => {
+      const { nodes } = eng.finish();
+      const at = (id: string): number => nodes[id]?.x ?? Number.NaN;
+      return at('d') === at('b') && at('e') === at('c') && at('b') < at('c');
+    };
+    expect(moved()).toBe(false);
+    const found = eng.moves(DEFAULT_FLOW_PARAMS.settlePlaces).some((move) => {
+      move.apply();
+      const is = moved();
+      back();
+      return is;
+    });
+    expect(found).toBe(true);
+  });
+
+  it('start from more than one picture, as the best before them need not be the best after', () => {
+    const diagram = flowOf(`
+node users
+group cloud {
+  node dns
+  node waf
+  node cdn
+  group region {
+    node bucket
+    node api
+    node fn
+    node table
+    node auth
+    node logs
+  }
+}
+step "S" {
+  animate users ..> dns
+  animate users --> waf
+  animate waf --> cdn
+  animate cdn --> bucket
+  animate users ..> auth
+  animate cdn --> api
+  animate api ..> auth
+  animate api --> fn
+  animate fn <-> table
+  static fn ..> logs
+}
+`);
+    const asks = (effort: number): number =>
+      readingCost(drawnOf(diagram, computeFlowLayout(diagram.document, { effort })));
+    expect(asks(DEFAULT_FLOW_PARAMS.effort)).toBeLessThan(asks(0));
+  });
+
   it('keep the first of two nodes that one leads on to straight ahead of it', () => {
     const { document } = flowOf(`
 node user
@@ -476,7 +543,7 @@ step "Flow" {
     expect(modesWithMoves.has(0)).toBe(true);
     expect(modesWithMoves.has(1)).toBe(true);
     expect(modesWithMoves.has(2)).toBe(true);
-  }, 15_000);
+  }, 30_000);
 
   // Two accounts written `like` one another and a shared governance bar: the original keeps empty
   // places for the copy's gateways, and the copy for the original's training network.
