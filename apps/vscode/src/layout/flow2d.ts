@@ -11,17 +11,19 @@
 import type { DavDocument } from '../model/types';
 import { Engine, type EngineOptions } from './flow/engine';
 import {
+  byRules,
   type Counted,
   type Drawn,
-  drawnBetter,
   type FlowLayoutStats,
+  type Picture,
+  readingCost,
   type Tried,
   tooLarge,
 } from './flow/judge';
 import { buildModel, type Model } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
 import { type Glances, polishOrder, type Swap } from './flow/polish';
-import { hasFreeInPiece, type RefineContext, refineFree } from './flow/refineFree';
+import { estimate, hasFreeInPiece, type RefineContext, refineFree } from './flow/refineFree';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
 import {
   getGlancesElsewhere,
@@ -72,20 +74,20 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
  * Lays the diagram out for its lines alone. Only where that picture does not fit the screen is it
  * laid out again with boxes folded into rows, read like the lines of a text, wherever a box or the
  * whole then fits better. The folded picture is taken if it fits the screen better and keeps the
- * rule of groups written `like` (below) no less.
+ * rules (below) no less.
  *
  * Where sibling groups are copies of one another at the same stage of the flow, the diagram is
  * laid out a second time with the copies one above the other; where groups drawn alike share a
- * box, with that box between them. The longest line is also tried shorter, the boxes inside
- * following (`Engine.reachLines`). Where lines lead back, as a response does, it is laid out with
+ * box, with that box between them. Where lines lead back, as a response does, it is laid out with
  * those lines judged round the boxes in their way, and once with them judged straight
- * (`Engine.roundabout`). The lines of each picture are drawn, and another picture is
- * taken only if its lines are no worse in any respect and better in one (`drawnBetter`; a bend
- * more passes for each crossing fewer).
+ * (`Engine.roundabout`). And it is laid out twice more from an arrangement found without the rule
+ * of the arrows (`FlowParams.aheadLate`). The lines of the pictures that promise most are drawn
+ * (`worthDrawing`), and the one that asks least of its reader is taken (`readingCost`). In the best of
+ * them the longest line is also tried shorter, the boxes inside following (`Engine.reachLines`).
  *
- * That groups written `like` stand one above the other is a rule, and comes before the lines: a
- * picture in which more of them do not stand so is never taken, and one in which fewer do not
- * always is.
+ * Two rules come before the lines, in this order (`byRules`): that groups written `like` stand one
+ * above the other, and that a line written `-->` leads to the right, down, or up on its way to the
+ * right (`FlowParams.ahead`). A picture that breaks them more often than another is never taken.
  */
 export function computeFlowLayout(
   doc: DavDocument,
@@ -108,34 +110,23 @@ export function computeFlowLayout(
     }
     return x1 < x0 ? 1 : Math.max(1, (x1 - x0) / prm.fitW, (y1 - y0) / prm.fitH);
   };
-  const arrange = (
-    p: FlowParams,
-    into: FlowLayoutStats,
-    others?: Tried[],
-  ): {
-    layout: Layout;
-    repair?: (() => Layout) | undefined;
-    refine?: RefineContext | undefined;
-  } => {
+  const arrange = (p: FlowParams, into: FlowLayoutStats, others?: Tried[]): Picture => {
     const plain = layoutOnce({ ...p, fold: 0 }, into, Boolean(others), model, options);
     // Nothing to fold: no box holds a single line that is too large for the screen.
     if (p.fold <= 0 || over(plain.layout) <= 1 + 1e-6 || (into.lines ?? 0) === 0) {
       if (others) plain.collectOthers(others);
-      return { layout: plain.layout, repair: plain.repair, refine: plain.refine };
+      return plain;
     }
     const folded: FlowLayoutStats = {};
     const fitted = layoutOnce(p, folded, Boolean(others), model, options);
-    // Folding is for the screen's sake: it never breaks the rule of groups written `like` more often.
-    if (
-      (folded.unstacked ?? 0) > (into.unstacked ?? 0) ||
-      over(fitted.layout) >= over(plain.layout) - 1e-6
-    ) {
+    // Folding is for the screen's sake: it never breaks a rule more often.
+    if (byRules(folded, into) > 0 || over(fitted.layout) >= over(plain.layout) - 1e-6) {
       if (others) plain.collectOthers(others);
-      return { layout: plain.layout, repair: plain.repair, refine: plain.refine };
+      return plain;
     }
     if (others) fitted.collectOthers(others);
     Object.assign(into, folded);
-    return { layout: fitted.layout, repair: fitted.repair, refine: fitted.refine };
+    return fitted;
   };
   const give = (layout: Layout, from: FlowLayoutStats): Layout => {
     if (stats) Object.assign(stats, from);
@@ -145,7 +136,9 @@ export function computeFlowLayout(
     (prm.peerCost > 0 && prm.usePeers <= 0) ||
     (prm.shared > 0 && prm.useShared <= 0) ||
     (prm.round > 0 && model.hasBack) ||
-    prm.likeLate > 0;
+    (prm.ahead > 0 && prm.aheadLate > 0) ||
+    prm.likeLate > 0 ||
+    prm.reach > 0;
   const draw = compare || prm.polish > 0 || prm.refineFree > 0 ? getRailEvaluator() : undefined;
   const firstStats: FlowLayoutStats = {};
   const tried: Tried[] = [];
@@ -158,9 +151,7 @@ export function computeFlowLayout(
     seen.add(text);
     return true;
   });
-  if (!draw || (others.length === 0 && prm.polish <= 0 && prm.refineFree <= 0)) {
-    return give(firstRes.repair ? firstRes.repair() : first, firstStats);
-  }
+  if (!draw) return give(firstRes.repair ? firstRes.repair() : first, firstStats);
   const count = (d: Drawn): Counted => ({
     crossings: d.lines.crossings,
     sharedCrossings: d.lines.sharedCrossings,
@@ -169,18 +160,6 @@ export function computeFlowLayout(
     against: d.lines.flowAgainst ?? 0,
     over: d.over,
   });
-  let best: {
-    layout: Layout;
-    stats: FlowLayoutStats;
-    drawn?: Drawn | undefined;
-    repair?: (() => Layout) | undefined;
-    refine?: RefineContext | undefined;
-  } = {
-    layout: first,
-    stats: firstStats,
-    repair: firstRes.repair,
-    refine: firstRes.refine,
-  };
   const flow: Array<readonly [string, string]> = [];
   for (const e of model.edges) {
     if (e.kind === 0) flow.push([model.ids[e.u] as string, model.ids[e.v] as string]);
@@ -239,7 +218,6 @@ export function computeFlowLayout(
       return (
         handed && {
           take: (i) => remember(layouts[i] as Layout, lines, handed.take(i)),
-          skip: (i) => handed.skip(i),
           done: () => handed.done(),
         }
       );
@@ -248,64 +226,81 @@ export function computeFlowLayout(
     lines: drawOnce(layout, flow),
     over: over(layout),
   });
-  let judged: NonNullable<FlowLayoutStats['judged']> | undefined;
-  if (others.length > 0) {
+  const judged: NonNullable<FlowLayoutStats['judged']> = { tried: [] };
+  /**
+   * Compares pictures of the diagram, the one to beat first, on their drawn lines, where more than
+   * one is worth drawing (`worthDrawing`): gives those, the best first. A picture has to be better
+   * than one before it by what a bend is worth (`readingCost`), which is not seen.
+   */
+  const rank = (pictures: readonly Tried[]): Array<{ picture: Tried; drawn?: Drawn }> => {
+    const chosen = worthDrawing(pictures, over, prm);
+    const note = (t: Tried, taken: boolean, d?: Drawn): void => {
+      judged.tried.push({
+        what: t.what,
+        box: t.box,
+        ...(d ? { counted: count(d) } : {}),
+        taken,
+      });
+    };
+    if (chosen.length < 2) {
+      for (const t of pictures) note(t, t === chosen[0]);
+      return [{ picture: chosen[0] as Tried }];
+    }
     // Where other threads can draw, the other pictures are drawn there while this one draws the
-    // first: those that are drawn as long as the first is the best (see below). A picture's lines
-    // are the same wherever they are drawn.
-    const firstOver = over(first);
-    const handed = getRailsElsewhere()?.(
-      doc,
-      others.map((t) => {
-        const apart = (t.stats.unstacked ?? 0) - (firstStats.unstacked ?? 0);
-        const refused =
-          apart > 0 || (apart === 0 && tooLarge(over(t.layout), firstOver, prm.unseen));
-        return refused ? undefined : t.layout;
-      }),
+    // first of them. A picture's lines are the same wherever they are drawn.
+    const handed = handOver?.(
+      chosen.map((t, i) => (i > 0 ? t.layout : undefined)),
       flow,
     );
+    const ranked: Array<{ picture: Tried; drawn: Drawn }> = [];
     try {
-      const firstDrawn = drawn(first);
-      best = {
-        layout: first,
-        stats: firstStats,
-        drawn: firstDrawn,
-        repair: firstRes.repair,
-        refine: firstRes.refine,
-      };
-      judged = { first: count(firstDrawn), tried: [] };
-      for (const [i, t] of others.entries()) {
-        const apart = (t.stats.unstacked ?? 0) - (best.stats.unstacked ?? 0);
-        // A picture that cannot be taken is not drawn: one in which more groups written `like`
-        // stand apart, or one too large against the screen, whatever its lines (`drawnBetter`).
-        const size = over(t.layout);
-        if (apart > 0 || (apart === 0 && tooLarge(size, (best.drawn as Drawn).over, prm.unseen))) {
-          handed?.skip(i);
-          judged.tried.push({ what: t.what, box: t.box, taken: false });
+      for (const picture of pictures) {
+        const i = chosen.indexOf(picture);
+        if (i < 0) {
+          note(picture, false);
           continue;
         }
-        const d: Drawn = {
-          lines: remember(t.layout, flow, handed?.take(i)) ?? drawOnce(t.layout, flow),
-          over: size,
-        };
-        const taken =
-          apart !== 0
-            ? apart < 0
-            : drawnBetter(d, best.drawn as Drawn, prm.bendFor, prm.unseen, prm.bendPerCross);
-        judged.tried.push({ what: t.what, box: t.box, counted: count(d), taken });
-        if (taken)
-          best = {
-            layout: t.layout,
-            stats: { ...firstStats, ...t.stats },
-            drawn: d,
-            repair: t.repair,
-            refine: t.refine,
-          };
+        const lines = (i > 0 ? handed?.take(i) : undefined) ?? drawOnce(picture.layout, flow);
+        const d: Drawn = { lines, over: over(picture.layout) };
+        const best = ranked[0];
+        const better = !best || readingCost(d) < readingCost(best.drawn) - 0.25;
+        note(picture, better, d);
+        const at = better
+          ? 0
+          : ranked.findIndex((r, k) => k > 0 && readingCost(d) < readingCost(r.drawn));
+        ranked.splice(at < 0 ? ranked.length : at, 0, { picture, drawn: d });
       }
     } finally {
       handed?.done();
     }
+    return ranked;
+  };
+  let ranked = rank([{ ...firstRes, what: 'first', box: '', stats: firstStats }, ...others]);
+  // The best are made once more with their longest lines tried shorter.
+  const reached: Tried[] = [];
+  for (const { picture } of ranked.slice(0, prm.reachFrom)) {
+    const t = picture.reach?.();
+    const text = t && JSON.stringify(t.layout);
+    if (!t || !text || seen.has(text)) continue;
+    seen.add(text);
+    reached.push(t);
   }
+  if (reached.length > 0)
+    ranked = rank([(ranked[0] as (typeof ranked)[number]).picture, ...reached]);
+  const { picture, drawn: drawnLast } = ranked[0] as (typeof ranked)[number];
+  let best: {
+    layout: Layout;
+    stats: FlowLayoutStats;
+    drawn?: Drawn | undefined;
+    repair?: Picture['repair'];
+    refine?: Picture['refine'];
+  } = {
+    layout: picture.layout,
+    stats: { ...firstStats, ...picture.stats },
+    drawn: drawnLast,
+    repair: picture.repair,
+    refine: picture.refine,
+  };
   let refined: FlowLayoutStats['refined'];
   const refineCtx = best.refine;
   if (prm.refineFree > 0 && refineCtx) {
@@ -315,7 +310,7 @@ export function computeFlowLayout(
       refineCtx,
       best.layout,
       startDrawn,
-      best.stats.unstacked ?? 0,
+      best.stats,
       prm,
       doc,
       flow,
@@ -398,10 +393,27 @@ export function computeFlowLayout(
   best.drawn?.lines.pin?.();
   return give(best.layout, {
     ...best.stats,
-    ...(judged ? { judged } : {}),
+    ...(judged.tried.length > 1 ? { judged } : {}),
     ...(refined ? { refined } : {}),
     ...(polished ? { polished } : {}),
   });
+}
+
+/**
+ * The pictures of one diagram whose lines are worth drawing, in their order: of those that break
+ * the rules least often (`byRules`), leaving out any too large against the screen next to the
+ * smallest (`tooLarge`), the `drawMost` that read best by their estimate.
+ */
+function worthDrawing(
+  pictures: readonly Tried[],
+  over: (layout: Layout) => number,
+  prm: FlowParams,
+): Tried[] {
+  const kept = pictures.filter((t) => pictures.every((u) => byRules(t.stats, u.stats) <= 0));
+  const smallest = Math.min(...kept.map((t) => over(t.layout)));
+  const fit = kept.filter((t) => !tooLarge(over(t.layout), smallest, prm.unseen));
+  const first = [...fit].sort((t, u) => t.estimate - u.estimate).slice(0, prm.drawMost);
+  return fit.filter((t) => first.includes(t));
 }
 
 function layoutOnce(
@@ -410,36 +422,41 @@ function layoutOnce(
   wantOthers: boolean,
   model: Model,
   options?: EngineOptions,
-): {
-  layout: Layout;
+): Picture & {
   collectOthers: (into: Tried[]) => void;
-  repair?: (() => Layout) | undefined;
-  refine?: RefineContext | undefined;
 } {
   const own: FlowLayoutStats = {};
-  const base = layoutWith(prm, false, own, wantOthers, model, options);
+  const base = layoutWith(prm, undefined, own, wantOthers, model, options);
   Object.assign(stats, own);
   return {
     layout: base.layout,
+    estimate: base.estimate,
     repair: base.repair,
     refine: base.refine,
+    reach: base.reach,
     collectOthers(into: Tried[]): void {
       if (!wantOthers) return;
       base.collectOthers(into);
       if (own.evals !== undefined) stats.evals = own.evals;
       /** The diagram laid out anew another way; `more` takes the pictures that follow from that. */
-      const anew = (what: 'late' | 'straight', p: FlowParams, more: Tried[]): Tried => {
+      const anew = (what: Tried['what'], p: FlowParams, more: Tried[]): Tried => {
         const of: FlowLayoutStats = {};
-        const other = layoutWith(p, what === 'late', of, true, model, options);
+        const other = layoutWith(p, what, of, true, model, options);
         other.collectOthers(more);
         const sides = of.mountSides;
         return {
           what,
           box: '',
           layout: other.layout,
-          stats: { ...(sides ? { mountSides: sides } : {}), unstacked: of.unstacked ?? 0 },
+          estimate: other.estimate,
+          stats: {
+            ...(sides ? { mountSides: sides } : {}),
+            unstacked: of.unstacked ?? 0,
+            astray: of.astray ?? 0,
+          },
           repair: other.repair,
           refine: other.refine,
+          reach: other.reach,
         };
       };
       if (prm.likeLate > 0 && (own.alike ?? 0) > 0) {
@@ -447,6 +464,12 @@ function layoutOnce(
         const more: Tried[] = [];
         into.unshift(anew('late', prm, more));
         into.push(...more);
+      }
+      if (prm.ahead > 0 && prm.aheadLate > 0) {
+        for (const what of ['turned', 'eased'].slice(0, prm.aheadLate) as Array<Tried['what']>) {
+          const more: Tried[] = [];
+          into.push(anew(what, prm, more), ...more);
+        }
       }
       if (prm.round > 0 && model.hasBack) {
         const more: Tried[] = [];
@@ -457,26 +480,31 @@ function layoutOnce(
 }
 
 /**
- * Lays the diagram out once. With `lineFirst`, groups written `like` are first arranged for the
- * lines alone, and the rule that they stand one above the other is applied to that arrangement.
+ * Lays the diagram out once. A rule can first be left out of the search, and be applied to the
+ * arrangement found without it: that groups written `like` stand one above the other (`late`), or
+ * the rule of the arrows (`turned`; `eased`: a small charge takes its place).
  */
 function layoutWith(
   prm: FlowParams,
-  lineFirst: boolean,
+  how: Tried['what'] | undefined,
   stats: FlowLayoutStats,
   wantOthers: boolean,
   model: Model,
   options?: EngineOptions,
-): {
-  layout: Layout;
+): Picture & {
   collectOthers: (into: Tried[]) => void;
-  repair?: (() => Layout) | undefined;
-  refine?: RefineContext | undefined;
 } {
   // its own values: they are switched while the second picture is made
   const eng = new Engine(model, { ...prm }, options);
   const names = ['left', 'right', 'top', 'bottom'] as const;
-  const late = lineFirst && eng.alike.length > 0;
+  const late = how === 'late' && eng.alike.length > 0;
+  const loose = how === 'turned' || how === 'eased';
+  /** The arrangement found without the rule of the arrows: it is drawn under the rule as well. */
+  let asFound: (() => void) | undefined;
+  const loosen = (): void => {
+    if (how === 'turned') eng.prm.ahead = 0;
+    if (how === 'eased') eng.prm.aheadFix = prm.upFix;
+  };
   /**
    * Arranges with `first`, then, where groups are written `like`, applies that rule to the
    * arrangement.
@@ -489,7 +517,14 @@ function layoutWith(
    */
   const settle = (first: () => void): void => {
     if (late) eng.prm.likeOff = 1;
+    loosen();
     first();
+    if (loose) {
+      eng.prm.ahead = prm.ahead;
+      eng.prm.aheadFix = prm.aheadFix;
+      asFound ??= eng.keep();
+      eng.improveAll();
+    }
     if (!late) {
       if (eng.stackLike()) eng.improveAll();
       // Piles that the passes leave crossing one another are each made one run of their box.
@@ -500,19 +535,24 @@ function layoutWith(
     eng.improveAll();
   };
   if (late) eng.prm.likeOff = 1;
+  loosen();
   eng.arrangeAll();
   eng.prm.likeOff = 0;
+  eng.prm.ahead = prm.ahead;
+  eng.prm.aheadFix = prm.aheadFix;
   // The diagram is the first piece with lines. Every other piece is laid out on its own and put in
   // rows below, so that adding one moves nothing else.
   const mainFirst = eng.pieceLined[0] === true;
   let main: Layout = { nodes: rectRecord(), groups: rectRecord() };
+  let mainEstimate = 0;
   let mainSides = eng.pinSide.slice();
   /**
-   * Where the rule of groups written `like` is broken: in the diagram, in the other pieces
-   * (`Engine.unstacked`, and what the rectangles of `finish` break: `Engine.misdrawn`).
+   * How often the rules that come before the lines are broken, in the diagram and in the other
+   * pieces: by the arrangement (`Engine.unstacked`), and by the rectangles of `finish`
+   * (`Engine.misdrawn`, `Engine.astray`).
    */
-  let mainApart = 0;
-  let partsApart = 0;
+  const inMain = { unstacked: 0, astray: 0 };
+  const inParts = { unstacked: 0, astray: 0 };
   let mainRepairSnap: (() => void) | undefined;
   let back: (() => void) | undefined;
   let firstHasFree = false;
@@ -522,14 +562,16 @@ function layoutWith(
   if (mainFirst) {
     settle(() => eng.improveAll());
     main = eng.finish();
-    mainApart = eng.unstacked() + eng.misdrawn;
+    mainEstimate = estimate(eng, main);
+    inMain.unstacked = eng.unstacked() + eng.misdrawn;
+    inMain.astray = eng.astray;
     mainSides = eng.pinSide.slice();
     if (eng.hasPinDefect(main)) mainRepairSnap = eng.keep();
     stack = prm.peerCost > 0 && prm.usePeers <= 0 && eng.copies.length > 0;
     share = prm.shared > 0 && prm.useShared <= 0 && eng.sharedBoxes.length > 0;
-    reach = prm.reach > 0 && !lineFirst;
+    reach = prm.reach > 0;
     firstHasFree = prm.refineFree > 0 && hasFreeInPiece(eng);
-    if (wantOthers && (stack || share || reach || firstHasFree)) {
+    if (wantOthers && (stack || share || reach || firstHasFree || asFound)) {
       back = eng.keep();
     }
   }
@@ -542,7 +584,8 @@ function layoutWith(
       eng.improveAll();
     });
     const part = eng.finish();
-    partsApart += eng.unstacked() + eng.misdrawn;
+    inParts.unstacked += eng.unstacked() + eng.misdrawn;
+    inParts.astray += eng.astray;
     if (eng.hasPinDefect(part)) {
       partRepairSnaps.push({ idx: parts.length, piece: i, snap: eng.keep() });
     }
@@ -641,13 +684,15 @@ function layoutWith(
   stats.copies = eng.copies.length;
   stats.shared = eng.sharedBoxes.length;
   stats.alike = eng.alike.length;
-  stats.unstacked = mainApart + partsApart;
+  stats.unstacked = inMain.unstacked + inParts.unstacked;
+  stats.astray = inMain.astray + inParts.astray;
   stats.mountSides = sides(mainSides);
 
   /** What is noted of a picture laid out another way: the other pieces stay as they are. */
   const noted = (): FlowLayoutStats => ({
     mountSides: sides(eng.pinSide.slice()),
-    unstacked: eng.unstacked() + eng.misdrawn + partsApart,
+    unstacked: eng.unstacked() + eng.misdrawn + inParts.unstacked,
+    astray: eng.astray + inParts.astray,
   });
   const makeRefine = (
     restore: (() => void) | undefined,
@@ -661,20 +706,61 @@ function layoutWith(
           restore,
           usePeers,
           useShared,
-          partsApart,
+          parts: inParts,
           whole,
           noted,
           makeRepair: (mLayout, snap) => makeRepair(mLayout, snap, useShared),
         }
       : undefined;
   const refine = makeRefine(back, firstHasFree, 0, 0);
+  /** The picture of the arrangement the engine holds now. */
+  const take = (what: Tried['what'], box: string, peers: number, shared: number): Tried => {
+    const candMain = eng.finish();
+    const candHasFree = prm.refineFree > 0 && hasFreeInPiece(eng);
+    const hasDef = eng.hasPinDefect(candMain);
+    const again = reach && what !== 'reached';
+    const candSnap = hasDef || candHasFree || again ? eng.keep() : undefined;
+    return {
+      what,
+      box,
+      layout: whole(candMain),
+      estimate: estimate(eng, candMain),
+      stats: noted(),
+      repair: makeRepair(candMain, hasDef ? candSnap : undefined, shared),
+      refine: makeRefine(candSnap, candHasFree, peers, shared),
+      reach: again ? makeReach(candSnap, box, peers, shared) : undefined,
+    };
+  };
+  /**
+   * From an arrangement noted, with the longest lines tried shorter, the boxes inside following
+   * (`Engine.reachLines`).
+   */
+  const makeReach =
+    (restore: (() => void) | undefined, box: string, peers: number, shared: number) =>
+    (): Tried | undefined => {
+      if (!restore) return undefined;
+      eng.usePiece(0);
+      restore();
+      eng.prm.usePeers = peers;
+      eng.prm.useShared = shared;
+      const moved = eng.reachLines(prm.reach, prm.reachRounds);
+      const picture = moved ? take('reached', box, peers, shared) : undefined;
+      eng.prm.usePeers = 0;
+      eng.prm.useShared = 0;
+      return picture;
+    };
   const collectOthers = (into: Tried[]): void => {
-    if (!back || (!stack && !share && !reach)) return;
+    if (!back || (!stack && !share && !asFound)) return;
     if (parts.length > 0) {
       // Laying out secondary pieces called `usePiece(i)` and `arrangeRoot()` / `improveAll()`,
       // mutating `active` / `rootIso` (which `keep()` does not snapshot) and the engine's orders;
       // switch back to piece 0 and restore its saved arrangement before trying alternatives.
       eng.usePiece(0);
+      back();
+    }
+    if (asFound && how) {
+      asFound();
+      into.push(take(how, '', 0, 0));
       back();
     }
     // The same picture laid out another way, and what follows from that.
@@ -684,44 +770,21 @@ function layoutWith(
       if (shared > 0) eng.flatten(eng.sharedBoxes[shared - 1]?.box ?? 0);
       eng.improveAll();
       const box = shared > 0 ? (model.ids[eng.sharedBoxes[shared - 1]?.box ?? 0] ?? '') : '';
-      const candMain = eng.finish();
-      const candHasFree = prm.refineFree > 0 && hasFreeInPiece(eng);
-      const hasDef = eng.hasPinDefect(candMain);
-      const candSnap = hasDef || candHasFree ? eng.keep() : undefined;
-      into.push({
-        what,
-        box,
-        layout: whole(candMain),
-        stats: noted(),
-        repair: makeRepair(candMain, hasDef ? candSnap : undefined, shared),
-        refine: makeRefine(candSnap, candHasFree, peers, shared),
-      });
+      into.push(take(what, box, peers, shared));
       eng.prm.usePeers = 0;
       eng.prm.useShared = 0;
       back();
     };
     if (stack) lay('stacked', 1, 0);
     if (share) for (let k = 1; k <= eng.sharedBoxes.length; k++) lay('shared', 0, k);
-    if (reach) {
-      // The longest lines tried shorter, the boxes inside following (once, not again for the
-      // arrangement made for the lines alone where groups are written `like`).
-      if (eng.reachLines(prm.reach, prm.reachRounds)) {
-        const candMain = eng.finish();
-        const candHasFree = prm.refineFree > 0 && hasFreeInPiece(eng);
-        const hasDef = eng.hasPinDefect(candMain);
-        const candSnap = hasDef || candHasFree ? eng.keep() : undefined;
-        into.push({
-          what: 'reached',
-          box: '',
-          layout: whole(candMain),
-          stats: noted(),
-          repair: makeRepair(candMain, hasDef ? candSnap : undefined, 0),
-          refine: makeRefine(candSnap, candHasFree, 0, 0),
-        });
-      }
-      back();
-    }
     stats.evals = eng.evals;
   };
-  return { layout, collectOthers, repair, refine };
+  return {
+    layout,
+    estimate: mainEstimate,
+    repair,
+    refine,
+    reach: reach && back ? makeReach(back, '', 0, 0) : undefined,
+    collectOthers,
+  };
 }

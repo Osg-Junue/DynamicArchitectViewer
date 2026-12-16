@@ -16,8 +16,9 @@
  *   `dirtyYGroup`, `ensureXCap`; the full rules it stands for: `gapX`, `gapY`, `consX`, `consY`,
  *   `rulesX`, `longest` (`packing.test.ts` holds the two to the same places).
  * - Solving and judging a subtree: `solve`, `ensureNodeIndex`, `rebuildNodeIndex`, `indexByY`,
- *   `indexByX`; `cost`, `roundabout`, `cut`, `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`;
- *   `evaluate` (both), `over`.
+ *   `indexByX`; `cost` (with `directionCost`, `astrayCost`, `isTurn`: which way a line leads),
+ *   `roundabout`, `cut`, `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`; `evaluate` (both),
+ *   `over`.
  * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
  *   `candidates`, `fitOrder`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`;
  *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the longest
@@ -65,8 +66,10 @@
  *   cutoff. A cut cost leaves nothing to reuse (`lastCostValid` false).
  * - Which piles stand as one column (`columnLive`) is worked out again from the orders at hand
  *   by every packing that ties them and by `finish` (`liveColumns`): it is never reused.
- * - `prm.likeOff`, `prm.usePeers` and `prm.useShared` are switched while a second picture is made
- *   (`layoutWith`): read them where they are used, never once ahead.
+ * - `prm.likeOff`, `prm.usePeers`, `prm.useShared`, `prm.ahead` and `prm.aheadFix` are switched
+ *   while another picture is made (`layoutWith`): read them where they are used, never once ahead.
+ *   Nothing kept depends on them: `updateX`/`updateY` read none, and `cost` reuses of a line only
+ *   what stands in its way and what it crosses, never what it pays for its direction.
  */
 import {
   EMPTY_GROUP_CONTENT,
@@ -74,10 +77,12 @@ import {
   groupHeaderHeight,
   type Layout,
   ORIGIN,
+  type Rect,
   rectRecord,
   zoneNeededWidth,
 } from '../metrics';
 import { type TwinPair, topPieces } from './alike';
+import { leadsAstray } from './judge';
 import type { Edge, Model } from './model';
 import { networkSimplex } from './networkSimplex';
 import {
@@ -231,6 +236,11 @@ export class Engine {
    * stands one above the other out of one column. `flow2d.ts` counts it with `unstacked`.
    */
   misdrawn = 0;
+  /**
+   * How many lines of the flow the last `finish` drew against the rule of the arrows
+   * (`FlowParams.ahead`): to the left or straight up, read on its rectangles.
+   */
+  astray = 0;
   /** The boxes shared by sibling groups drawn alike, each with the groups that share it. */
   readonly sharedBoxes: Array<{ box: number; users: number[] }> = [];
   /** For a shared box, and for each line between it and one of its groups: its number, from 1. */
@@ -278,6 +288,7 @@ export class Engine {
   private readonly sweepTurnMark: Int32Array;
   private sweepStamp = 0;
   private readonly flowBuf: Int32Array;
+  private readonly tripBuf: Int32Array;
   private readonly stillBuf: Int32Array;
   private readonly rxX: Float64Array;
   private readonly rxMark: Int32Array;
@@ -288,6 +299,7 @@ export class Engine {
   private readonly rxExtraHead: Int32Array;
   private readonly rxExtraMark: Int32Array;
   private readonly rxExtraTo: Int32Array;
+  private readonly rxExtraLen: Float64Array;
   private readonly rxExtraNext: Int32Array;
   private rxExtraStamp = 0;
   /** Packed sorted node arrays and O(1) per-node two-pointer band ranges for hitH / hitV. */
@@ -768,6 +780,7 @@ export class Engine {
     const maxE = Math.max(1, m.edges.length);
     this.sweepTurnMark = new Int32Array(maxE);
     this.flowBuf = new Int32Array(maxE);
+    this.tripBuf = new Int32Array(maxE);
     this.stillBuf = new Int32Array(maxE);
     this.rxX = new Float64Array(nv);
     this.rxMark = new Int32Array(nv);
@@ -778,6 +791,7 @@ export class Engine {
     // the extra rules of a packing: one for each line, two for each pair of a column's variables
     const tieRules = this.columns.reduce((sum, c) => sum + c.vars.length, 0);
     this.rxExtraTo = new Int32Array(maxE + tieRules);
+    this.rxExtraLen = new Float64Array(maxE + tieRules);
     this.rxExtraNext = new Int32Array(maxE + tieRules);
     this.nodesBuf = new Int32Array(n);
     this.byYId = new Int32Array(n);
@@ -1060,7 +1074,8 @@ export class Engine {
   /**
    * Zero-allocation fast path for rulesX during search (lean=true, withLabels=false).
    * Uses hierarchical cached Hasse-reduced X-constraints and skips CSR/reach/raise whenever all
-   * vertical flow/static edges already satisfy x[2*v] >= x[2*u]. `s` is a group (the root is one).
+   * vertical flow/static edges already satisfy x[2*v] >= x[2*u] (a pitch more for a line of work
+   * that leads up). `s` is a group (the root is one).
    */
   private rulesXFast(s: number, listLen: number): Float64Array {
     const m = this.m;
@@ -1123,8 +1138,13 @@ export class Engine {
     const sharedLine = this.sharedLine;
     const staticRule = this.prm.staticRule;
     const flowBuf = this.flowBuf;
+    const tripBuf = this.tripBuf;
     const stillBuf = this.stillBuf;
+    const eWork = m.eWork;
+    const ahead = this.prm.ahead > 0;
+    const pitch = NW + this.prm.gapFlowX;
     let nFlow = 0;
+    let nTrip = 0;
     let nStill = 0;
     let needRaise = false;
     // The lines of `rules` lie inside `s`: with every box of it listed, all of them count.
@@ -1156,16 +1176,25 @@ export class Engine {
       } else {
         const kind = eKind[ei] as number;
         if (kind === 0) {
-          flowBuf[nFlow++] = ei;
-          if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
+          let end = x[2 * u] as number;
+          if (ahead && eWork[ei] === 0) tripBuf[nTrip++] = ei;
+          else {
+            flowBuf[nFlow++] = ei;
+            // a line written one way that leads up ends a pitch to the right
+            if (ahead && (pp[cv] as number) < (pp[cu] as number)) end += pitch;
+          }
+          if ((x[2 * v] as number) < end) needRaise = true;
         } else if (kind !== 1 && staticRule > 0) {
           stillBuf[nStill++] = ei;
-          if ((x[2 * v] as number) < (x[2 * u] as number)) needRaise = true;
+          let end = x[2 * u] as number;
+          if (ahead && eWork[ei] === 1 && (pp[cv] as number) < (pp[cu] as number)) end += pitch;
+          if ((x[2 * v] as number) < end) needRaise = true;
         }
       }
     }
     this.curHasSweepTurn = hasTurn;
     if (!needRaise) return x;
+    for (let i = 0; i < nTrip; i++) flowBuf[nFlow++] = tripBuf[i] as number;
     for (let i = 0; i < nStill; i++) flowBuf[nFlow++] = stillBuf[i] as number;
 
     // Traverse cached per-vertex contiguous adjacency directly (no CSR build).
@@ -1181,6 +1210,7 @@ export class Engine {
     const extraHead = this.rxExtraHead;
     const extraMark = this.rxExtraMark;
     const extraTo = this.rxExtraTo;
+    const extraLen = this.rxExtraLen;
     const extraNext = this.rxExtraNext;
     if (exStamp === 0) exStamp = ++this.rxExtraStamp;
     let rStamp = this.rxReachStamp;
@@ -1192,6 +1222,12 @@ export class Engine {
       const b = 2 * (eV[ei] as number);
       const xa = x[a] as number;
       const xb = x[b] as number;
+      const step =
+        ahead &&
+        eWork[ei] === 1 &&
+        (pp[eCv[ei] as number] as number) < (pp[eCu[ei] as number] as number)
+          ? pitch
+          : 0;
       if (xb <= xa) {
         // Inline reach(b, a): check if a is reachable from b without exceeding x[a].
         rStamp++;
@@ -1239,11 +1275,12 @@ export class Engine {
       }
       const idx = exLen++;
       extraTo[idx] = b;
+      extraLen[idx] = step;
       extraNext[idx] = extraMark[a] === exStamp ? (extraHead[a] as number) : -1;
       extraMark[a] = exStamp;
       extraHead[a] = idx;
-      if (xb < xa) {
-        x[b] = xa;
+      if (xb < xa + step) {
+        x[b] = xa + step;
         // Inline raise(b) with inSt dedup (guarantees top <= nv and avoids duplicate propagation).
         qStamp++;
         let top = 0;
@@ -1276,8 +1313,9 @@ export class Engine {
           if (extraMark[v] === exStamp) {
             for (let ei2 = extraHead[v] as number; ei2 !== -1; ei2 = extraNext[ei2] as number) {
               const h = extraTo[ei2] as number;
-              if ((x[h] as number) < xv) {
-                x[h] = xv;
+              const cand = xv + (extraLen[ei2] as number);
+              if ((x[h] as number) < cand) {
+                x[h] = cand;
                 if (inSt[h] !== qStamp) {
                   inSt[h] = qStamp;
                   st[top++] = h;
@@ -1835,11 +1873,13 @@ export class Engine {
     const extraHead = this.rxExtraHead;
     const extraMark = this.rxExtraMark;
     const extraTo = this.rxExtraTo;
+    const extraLen = this.rxExtraLen;
     const extraNext = this.rxExtraNext;
     let exLen = 0;
     const add = (a: number, b: number): void => {
       const idx = exLen++;
       extraTo[idx] = b;
+      extraLen[idx] = 0;
       extraNext[idx] = extraMark[a] === exStamp ? (extraHead[a] as number) : -1;
       extraMark[a] = exStamp;
       extraHead[a] = idx;
@@ -2414,7 +2454,8 @@ export class Engine {
    * The rules across (x) for the placed boxes of the subtree of s, packed to the left. Besides the
    * rules of the arrangement: a line coming down into a group passes to the right of the group's
    * name, and a line between two boxes standing one above the other does not end to the left of
-   * its start (the lines of the flow are asked first, then the static ones and the responses). A
+   * its start, one written one way that leads up (`Edge.work`) ends a pitch to the right of it (the
+   * lines of work are asked first, then the round trips, then the static ones and the responses). A
    * rule of the last kind that cannot hold together with the others is left out. `circle` where the
    * variables made one (`pinRep`) turn the rules in a circle: the rules are then not worked out to
    * the end.
@@ -2438,8 +2479,11 @@ export class Engine {
       c.soft.push(0);
     };
     const flow: number[] = [];
+    /** Round trips between two such boxes, which may run either way: asked after the lines of work. */
+    const trips: number[] = [];
     /** Static lines and responses between two such boxes: asked after the lines of the flow. */
     const still: number[] = [];
+    const ahead = this.prm.ahead > 0;
     const swStamp = ++this.sweepStamp;
     let hasTurn = false;
     this.lastSolveFast = false;
@@ -2478,19 +2522,16 @@ export class Engine {
         // A folded box is read like a text: a line to a lower row runs with the reading, and its
         // end need not stand under its start. From the end of a row to the start of the next, it
         // is the turn of the line.
-        const isTurn =
-          this.bandOf[e.cv] === (this.bandOf[e.cu] as number) + 1 &&
-          this.rowTail[e.cu] === 1 &&
-          this.rowHead[e.cv] === 1;
-        if (isTurn) {
+        if (this.isTurn(ei)) {
           this.sweepTurnMark[ei] = swStamp;
           hasTurn = true;
         }
       } else if (this.prm.useShared > 0 && this.sharedLine[ei] === this.prm.useShared) {
-      } else if (e.kind === 0) flow.push(ei);
+      } else if (e.kind === 0) (ahead && !e.work ? trips : flow).push(ei);
       else if (e.kind !== 1 && this.prm.staticRule > 0) still.push(ei);
     }
     this.curHasSweepTurn = hasTurn;
+    for (const ei of trips) flow.push(ei);
     for (const ei of still) flow.push(ei);
     if (this.withLabels) this.shareRules(c);
     // Pack to the left, then add the flow rules one by one, keeping the packing up to date.
@@ -2546,6 +2587,7 @@ export class Engine {
       this.prm.likeOff <= 0 &&
       this.liveColumns((b) => this.has(b));
     if (flow.length > 0 || tied) {
+      /** The rules of the lines so far, by the end they start from: the other end, then how far. */
       const extra: Array<number[] | undefined> = [];
       const mark = new Int32Array(nv);
       let stamp = 0;
@@ -2569,7 +2611,8 @@ export class Engine {
           }
           const ex = extra[v];
           if (ex) {
-            for (const h of ex) {
+            for (let k = 0; k < ex.length; k += 2) {
+              const h = ex[k] as number;
               if (h === b) return true;
               if (mark[h] !== stamp) {
                 mark[h] = stamp;
@@ -2598,9 +2641,11 @@ export class Engine {
           }
           const ex = extra[v];
           if (ex) {
-            for (const h of ex) {
-              if ((x[h] as number) < xv) {
-                x[h] = xv;
+            for (let k = 0; k < ex.length; k += 2) {
+              const h = ex[k] as number;
+              const cand = xv + (ex[k + 1] as number);
+              if ((x[h] as number) < cand) {
+                x[h] = cand;
                 st.push(h);
               }
             }
@@ -2623,8 +2668,8 @@ export class Engine {
               [vb, va],
             ] as Array<[number, number]>) {
               const l = extra[from];
-              if (l) l.push(to);
-              else extra[from] = [to];
+              if (l) l.push(to, 0);
+              else extra[from] = [to, 0];
             }
           }
         }
@@ -2658,16 +2703,18 @@ export class Engine {
         if (a === b) continue;
         // A way from b back to a would mean x[a] >= x[b]; only then it has to be searched for.
         if ((x[b] as number) <= (x[a] as number) && reach(b, a)) continue;
-        push(2 * e.u, 2 * e.v, 0);
+        // a line written one way that leads up ends a pitch to the right
+        const step = ahead && e.work && this.rel(e.cu, e.cv) === BELOW ? NW + this.prm.gapFlowX : 0;
+        push(2 * e.u, 2 * e.v, step);
         if (!lean) c.soft[c.soft.length - 1] = 1;
         let l = extra[a];
         if (!l) {
           l = [];
           extra[a] = l;
         }
-        l.push(b);
-        if ((x[b] as number) < (x[a] as number)) {
-          x[b] = x[a] as number;
+        l.push(b, step);
+        if ((x[b] as number) < (x[a] as number) + step) {
+          x[b] = (x[a] as number) + step;
           budget = raise(b, budget);
           // Variables made one (`pinRep`: the columns of `finish`) whose rules across turn in a
           // circle would be raised without end: `finish` solves again without the columns.
@@ -3013,6 +3060,52 @@ export class Engine {
   }
 
   /**
+   * What a line costs for its direction: `dx`, `dy` from the station it starts from to that it ends
+   * at, `r` how the two boxes it joins stand to each other. See `FlowParams.ahead`.
+   */
+  directionCost(ei: number, dx: number, dy: number, r: number): number {
+    const back = dx < -8;
+    if (!back && r !== BELOW) return 0;
+    const { m, prm } = this;
+    const px = NW + prm.gapFlowX;
+    const py = NH + prm.gapFlowY;
+    const kind = m.eKind[ei] as number;
+    if (prm.ahead > 0 && kind !== 3) {
+      if (m.eWork[ei] === 0) return 0;
+      // a pitch to the right is where the rules across put the end of a line that leads up
+      if (back || dx < px / 2) return this.astrayCost(kind, back ? -dx / px : Math.abs(dy) / py);
+    }
+    let cost = 0;
+    if (back) cost += prm.leftFix + (prm.leftPer * -dx) / px;
+    if (r === BELOW) cost += prm.upFix + (prm.upPer * Math.abs(dy)) / py;
+    return kind === 0 ? cost : prm.staticDir * cost;
+  }
+
+  /** What a line pays that stands against the rule of the arrows, `far` pitches from its start. */
+  private astrayCost(kind: number, far: number): number {
+    const { ahead, aheadFix, aheadPer, aheadStatic } = this.prm;
+    return ahead * (kind === 0 ? 1 : aheadStatic) * (aheadFix + aheadPer * far);
+  }
+
+  /**
+   * Whether a line turns from the end of a row to the start of the next, in a box folded into rows:
+   * it runs with the reading, and is under no rule.
+   */
+  private isTurn(ei: number): boolean {
+    const { eLca, eCu, eCv } = this.m;
+    const box = eLca[ei] as number;
+    const cu = eCu[ei] as number;
+    const cv = eCv[ei] as number;
+    return (
+      this.layered[box] === 1 &&
+      (this.orient[box] as number) >= 2 &&
+      this.bandOf[cv] === (this.bandOf[cu] as number) + 1 &&
+      this.rowTail[cu] === 1 &&
+      this.rowHead[cv] === 1
+    );
+  }
+
+  /**
    * How long and how unnatural the lines of the subtree of s are, after solve(s). Lines that
    * leave the subtree are judged by a hint: entries on the left, exits on the right.
    *
@@ -3045,6 +3138,8 @@ export class Engine {
     const eCv = m.eCv;
     const eKind = m.eKind;
     const eMain = m.eMain;
+    const eWork = m.eWork;
+    const ahead = prm.ahead > 0;
     const eBack = m.eBack;
     const round = prm.round > 0 && m.hasBack;
     const backBuf = this.backBuf;
@@ -3077,11 +3172,6 @@ export class Engine {
     const prmBlock = prm.block;
     const prmMain = prm.main;
     const prmSweepLen = prm.sweepLen;
-    const prmStaticDir = prm.staticDir;
-    const prmLeftFix = prm.leftFix;
-    const prmLeftPer = prm.leftPer;
-    const prmUpFix = prm.upFix;
-    const prmUpPer = prm.upPer;
     // A bound added up in another order than the cost may come out a few units in the last place
     // above it: it cuts only past this margin, 1e-5 or, for a cutoff as large as many broken
     // `likeStack`s (1e6 each), a relative 1e-11 of it, far above the rounding of a sum of a few
@@ -3157,11 +3247,8 @@ export class Engine {
                     ? RIGHT
                     : BELOW;
               if (kind === 0 && eMain[ei] && r === ABOVE) edgeLB += prmMain;
-              if (!(useShared > 0 && sharedLine[ei] === useShared)) {
-                const share = kind === 0 ? 1 : prmStaticDir;
-                if (dx < -8 && !turn) edgeLB += share * (prmLeftFix + (prmLeftPer * -dx) / px);
-                if (r === BELOW) edgeLB += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
-              }
+              if (!turn && !(useShared > 0 && sharedLine[ei] === useShared))
+                edgeLB += this.directionCost(ei, dx, dy, r);
             }
           } else {
             const inU = (mask & 1) !== 0;
@@ -3216,7 +3303,6 @@ export class Engine {
         const cu = eCu[ei] as number;
         const cv = eCv[ei] as number;
         let r = -1;
-        let goesUp = false;
         if (checkMount) {
           const su = pinSide[u] as number;
           const sv = pinSide[v] as number;
@@ -3250,7 +3336,6 @@ export class Engine {
                   ? RIGHT
                   : BELOW;
           }
-          goesUp = r === BELOW;
           if (kind === 0) {
             const vertical = r === ABOVE || r === BELOW ? 1 : 0;
             const ku = 4 * cu;
@@ -3316,11 +3401,8 @@ export class Engine {
             ns++;
           }
         }
-        if (kind !== 1 && !(useShared > 0 && sharedLine[ei] === useShared)) {
-          const share = kind === 0 ? 1 : prmStaticDir;
-          if (dx < -8 && !turn) total += share * (prmLeftFix + (prmLeftPer * -dx) / px);
-          if (goesUp) total += share * (prmUpFix + (prmUpPer * Math.abs(dy)) / py);
-        }
+        if (kind !== 1 && !turn && !(useShared > 0 && sharedLine[ei] === useShared))
+          total += this.directionCost(ei, dx, dy, r);
         continue;
       }
       const inU = (mask & 1) !== 0;
@@ -3403,9 +3485,25 @@ export class Engine {
         }
         continue;
       }
-      // A line with a group at an end: only its length counts here, not obstacles or direction.
+      // A line with a group at an end: its length counts here, and for a line of the flow whether it
+      // stands against the rule of the arrows, read on the sides of the group (`leadsAstray`); not
+      // obstacles. A static line meets the border of a group on whichever side is nearest.
       const dx = vx - ux;
       const dy = vy - uy;
+      if (
+        ahead &&
+        kind === 0 &&
+        eWork[ei] === 1 &&
+        (mask & 16) !== 0 &&
+        !(useShared > 0 && sharedLine[ei] === useShared) &&
+        !this.isTurn(ei)
+      ) {
+        const back = (gr[v] as number) <= (gx[u] as number) + 1;
+        const under = (gb[v] as number) <= (gy[u] as number) + 1;
+        if (back) total += this.astrayCost(kind, -dx / px);
+        else if (under && (gx[v] as number) < (gr[u] as number) - 1)
+          total += this.astrayCost(kind, -dy / py);
+      }
       const turn = hasTurn && sweepTurnMark[ei] === swStamp;
       total +=
         (eW[ei] as number) *
@@ -5031,6 +5129,33 @@ export class Engine {
   }
 
   /**
+   * How many lines of the flow stand against the rule of the arrows (`FlowParams.ahead`) in these
+   * rectangles (`leadsAstray`).
+   */
+  private linesAstray(
+    left: Float64Array,
+    right: Float64Array,
+    top: Float64Array,
+    bottom: Float64Array,
+  ): number {
+    const m = this.m;
+    if (this.prm.ahead <= 0) return 0;
+    const rect = (b: number): Rect => ({
+      x: left[b] as number,
+      y: top[b] as number,
+      width: (right[b] as number) - (left[b] as number),
+      height: (bottom[b] as number) - (top[b] as number),
+    });
+    let count = 0;
+    for (const [ei, { u, v, work, kind }] of m.edges.entries()) {
+      if (!work || kind !== 0 || !this.has(u) || !this.has(v) || this.isTurn(ei)) continue;
+      if (this.inside(u, v) || this.inside(v, u)) continue;
+      if (leadsAstray(rect(u), rect(v), !m.isGroup[u] && !m.isGroup[v])) count++;
+    }
+    return count;
+  }
+
+  /**
    * The final coordinates: the same rules, with the total length of the lines made minimal. Then
    * groups built the same way are given exactly the same inside, deepest first.
    *
@@ -5595,6 +5720,7 @@ export class Engine {
     this.copyMaps = undefined;
     const { left, right, top, bottom } = solved;
     this.misdrawn = this.misdrawnAlike(left, right, top, bottom);
+    this.astray = this.linesAstray(left, right, top, bottom);
     const nodes = rectRecord();
     const groups = rectRecord();
     for (const b of list) {

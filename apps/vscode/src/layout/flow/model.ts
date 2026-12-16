@@ -27,6 +27,12 @@ export interface Edge {
   /** The first line of the flow that leaves u: the one a reader follows. */
   main: boolean;
   /**
+   * Written one way (`-->`, `..>`) and kept that way, with `animate` or `static`: it is held to the
+   * rule of the arrows (`FlowParams.ahead`). A round trip, a response and a line that closes a loop
+   * are not.
+   */
+  work: boolean;
+  /**
    * A two-way line kept the way back (v to u is the way it is written back), as the way it is
    * written closes a loop: the flow runs it so, but it makes no stage of a pipeline.
    */
@@ -102,6 +108,8 @@ export interface Model {
   eLca: Int32Array;
   eKind: Uint8Array;
   eMain: Uint8Array;
+  /** 1 for a line held to the rule of the arrows (`Edge.work`). */
+  eWork: Uint8Array;
   /** 1 for a line back between two nodes: a response, or a line that closes a loop. */
   eBack: Uint8Array;
   /** Whether there is such a line. */
@@ -264,12 +272,17 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     }
     return [a, ca, cb];
   };
-  const add = (u: number, v: number, kind: EdgeKind, reply = false): void => {
+  const add = (
+    u: number,
+    v: number,
+    kind: EdgeKind,
+    { work = false, reply = false }: { work?: boolean; reply?: boolean } = {},
+  ): void => {
     const [lca, cu, cv] = meet(u, v);
     const w = kind === 0 ? prm.wFlow : kind === 2 ? prm.wStatic : prm.wBack;
     const main = kind === 0 && !hasMain[u];
     if (main) hasMain[u] = 1;
-    edges.push({ u, v, kind, w, lca, cu, cv, main, reply });
+    edges.push({ u, v, kind, w, lca, cu, cv, main, work, reply });
   };
   const pairOf = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
   /** The ends of a line, the one it is written from first; nothing for one that joins no two boxes. */
@@ -279,10 +292,15 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     return u === undefined || v === undefined || u === v ? undefined : [u, v];
   };
   // One line for each pair, kept where the pair is first written: that is the order in which the
-  // flow meets the boxes. The lines that move the work on decide first which box stands before
-  // which, in the order of the steps. A response then follows them: it sets an order only where
-  // the work has set none, so it never turns the work round, whichever step it is written in.
+  // flow meets the boxes. Which box stands before which is decided by the arrows, in the order of
+  // the steps: first by the lines that move the work on (`-->`), then by the round trips, which may
+  // run either way, then by the responses. So a round trip never makes a line of work close a loop,
+  // and a response sets an order only where the others have set none: neither turns the work round,
+  // whichever step it is written in. A pair written `<->` in one step and `-->` in another is a round
+  // trip: the one line drawn for it has an arrowhead at both ends.
   const lines = new Map<number, (() => void) | undefined>();
+  const onward: Array<[from: number, to: number]> = [];
+  const trips = new Set<number>();
   const responses: Array<[asker: number, sender: number]> = [];
   for (const st of doc.steps) {
     for (const a of st.animations) {
@@ -295,18 +313,28 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
         responses.push([v, u]);
         continue;
       }
-      if (lines.get(pair)) continue;
-      if (!reach(v, u)) {
-        lines.set(pair, () => add(u, v, 0));
-        (dag[u] as number[]).push(v);
-      } else if (a.direction === 'bidirectional') {
-        lines.set(pair, () => add(v, u, 0, true));
-        (dag[v] as number[]).push(u);
-      } else {
-        closing.push({ u, v, way: wayFrom(v, u) });
-        lines.set(pair, () => add(u, v, 1));
-      }
+      onward.push([u, v]);
+      if (a.direction === 'bidirectional') trips.add(pair);
     }
+  }
+  for (const [u, v] of onward) {
+    const pair = pairOf(u, v);
+    if (trips.has(pair) || lines.get(pair)) continue;
+    if (!reach(v, u)) {
+      lines.set(pair, () => add(u, v, 0, { work: true }));
+      (dag[u] as number[]).push(v);
+    } else {
+      closing.push({ u, v, way: wayFrom(v, u) });
+      lines.set(pair, () => add(u, v, 1));
+    }
+  }
+  for (const [asker, answerer] of onward) {
+    const pair = pairOf(asker, answerer);
+    if (lines.get(pair)) continue;
+    const reply = reach(answerer, asker);
+    const [u, v] = reply ? [answerer, asker] : [asker, answerer];
+    lines.set(pair, () => add(u, v, 0, { reply }));
+    (dag[u] as number[]).push(v);
   }
   /** A response: the one who asked stands first, unless the work leads the other way. */
   const answer = (asker: number, sender: number): (() => void) => {
@@ -334,7 +362,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
         add(v, u, 2);
         (dag[v] as number[]).push(u);
       } else {
-        add(u, v, 2);
+        add(u, v, 2, { work: s.direction !== 'bidirectional' });
         (dag[u] as number[]).push(v);
       }
     }
@@ -513,6 +541,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const eLca = new Int32Array(ne);
   const eKind = new Uint8Array(ne);
   const eMain = new Uint8Array(ne);
+  const eWork = new Uint8Array(ne);
   const eBack = new Uint8Array(ne);
   const eW = new Float64Array(ne);
   for (let ei = 0; ei < ne; ei++) {
@@ -524,6 +553,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     eLca[ei] = e.lca;
     eKind[ei] = e.kind;
     eMain[ei] = e.main ? 1 : 0;
+    eWork[ei] = e.work ? 1 : 0;
     eBack[ei] = (e.kind === 1 || e.kind === 3) && !isGroup[e.u] && !isGroup[e.v] ? 1 : 0;
     eW[ei] = e.w;
   }
@@ -567,6 +597,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     eLca,
     eKind,
     eMain,
+    eWork,
     eBack,
     hasBack: eBack.includes(1),
     eW,

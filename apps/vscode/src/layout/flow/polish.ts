@@ -2,7 +2,7 @@
 import { synthesizedConnections } from '../../model/connections';
 import type { DavDocument } from '../../model/types';
 import { groupHeaderHeight, type Layout, ORIGIN, rectRecord } from '../metrics';
-import { type Drawn, drawnBetter } from './judge';
+import { type Drawn, drawnBetter, leadsAstray } from './judge';
 import type { Model } from './model';
 import { type FlowParams, PAD } from './params';
 
@@ -277,11 +277,13 @@ export function polishOrder(
     (d.lines.crowdedEnds ?? 0) <= (cur.lines.crowdedEnds ?? 0);
   // Nor does a swap put the end of a line of the flow, or of a static line, in a column to the left
   // of its start: that line would point back against the flow. An end above its start may still
-  // follow the flow, up and then on to the right.
+  // follow the flow, up and then on to the right; that of a line of work not straight up.
+  const ofWork = new Set<string>();
   const linesByNode = new Map<string, Array<readonly [string, string]>>();
   for (const e of model.edges) {
     if (e.kind === 1) continue;
     const pair = [model.ids[e.u] as string, model.ids[e.v] as string] as const;
+    if (prm.ahead > 0 && e.work) ofWork.add(pair.join('\u0000'));
     let lu = linesByNode.get(pair[0]);
     if (!lu) {
       lu = [];
@@ -299,6 +301,8 @@ export function polishOrder(
     const a = l.nodes[from] ?? l.groups[from];
     const b = l.nodes[to] ?? l.groups[to];
     if (!a || !b) return true;
+    if (ofWork.has(`${from}\u0000${to}`))
+      return !leadsAstray(a, b, l.nodes[from] !== undefined && l.nodes[to] !== undefined);
     const dx = b.x + b.width / 2 - (a.x + a.width / 2);
     return dx * 2 > -Math.min(a.width, b.width);
   };

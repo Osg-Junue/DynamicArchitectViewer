@@ -3535,19 +3535,8 @@ describe('Tier 4 — Real-World Fixtures & Large Synthetic Architectures', () =>
       expect(coldLayout).toEqual(layout);
 
       const topCount = topLevelGroups(doc.groups).length;
-      // The share of the flow between zones that runs to the right or straight down, as these
-      // fixtures are drawn: a lower bound. In every other fixture all of it runs that way.
-      const minPrimaryForward: Record<string, number> = {
-        '01-ec-microservices.dav': 0.92,
-        '04-event-bus.dav': 0.9,
-        '05-multi-region.dav': 0.8,
-        '06-cicd-feedback.dav': 0.75,
-        '09-dense-mesh.dav': 0.76,
-        '10-bank-unbalanced.dav': 0.92,
-      };
-      expect(measurePrimaryForward(doc, layout)).toBeGreaterThanOrEqual(
-        minPrimaryForward[base] ?? 1,
-      );
+      // All of the flow between zones runs to the right or straight down.
+      expect(measurePrimaryForward(doc, layout)).toBe(1);
 
       // Zones that stand between two connected zones, as these fixtures are drawn: an upper bound.
       const maxCorridorIntrusions: Record<string, number> = {

@@ -222,7 +222,6 @@ export class Threads {
           Atomics.wait(this.#signal, 0, seen, left);
         }
       },
-      skip: letGo,
       done: () => {
         for (let i = 0; i < layouts.length; i++) letGo(i);
       },

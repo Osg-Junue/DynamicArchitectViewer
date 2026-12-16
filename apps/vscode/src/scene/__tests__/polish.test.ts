@@ -24,9 +24,10 @@ describe('the order inside a group, judged on the drawn lines', () => {
     // Chosen on straight lines, the payment API stood fourth of the five publishers, and its
     // dashed line to the schema registry ran round the whole group. With the payment and the
     // order API at the top, their dashed lines run side by side into the registry and their
-    // lines into the broker join from above.
+    // lines into the broker join from above. (Under the rule of the arrows the registry stands
+    // after the broker, and no order of the five reads better than the one drawn.)
     const dsl = LARGE_DIAGRAMS.find(([id]) => id === '04-event-bus.dav')?.[1] as string;
-    const layout = computeLayout(parse(dsl).document);
+    const layout = computeFlowLayout(parse(dsl).document, { ahead: 0 });
     const top = ['p_order', 'p_pay', 'p_user', 'p_stock', 'p_click']
       .map((id) => [id, layout.nodes[id]?.y as number] as const)
       .sort((a, b) => a[1] - b[1])
@@ -50,7 +51,7 @@ describe('the order inside a group, judged on the drawn lines', () => {
     ].join('\n');
     const doc = parse(`${base}\n${copy}\n`).document;
     const stats: FlowLayoutStats = {};
-    const layout = computeFlowLayout(doc, {}, stats);
+    const layout = computeFlowLayout(doc, { ahead: 0 }, stats);
     expect(stats.polished?.swaps).toContain('p_pay|p_user');
     // the copy stands as its original does: its payment API where its empty place stood
     expect(likeBroken(doc, layout)).toEqual({ notAlike: [], apart: [], beside: [] });
@@ -97,8 +98,8 @@ describe('the order inside a group, judged on the drawn lines', () => {
       '  animate p_click --> broker : "PageViewed" [parallel: true]\n  animate p_user --> p_user : "retry"\n  static p_order --> p_pay\n}',
     );
     const doc = parse(dsl).document;
-    const plain = computeFlowLayout(doc, { polish: 0 });
-    const polished = computeLayout(doc);
+    const plain = computeFlowLayout(doc, { ahead: 0, polish: 0 });
+    const polished = computeFlowLayout(doc, { ahead: 0 });
     expect(polished.nodes.p_user?.y).not.toBe(plain.nodes.p_user?.y);
 
     // Direct polishOrder check on a single column:
@@ -207,7 +208,7 @@ group g "Hub" {
   node c "C" [icon: server]
 }
 step "S" {
-  animate ${loop ? 'a --> a : "retry"' : 'a --> b'}
+  animate ${loop ? 'a --> a : "retry"' : 'a <-> b'}
 }
 `).document;
     // c sits 14 px below b: a, with its loop, has no room there
@@ -630,14 +631,21 @@ step "Flow" {
 
     // Regression seeds across all 3 modes (0: auto-detected twins, 1: written like at both levels,
     // 2: outer written like + inner written like in r1) plus a deterministic sweep of seeds 1..40.
-    // Seeds 92, 98, 112 exercise mode-1 swaps when outer and inner written `like` both stack;
-    // seeds 89 and 123 mode-2 swaps, since a pile of written `like` is packed as its column.
+    // Seeds 169, 209 and 406 keep a swap in mode 0, seeds 98, 112 and 275 in mode 1, where outer and
+    // inner written `like` both stack, and seeds 196, 198 and 410 in mode 2.
     const seeds = [
       89,
       92,
       98,
       112,
       123,
+      169,
+      196,
+      198,
+      209,
+      275,
+      406,
+      410,
       1041,
       1128,
       2191,

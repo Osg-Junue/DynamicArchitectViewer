@@ -14,7 +14,7 @@ import type { DavDocument } from '../../model/types';
 import type { Layout, Rect } from '../metrics';
 import type { RailMeasure, RailsHandedOver } from '../routerHook';
 import type { Engine } from './engine';
-import { type Drawn, drawnBetter, type FlowLayoutStats } from './judge';
+import { byRules, type Drawn, drawnBetter, type FlowLayoutStats } from './judge';
 import type { Edge, Model } from './model';
 import { ABOVE, BELOW, CY, type FlowParams, LEFT, NH, NW, RIGHT } from './params';
 
@@ -24,7 +24,8 @@ export interface RefineContext {
   restore: () => void;
   usePeers: number;
   useShared: number;
-  partsApart: number;
+  /** How often the other pieces break the rules that come before the lines (`byRules`). */
+  parts: { unstacked: number; astray: number };
   whole: (main: Layout) => Layout;
   noted: () => FlowLayoutStats;
   makeRepair: (main: Layout, snap: (() => void) | undefined) => (() => Layout) | undefined;
@@ -130,11 +131,12 @@ function isIntermediate(model: Model, lca: number, a: number, w: number, b: numb
 }
 
 /**
- * Pure read-only finished-coordinate score used strictly to rank `finish()` candidates before
- * full rail routing (`drawnBetter` remains the sole acceptance gate). Never mutates `Engine`
- * search caches.
+ * What a finished picture asks of its reader, estimated on straight lines between its stations: it
+ * only ranks the pictures whose lines are then drawn, which decide. Never mutates `Engine` search
+ * caches.
  */
-function scoreFinished(eng: Engine, model: Model, layout: Layout): number {
+export function estimate(eng: Engine, layout: Layout): number {
+  const model = eng.m;
   const rects = allRects(model, layout);
   const prm = eng.prm;
   const px = NW + prm.gapFlowX;
@@ -159,11 +161,8 @@ function scoreFinished(eng: Engine, model: Model, layout: Layout): number {
     if (uG || vG || e.cu === e.lca || e.cv === e.lca) continue;
     segs.push([ux, uy, vx, vy, e.u, e.v]);
     const r = eng.rel(e.cu, e.cv);
-    if (e.kind !== 1 && !(prm.useShared > 0 && eng.sharedLine[ei] === prm.useShared)) {
-      const share = e.kind === 0 ? 1 : prm.staticDir;
-      if (dx < -8) score += share * (prm.leftFix + (prm.leftPer * -dx) / px);
-      if (r === BELOW) score += share * (prm.upFix + (prm.upPer * Math.abs(dy)) / py);
-    }
+    if (e.kind !== 1 && !(prm.useShared > 0 && eng.sharedLine[ei] === prm.useShared))
+      score += eng.directionCost(ei, dx, dy, r);
     if (e.kind === 0) {
       // Small alignment kink on an otherwise straight horizontal or vertical flow step.
       if (r === LEFT && Math.abs(dy) > 1 && Math.abs(dy) < NH) score += 2.5;
@@ -260,7 +259,7 @@ export function refineFree(
   ctx: RefineContext,
   initialLayout: Layout,
   initialDrawn: Drawn,
-  initialUnstacked: number,
+  initialStats: FlowLayoutStats,
   prm: FlowParams,
   doc: DavDocument,
   flow: ReadonlyArray<readonly [string, string]>,
@@ -297,7 +296,7 @@ export function refineFree(
   let curLayout = initialLayout;
   let curMain: Layout | undefined;
   let curDrawn = initialDrawn;
-  let curUn = initialUnstacked;
+  let curRules = initialStats;
   let rounds = 0;
   let tried = 0;
   let drawnCount = 0;
@@ -528,12 +527,12 @@ export function refineFree(
       proposals.sort((a, b) => cmpTuple(a.order, b.order));
 
       const snap = eng.keep();
-      const baseScore = scoreFinished(eng, model, curLayout);
+      const baseScore = estimate(eng, curLayout);
       const seenLayout = new Set<string>([JSON.stringify(curLayout)]);
       interface Candidate {
         main: Layout;
         wholeLayout: Layout;
-        un: number;
+        rules: FlowLayoutStats;
         ov: number;
         score: number;
         key: number[];
@@ -545,24 +544,27 @@ export function refineFree(
       for (const p of proposals) {
         if (finThisRound >= MAX_FINISH_PER_ROUND) break;
         p.apply();
-        if (eng.unstacked() + ctx.partsApart <= curUn) {
+        if (eng.unstacked() + ctx.parts.unstacked <= (curRules.unstacked ?? 0)) {
           finThisRound++;
           tried++;
           const main = eng.finish();
-          const candUn = eng.unstacked() + eng.misdrawn + ctx.partsApart;
-          if (candUn <= curUn) {
+          const rules: FlowLayoutStats = {
+            unstacked: eng.unstacked() + eng.misdrawn + ctx.parts.unstacked,
+            astray: eng.astray + ctx.parts.astray,
+          };
+          if (byRules(rules, curRules) <= 0) {
             const wholeLayout = ctx.whole(main);
             const ov = over(wholeLayout);
             if (ov <= curDrawn.over * 1.05) {
               const text = JSON.stringify(wholeLayout);
               if (!seenLayout.has(text)) {
                 seenLayout.add(text);
-                const score = scoreFinished(eng, model, wholeLayout);
+                const score = estimate(eng, wholeLayout);
                 if (score < baseScore - 0.1) {
                   cands.push({
                     main,
                     wholeLayout,
-                    un: candUn,
+                    rules,
                     ov,
                     score,
                     key: p.key,
@@ -598,13 +600,13 @@ export function refineFree(
           const lines = handed?.take(i) ?? draw(doc, c.wholeLayout, flow);
           const d: Drawn = { lines, over: c.ov };
           const strictBetter =
-            drawnBetter(d, curDrawn, prm.bendFor, prm.unseen, 0) &&
+            drawnBetter(d, curDrawn, prm.bendFor, prm.unseen) &&
             (lines.flowAgainst ?? 0) <= (curDrawn.lines.flowAgainst ?? 0) * 1.01 + 1 &&
             (lines.crowdedEnds ?? 0) <= (curDrawn.lines.crowdedEnds ?? 0) &&
             (lines.crossings < curDrawn.lines.crossings ||
               lines.railBends < curDrawn.lines.railBends);
           if (!strictBetter) continue;
-          if (!winner || drawnBetter(d, winner.drawn, prm.bendFor, prm.unseen, 0)) {
+          if (!winner || drawnBetter(d, winner.drawn, prm.bendFor, prm.unseen)) {
             winner = { ...c, drawn: d };
           }
         }
@@ -618,7 +620,7 @@ export function refineFree(
       curMain = winner.main;
       curLayout = winner.wholeLayout;
       curDrawn = winner.drawn;
-      curUn = winner.un;
+      curRules = winner.rules;
       taken++;
     }
 

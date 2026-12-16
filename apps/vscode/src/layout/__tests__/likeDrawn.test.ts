@@ -789,6 +789,8 @@ describe('a line that only a copy has', () => {
     // Only the DR site has the lines fw2 --> bak2 and bak2 --> erpdb2. No line inside a copy was
     // tried shorter (a copy takes the arrangement of its original): the backup stood a row below
     // the database, apart from the firewall it is fed by.
+    // Without the rule of the arrows (`ahead`): with it, the main site runs in one row from the
+    // firewall to the backup, and its copy with it.
     const dsl = `
 node staff "Staff" [icon: users]
 group main "Main site" {
@@ -829,7 +831,7 @@ step "Restore at the DR site" {
 }
 `;
     const { document } = parse(dsl);
-    const layout = computeLayout(document);
+    const layout = computeFlowLayout(document, { ahead: 0 });
     expect(likeBroken(document, layout)).toEqual(NONE);
     expect(layout.nodes.bak2?.y).toBe(layout.nodes.fw2?.y);
   });

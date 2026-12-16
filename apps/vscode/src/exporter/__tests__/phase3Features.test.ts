@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
 import { computeLayout, type Layout, type Rect, rectOverlaps, stationRect } from '../../layout';
 import { CY, NW, PIN_CLEAR, PIN_CORNER } from '../../layout/flow/params';
-import { buildModel, DEFAULT_FLOW_PARAMS, Engine } from '../../layout/flow2d';
+import { buildModel, computeFlowLayout, DEFAULT_FLOW_PARAMS, Engine } from '../../layout/flow2d';
 import { zoneMinWidth, zoneNeededWidth } from '../../layout/metrics';
 import { ICON_META } from '../../model/icons';
 import { ZONE_ICON_OFFSET, ZONE_LABEL_INSET } from '../../model/text';
@@ -836,7 +836,7 @@ step "Flow" {
   animate p2 --> c1
   animate p3 --> e1
   animate p3 --> c1
-  animate e0 --> p3
+  animate e0 <-> p3
   animate e0 --> c2
 }
 `,
@@ -931,7 +931,6 @@ step "Flow" {
   animate e0 --> p0
   animate p1 --> e0
   animate p1 --> c1
-  animate p2 --> e1
   animate c2 --> p2
   animate p2 --> c4
   animate e0 --> p2
@@ -956,9 +955,10 @@ step "Flow" {
 
     // Regression guards: diagrams without a pin defect keep the places they had at c0c30c2, which
     // the repair must not change (no over-constraining multi-pin sides as in p-180, no candidate
-    // flip as in p-58 and p-2575). p-58 is drawn alike as two groups written `like`: since the
-    // lines of a copy pull on the places it shares with its original, its two databases stand one
-    // row higher; the nodes on the borders keep their places.
+    // flip as in p-58 and p-2575). Those places were found without the rule of the arrows (`ahead`).
+    // In p-58, drawn alike as two groups written `like`, the nodes on the borders keep their places;
+    // since pictures are compared by what they ask of the reader, e2 and the nodes inside stand in
+    // the picture with fewer crossings.
     const p180 = `title "r1-4 pins 180"
 
 node e0 "Ext 0" [icon: function]
@@ -991,7 +991,7 @@ step "Flow" {
   animate e1 --> e2
 }
 `;
-    expect(computeLayout(parse(p180).document)).toEqual({
+    expect(computeFlowLayout(parse(p180).document, { ahead: 0 })).toEqual({
       nodes: {
         e2: { x: 40, y: 326, width: 176, height: 118 },
         e1: { x: 40, y: 488, width: 176, height: 118 },
@@ -1066,21 +1066,21 @@ step "Flow" {
   animate e1 --> e2
 }
 `;
-    expect(computeLayout(parse(p58).document)).toEqual({
+    expect(computeFlowLayout(parse(p58).document, { ahead: 0 })).toEqual({
       nodes: {
-        // 18 crossings and 44 bends drawn; 22 and 45 before lines back were judged round the boxes.
+        // 12 crossings and 41 bends drawn; 18 and 44 before pictures were compared by `readingCost`.
         e3: { x: 345, y: 654, width: 176, height: 118 },
-        e2: { x: 557, y: 654, width: 176, height: 118 },
+        e2: { x: 448, y: 40, width: 176, height: 118 },
         e1: { x: 40, y: 356, width: 176, height: 118 },
         e0: { x: 660, y: 40, width: 176, height: 118 },
-        hc1: { x: 660, y: 970, width: 176, height: 118 },
-        hc0: { x: 557, y: 1102, width: 176, height: 118 },
+        hc1: { x: 660, y: 1102, width: 176, height: 118 },
+        hc0: { x: 557, y: 970, width: 176, height: 118 },
         hp3: { x: 345, y: 1102, width: 176, height: 118 },
         hp2: { x: 660, y: 838, width: 176, height: 118 },
         hp1: { x: 345, y: 970, width: 176, height: 118 },
         hp0: { x: 448, y: 838, width: 176, height: 118 },
-        gc1: { x: 660, y: 356, width: 176, height: 118 },
-        gc0: { x: 557, y: 488, width: 176, height: 118 },
+        gc1: { x: 660, y: 488, width: 176, height: 118 },
+        gc0: { x: 557, y: 356, width: 176, height: 118 },
         gp3: { x: 345, y: 488, width: 176, height: 118 },
         gp2: { x: 660, y: 224, width: 176, height: 118 },
         gp1: { x: 345, y: 356, width: 176, height: 118 },
@@ -1120,7 +1120,7 @@ step "Flow" {
   animate gp4 --> gc0
 }
 `;
-    expect(computeLayout(parse(p2575).document)).toEqual({
+    expect(computeFlowLayout(parse(p2575).document, { ahead: 0 })).toEqual({
       nodes: {
         // No crossing drawn; one before lines back were judged round the boxes in their way.
         e3: { x: 1224, y: 654, width: 176, height: 118 },

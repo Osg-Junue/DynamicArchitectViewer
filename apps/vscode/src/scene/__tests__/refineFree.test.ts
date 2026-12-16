@@ -153,10 +153,12 @@ step "Audit" {
 
   it('clears the obstructing side-branch and releases the tight alignment pin on like accounts', () => {
     const { document, flow } = flowOf(dualAccountMlops);
+    // Without the rule of the arrows (`ahead`): with it, another picture of this diagram is taken,
+    // in which nothing is left to refine.
     const statsOff: FlowLayoutStats = {};
-    const layoutOff = computeFlowLayout(document, { refineFree: 0 }, statsOff);
+    const layoutOff = computeFlowLayout(document, { ahead: 0, refineFree: 0 }, statsOff);
     const statsOn: FlowLayoutStats = {};
-    const layoutOn = computeFlowLayout(document, {}, statsOn);
+    const layoutOn = computeFlowLayout(document, { ahead: 0 }, statsOn);
 
     expect(likeBroken(document, layoutOn)).toEqual(NONE);
     expect(statsOn.unstacked).toBe(0);
@@ -183,8 +185,12 @@ step "Audit" {
     expect(api.y).toBe(igw.y);
     expect(sfn.y).toBe(smA.y);
 
-    // Determinism and cache verification match identically.
-    expect(computeFlowLayout(document, {}, undefined, { verifyCaches: true })).toEqual(layoutOn);
+    // Determinism and cache verification match identically, under the rule of the arrows as well.
+    const verified = { verifyCaches: true };
+    expect(computeFlowLayout(document, { ahead: 0 }, undefined, verified)).toEqual(layoutOn);
+    expect(computeFlowLayout(document, {}, undefined, verified)).toEqual(
+      computeFlowLayout(document),
+    );
   });
 
   it('does not move an intermediate pipeline stage out of the corridor for a skip-edge', () => {

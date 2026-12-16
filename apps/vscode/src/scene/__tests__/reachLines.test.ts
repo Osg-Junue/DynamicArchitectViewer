@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout } from '../../layout';
-import { type Drawn, drawnBetter } from '../../layout/flow/judge';
+import { byRules, type Drawn, drawnBetter, readingCost } from '../../layout/flow/judge';
 import { computeFlowLayout } from '../../layout/flow2d';
 import { measureRoutedRails } from '../layoutRouter';
 // The layout compares pictures on their drawn lines, as it does in the product.
@@ -80,24 +80,31 @@ describe('comparing two arrangements on their drawn lines', () => {
     over,
   });
 
-  it('lets a bend more pass for each crossing fewer where asked to', () => {
-    // two crossings fewer, two bends more
-    expect(drawnBetter(pic(4, 12, 100), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(true);
-    expect(drawnBetter(pic(4, 12, 100), pic(6, 10, 100), 0.1, 0.1, 0)).toBe(false);
-    // one crossing fewer, two bends more
-    expect(drawnBetter(pic(5, 12, 100), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(false);
-  });
-
-  it('still lets a bend more pass for each tenth the lines get shorter by', () => {
-    expect(drawnBetter(pic(6, 11, 89), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(true);
-    expect(drawnBetter(pic(6, 12, 89), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(false);
+  it('lets a bend more pass for each tenth the lines get shorter by', () => {
+    expect(drawnBetter(pic(6, 11, 89), pic(6, 10, 100), 0.1, 0.1)).toBe(true);
+    expect(drawnBetter(pic(6, 12, 89), pic(6, 10, 100), 0.1, 0.1)).toBe(false);
   });
 
   it('lets a picture be larger by as much as its lines are shorter', () => {
     // a tenth larger is not seen; with lines a fifth shorter, three tenths are let pass
-    expect(drawnBetter(pic(5, 10, 100, 1.09), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(true);
-    expect(drawnBetter(pic(5, 10, 100, 1.25), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(false);
-    expect(drawnBetter(pic(5, 10, 80, 1.25), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(true);
-    expect(drawnBetter(pic(5, 10, 80, 1.35), pic(6, 10, 100), 0.1, 0.1, 1)).toBe(false);
+    expect(drawnBetter(pic(5, 10, 100, 1.09), pic(6, 10, 100), 0.1, 0.1)).toBe(true);
+    expect(drawnBetter(pic(5, 10, 100, 1.25), pic(6, 10, 100), 0.1, 0.1)).toBe(false);
+    expect(drawnBetter(pic(5, 10, 80, 1.25), pic(6, 10, 100), 0.1, 0.1)).toBe(true);
+    expect(drawnBetter(pic(5, 10, 80, 1.35), pic(6, 10, 100), 0.1, 0.1)).toBe(false);
+  });
+
+  it('adds up what a whole picture asks of its reader', () => {
+    // a crossing is worth four bends, or ten node pitches of line
+    expect(readingCost(pic(5, 13, 100))).toBeLessThan(readingCost(pic(6, 10, 100)));
+    expect(readingCost(pic(5, 14, 100))).toBe(readingCost(pic(6, 10, 100)));
+    expect(readingCost(pic(5, 10, 111))).toBeGreaterThan(readingCost(pic(6, 10, 100)));
+    // a picture a tenth over the screen asks for a little more than half a crossing
+    expect(readingCost(pic(5, 10, 100, 1.1))).toBeCloseTo(readingCost(pic(5, 10, 100)) + 0.6);
+  });
+
+  it('puts the rules before the lines: groups written `like` first, then the arrows', () => {
+    expect(byRules({ unstacked: 0, astray: 3 }, { unstacked: 1, astray: 0 })).toBeLessThan(0);
+    expect(byRules({ unstacked: 0, astray: 1 }, { unstacked: 0, astray: 0 })).toBeGreaterThan(0);
+    expect(byRules({}, { unstacked: 0, astray: 0 })).toBe(0);
   });
 });

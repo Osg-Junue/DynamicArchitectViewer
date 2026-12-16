@@ -8,12 +8,14 @@
 
 A natural flow runs from left to right and from top to bottom. A response, a retry or another way back may run the other way.
 
+The arrow says which it is. `-->` moves the work on, and is held to that: its end stands to the right of its start, below it, or above it and further right, never to the left nor straight above. `<--` is a response and runs back. `<->` is a request and its answer in one, and may run either way. [Which way an arrow points](#which-way-an-arrow-points) says more.
+
 The layout is written from this one sentence. It does not place by rules such as "this kind of zone goes in a band above": it looks for the arrangement in which the sentence holds best, and the same sentence judges every diagram, small or large. What it counts for each part of the sentence:
 
 | In the sentence | What the layout counts |
 | :--- | :--- |
 | Short lines | The length of every line, from end to end; a step down costs a little more than a step across |
-| A natural flow | Lines of the flow that lead to the left, or up to something standing above. A line that closes a loop is not counted |
+| A natural flow | Lines written `-->` that lead to the left or straight up: more than short lines are worth. Those that lead up to the right cost a little. A line that closes a loop is not counted |
 | No cluttered complexity | Lines that cross, nodes that stand in the way of a line, boxes where the flow turns between across and down, room left unused, and the size of the whole |
 
 A line of the flow mostly joins neighbours, so it is judged as a straight line. A way back leads past everything between its two ends and is drawn round it, so it is judged that way: straight, over what stands between, or under it, whichever crosses and meets the least.
@@ -53,7 +55,7 @@ Nothing in the text says where a node goes. The steps say that the customer call
 
 ## The steps say which way is forward
 
-`animate` statements, in the order of the steps, are the flow. A node stands after whatever leads to it in the flow: to its right, or below it where the whole diagram then costs less. In a group that holds only nodes, and in a diagram without zones, nodes that stand at the same place in the flow stand in one column, or in one row where the group runs down; where nothing else decides, in the order lines first reach them. In such a group, nodes that no line reaches stand in its first column or row, after the others there, in the order they are declared.
+`animate` statements, in the order of the steps, are the flow. A node stands after whatever leads to it in the flow: to its right, or below it where the whole diagram then costs less, or further right and above. In a group that holds only nodes, and in a diagram without zones, nodes that stand at the same place in the flow stand in one column, or in one row where the group runs down; where nothing else decides, in the order lines first reach them. In such a group, nodes that no line reaches stand in its first column or row, after the others there, in the order they are declared.
 
 ```dav
 title "One event, three consumers"
@@ -76,9 +78,11 @@ step "Order placed" {
 
 ### Which way an arrow points
 
-The arrow points the way the packet goes, as the facts give it: `animate client --> api` says that a packet goes from `client` to `api`, and puts `client` before `api`. Through a queue, a topic or a stream, that is the way messages travel: from the producer to whatever consumes them. A two-way arrow (`animate client <-> api`, or `<.>`) sends a packet to the second node and back; it counts from the first node named to the second.
+The arrow points the way the packet goes, as the facts give it: `animate client --> api` says that a packet goes from `client` to `api`, and puts `client` before `api`. Through a queue, a topic or a stream, that is the way messages travel: from the producer to whatever consumes them. The layout keeps to it wherever it finds an arrangement that does. Where zones of a large diagram send work to each other both ways, a connection or two can still lead back.
 
-A response arrow (`animate client <-- api`, or `<..`) is a message the second node sends back to the first: an answer, a result, a callback. Its packet goes from `api` to `client`, and it is always a way back, drawn against the flow. The connections that move the work on (`-->`, `<->`) decide first what stands before what, in the order of the steps. A response follows them: it never turns the work round, whichever step it is written in, and where the work does not set the order of its two ends, the node that asked, `client`, stands before the one that answers. This holds only for what is written `<--`: `-->` always moves the work on, whichever zone it leads to.
+A two-way arrow (`animate client <-> api`, or `<.>`) sends a packet to the second node and back. It may be drawn either way, whichever makes the better picture; where the other connections leave the order of its two nodes open, the first one named stands first.
+
+A response arrow (`animate client <-- api`, or `<..`) is a message the second node sends back to the first: an answer, a result, a callback. Its packet goes from `api` to `client`, and it is always a way back, drawn against the flow. The connections that move the work on (`-->`) decide first what stands before what, in the order of the steps, and the two-way ones (`<->`) after them. A response follows both: it never turns the work round, whichever step it is written in, and where the work does not set the order of its two ends, the node that asked, `client`, stands before the one that answers. This holds only for what is written `<--`: `-->` always moves the work on, whichever zone it leads to.
 
 ### Loops
 
@@ -118,13 +122,13 @@ step "Submit" {
 | :---: | :---: |
 | *Figure: Web app, Jobs and Worker from left to right; the line from Worker back to Web app runs over the top* | *Figure: Worker, Web app and Jobs from left to right; the line from Jobs back to Worker runs over the top* |
 
-All statements that join the same two ends are one line, so a request and its response close no loop. Where any of them is `animate`, the line counts as the first `animate` that joins the two; where all are `static`, as the first `static`. A two-way arrow that would close a loop counts the other way instead, as a line of the flow. A self-loop (`a --> a`) is no line of the flow: it sets no direction. A response written `<--` or `<..` closes no loop either way: the layout reads it as a way back without looking for one, so where a reply is written with its own arrow, which way it points does not depend on the order of the steps.
+All statements that join the same two ends are one line, so a request and its response close no loop. Where any of them is a two-way `animate`, the line may run either way; where any other is `animate`, it counts as the first `-->` that joins the two; where all are `static`, as the first `static`. A two-way arrow closes no loop. A self-loop (`a --> a`) is no line of the flow: it sets no direction. A response written `<--` or `<..` closes no loop either way: the layout reads it as a way back without looking for one, so where a reply is written with its own arrow, which way it points does not depend on the order of the steps.
 
 `dav check --detail` reports the connections between two nodes that close a loop as `back-edge` notes.
 
 ### Connections that no packet travels: `static`
 
-A `static` connection is a relation, not a movement: replication, monitoring, logs, secrets. It pulls its two ends together less than a line of the flow, and pays half of what a line of the flow pays for pointing left or up. It still puts the node it leads to after the node it comes from, unless the flow, or a `static` connection before it, already leads the other way: then it is laid out turned round. Here no packet of the scenario travels to the logs, so the two connections to them are written `static`:
+A `static` connection is a relation, not a movement: replication, monitoring, logs, secrets. It pulls its two ends together less than a line of the flow, and between two nodes it is held to the direction of its arrow as well, though less: it gives way where the flow needs the room. It still puts the node it leads to after the node it comes from, unless the flow, or a `static` connection before it, already leads the other way: then it is laid out turned round. Here no packet of the scenario travels to the logs, so the two connections to them are written `static`:
 
 ```dav
 title "Logs written as static"
@@ -268,7 +272,7 @@ A group or node shared by groups drawn alike (two or more of them have lines wit
 
 ## It compares whole pictures
 
-The layout does not place nodes one at a time and leave each where it first fits. It looks for the arrangement in which the whole diagram costs least, by what [the goal](#the-goal) counts. A few other whole pictures are made as well, and each is drawn, rails and all, and compared on what a reader will see: how many lines cross, how many bends they make, how long they are, how far the flow runs against its direction, and how large the picture is against the screen. One picture is taken over another only where its lines are better in crossings, bends or length and, within small margins, no worse in the rest. A picture in which fewer groups written `like` stand apart is taken whatever its lines, and one in which more do is never taken. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and the margins.
+The layout does not place nodes one at a time and leave each where it first fits. It looks for the arrangement in which the whole diagram costs least, by what [the goal](#the-goal) counts. A few other whole pictures are made as well, the most promising are drawn, rails and all, and they are compared on what a reader will see: how many lines cross, how many bends they make, how long they are, and how large the picture is against the screen. The picture that asks least of its reader, all this added up, is taken. Two rules come before that sum: a picture in which more groups written `like` stand apart than in another is never taken, nor, where they are even in that, one in which more connections written `-->` lead to the left or straight up. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and what each thing counts.
 
 Because the picture is chosen as a whole, one more connection can rearrange it. Add one line to the first diagram, the payment service marking the order paid ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/one-more-line.dav)):
 
@@ -293,7 +297,7 @@ What the layout reads decides what can move nodes:
 
 ## A long line folds into rows
 
-A box whose children stand in a single line too long for a screen (2400 x 1500) is folded into rows, read like the lines of a text: from the end of one row to the start of the next. The layout first lays the diagram out without folding, and folds only where that picture does not fit, the folded one fits better by more than it costs to read, and no more groups written `like` stand apart in it.
+A box whose children stand in a single line too long for a screen (2400 x 1500) is folded into rows, read like the lines of a text: from the end of one row to the start of the next. The layout first lays the diagram out without folding, and folds only where that picture does not fit, the folded one fits better by more than it costs to read, and neither rule of [the comparison](#it-compares-whole-pictures) is broken more often in it.
 
 ```dav
 title "From commit to production"

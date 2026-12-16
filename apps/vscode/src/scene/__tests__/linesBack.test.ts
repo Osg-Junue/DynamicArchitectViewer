@@ -64,9 +64,14 @@ step "結果を返す" {
     .filter((l) => l.kind === 'flow')
     .map((l) => [l.from, l.to] as const);
 
+  // Without the rule of the arrows (`ahead`): with it, this diagram has the same picture either way.
   it('crosses fewer lines than where they are judged straight', () => {
-    const round = measureRoutedRails(document, computeFlowLayout(document), flow);
-    const straight = measureRoutedRails(document, computeFlowLayout(document, { round: 0 }), flow);
+    const round = measureRoutedRails(document, computeFlowLayout(document, { ahead: 0 }), flow);
+    const straight = measureRoutedRails(
+      document,
+      computeFlowLayout(document, { ahead: 0, round: 0 }),
+      flow,
+    );
     expect(round.crossings).toBe(0);
     expect(straight.crossings).toBeGreaterThan(0);
   });
@@ -74,7 +79,7 @@ step "結果を返す" {
   it('is also tried with those lines judged straight, where there are any', () => {
     const tried = (text: string) => {
       const stats: FlowLayoutStats = {};
-      computeFlowLayout(parse(text).document, {}, stats);
+      computeFlowLayout(parse(text).document, { ahead: 0 }, stats);
       return (stats.judged?.tried ?? []).map((t) => t.what);
     };
     expect(tried(cicd)).toContain('straight');

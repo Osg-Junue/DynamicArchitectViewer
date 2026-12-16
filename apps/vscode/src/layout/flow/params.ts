@@ -24,6 +24,31 @@ export interface FlowParams {
   leftPer: number;
   upFix: number;
   upPer: number;
+  /**
+   * The rule of the arrows: a line written `-->` (`Edge.work`) leads to the right, down, or up on
+   * its way to the right, never to the left nor straight up. 1 holds those lines to it: their ends
+   * are packed so wherever the other rules let them, one that stands against it costs this much more
+   * (`aheadFix`, and `aheadPer` for each pitch), and of two pictures the one that draws fewer lines
+   * of the flow against it is taken. A line that leads up to the right costs `upFix` and `upPer`. A
+   * round trip (`<->`) may run either way and costs nothing for it; a response runs back, and pays
+   * for its direction as below (`staticDir`). 0: every line only pays for its direction.
+   */
+  ahead: number;
+  aheadFix: number;
+  aheadPer: number;
+  /** How much of `aheadFix` and `aheadPer` a static line pays: no packet runs along it. */
+  aheadStatic: number;
+  /**
+   * Where the rule of the arrows holds from the start, the search can end where it began. So the
+   * diagram is also arranged with its directions only charged for, and the rule applied to that
+   * arrangement (1), and again with a small charge in place of the rule (2). 0: never.
+   */
+  aheadLate: number;
+  /**
+   * The pictures of one diagram whose lines are drawn to choose between them, at most: those that
+   * read best by an estimate on straight lines (`estimate`). Drawing takes most of the time.
+   */
+  drawMost: number;
   beam: number;
   hint: number;
   area: number;
@@ -122,12 +147,6 @@ export interface FlowParams {
    */
   bendFor: number;
   /**
-   * Where two arrangements of the whole diagram are compared on their drawn lines (not when nodes
-   * are swapped at the end), a crossing weighs more than a bend: a picture may have this many
-   * bends more for each crossing fewer. 0 lets no bend pass for crossings.
-   */
-  bendPerCross: number;
-  /**
    * 1: a line back (a response, or a line that closes a loop) is judged as a line drawn round what
    * stands between its ends (`Engine.roundabout`). On straight lines alone such a line looks short
    * where it is drawn long, and the rows it has to cross are not seen. The diagram is then also
@@ -153,10 +172,11 @@ export interface FlowParams {
   polish: number;
   /**
    * The longest lines are also tried shorter, with the boxes inside following (`reachLines`): how
-   * many lines. The picture so found is taken where its drawn lines are no worse in any respect
-   * and better in one. 0: never.
+   * many lines. The picture so found is compared with the others on its drawn lines. 0: never.
    */
   reach: number;
+  /** In how many of the pictures that read best. */
+  reachFrom: number;
   /** The rounds of the improvement passes at most, each time they run while lines are tried shorter. */
   reachRounds: number;
   /**
@@ -191,6 +211,12 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   leftPer: 3,
   upFix: 1.5,
   upPer: 1,
+  ahead: 1,
+  aheadFix: 100,
+  aheadPer: 5,
+  aheadStatic: 0.2,
+  aheadLate: 2,
+  drawMost: 5,
   beam: 6,
   hint: 0.25,
   area: 0.02,
@@ -217,11 +243,11 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   useShared: 0,
   sharedTries: 2,
   bendFor: 0.1,
-  bendPerCross: 1,
   round: 1,
   unseen: 0.1,
   polish: 4,
   reach: 1,
+  reachFrom: 2,
   reachRounds: 1,
   refineFree: 2,
   wFlow: 1,

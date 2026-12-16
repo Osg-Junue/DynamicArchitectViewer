@@ -74,8 +74,6 @@ export interface RailsHandedOver {
    * and it is then drawn here. Pinned, the router here keeps the routing made there.
    */
   take(i: number): RailMeasure | undefined;
-  /** Picture `i` will not be asked for: no other thread starts it. */
-  skip(i: number): void;
   /** Nothing more will be asked for: no other thread starts what it has not started. */
   done(): void;
 }
@@ -83,8 +81,7 @@ export interface RailsHandedOver {
 /**
  * Hands the other pictures a layout compares to other threads before the first is drawn here,
  * or gives `undefined` where no other thread can draw. `undefined` in place of a picture that is
- * not to be drawn unless a picture taken before it makes it worth drawing: it is drawn here if
- * it is. Only Node has one (`exporter/threads.ts`).
+ * drawn here or not at all. Only Node has one (`exporter/threads.ts`).
  */
 export type RailsElsewhere = (
   doc: DavDocument,

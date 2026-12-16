@@ -15,6 +15,7 @@ import type { DavDocument, LineStyle } from '../../model/types';
 
 /** 22 nodes, with `animate` and `static` lines. */
 const MESH = readFileSync(resolve(__dirname, 'fixtures/09-dense-mesh.dav'), 'utf8');
+const BUS = readFileSync(resolve(__dirname, 'fixtures/04-event-bus.dav'), 'utf8');
 
 const turned = (style: LineStyle): LineStyle => (style === 'solid' ? 'dashed' : 'solid');
 const edited = (doc: DavDocument, edit: (copy: DavDocument) => void): DavDocument => {
@@ -112,7 +113,7 @@ describe('what a layout is remembered by', () => {
   });
 
   it('gives a diagram the layout it gets on its own, whatever was laid out before it', () => {
-    const doc = parse(MESH).document;
+    const doc = parse(BUS).document;
     // Only rails of one style run together on a trunk.
     const turnedAnimations = edited(doc, (d) => {
       for (const a of d.steps.flatMap((s) => s.animations)) a.style = turned(a.style);
