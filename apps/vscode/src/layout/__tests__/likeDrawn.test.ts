@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
+import type { Places } from '../flow/alignment';
 import { buildModel, computeFlowLayout, DEFAULT_FLOW_PARAMS, Engine } from '../flow2d';
 import { computeLayout, type Layout } from '../index';
 import { likeBroken } from './drawnAlike';
@@ -489,11 +490,9 @@ step "Flow" {
     eng.finish();
     expect(eng.misdrawn).toBe(0);
     const none = new Float64Array(eng.m.n);
-    const inner = eng as unknown as {
-      misdrawnAlike: (l: Float64Array, r: Float64Array, t: Float64Array, b: Float64Array) => number;
-    };
+    const inner = eng as unknown as { misdrawnAlike: (places: Places) => number };
     // three copies not drawn alike, three pairs not in one column
-    expect(inner.misdrawnAlike(none, none, none, none)).toBe(6);
+    expect(inner.misdrawnAlike({ left: none, right: none, top: none, bottom: none })).toBe(6);
   });
 
   it('draws a picture where columns in a circle meet the rules of the flow', () => {
@@ -535,7 +534,8 @@ step "S0" {
     inner.leftRing = () => undefined;
     try {
       const stats: { unstacked?: number } = {};
-      const layout = computeFlowLayout(parse(dsl).document, {}, stats);
+      // the one picture the search leaves so: among several, one without such columns is taken
+      const layout = computeFlowLayout(parse(dsl).document, { starts: [], settle: 0 }, stats);
       expect(unsized(layout)).toEqual([]);
       expect(stats.unstacked).toBeGreaterThan(0);
     } finally {
@@ -711,7 +711,7 @@ step "Static files in site B" {
     eng.arrangeAll();
     eng.improveAll();
     const back = eng.keep();
-    const moves = eng.moves(DEFAULT_FLOW_PARAMS.settlePlaces);
+    const moves = eng.moves(1000, 1000);
     expect(moves.length).toBeGreaterThan(5);
     for (const move of moves) {
       move.apply();

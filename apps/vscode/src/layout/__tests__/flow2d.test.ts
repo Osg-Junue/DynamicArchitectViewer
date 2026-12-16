@@ -121,8 +121,8 @@ step "Outbound egress and observability" {
 `;
 
   it('stand one above the other in the order they are written', () => {
-    // It is a rule, not the outcome of comparing two pictures: it holds with that turned off.
-    const layout = layoutOf(twoZones, { peerCost: 0 });
+    // It is a rule, not the outcome of comparing pictures: it holds with that turned off.
+    const layout = layoutOf(twoZones, { starts: [], settle: 0 });
     const a = layout.groups.az1;
     const b = layout.groups.az2;
     expect(a && b).toBeTruthy();

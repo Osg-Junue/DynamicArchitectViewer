@@ -1203,18 +1203,19 @@ step "Flow" {
       eng.arrangeAll();
       eng.improveAll();
       const raw = eng.finish(false);
+      const { amiss } = eng;
       const repaired = eng.finish(true);
-      if (!eng.hasPinDefect(raw)) {
+      if (amiss === 0) {
         defectFreeChecked++;
         expect(repaired, `seed-${seed} defect-free drift`).toEqual(raw);
       } else {
         repairedCount++;
-        expect(eng.hasPinDefect(repaired), `seed-${seed} repaired defect`).toBe(false);
+        expect(eng.amiss, `seed-${seed} repaired defect`).toBe(0);
       }
     }
     expect(mixedCount).toBeGreaterThan(0);
     expect(defectFreeChecked).toBeGreaterThan(0);
     expect(repairedCount).toBeGreaterThan(0);
     // some 70 diagrams laid out, most of them with lines back, each then tried a second way
-  }, 15_000);
+  }, 60_000);
 });

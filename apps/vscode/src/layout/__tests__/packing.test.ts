@@ -28,8 +28,8 @@ const files = [
 const placed = (eng: Engine) => [eng.gx, eng.gr, eng.gy, eng.gb].map((a) => Array.from(a));
 
 /**
- * Runs `computeFlowLayout` with a capturing evaluator registered so every search alternative
- * (`stacked`, `shared`, `reached`, `late`) is generated and collected alongside the base layout.
+ * Runs `computeFlowLayout` with a capturing evaluator registered, so that the pictures it goes on from
+ * are made as well and those it draws are collected.
  */
 function runFullSearch(
   doc: ReturnType<typeof parse>['document'],

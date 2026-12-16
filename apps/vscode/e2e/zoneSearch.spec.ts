@@ -10,8 +10,8 @@ const SEARCHED_DSL = readFileSync(
 );
 
 /** A diagram whose nodes move when the `animate` lines of its first step are given the other style. */
-const BANK_DSL = readFileSync(
-  new URL('../src/scene/__tests__/fixtures/10-bank-unbalanced.dav', import.meta.url),
+const LAYERS_DSL = readFileSync(
+  new URL('../src/scene/__tests__/styleMoves.dav', import.meta.url),
   'utf8',
 );
 const OTHER_STYLE: Record<string, string> = {
@@ -20,8 +20,8 @@ const OTHER_STYLE: Record<string, string> = {
   '<->': '<.>',
   '<.>': '<->',
 };
-const SECOND_STEP = BANK_DSL.split('\n').findLastIndex((line) => line.startsWith('step '));
-const BANK_TURNED = BANK_DSL.split('\n')
+const SECOND_STEP = LAYERS_DSL.split('\n').findLastIndex((line) => line.startsWith('step '));
+const LAYERS_TURNED = LAYERS_DSL.split('\n')
   .map((line, i) =>
     i < SECOND_STEP && /^\s*animate /.test(line)
       ? line
@@ -138,22 +138,22 @@ test.describe('searching for where the zones go', () => {
       const page = await browser.newPage();
       await underWebviewPolicy(page, true);
       await openWebview(page, text);
-      await expect(page.locator('.dav-node')).toHaveCount(24);
+      await expect(page.locator('.dav-node')).toHaveCount(10);
       const where = await placesOf(page);
       await page.close();
       return where;
     };
-    const before = await opened(BANK_DSL);
-    const after = await opened(BANK_TURNED);
+    const before = await opened(LAYERS_DSL);
+    const after = await opened(LAYERS_TURNED);
     // The style of the lines moves nodes in this diagram, or this test proves nothing.
     expect(after).not.toEqual(before);
 
     // The edit is drawn at once on the layout the diagram had, and then on its own.
     const page = await browser.newPage();
     await underWebviewPolicy(page, true);
-    await openWebview(page, BANK_DSL);
+    await openWebview(page, LAYERS_DSL);
     await expect.poll(() => placesOf(page)).toEqual(before);
-    await sendDsl(page, BANK_TURNED);
+    await sendDsl(page, LAYERS_TURNED);
     await expect.poll(() => placesOf(page)).toEqual(after);
     await page.close();
   });

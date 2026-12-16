@@ -10,21 +10,12 @@
  */
 import type { DavDocument } from '../model/types';
 import { Engine, type EngineOptions } from './flow/engine';
-import {
-  asksOf,
-  byRules,
-  type Counted,
-  type Drawn,
-  type FlowLayoutStats,
-  readingCost,
-  sizeOf,
-  type Tried,
-} from './flow/judge';
-import { buildModel, type Model, type Names } from './flow/model';
+import { byRules, type FlowLayoutStats, type Picture, pictureOf, rulesOf } from './flow/judge';
+import { buildModel, type Names } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams, type Start } from './flow/params';
-import { easier, rulesOf, SEEN, type Settled, settle } from './flow/settle';
+import { distinct, settle, settleDrawn } from './flow/settle';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
-import { drawInTurn, getRailEvaluator } from './routerHook';
+import { drawInTurn, getRailEvaluator, type RailsHandedOver } from './routerHook';
 
 export { Engine, type EngineOptions } from './flow/engine';
 export type { Counted, FlowLayoutStats } from './flow/judge';
@@ -65,18 +56,12 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
 /**
  * Lays the diagram out, in three parts.
  *
- * 1. It is arranged from several starts: with the costs as they are, and with each of the sets in
- *    `FlowParams.starts`, whose arrangement is a picture as well. Where sibling groups are copies of
- *    one another at the same stage of the flow, each is also arranged with the copies one above the
- *    other. Only where a picture does not fit the screen is it laid out again with boxes folded into
- *    rows, read like the lines of a text, and the folded one taken where it fits better and keeps
- *    the rules (below) no less.
- * 2. What each picture will ask of its reader is foretold without drawing it (`asksOf`). The lines of
- *    those that promise most are drawn (`worthDrawing`), and the one that asks least is taken
- *    (`readingCost`).
- * 3. From that one, and then from the others while there is effort left for them, one part after
- *    another is moved while its drawn lines get better (`settle`). The best of where that ends is
- *    the layout.
+ * 1. It is arranged from several starts: with the costs as they are (`arrange`), and with each of the
+ *    sets in `FlowParams.starts`.
+ * 2. From each of these pictures, one part after another is moved while the picture is foretold to
+ *    ask less of its reader (`settle`).
+ * 3. The lines of those that promise most are drawn, the one that asks least is taken, and one part
+ *    after another moved once more while its drawn lines get better (`settleDrawn`).
  *
  * Two rules come before the lines, in this order (`byRules`): that groups written `like` stand one
  * above the other, and that a line written `-->` leads to the right, down, or up on its way to the
@@ -97,43 +82,29 @@ export function computeFlowLayout(
   const model = buildModel(doc, prm);
   const bare = unnamed(doc);
   const names = buildModel(bare, prm);
-  const draw = getRailEvaluator();
   const noted: FlowLayoutStats = {};
-  const lay = (p: FlowParams, how: How = {}): Run => layoutWith(p, how, model, names, options);
-  const pictures = arrange(prm, lay, noted, draw !== undefined);
-  let { from } = pictures[0] as Tried;
-  if (draw && from.eng.pieceLined[0]) {
+  const lay = (p: FlowParams, start?: Start): Picture =>
+    layOut(new Engine(model, { ...p, ...start }, options), names, p, start);
+  let best = arrange(prm, lay);
+  const { evals, lines, copies, alike, pieceLined } = best.eng;
+  Object.assign(noted, { evals, lines, copies: copies.length, alike: alike.length });
+  // Without a line there is nothing to choose by, nor where nothing can draw one.
+  if (pieceLined[0] && getRailEvaluator()) {
+    const { prm: p } = best.eng;
+    const pictures = distinct([best, ...prm.starts.map((start) => lay(p, start))]);
     const flow: Array<readonly [string, string]> = [];
-    for (const e of model.edges) {
-      if (e.kind === 0) flow.push([model.ids[e.u] as string, model.ids[e.v] as string]);
-    }
-    const effort = prm.settle > 0 ? prm.effort : 0;
-    let best: Settled | undefined;
-    const settled = { from: 0, rounds: 0, tried: 0, taken: 0 };
-    for (const { picture, drawn } of ranked(bare, pictures, flow, prm, noted)) {
-      if (best && settled.tried * model.edges.length ** 2 >= effort) break;
-      const s = settle(
-        picture,
-        drawn ?? { lines: draw(bare, picture.layout, flow), over: picture.over },
-        prm,
-        (layouts) => drawInTurn(bare, layouts, flow),
-      );
-      settled.from++;
-      settled.rounds += s.rounds;
-      settled.tried += s.tried;
-      settled.taken += s.taken;
-      if (!best || easier(s, best)) best = s;
-    }
-    noted.settled = settled;
-    if (best) from = best.from;
+    for (const { kind, u, v } of model.edges)
+      if (kind === 0) flow.push([model.ids[u] as string, model.ids[v] as string]);
+    const told = settle(pictures, prm);
+    const draw = (layouts: readonly Layout[]): RailsHandedOver => drawInTurn(bare, layouts, flow);
+    const drawn = settleDrawn(best, told.pictures, prm, draw);
+    noted.settled = { from: pictures.length, ...told.settled, drawn: drawn.settled };
+    noted.judged = drawn.judged;
+    best = drawn.picture;
   }
-  from.restore();
-  const layout = withOtherPieces(
-    from.eng,
-    () => new Engine(model, { ...prm }, options),
-    model,
-    noted,
-  );
+  const { eng, restore } = best;
+  restore();
+  const layout = withOtherPieces(eng, () => new Engine(model, { ...prm }, options), model, noted);
   if (stats) Object.assign(stats, noted);
   return layout;
 }
@@ -159,216 +130,31 @@ function unnamed(doc: DavDocument): DavDocument {
 }
 
 /**
- * The pictures to choose from, the first one first; only that one where there is nothing to compare
- * them with (`compare`).
+ * The picture arranged with the costs as they are. Only where it does not fit the screen is the
+ * diagram laid out again with boxes folded into rows, read like the lines of a text, and the folded
+ * picture taken where it fits better and keeps the rules no less. Without a box that holds a single
+ * line too large for the screen, there is nothing to fold.
  */
-function arrange(
-  prm: FlowParams,
-  lay: (p: FlowParams, how?: How) => Run,
-  noted: FlowLayoutStats,
-  compare: boolean,
-): Tried[] {
-  let p: FlowParams = { ...prm, fold: 0 };
-  let run = lay(p);
-  // Folding is for the screen's sake: it never breaks a rule more often. Without a box that holds a
-  // single line too large for the screen, there is nothing to fold.
-  if (prm.fold > 0 && run.first.over > 1 + 1e-6 && run.first.from.eng.lines > 0) {
-    const folded = lay(prm);
-    if (
-      byRules(folded.first.stats, run.first.stats) <= 0 &&
-      folded.first.over < run.first.over - 1e-6
-    ) {
-      run = folded;
-      p = prm;
-    }
-  }
-  const { eng } = run.first.from;
-  Object.assign(noted, {
-    evals: eng.evals,
-    lines: eng.lines,
-    copies: eng.copies.length,
-    alike: eng.alike.length,
-  });
-  if (!compare) return [run.first];
-  const all = [run.first];
-  if (prm.likeLate > 0 && eng.anyInUse(eng.alike)) {
-    // Groups written `like`: the rule is also applied to the arrangement found for the lines alone.
-    const late = lay(p, { late: true });
-    all.push({ ...late.first, what: 'late' }, ...late.others());
-  }
-  all.push(...run.others());
-  for (const start of prm.starts) {
-    const again = lay(p, { start });
-    all.push({ ...again.first, what: 'again' }, ...again.others());
-  }
-  const seen = new Set<string>();
-  return all.filter((t) => {
-    const text = JSON.stringify(t.layout);
-    if (seen.has(text)) return false;
-    seen.add(text);
-    return true;
-  });
+function arrange(prm: FlowParams, lay: (p: FlowParams) => Picture): Picture {
+  const plain = lay({ ...prm, fold: 0 });
+  if (prm.fold <= 0 || plain.over <= 1 + 1e-6 || plain.eng.lines === 0) return plain;
+  const folded = lay(prm);
+  const better = byRules(folded.stats, plain.stats) <= 0 && folded.over < plain.over - 1e-6;
+  return better ? folded : plain;
 }
 
 /**
- * The pictures the last moves start from, the best first. Those that are foretold to ask least of
- * their reader are drawn (`worthDrawing`), and the one that asks least on its drawn lines comes
- * first, where it is better than one before it by what is seen (`SEEN`); then the others drawn, then
- * those not drawn, as foretold.
+ * Lays the diagram out once, without its other pieces: arranged with the costs of a `start`, and one
+ * round of passes over it; or, without one, with the costs as they are and passes to their end. The
+ * costs are those of `prm` afterwards.
  */
-function ranked(
-  doc: DavDocument,
-  pictures: readonly Tried[],
-  flow: ReadonlyArray<readonly [string, string]>,
-  prm: FlowParams,
-  noted: FlowLayoutStats,
-): Array<{ picture: Tried; drawn?: Drawn }> {
-  const { chosen, others } = worthDrawing(pictures, prm);
-  const rest = others.map((picture) => ({ picture }));
-  if (chosen.length < 2) return [{ picture: chosen[0] as Tried }, ...rest];
-  const tried: NonNullable<FlowLayoutStats['judged']>['tried'] = [];
-  const drawings = drawInTurn(
-    doc,
-    chosen.map((t) => t.layout),
-    flow,
-  );
-  let best: { picture: Tried; drawn: Drawn } | undefined;
-  const all: Array<{ picture: Tried; drawn: Drawn }> = [];
-  try {
-    for (const picture of pictures) {
-      const i = chosen.indexOf(picture);
-      if (i < 0) {
-        tried.push({ what: picture.what, taken: false });
-        continue;
-      }
-      const lines = drawings.take(i);
-      if (!lines) continue;
-      const drawn: Drawn = { lines, over: picture.over };
-      const taken = !best || readingCost(drawn) < readingCost(best.drawn) - SEEN;
-      tried.push({ what: picture.what, counted: counted(drawn), taken });
-      all.push({ picture, drawn });
-      if (taken) best = all[all.length - 1];
-    }
-  } finally {
-    drawings.done();
-  }
-  noted.judged = { tried };
-  all.sort((a, b) => readingCost(a.drawn) - readingCost(b.drawn));
-  return [...all.filter((p) => p === best), ...all.filter((p) => p !== best), ...rest];
-}
-
-function counted({ lines, over }: Drawn): Counted {
-  return {
-    crossings: lines.crossings,
-    sharedCrossings: lines.sharedCrossings,
-    bends: lines.railBends,
-    length: lines.railLen,
-    against: lines.flowAgainst ?? 0,
-    over,
-  };
-}
-
-/**
- * The pictures of one diagram whose lines are worth drawing, in their order: of those that break the
- * rules least often (`byRules`), the `drawMost` foretold to ask least of their reader (`asksOf`). The
- * others that break them as seldom, the best foretold first.
- */
-function worthDrawing(
-  pictures: readonly Tried[],
-  prm: FlowParams,
-): { chosen: Tried[]; others: Tried[] } {
-  const kept = pictures.filter((t) => pictures.every((u) => byRules(t.stats, u.stats) <= 0));
-  const foretold = kept
-    .map((t) => ({ t, asks: asksOf(t.from.eng.m, t.layout, t.over, prm) }))
-    .sort((a, b) => a.asks - b.asks)
-    .map(({ t }) => t);
-  const first = foretold.slice(0, prm.drawMost);
-  return { chosen: kept.filter((t) => first.includes(t)), others: foretold.slice(prm.drawMost) };
-}
-
-/**
- * How a diagram is laid out once: with the rule that groups written `like` stand one above the
- * other applied only to the arrangement found without it (`late`), or arranged with other costs
- * first (`start`).
- */
-interface How {
-  late?: boolean;
-  start?: Start;
-}
-
-/** The diagram laid out once, and what follows from its arrangement. */
-interface Run {
-  first: Tried;
-  others: () => Tried[];
-}
-
-/** Lays the diagram out once, without its other pieces. */
-function layoutWith(
-  prm: FlowParams,
-  how: How,
-  model: Model,
-  names: Names,
-  options?: EngineOptions,
-): Run {
-  // its own values: they are switched while the second picture is made
-  const eng = new Engine(model, { ...prm }, options);
+function layOut(eng: Engine, names: Names, prm: FlowParams, start?: Start): Picture {
   eng.names = names;
-  const late = how.late === true && eng.anyInUse(eng.alike);
-  const { start } = how;
-  /** The picture of the arrangement the engine holds now. */
-  const take = (what: Tried['what'], stackCopies = false): Tried => {
-    const layout = eng.finish();
-    return {
-      what,
-      layout,
-      over: sizeOf(layout, prm),
-      stats: rulesOf(eng),
-      from: { eng, restore: eng.keep(), stackCopies },
-    };
-  };
-  /** The costs of `start` in place of those of `prm` (true), or those of `prm` again. */
-  const startCosts = (on: boolean): void => {
-    if (!start) return;
-    for (const k of Object.keys(start) as Array<keyof Start>)
-      eng.prm[k] = (on ? start[k] : prm[k]) as number;
-  };
-  eng.linesAlone = late;
-  startCosts(true);
   eng.arrangeAll();
-  // From a start, one round with its costs comes before the passes, and what it finds is a picture
-  // as well.
-  let asFound: (() => void) | undefined;
-  if (start) {
-    eng.improveAll(1);
-    startCosts(false);
-    asFound = eng.keep();
-  }
-  // The arrangement found for the lines alone (`late`) stays as the passes leave it: stood right by
-  // hand it is no longer that arrangement, and where it does not keep the rule it is not taken.
-  if (late) {
-    eng.improveAll();
-    eng.linesAlone = false;
-    eng.improveAll();
-  } else improve(eng);
-  const first = take('first');
-  return {
-    first,
-    others: () => {
-      const more: Tried[] = [];
-      if (asFound) {
-        asFound();
-        more.push(take('again'));
-      }
-      if (prm.peerCost > 0 && eng.anyInUse(eng.copies)) {
-        first.from.restore();
-        eng.stackCopies = true;
-        eng.improveAll();
-        more.push(take('stacked', true));
-        eng.stackCopies = false;
-      }
-      return more;
-    },
-  };
+  if (start) eng.improveAll(1);
+  else improve(eng);
+  Object.assign(eng.prm, prm);
+  return pictureOf(eng, prm);
 }
 
 /**
@@ -403,7 +189,7 @@ function withOtherPieces(
     rules.astray += astray;
     // Nodes on borders are put right only here: a diagram without such a defect is never laid out
     // under more rules.
-    return e.hasPinDefect(layout) ? e.finish(true) : layout;
+    return e.amiss > 0 ? e.finish(true) : layout;
   };
   const mainFirst = eng.pieceLined[0] === true;
   const main = mainFirst ? finish(eng) : { nodes: rectRecord(), groups: rectRecord() };

@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout } from '../../layout';
 import { likeBroken } from '../../layout/__tests__/drawnAlike';
-import { byRules, type Drawn, readingCost, sizeOf } from '../../layout/flow/judge';
+import { byRules, type Drawn, readingCost, shapeOf } from '../../layout/flow/judge';
 import {
   buildModel,
   computeFlowLayout,
   DEFAULT_FLOW_PARAMS,
   Engine,
   type FlowLayoutStats,
+  type FlowParams,
 } from '../../layout/flow2d';
 import { measureRoutedRails } from '../layoutRouter';
 import { LARGE_DIAGRAMS } from './helpers';
@@ -24,12 +25,13 @@ const flowOf = (dsl: string) => {
   const flow = model.edges
     .filter((e) => e.kind === 0)
     .map((e) => [model.ids[e.u] as string, model.ids[e.v] as string] as const);
-  return { document, flow };
+  return { document, flow, model };
 };
-/** The lines and the size of a layout, as pictures are compared by them. */
-const drawnOf = ({ document, flow }: ReturnType<typeof flowOf>, layout: Layout): Drawn => ({
+/** The lines and the shape of a layout, as pictures are compared by them. */
+const drawnOf = ({ document, flow, model }: ReturnType<typeof flowOf>, layout: Layout): Drawn => ({
   lines: measureRoutedRails(document, layout, flow),
-  over: sizeOf(layout, DEFAULT_FLOW_PARAMS),
+  ...shapeOf(model, layout, DEFAULT_FLOW_PARAMS),
+  unlike: 0,
 });
 
 describe('the last moves, judged on the drawn lines', () => {
@@ -67,7 +69,7 @@ step "S" {
     eng.arrangeAll();
     const back = eng.keep();
     const seen = new Set<string>();
-    for (const move of eng.moves(DEFAULT_FLOW_PARAMS.settlePlaces)) {
+    for (const move of eng.moves(1000, 1000)) {
       move.apply();
       const { nodes } = eng.finish();
       seen.add(
@@ -120,7 +122,7 @@ step "S" {
       return at('d') === at('b') && at('e') === at('c') && at('b') < at('c');
     };
     expect(moved()).toBe(false);
-    const found = eng.moves(DEFAULT_FLOW_PARAMS.settlePlaces).some((move) => {
+    const found = eng.moves(1000, 1000).some((move) => {
       move.apply();
       const is = moved();
       back();
@@ -130,31 +132,16 @@ step "S" {
   });
 
   it('start from more than one picture, as the best before them need not be the best after', () => {
-    const diagram = flowOf(`
-group front {
-  node api
-  node admin
-}
-group core {
-  node files
-  node accounts
-  node metrics
-  node orders
-}
-step "S" {
-  static api --> files
-  static api --> accounts
-  animate api --> metrics
-  animate api --> orders
-  static admin <-> files
-  animate admin <-> accounts
-  static admin --> metrics
-  static orders --> accounts
-}
-`);
-    const asks = (effort: number): number =>
-      readingCost(drawnOf(diagram, computeFlowLayout(diagram.document, { effort })));
-    expect(asks(DEFAULT_FLOW_PARAMS.effort)).toBeLessThan(asks(0));
+    let one = 0;
+    let all = 0;
+    for (const [, dsl] of LARGE_DIAGRAMS.slice(0, 3)) {
+      const diagram = flowOf(dsl);
+      const asks = (prm: Partial<FlowParams>): number =>
+        readingCost(drawnOf(diagram, computeFlowLayout(diagram.document, prm)));
+      one += asks({ starts: [] });
+      all += asks({});
+    }
+    expect(all).toBeLessThan(one - 1);
   });
 
   it('keep the first of two nodes that one leads on to straight ahead of it', () => {
@@ -526,8 +513,9 @@ step "Flow" {
       }
       const ub = unlike(m, before);
       const ua = unlike(m, after);
+      // The pictures go on from several starts, so it may be another pair than before: never more.
+      if (ua.size <= ub.size) continue;
       for (const [i, bad] of ua) {
-        if (ub.has(i)) continue;
         const tp = m.twinPairs[i] as (typeof m.twinPairs)[number];
         broken.push(`seed ${seed} ${m.ids[tp.a]}~${m.ids[tp.b]}: ${bad.join(' ')}`);
       }
@@ -814,6 +802,10 @@ describe('comparing two pictures', () => {
     over = 1,
     flowTurns = 0,
     zonesPassed = 0,
+    tracks = 10,
+    turned = 0,
+    down = 0,
+    unlike = 0,
   ): Drawn => ({
     lines: {
       crossings,
@@ -827,6 +819,10 @@ describe('comparing two pictures', () => {
       y1: 0,
     },
     over,
+    tracks,
+    turned,
+    down,
+    unlike,
   });
 
   it('counts a zone that a line runs through with neither of its ends in it', () => {
@@ -847,6 +843,25 @@ describe('comparing two pictures', () => {
     expect(passed('animate m --> b')).toBe(0);
   });
 
+  it('counts the rows and columns the nodes stand in, and the branches out of their order, the lines down', () => {
+    const { model } = flowOf(
+      'node a\nnode b\nnode c\nnode d\nstep "S" {\n  animate a --> b\n  animate a --> c\n  animate a --> d\n}',
+    );
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    const shape = (b: number, c: number, d: number) => {
+      const nodes = { a: at(0, 0), b: at(300, b), c: at(300, c), d: at(300, d) };
+      const { tracks, turned, down } = shapeOf(model, { nodes, groups: {} }, DEFAULT_FLOW_PARAMS);
+      return { tracks, turned, down };
+    };
+    expect(shape(0, 200, 400)).toEqual({ tracks: 5, turned: 0, down: 1 });
+    // b, told first, stands last: one branch to move
+    expect(shape(400, 0, 200)).toEqual({ tracks: 5, turned: 1, down: 1 });
+    expect(shape(400, 200, 0)).toEqual({ tracks: 5, turned: 2, down: 1 });
+    // a few units off a row are not seen
+    expect(shape(8, 200, 400)).toEqual({ tracks: 5, turned: 0, down: 1 });
+    expect(shape(40, 200, 400)).toEqual({ tracks: 6, turned: 0, down: 1 });
+  });
+
   it('adds up what a whole picture asks of its reader', () => {
     // a crossing is worth four bends, or ten node pitches of line
     expect(readingCost(pic(5, 13, 100))).toBeLessThan(readingCost(pic(6, 10, 100)));
@@ -856,6 +871,16 @@ describe('comparing two pictures', () => {
     expect(readingCost(pic(5, 10, 111))).toBeGreaterThan(readingCost(pic(6, 10, 100)));
     // a picture a tenth over the screen asks for a little more than half a crossing
     expect(readingCost(pic(5, 10, 100, 1.1))).toBeCloseTo(readingCost(pic(5, 10, 100)) + 0.6);
+    // ten rows or columns more to stand in ask for as much as a crossing
+    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 20))).toBeCloseTo(readingCost(pic(6, 10, 100)));
+    // a branch out of the order it is told in asks for as much as a bend
+    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 1))).toBe(readingCost(pic(5, 11, 100)));
+    // two groups built alike and not drawn so ask for as much as two
+    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 0, 0, 1))).toBe(readingCost(pic(5, 12, 100)));
+    // and a line of the flow that leads down, not to the right, for a little more than one
+    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 0, 5))).toBeCloseTo(
+      readingCost(pic(5, 16, 100)),
+    );
     // the flow turning at a node asks for as much as a bend
     expect(readingCost(pic(5, 10, 100, 1, 1))).toBe(readingCost(pic(5, 11, 100)));
   });

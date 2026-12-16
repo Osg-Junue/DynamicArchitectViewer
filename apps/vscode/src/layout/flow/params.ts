@@ -14,7 +14,7 @@ export const PIN_CLEAR = 32;
 
 /** Costs the search can also start with (`FlowParams.starts`). */
 export type Start = Partial<
-  Pick<FlowParams, 'ahead' | 'aheadFix' | 'upFix' | 'upPer' | 'mu' | 'block' | 'dead' | 'cross'>
+  Pick<FlowParams, 'ahead' | 'aheadFix' | 'upFix' | 'upPer' | 'mu' | 'block' | 'cross' | 'flowTurn'>
 >;
 
 export interface FlowParams {
@@ -45,8 +45,8 @@ export interface FlowParams {
   aheadStatic: number;
   /**
    * Where the search ends depends on where it starts. So the diagram is also arranged with other
-   * costs, once for each of these sets, and the passes run on from that arrangement with the costs
-   * here. Both arrangements are pictures to choose from. Empty: the diagram is arranged once.
+   * costs, once for each of these sets, and the last moves (`settle`) go on from each of these
+   * pictures. Empty: the diagram is arranged once.
    */
   starts: ReadonlyArray<Start>;
   /**
@@ -64,8 +64,8 @@ export interface FlowParams {
     flowTurn: number;
   };
   /**
-   * The pictures of one diagram whose lines are drawn to choose between them, at most: those
-   * foretold to ask least of their reader (`asksOf`). Drawing takes most of the time.
+   * The pictures of one diagram whose lines are drawn to choose between them once they are settled, at
+   * most: those foretold to ask least of their reader (`asksOf`).
    */
   drawMost: number;
   /** Cost of the width and the height of what is judged, per step to the right or down (`mu`). */
@@ -102,14 +102,6 @@ export interface FlowParams {
   fold: number;
   fit: number;
   /**
-   * Sibling groups built the same way that stand at the same stage of the flow are copies of one
-   * another. With them standing one after the other along the flow, the line to the second runs
-   * over the first. So the diagram is also laid out with such groups one above the other (this
-   * is what it costs there to leave two of them side by side; 0 never tries), and that picture is
-   * one of those to choose from.
-   */
-  peerCost: number;
-  /**
    * Sibling groups written `like` one another stand one above the other, in the order they are
    * written: the writer has said they are to be drawn alike, so this is a rule and is not
    * weighed against the lines (it costs this much to break it, a hundred times what the lines of
@@ -118,12 +110,6 @@ export interface FlowParams {
    */
   likeStack: number;
   /**
-   * A rule changes where the search for an arrangement ends, for the whole diagram. So a diagram
-   * with such groups is also arranged for its lines alone first, with the rule applied to that
-   * arrangement, and that picture is one of those to choose from. 0 never tries.
-   */
-  likeLate: number;
-  /**
    * 1: a line back (a response, or a line that closes a loop) is judged as a line drawn round what
    * stands between its ends (`Engine.roundabout`). On straight lines alone such a line looks short
    * where it is drawn long, and the rows it has to cross are not seen. 0: it is judged straight.
@@ -131,16 +117,19 @@ export interface FlowParams {
   round: number;
   /**
    * The last moves, of one part at a time, judged on finished pictures (`settle`): the rounds at
-   * most (0: none), the best other places of each child looked at, the moves finished a round, and
-   * how many of those are drawn at most before the moves end.
+   * most (0: none), the moves finished in a round, how many of them may be of one part, and how much
+   * less the picture has to be foretold to ask for one to be taken; and how many are drawn in a round
+   * where the drawing decides (`settleDrawn`).
    */
   settle: number;
-  settlePlaces: number;
   settleTries: number;
+  settlePlaces: number;
+  settleGain: number;
   settleDraw: number;
   /**
-   * The last moves start from one picture after another, the best first, until this much is tried:
-   * each picture tried counts as the square of the lines of the diagram, as its time grows.
+   * All the pictures go on until this much work is done on them, and after that the best alone. It is
+   * counted so that it stands for about the same time whatever the size of the diagram (`Work`), and
+   * as much is spent again where the drawing decides.
    */
   effort: number;
   wFlow: number;
@@ -172,18 +161,18 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   starts: [
     { ahead: 0, upFix: 0.5, upPer: 0.5 },
     { ahead: 0, mu: 1.5, cross: 0.5, block: 1 },
-    { cross: 6 },
+    { cross: 6, block: 10, flowTurn: 4 },
     { aheadFix: 1.5, block: 1 },
   ],
   estimate: {
     length: 0.11,
-    turn: 0.31,
-    met: 0.43,
-    crossed: 0.49,
-    beside: 0.37,
-    flowTurn: 0.18,
+    turn: 0.3,
+    met: 0.5,
+    crossed: 0.7,
+    beside: 0.4,
+    flowTurn: 0.2,
   },
-  drawMost: 3,
+  drawMost: 4,
   area: 0.02,
   flowTurn: 1,
   block: 4,
@@ -196,15 +185,14 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   fitH: 1500,
   fold: 1,
   fit: 40,
-  peerCost: 12,
   likeStack: 1_000_000,
-  likeLate: 1,
   round: 1,
-  settle: 6,
-  settlePlaces: 2,
+  settle: 12,
   settleTries: 48,
-  settleDraw: 3,
-  effort: 100_000,
+  settlePlaces: 3,
+  settleGain: 0.05,
+  settleDraw: 6,
+  effort: 1_000_000,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,

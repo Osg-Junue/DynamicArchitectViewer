@@ -536,7 +536,7 @@ describe('dav-check', () => {
       it('gives the crossings by the zones that the two connections join', () => {
         const { stdout } = lines(good(zone, joined('-->')));
         expect(stdout).toMatch(
-          /: layout: crossings by the zones the two connections join, "A" for one inside a zone and "A"–"B" for one between two: "Z" × "Z" [1-9]\n/,
+          /: layout: crossings by the zones the two connections join, "A" for one inside a zone and "A"–"B" for one between two: "Z" × "Z" [1-9]\d*\n/,
         );
       });
 

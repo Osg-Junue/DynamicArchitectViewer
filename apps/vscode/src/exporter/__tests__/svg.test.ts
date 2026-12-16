@@ -84,17 +84,16 @@ describe('exportSvg', () => {
   });
 
   it('takes a packet round the corner of its rail instead of cutting across it', () => {
-    // a sends to three nodes that stand one above the other: the first line runs straight and the
-    // last, the one the second step plays, turns a corner.
+    // a sends to three nodes: the first line runs straight, and the second turns a corner.
     const dsl =
       'node a\nnode b\nnode c\nnode d\nstep "One" {\n  animate a --> b\n  animate a --> c\n}\nstep "Two" {\n  animate a --> d\n}\n';
     const doc = parse(dsl).document;
-    const packet = resolveView(doc, computeLayout(doc), 1).phases[0]?.[0];
+    const packet = resolveView(doc, computeLayout(doc), 0).phases[1]?.[0];
     if (!packet) throw new Error('missing packet');
     const corners = cornerShares(packet.path);
     expect(corners.length).toBeGreaterThan(0);
     const svg = exportSvg(dsl);
-    const recorded = (attrs(svg, 'animateTransform')[2]?.values ?? '')
+    const recorded = (attrs(svg, 'animateTransform')[1]?.values ?? '')
       .split(';')
       .map((value) => value.split(',').map(Number));
     // The packet's recorded positions include the start, the middle and the end of each corner.
@@ -857,7 +856,7 @@ describe('planCamera', () => {
   });
 
   it('times each phase by how far its packets move at the zoom the camera shows them at', () => {
-    const { document } = parse(sampleDsl('lan-office-network'));
+    const { document } = parse(sampleDsl('dynamic-architect-viewer'));
     const layout = computeLayout(document);
     const plain = schedule(document, layout);
     const { steps, total } = schedule(

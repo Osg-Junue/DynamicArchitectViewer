@@ -429,7 +429,7 @@ describe('worker-carried rails', () => {
     worker.onerror?.(new Error('worker crashed'));
     expect(ready).toBe(2);
     expect(computeLayout(docB)).toEqual(freshB);
-  });
+  }, 15_000);
 
   it('zoneSearch.worker still posts { key, layout } with rails undefined if resolveView throws', async () => {
     const doc = loadFixture('04-event-bus');

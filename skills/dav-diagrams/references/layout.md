@@ -272,17 +272,17 @@ step "Pay" {
 }
 ```
 
-*Figure: Zone A above Zone C, frames of one size; in both, the public subnet stands above the private subnet, with Web, App and the database at the same places; Zone C has an empty place where Zone A has its NAT; the writes and charges from Zone C's app run round the right side up to Zone A*
+*Figure: Zone A above Zone C, frames of one size; in both, the private subnet stands above the public subnet, with Web, App and the database at the same places; Zone C has an empty place where Zone A has its NAT; the writes from Zone C's app run round the right side up to Zone A, and the replication down to Zone C*
 
 What the picture then holds to:
 
-- **Arranged alike.** The copy takes the whole inside of its original, nested groups included: here both public subnets stand above their private subnets, with each part at the same place.
+- **Arranged alike.** The copy takes the whole inside of its original, nested groups included: here both private subnets stand above their public subnets, with each part at the same place.
 - **One above the other, at one size.** Sibling groups joined by `like` stand one above the other in the order they are written, with the same outer size. They stand in a row instead only when every two of them are stages of a pipeline: one follows the other in the flow, and no other group or node beside them has a line into both, in every copy of their parent as well.
 - **Parts paired, and empty places.** Parts are paired by what they are (nodes by icon, a `mount: border` node only with another; subgroups by their contents), then by their connections, then by the order they are written. A part that only one of the two has leaves an empty place in the other: Zone C has no NAT, and keeps the place of Zone A's free.
-- **A rule, before the lines.** Drawing the copy alike comes before short lines. Here the writes and the charges from Zone C's app run round the right side up to Zone A.
+- **A rule, before the lines.** Drawing the copy alike comes before short lines. Here the writes from Zone C's app run round the right side up to Zone A, and the replication round it down to Zone C.
 - **Written on the outermost copy.** A copy takes the `like` written between the original's own subgroups with it. A `like` written inside a copy, one naming a group inside a copy (name the matching group of the original instead), one naming the group itself, an ancestor or a descendant, and one that would close a circle of likes are each ignored with the warning `invalid-like`; a group whose own `like` is ignored is no copy.
 
-Written or not, sibling groups built exactly alike (two nodes or more, nodes of the same icons and `mount` in the same nesting; at the top level, only those that lines join) are drawn alike: the layout infers it, and where they stand at the same place in the flow, or get lines from the same group or node beside them, it also tries them one above the other, keeping that picture where [the comparison of whole pictures](#it-compares-whole-pictures) takes it. Writing `like` states that the groups are alike, and makes the stacking, the sizes and the empty places a rule. Here Zone C lacks a part, so nothing but `like` says that the two are alike: the same file without it ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/zones-apart.dav)), with
+Written or not, sibling groups built exactly alike (two nodes or more, nodes of the same icons and `mount` in the same nesting; at the top level, only those that lines join) are drawn alike: the layout infers it, and [the comparison of whole pictures](#it-compares-whole-pictures) decides where they stand. Writing `like` states that the groups are alike, and makes the stacking, the sizes and the empty places a rule. Here Zone C lacks a part, so nothing but `like` says that the two are alike: the same file without it ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/zones-apart.dav)), with
 
 ```dav
 group az_c "Zone C" [border: dashed] {
@@ -296,7 +296,13 @@ A group or node shared by groups drawn alike (two or more of them have lines wit
 
 ## It compares whole pictures
 
-The layout does not place nodes one at a time and leave each where it first fits. It looks for the arrangement in which the whole diagram costs least, by what [the goal](#the-goal) counts. It looks from several starts, as where a search ends depends on where it begins, and finishes the whole picture of each. The most promising are drawn, rails and all, and compared on what a reader will see: how many lines cross, how many bends they make, at how many nodes the flow turns, how long the lines are, and how large the picture is against the screen. The picture that asks least of its reader, all this added up, is taken. Then one part after another is moved, a zone, a node or the side of a border a gateway stands on, as long as the drawn picture gets better by it. Two rules come before that sum: a picture in which more groups written `like` stand apart than in another is never taken, nor, where they are even in that, one in which more connections written `-->` lead to the left or straight up. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and what each thing counts.
+The layout does not place nodes one at a time and leave each where it first fits. It looks for the arrangement in which the whole diagram costs least, by what [the goal](#the-goal) counts. It looks from several starts, as where a search ends depends on where it begins, and finishes the whole picture of each. In each, one part after another is then moved, a zone, a node or the side of a border a gateway stands on, as long as the picture promises to get better by it. The most promising are drawn, rails and all, and compared on what a reader will see:
+
+- **The lines**: how many cross, how many bends they make, how long they are, how many run through a zone they have nothing to do with, and at how many nodes the flow turns.
+- **The way it is read**: how many lines of the flow lead down rather than to the right, and how many branches of a node stand out of the order the steps tell them in.
+- **The shape**: in how many rows and columns the nodes stand, whether groups built alike are drawn alike, and how large the picture is against the screen.
+
+The picture that asks least of its reader, all this added up, is taken, and its parts are moved once more as long as the drawn picture gets better by it. Two rules come before that sum: a picture in which more groups written `like` stand apart than in another is never taken in its place, nor, where they are even in that, one in which more connections written `-->` lead to the left or straight up. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and what each thing counts.
 
 Because the picture is chosen as a whole, one more connection can rearrange it. Add one line to the first diagram, the change stream of the orders that the payment service follows ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/one-more-line.dav)):
 
@@ -367,7 +373,7 @@ A line takes the way that costs least among the other lines. Its length counts, 
 
 ### Trunks and shared arrowheads
 
-Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. Here the two sign-ins run on one trunk, and end in one arrowhead:
+Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. Here the two lines to Sign-in run on one trunk and end in one arrowhead, and so do the two to Front door:
 
 ```dav
 title "Two clients, two doors"
@@ -397,7 +403,7 @@ step "Sign in" {
 }
 ```
 
-*Figure: Web above Mobile app in the Clients zone, the Edge zone below it; their lines to Sign-in leave to the right and join one trunk, which ends in one arrowhead; Front door is reached straight down from Mobile app, and round the left from Web*
+*Figure: Web above Mobile app in the Clients zone, the Edge zone to the right of it; Web leads straight to Front door and Mobile app straight to Sign-in; between the two zones each also turns to the other door, joins the line that runs there already, and shares its arrowhead*
 
 A line that runs straight from one such end to another belongs to the trunk at each of them. Lines never share a track where that would read as a connection that is not written.
 
