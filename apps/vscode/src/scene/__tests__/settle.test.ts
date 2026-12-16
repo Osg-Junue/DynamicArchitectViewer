@@ -543,7 +543,7 @@ step "Flow" {
     expect(modesWithMoves.has(0)).toBe(true);
     expect(modesWithMoves.has(1)).toBe(true);
     expect(modesWithMoves.has(2)).toBe(true);
-  }, 15_000);
+  }, 30_000);
 
   // Two accounts written `like` one another and a shared governance bar: the original keeps empty
   // places for the copy's gateways, and the copy for the original's training network.

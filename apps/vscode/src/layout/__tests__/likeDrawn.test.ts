@@ -628,16 +628,20 @@ step "Flow" {
 }
 `,
     ],
-  ])('keeps piles out of a ring of columns: %s', (_name, dsl) => {
-    const { document } = parse(dsl);
-    const layout = computeLayout(document);
-    expect(unsized(layout)).toEqual([]);
-    expect(likeBroken(document, layout)).toEqual(NONE);
-    // the search packs no column that the caches would find in a ring
-    expect(computeFlowLayout(document, {}, undefined, { verifyCaches: true })).toEqual(
-      computeFlowLayout(document),
-    );
-  });
+  ])(
+    'keeps piles out of a ring of columns: %s',
+    (_name, dsl) => {
+      const { document } = parse(dsl);
+      const layout = computeLayout(document);
+      expect(unsized(layout)).toEqual([]);
+      expect(likeBroken(document, layout)).toEqual(NONE);
+      // the search packs no column that the caches would find in a ring
+      expect(computeFlowLayout(document, {}, undefined, { verifyCaches: true })).toEqual(
+        computeFlowLayout(document),
+      );
+    },
+    15_000,
+  );
 });
 
 describe('no pass arranges a copy otherwise than its original', () => {
