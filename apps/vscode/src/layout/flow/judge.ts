@@ -44,8 +44,11 @@ export interface FlowLayoutStats {
   };
   /** The side of its group that each node standing on a border was given. */
   mountSides?: Map<string, 'left' | 'right' | 'top' | 'bottom'>;
-  /** The last moves of one part at a time (`settle`): how many were finished, and how many kept. */
-  settled?: { rounds: number; tried: number; taken: number };
+  /**
+   * The last moves of one part at a time (`settle`): from how many pictures, in how many rounds, how
+   * many were finished, and how many kept.
+   */
+  settled?: { from: number; rounds: number; tried: number; taken: number };
 }
 
 /** A picture with what is counted on it: its drawn lines, and its size against the screen. */

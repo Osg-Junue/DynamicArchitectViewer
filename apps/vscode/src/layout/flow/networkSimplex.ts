@@ -8,14 +8,19 @@
  */
 export function networkSimplex(
   nv: number,
-  tail: number[],
-  head: number[],
-  len: number[],
-  weight: number[],
+  tails: readonly number[],
+  heads: readonly number[],
+  lens: readonly number[],
+  weights: readonly number[],
   maxIter: number,
   forbidCycle = false,
 ): Float64Array | null {
-  const m = tail.length;
+  const m = tails.length;
+  // read over and over below: typed arrays are read faster
+  const tail = Int32Array.from(tails);
+  const head = Int32Array.from(heads);
+  const len = Float64Array.from(lens);
+  const weight = Float64Array.from(weights);
   const start = new Int32Array(nv + 1);
   for (let e = 0; e < m; e++) {
     start[(tail[e] as number) + 1] = (start[(tail[e] as number) + 1] as number) + 1;
@@ -159,43 +164,42 @@ export function networkSimplex(
   const lim = new Int32Array(nv);
   const post = new Int32Array(nv);
   const cut = new Float64Array(m);
+  /** The walk of `ranges`: the nodes from its root down to where it is, and the next edge of each. */
+  const walk = new Int32Array(nv);
+  const next = new Int32Array(nv);
   /**
    * Depth-first over the tree edges below `root`, numbering from `first`: parents, ranges and
    * positions, each node where the tight edge from its parent puts it. Returns the next number.
    */
   const ranges = (root: number, first: number): number => {
     let counter = first;
-    const stV: number[] = [root];
-    const stK: number[] = [start[root] as number];
+    let depth = 0;
+    walk[0] = root;
+    next[root] = start[root] as number;
     low[root] = first;
-    while (stV.length > 0) {
-      const v = stV[stV.length - 1] as number;
-      let k = stK[stK.length - 1] as number;
-      let pushed = false;
-      while (k < (start[v + 1] as number)) {
-        const e = inc[k] as number;
-        k++;
-        if (!treeEdge[e] || e === parEdge[v]) continue;
-        const o = tail[e] === v ? (head[e] as number) : (tail[e] as number);
-        par[o] = v;
-        parEdge[o] = e;
-        x[o] =
-          tail[e] === v
-            ? (x[v] as number) + (len[e] as number)
-            : (x[v] as number) - (len[e] as number);
-        low[o] = counter;
-        stK[stK.length - 1] = k;
-        stV.push(o);
-        stK.push(start[o] as number);
-        pushed = true;
-        break;
+    while (depth >= 0) {
+      const v = walk[depth] as number;
+      const end = start[v + 1] as number;
+      const up = parEdge[v] as number;
+      let k = next[v] as number;
+      while (k < end && (treeEdge[inc[k] as number] === 0 || inc[k] === up)) k++;
+      if (k === end) {
+        lim[v] = counter;
+        post[counter - 1] = v;
+        counter++;
+        depth--;
+        continue;
       }
-      if (pushed) continue;
-      lim[v] = counter;
-      post[counter - 1] = v;
-      counter++;
-      stV.pop();
-      stK.pop();
+      next[v] = k + 1;
+      const e = inc[k] as number;
+      const down = tail[e] === v;
+      const o = (down ? head[e] : tail[e]) as number;
+      par[o] = v;
+      parEdge[o] = e;
+      x[o] = (x[v] as number) + (down ? (len[e] as number) : -(len[e] as number));
+      low[o] = counter;
+      next[o] = start[o] as number;
+      walk[++depth] = o;
     }
     return counter;
   };

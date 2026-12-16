@@ -19,7 +19,7 @@
  *   `indexByX`; `cost` (with `directionCost`, `astrayCost`, `isTurn`: which way a line leads),
  *   `roundabout`, `cut`, `blockedFast`, `blocked`, `hitH`, `hitV`, `deadRoom`; `evaluate` (both),
  *   `over`.
- * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `tryPlaces`,
+ * - The search: `arrangeAll`, `arrangeRoot`, `arrangeFree`, `arrangeLayered`, `bestPlaces`,
  *   `candidates`, `flowOrder`, `stagesOf`, `variants`, `mayTurn`, `foldToFit`; the passes:
  *   `improveAll`, `improveFree`, `improveLayered`, `improvePins`, `foldIfTooLarge`; the moves of
  *   one part that cost least, for the last choice on finished pictures (`settle.ts`): `moves`.
@@ -66,7 +66,7 @@
  *   cutoff. A cut cost leaves nothing to reuse (`lastCostValid` false).
  * - Which piles stand as one column (`columnLive`) is worked out again from the orders at hand
  *   by every packing that ties them and by `finish` (`liveColumns`): it is never reused.
- * - `prm.likeOff`, `prm.usePeers` and the costs a start may change (`Start`) are switched while a
+ * - `linesAlone`, `stackCopies` and the costs a start may change (`Start`) are switched while a
  *   picture is made (`layoutWith`): read them where they are used, never once ahead.
  *   Nothing kept depends on them: `updateX`/`updateY` read none, and `cost` reuses of a line only
  *   what stands in its way and what it crosses, never what it pays for its direction.
@@ -145,6 +145,16 @@ interface Column {
   vars: Int32Array;
 }
 
+/**
+ * A place of a child in a box laid out freely: where it stands in the two orders, and how it is
+ * turned (-1: it has one way only).
+ */
+interface Place {
+  i: number;
+  j: number;
+  v: number;
+}
+
 /** Optional switches for `Engine`, used by tests to exercise the reference packing paths. */
 export interface EngineOptions {
   /** Set `false` to disable the cached X packing (`updateX`, `rulesXFast`, `blockedFast`). */
@@ -198,12 +208,14 @@ export class Engine {
    */
   names: Names;
   withLabels = false;
+  /** Whether the diagram is being arranged for its lines alone: the rule of groups written `like` waits. */
+  linesAlone = false;
+  /** Whether copies are asked to stand one above the other (`FlowParams.peerCost`). */
+  stackCopies = false;
   /** For each piece, whether it is one row of work: one node leads on to the next, and no line branches off. */
   private oneRow: boolean[] = [];
   /** The piece in use. */
   private used = 0;
-  /** 1 for a box with a line of the flow between two of its own direct nodes. */
-  readonly hasInnerFlow: Uint8Array;
   /** For a node on the border of its group: 0 left, 1 right, 2 top, 3 bottom; -1 for all other boxes. */
   readonly pinSide: Int8Array;
   /** The row a child stands in, when its box is folded into rows; whether it starts or ends that row. */
@@ -216,7 +228,6 @@ export class Engine {
   /** How many boxes hold a single line of children too large for the screen: what can be folded. */
   lines = 0;
   /** True when at least one border-mounted node exists in the model. */
-  private readonly hasAnyPin: boolean;
   readonly pinsOf: Array<number[] | undefined>;
   /** Pairs of sibling groups built the same way that stand at the same stage of the flow, the one written first named first. */
   readonly copies: Array<[number, number]> = [];
@@ -422,11 +433,6 @@ export class Engine {
     this.gb = new Float64Array(n);
     this.areaBuf = new Float64Array(n);
     this.memb = new Int32Array(n);
-    this.hasInnerFlow = new Uint8Array(n);
-    for (const e of m.edges) {
-      if (e.kind === 0 && e.cu === e.u && e.cv === e.v && !m.isGroup[e.u] && !m.isGroup[e.v])
-        this.hasInnerFlow[e.lca] = 1;
-    }
     this.leadOf = new Int32Array(n).fill(-1);
     for (const [a, list] of m.followers) for (const f of list) this.leadOf[f.target] = a;
     for (const [a, list] of m.followers) {
@@ -710,7 +716,6 @@ export class Engine {
       };
       for (const a of m.followers.keys()) if (!m.isFollower[a]) orderPins(a);
     }
-    this.hasAnyPin = anyPin;
     this.ordBuf = new Int32Array(Math.max(1, m.edges.length));
     this.minxBuf = new Float64Array(Math.max(1, m.edges.length));
     this.verifyCaches = options?.verifyCaches === true;
@@ -1086,7 +1091,7 @@ export class Engine {
     // drawn as, before the lines ask anything.
     let exStamp = 0;
     let exLen = 0;
-    if (this.columns.length > 0 && this.prm.likeOff <= 0) {
+    if (this.columns.length > 0 && !this.linesAlone) {
       exStamp = ++this.rxExtraStamp;
       exLen = this.tieColumns(s, x, exStamp);
       if (exLen < 0) {
@@ -1122,7 +1127,6 @@ export class Engine {
     const bandOf = this.bandOf;
     const rowTail = this.rowTail;
     const rowHead = this.rowHead;
-    const staticRule = this.prm.staticRule;
     const free = this.free;
     const flowBuf = this.flowBuf;
     const tripBuf = this.tripBuf;
@@ -1170,7 +1174,7 @@ export class Engine {
             if (ahead && (pp[cv] as number) < (pp[cu] as number)) end += pitch;
           }
           if ((x[2 * v] as number) < end) needRaise = true;
-        } else if (kind !== 1 && staticRule > 0 && !free[ei]) {
+        } else if (kind !== 1 && !free[ei]) {
           stillBuf[nStill++] = ei;
           let end = x[2 * u] as number;
           if (ahead && eWork[ei] === 1 && (pp[cv] as number) < (pp[cu] as number)) end += pitch;
@@ -1361,7 +1365,6 @@ export class Engine {
     }
     const isLay = this.layered[g] !== 0;
     const orientG = this.orient[g] as number;
-    const tightRows = this.prm.tightRows;
     const gapFlowY = this.prm.gapFlowY;
     const gapPeerY = this.prm.gapPeerY;
     const gapBox = this.prm.gapBox;
@@ -1388,8 +1391,7 @@ export class Engine {
         } else if (isLay) {
           gap = orientG === 1 || bandOf[a] !== bandOf[b] ? gapFlowY : gapPeerY;
         } else {
-          gap =
-            tightRows === 0 || linked.has(a < b ? a * mn + b : b * mn + a) ? gapFlowY : gapPeerY;
+          gap = linked.has(a < b ? a * mn + b : b * mn + a) ? gapFlowY : gapPeerY;
         }
         const cand = aBot + gap + (loop[b] as number);
         if (cand > (ry[b] as number)) ry[b] = cand;
@@ -2200,9 +2202,7 @@ export class Engine {
         : this.prm.gapPeerY;
     }
     // Two nodes one above the other keep the pitch of a row unless a line runs between them.
-    return this.prm.tightRows === 0 || m.linked.has(a < b ? a * m.n + b : b * m.n + a)
-      ? this.prm.gapFlowY
-      : this.prm.gapPeerY;
+    return m.linked.has(a < b ? a * m.n + b : b * m.n + a) ? this.prm.gapFlowY : this.prm.gapPeerY;
   }
 
   /** The boxes of a subtree that are placed, the box itself first. */
@@ -2531,7 +2531,7 @@ export class Engine {
           hasTurn = true;
         }
       } else if (e.kind === 0) (ahead && !e.work ? trips : flow).push(ei);
-      else if (e.kind !== 1 && this.prm.staticRule > 0 && !this.free[ei]) still.push(ei);
+      else if (e.kind !== 1 && !this.free[ei]) still.push(ei);
     }
     this.curHasSweepTurn = hasTurn;
     for (const ei of trips) flow.push(ei);
@@ -2587,7 +2587,7 @@ export class Engine {
     const tied =
       !this.withLabels &&
       this.columns.length > 0 &&
-      this.prm.likeOff <= 0 &&
+      !this.linesAlone &&
       this.liveColumns((b) => this.has(b));
     if (flow.length > 0 || tied) {
       /** The rules of the lines so far, by the end they start from: the other end, then how far. */
@@ -3161,7 +3161,6 @@ export class Engine {
     const eCu = m.eCu;
     const eCv = m.eCv;
     const eKind = m.eKind;
-    const eMain = m.eMain;
     const eWork = m.eWork;
     const ahead = prm.ahead > 0;
     const eBack = m.eBack;
@@ -3184,9 +3183,6 @@ export class Engine {
     const mId = this.membId;
     const pp = this.pp;
     const pm = this.pm;
-    const pinSide = this.pinSide;
-    const mountTurn = prm.mountTurn;
-    const checkMount = mountTurn > 0 && this.hasAnyPin;
     const sweepTurnMark = this.sweepTurnMark;
     const swStamp = this.sweepStamp;
     const hasTurn = this.curHasSweepTurn;
@@ -3196,8 +3192,6 @@ export class Engine {
     const prmMu = prm.mu;
     const lower = this.lower;
     const prmBlock = prm.block;
-    const prmMain = prm.main;
-    const prmSweepLen = prm.sweepLen;
     // A bound added up in another order than the cost may come out a few units in the last place
     // above it: it cuts only past this margin, 1e-5 or, for a cutoff as large as many broken
     // `likeStack`s (1e6 each), a relative 1e-11 of it, far above the rounding of a sum of a few
@@ -3228,7 +3222,7 @@ export class Engine {
         if (sw > 0 && sh > 1800 && sh / sw > prm.tall)
           tailLB += prm.strip * 3 * (sh / sw - prm.tall);
       }
-      if (prm.likeOff <= 0) {
+      if (!this.linesAlone) {
         for (const [a, b] of this.alike) {
           if (!this.has(a) || !this.has(b)) continue;
           if (this.rel(a, b) !== ABOVE) tailLB += prm.likeStack;
@@ -3236,7 +3230,7 @@ export class Engine {
             tailLB += Math.abs((gx[a] as number) - (gx[b] as number)) / px;
         }
       }
-      if (prm.usePeers > 0) {
+      if (this.stackCopies) {
         for (const [a, b] of this.copies) {
           if (!this.has(a) || !this.has(b)) continue;
           if (this.rel(a, b) !== ABOVE) tailLB += prm.peerCost;
@@ -3260,7 +3254,7 @@ export class Engine {
             const turn = hasTurn && sweepTurnMark[ei] === swStamp;
             edgeLB +=
               (eW[ei] as number) *
-              (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px +
+              ((turn ? 0 : Math.abs(dx)) / px +
                 (Math.abs(dy) <= (lower[ei] as number) ? 0 : (prmMu * Math.abs(dy)) / py));
             if (kind !== 1) {
               const cu = eCu[ei] as number;
@@ -3273,7 +3267,6 @@ export class Engine {
                   : (pm[cv] as number) < (pm[cu] as number)
                     ? RIGHT
                     : BELOW;
-              if (kind === 0 && eMain[ei] && r === ABOVE) edgeLB += prmMain;
               if (!turn) edgeLB += this.directionCost(ei, dx, dy, r);
             }
           } else {
@@ -3294,8 +3287,7 @@ export class Engine {
             const turn = hasTurn && sweepTurnMark[ei] === swStamp;
             edgeLB +=
               (eW[ei] as number) *
-              (((turn ? prmSweepLen : 1) * Math.abs(vx - ux)) / px +
-                (prmMu * Math.abs(vy - uy)) / py);
+              ((turn ? 0 : Math.abs(vx - ux)) / px + (prmMu * Math.abs(vy - uy)) / py);
           }
           if (edgeLB > cutLimit) return this.cut(s, cutoff);
         }
@@ -3314,48 +3306,20 @@ export class Engine {
         const kind = eKind[ei] as number;
         const cu = eCu[ei] as number;
         const cv = eCv[ei] as number;
-        let r = -1;
-        if (checkMount) {
-          const su = pinSide[u] as number;
-          const sv = pinSide[v] as number;
-          if (su >= 0 || sv >= 0) {
-            r =
-              (pp[cu] as number) < (pp[cv] as number)
-                ? (pm[cu] as number) < (pm[cv] as number)
-                  ? LEFT
-                  : ABOVE
-                : (pm[cv] as number) < (pm[cu] as number)
-                  ? RIGHT
-                  : BELOW;
-            const fromV = r === LEFT ? 0 : r === RIGHT ? 1 : r === ABOVE ? 2 : 3;
-            if (su >= 0 && cu !== u) {
-              const seen = fromV ^ 1;
-              total += su === seen ? 0 : (su ^ 1) === seen ? 4 * mountTurn : mountTurn;
-            }
-            if (sv >= 0 && cv !== v) {
-              total += sv === fromV ? 0 : (sv ^ 1) === fromV ? 4 * mountTurn : mountTurn;
-            }
-          }
-        }
-        if (kind !== 1) {
-          if (r < 0) {
-            r =
-              (pp[cu] as number) < (pp[cv] as number)
-                ? (pm[cu] as number) < (pm[cv] as number)
-                  ? LEFT
-                  : ABOVE
-                : (pm[cv] as number) < (pm[cu] as number)
-                  ? RIGHT
-                  : BELOW;
-          }
-          if (kind === 0) {
-            if (eMain[ei] && r === ABOVE) total += prmMain;
-            const bit = r === ABOVE || r === BELOW ? 2 : 1;
-            if (way[u] === 0) wayNodes[nWay++] = u;
-            way[u] = (way[u] as number) | (bit << 2);
-            if (way[v] === 0) wayNodes[nWay++] = v;
-            way[v] = (way[v] as number) | bit;
-          }
+        const r =
+          (pp[cu] as number) < (pp[cv] as number)
+            ? (pm[cu] as number) < (pm[cv] as number)
+              ? LEFT
+              : ABOVE
+            : (pm[cv] as number) < (pm[cu] as number)
+              ? RIGHT
+              : BELOW;
+        if (kind === 0) {
+          const bit = r === ABOVE || r === BELOW ? 2 : 1;
+          if (way[u] === 0) wayNodes[nWay++] = u;
+          way[u] = (way[u] as number) | (bit << 2);
+          if (way[v] === 0) wayNodes[nWay++] = v;
+          way[v] = (way[v] as number) | bit;
         }
         const ux = (gx[u] as number) + NW / 2;
         const uy = (gy[u] as number) + CY;
@@ -3366,7 +3330,7 @@ export class Engine {
         const turn = hasTurn && sweepTurnMark[ei] === swStamp;
         total +=
           (eW[ei] as number) *
-          (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px +
+          ((turn ? 0 : Math.abs(dx)) / px +
             (Math.abs(dy) <= (lower[ei] as number) ? 0 : (prmMu * Math.abs(dy)) / py));
         if (!turn && round && eBack[ei] === 1) {
           backBuf[nBack++] = ei;
@@ -3412,46 +3376,6 @@ export class Engine {
       const kind = eKind[ei] as number;
       // Here at least one end is a group or outside s: a line between two nodes of s has both
       // ends strictly below their common box (mask 19), and takes the path above.
-      if ((mask & 19) === 19) {
-        const cu = eCu[ei] as number;
-        const cv = eCv[ei] as number;
-        let r = -1;
-        if (checkMount) {
-          const su = pinSide[u] as number;
-          const sv = pinSide[v] as number;
-          if (su >= 0 || sv >= 0) {
-            r =
-              (pp[cu] as number) < (pp[cv] as number)
-                ? (pm[cu] as number) < (pm[cv] as number)
-                  ? LEFT
-                  : ABOVE
-                : (pm[cv] as number) < (pm[cu] as number)
-                  ? RIGHT
-                  : BELOW;
-            const fromV = r === LEFT ? 0 : r === RIGHT ? 1 : r === ABOVE ? 2 : 3;
-            if (su >= 0 && cu !== u) {
-              const seen = fromV ^ 1;
-              total += su === seen ? 0 : (su ^ 1) === seen ? 4 * mountTurn : mountTurn;
-            }
-            if (sv >= 0 && cv !== v) {
-              total += sv === fromV ? 0 : (sv ^ 1) === fromV ? 4 * mountTurn : mountTurn;
-            }
-          }
-        }
-        if (kind !== 1) {
-          if (r < 0) {
-            r =
-              (pp[cu] as number) < (pp[cv] as number)
-                ? (pm[cu] as number) < (pm[cv] as number)
-                  ? LEFT
-                  : ABOVE
-                : (pm[cv] as number) < (pm[cu] as number)
-                  ? RIGHT
-                  : BELOW;
-          }
-          if (kind === 0 && eMain[ei] && r === ABOVE) total += prmMain;
-        }
-      }
       const uGrp = (mask & 4) !== 0;
       const vGrp = (mask & 8) !== 0;
       if (!inU || !inV) continue;
@@ -3472,9 +3396,7 @@ export class Engine {
           total += this.astrayCost(kind, -dy / py);
       }
       const turn = hasTurn && sweepTurnMark[ei] === swStamp;
-      total +=
-        (eW[ei] as number) *
-        (((turn ? prmSweepLen : 1) * Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
+      total += (eW[ei] as number) * ((turn ? 0 : Math.abs(dx)) / px + (prmMu * Math.abs(dy)) / py);
     }
     for (let i = 0; i < nWay; i++) {
       const w = way[wayNodes[i] as number] as number;
@@ -3602,7 +3524,7 @@ export class Engine {
     }
     // Groups written `like` one another stand one above the other, the first on top.
     for (const [a, b] of this.alike) {
-      if (prm.likeOff > 0) break;
+      if (this.linesAlone) break;
       if (!this.has(a) || !this.has(b)) continue;
       if (this.rel(a, b) !== ABOVE) total += prm.likeStack;
       // They are set in line afterwards: what stands beside one of them only pushes all aside.
@@ -3610,11 +3532,11 @@ export class Engine {
         total += Math.abs((this.gx[a] as number) - (this.gx[b] as number)) / px;
     }
     // Two piles of one box that cannot both be columns break the rule as well.
-    if (this.pilePairs.length > 0 && prm.likeOff <= 0 && prm.likeStack > 0) {
+    if (this.pilePairs.length > 0 && !this.linesAlone && prm.likeStack > 0) {
       total += prm.likeStack * this.crossed((b) => this.has(b));
     }
     // Copies at the same stage of the flow stand one above the other, the first on top.
-    if (prm.usePeers > 0) {
+    if (this.stackCopies) {
       for (const [a, b] of this.copies) {
         if (!this.has(a) || !this.has(b)) continue;
         if (this.rel(a, b) !== ABOVE) total += prm.peerCost;
@@ -4038,7 +3960,7 @@ export class Engine {
    */
   private apartInFollowers(inside: Set<number> | undefined): number {
     const prm = this.prm;
-    if (!inside || prm.likeOff > 0 || prm.likeStack <= 0) return 0;
+    if (!inside || this.linesAlone || prm.likeStack <= 0) return 0;
     const parent = this.m.parent;
     const present = (b: number): boolean => inside.has(parent[b] as number);
     let apart = 0;
@@ -4051,9 +3973,7 @@ export class Engine {
    * diagram is one row (`isRow`).
    */
   mayTurn(g: number): boolean {
-    if ((this.m.kids[g] as number[]).length <= 1 || this.isRow(g)) return false;
-    if (this.prm.chainRows === 0) return true;
-    return !this.hasInnerFlow[g];
+    return (this.m.kids[g] as number[]).length > 1 && !this.isRow(g);
   }
 
   setVariant(c: number, v: number): void {
@@ -4084,43 +4004,67 @@ export class Engine {
     return [...set].sort((a, b) => b - a);
   }
 
+  /** Takes child c out of the two orders of g, and gives the place it had. */
+  private takeOut(g: number, c: number): Place {
+    const P = this.P[g] as number[];
+    const M = this.M[g] as number[];
+    const i = P.indexOf(c);
+    const j = M.indexOf(c);
+    P.splice(i, 1);
+    M.splice(j, 1);
+    return { i, j, v: this.layered[c] ? (this.orient[c] as number) : -1 };
+  }
+
+  /** Puts child c, taken out of the orders of g, at a place. */
+  private putAt(g: number, c: number, { i, j, v }: Place): void {
+    this.setVariant(c, v);
+    (this.P[g] as number[]).splice(i, 0, c);
+    (this.M[g] as number[]).splice(j, 0, c);
+    this.reindex(g);
+  }
+
   /**
-   * Tries child c of g at every allowed place but the one left out (`skipI`, `skipJ`, `skipV`);
-   * calls back with the cost of each. `getCutoff` gives the cost the callback takes a place under,
-   * as it stands before each place: a place that costs more may be given as infinity (`cost`).
+   * The `most` places of child c, taken out of the orders of g, that cost least for the subtree of
+   * `scope`, the best first: of every allowed place but the one it had (`was`), those that cost less
+   * than `under`. A place that costs more than the worst of them is not worked out to the end.
    */
-  tryPlaces(
+  private bestPlaces(
     g: number,
     c: number,
     scope: number,
-    cb: (cost: number, i: number, j: number, v: number) => void,
-    skipI = -1,
-    skipJ = -1,
-    skipV = -2,
-    getCutoff?: () => number,
-  ): void {
+    most: number,
+    was?: Place,
+    under = Number.POSITIVE_INFINITY,
+  ): Array<Place & { cost: number }> {
     const P = this.P[g] as number[];
     const M = this.M[g] as number[];
     const full = P.length < this.prm.fullSearchKids;
     const ci = this.candidates(g, c, P, full);
     const cj = this.candidates(g, c, M, full);
+    const best: Array<Place & { cost: number }> = [];
+    let limit = under;
     this.setActive(c, 1);
     for (const v of this.variants(c)) {
       this.setVariant(c, v);
-      const sameV = skipI >= 0 && (v < 0 || v === skipV);
+      const asWas = was !== undefined && (v < 0 || v === was.v);
       for (const i of ci) {
         P.splice(i, 0, c);
-        const sameVI = sameV && i === skipI;
         for (const j of cj) {
-          if (sameVI && j === skipJ) continue;
+          if (asWas && i === was.i && j === was.j) continue;
           M.splice(j, 0, c);
           this.reindex(g);
-          cb(this.evaluate(scope, getCutoff ? getCutoff() : Number.POSITIVE_INFINITY), i, j, v);
+          const cost = this.evaluate(scope, limit);
           M.splice(j, 1);
+          if (cost >= limit - 1e-9) continue;
+          best.push({ i, j, v, cost });
+          best.sort((a, b) => a.cost - b.cost);
+          if (best.length > most) best.pop();
+          if (best.length === most) limit = (best[most - 1] as { cost: number }).cost;
         }
         P.splice(i, 1);
       }
     }
+    return best;
   }
 
   /** The children in the order of the flow: what feeds a child comes before it, then reading order. */
@@ -4206,7 +4150,7 @@ export class Engine {
     return stages;
   }
 
-  /** First arrangement of a box whose children are not all nodes: a few best partial arrangements are kept. */
+  /** First arrangement of a box whose children are not all nodes: one after another at its best place. */
   arrangeFree(g: number): void {
     const m = this.m;
     const all = this.coreKids(g);
@@ -4220,89 +4164,43 @@ export class Engine {
     const iso = all.filter((c) => !m.connected[c]);
     for (const c of all) this.setActive(c, 0);
     this.dirtyYGroup(g);
-    interface State {
-      P: number[];
-      M: number[];
-      orient: Array<[number, number]>;
-      cost: number;
-      /** Where the children stand: two arrangements that draw the same picture are one. */
-      sig: string;
-    }
-    let beam: State[] = [{ P: [], M: [], orient: [], cost: 0, sig: '' }];
-    const row = this.isRow(g);
-    if (row) {
+    this.P[g] = [];
+    this.M[g] = [];
+    let cost = 0;
+    if (this.isRow(g)) {
       for (const c of conn) this.setActive(c, 1);
       this.P[g] = [...conn];
       this.M[g] = [...conn];
       this.reindex(g);
-      beam = [{ P: [...conn], M: [...conn], orient: [], cost: this.evaluate(g), sig: '' }];
-    }
-    for (const c of row ? [] : conn) {
-      const next: State[] = [];
-      for (const st of beam) {
-        this.P[g] = [...st.P];
-        this.M[g] = [...st.M];
-        for (const [k, o] of st.orient) this.setVariant(k, o);
-        const found: Array<{ cost: number; i: number; j: number; v: number; sig: string }> = [];
-        this.tryPlaces(g, c, g, (cost, i, j, v) => {
-          let sig = '';
-          for (const k of this.P[g] as number[])
-            sig += `${k}:${this.gx[k]},${this.gy[k]},${this.gr[k]},${this.gb[k]};`;
-          found.push({ cost, i, j, v, sig });
-        });
-        found.sort((a, b) => a.cost - b.cost);
-        const seenHere = new Set<string>();
-        for (const f of found) {
-          if (seenHere.has(f.sig)) continue;
-          seenHere.add(f.sig);
-          if (seenHere.size > this.prm.beam) break;
-          const P = [...st.P];
-          const M = [...st.M];
-          P.splice(f.i, 0, c);
-          M.splice(f.j, 0, c);
-          next.push({
-            P,
-            M,
-            orient: f.v < 0 ? st.orient : [...st.orient, [c, f.v]],
-            cost: f.cost,
-            sig: f.sig,
-          });
-        }
-      }
-      next.sort((a, b) => a.cost - b.cost);
-      {
-        const seen = new Set<string>();
-        beam = [];
-        for (const st of next) {
-          if (seen.has(st.sig)) continue;
-          seen.add(st.sig);
-          beam.push(st);
-          if (beam.length >= this.prm.beam) break;
-        }
+      cost = this.evaluate(g);
+    } else {
+      for (const c of conn) {
+        const [place] = this.bestPlaces(g, c, g, 1);
+        if (!place) continue;
+        this.putAt(g, c, place);
+        cost = place.cost;
       }
     }
-    const best = beam[0] as State;
-    for (const [k, o] of best.orient) this.setVariant(k, o);
+    const best = { P: this.P[g] as number[], M: this.M[g] as number[], cost };
     let stages: number[][] = [];
     /** The box is laid in stages, folded into rows (rows: 0 for one row, else how many). */
     let folded = false;
     let rows = 0;
-    const acrossKids: Array<[number, number]> = [];
+    const turned = conn.map((c) => [c, this.layered[c] ? (this.orient[c] as number) : -1] as const);
+    const layAcross = (): void => {
+      for (const c of conn) if (this.variants(c).length > 1) this.setVariant(c, 0);
+    };
     if (conn.length > 2) {
       stages = this.stagesOf(g, conn);
       const consider = (cand: { P: number[]; M: number[] }): void => {
         this.P[g] = [...cand.P];
         this.M[g] = [...cand.M];
         this.reindex(g);
-        const cost = this.evaluate(g);
-        if (cost < best.cost - 1e-6) {
-          best.cost = cost;
-          best.P = cand.P;
-          best.M = cand.M;
-        }
+        const next = this.evaluate(g);
+        if (next < best.cost - 1e-6) Object.assign(best, cand, { cost: next });
       };
       // The children in stages, as a box of nodes is laid out: kept where the whole reads better.
-      if (this.prm.staged > 0 && stages.length >= 2 && stages.length < conn.length) {
+      if (stages.length >= 2 && stages.length < conn.length) {
         consider(acrossOrder([stages]));
         consider(downOrder(stages));
       }
@@ -4318,8 +4216,7 @@ export class Engine {
         const over = this.over(g);
         if (over > 1 + 1e-6) this.lines++;
         if (this.prm.fold > 0 && over > 1 + 1e-6) {
-          for (const c of conn) if (this.variants(c).length > 1) acrossKids.push([c, 0]);
-          for (const [k, o] of acrossKids) this.setVariant(k, o);
+          layAcross();
           this.layered[g] = 1;
           this.rowsOfGroups[g] = 1;
           this.ranks[g] = stages;
@@ -4331,13 +4228,13 @@ export class Engine {
           this.rowsOfGroups[g] = 0;
           this.isoOf[g] = undefined;
           this.orient[g] = 0;
-          if (!folded) for (const [k, o] of best.orient) this.setVariant(k, o);
+          if (!folded) for (const [k, o] of turned) this.setVariant(k, o);
         }
       }
     }
     for (const c of all) this.setActive(c, 1);
     if (folded) {
-      for (const [k, o] of acrossKids) this.setVariant(k, o);
+      layAcross();
       this.layered[g] = 1;
       this.rowsOfGroups[g] = 1;
       this.ranks[g] = stages;
@@ -4453,45 +4350,12 @@ export class Engine {
     let base = this.evaluate(0);
     for (const c of [...(this.P[g] as number[])]) {
       if (!m.connected[c]) continue;
-      const P = this.P[g] as number[];
-      const M = this.M[g] as number[];
-      const oi = P.indexOf(c);
-      const oj = M.indexOf(c);
-      const ov = this.layered[c] ? (this.orient[c] as number) : -1;
-      P.splice(oi, 1);
-      M.splice(oj, 1);
-      let bi = oi;
-      let bj = oj;
-      let bv = ov;
-      let bestCost = base - 1e-6;
-      let found = false;
-      this.tryPlaces(
-        g,
-        c,
-        0,
-        (cost, i, j, v) => {
-          if (cost < bestCost - 1e-9) {
-            bestCost = cost;
-            bi = i;
-            bj = j;
-            bv = v;
-            found = true;
-          }
-        },
-        oi,
-        oj,
-        ov,
-        // Only a place under the best one is taken: one dearer is not worked out to the end.
-        () => bestCost,
-      );
-      this.setVariant(c, bv);
-      P.splice(bi, 0, c);
-      M.splice(bj, 0, c);
-      this.reindex(g);
-      if (found) {
-        base = bestCost;
-        changed = true;
-      }
+      const was = this.takeOut(g, c);
+      const [better] = this.bestPlaces(g, c, 0, 1, was, base - 1e-6);
+      this.putAt(g, c, better ?? was);
+      if (!better) continue;
+      base = better.cost;
+      changed = true;
     }
     return changed;
   }
@@ -4702,10 +4566,43 @@ export class Engine {
     }
     stand(ranks);
     for (const c of all) {
-      const others = this.otherStages(g, c);
+      const others = [...this.otherStages(g, c), ...this.chainsMoved(g, c)];
       for (const next of others) tryIt(() => stand(next));
       stand(ranks);
     }
+  }
+
+  /**
+   * The stages of a box with its child c one stage earlier and what it feeds with it, and with c one
+   * stage later and what feeds it with it: first or last in the stages they come to. Moved alone, a
+   * child would stand in line with what it feeds, or behind it.
+   */
+  private chainsMoved(g: number, c: number): number[][][] {
+    const ranks = this.ranks[g] as number[][];
+    const stage = new Map(ranks.flatMap((rank, r) => rank.map((x) => [x, r] as const)));
+    const lines = this.m.edges.filter((e) => e.lca === g && e.work && e.cu !== e.cv);
+    const out: number[][][] = [];
+    for (const by of [-1, 1]) {
+      const chain = new Set([c]);
+      for (const x of chain) {
+        for (const e of lines) {
+          const [near, far] = by < 0 ? [e.cu, e.cv] : [e.cv, e.cu];
+          if (near === x && stage.has(far)) chain.add(far);
+        }
+      }
+      const to = [...chain].map((x) => (stage.get(x) as number) + by);
+      if (chain.size < 2 || Math.min(...to) < 0 || Math.max(...to) >= ranks.length) continue;
+      const rest = ranks.map((rank) => rank.filter((x) => !chain.has(x)));
+      const moved = ranks.map((_, r) => (ranks[r - by] ?? []).filter((x) => chain.has(x)));
+      for (const first of [true, false]) {
+        const next = rest.map((rank, r) => {
+          const came = moved[r] as number[];
+          return first ? [...came, ...rank] : [...rank, ...came];
+        });
+        out.push(next.filter((rank) => rank.length > 0));
+      }
+    }
+    return out;
   }
 
   /** The moves of the children of a box laid out freely (`moves`). */
@@ -4717,47 +4614,15 @@ export class Engine {
     if (this.isRow(g)) return;
     for (const c of [...(this.P[g] as number[])]) {
       if (!this.m.connected[c]) continue;
-      const P = this.P[g] as number[];
-      const M = this.M[g] as number[];
-      const oi = P.indexOf(c);
-      const oj = M.indexOf(c);
-      const ov = this.layered[c] ? (this.orient[c] as number) : -1;
-      P.splice(oi, 1);
-      M.splice(oj, 1);
-      const best: Array<{ cost: number; i: number; j: number; v: number }> = [];
-      /** What a place has to cost less than to be among the `most` best. */
-      const dearest = (): number => best[most - 1]?.cost ?? Number.POSITIVE_INFINITY;
-      this.tryPlaces(
-        g,
-        c,
-        0,
-        (cost, i, j, v) => {
-          if (cost >= dearest()) return;
-          best.push({ cost, i, j, v });
-          best.sort((a, b) => a.cost - b.cost);
-          if (best.length > most) best.pop();
-        },
-        oi,
-        oj,
-        ov,
-        dearest,
-      );
-      this.setVariant(c, ov);
-      P.splice(oi, 0, c);
-      M.splice(oj, 0, c);
-      this.reindex(g);
-      for (const { cost, i, j, v } of best) {
+      const was = this.takeOut(g, c);
+      const best = this.bestPlaces(g, c, 0, most, was);
+      this.putAt(g, c, was);
+      for (const place of best) {
         const apply = (): void => {
-          const p = this.P[g] as number[];
-          const q = this.M[g] as number[];
-          p.splice(p.indexOf(c), 1);
-          q.splice(q.indexOf(c), 1);
-          this.setVariant(c, v);
-          p.splice(i, 0, c);
-          q.splice(j, 0, c);
-          this.reindex(g);
+          this.takeOut(g, c);
+          this.putAt(g, c, place);
         };
-        all.push({ cost, apply });
+        all.push({ cost: place.cost, apply });
       }
     }
   }

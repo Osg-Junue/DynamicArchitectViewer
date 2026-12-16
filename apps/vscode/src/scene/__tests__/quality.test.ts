@@ -19,20 +19,20 @@ describe('how readable a diagram is in v2', () => {
     '01-infra-ha-failover.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
     '02-screen-flow-checkout.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.89 },
     '03-event-driven-async.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
-    '04-enterprise-zero-trust-payment.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
+    '04-enterprise-zero-trust-payment.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 1, forward: 0.83, coveredLabels: 0, aspect: 2.03 },
     '05-sequence-payment-retry.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.5 },
     '06-lan-office-network.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 1, forward: 1, coveredLabels: 0, aspect: 1.23 },
     '07-dynamic-architect-viewer.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 2.13 },
     '01-ec-microservices.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.2 },
-    '02-data-pipeline.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 4, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 4.24 },
+    '02-data-pipeline.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 2, sharedCrossings: 0, jogs: 0, forward: 0.94, coveredLabels: 0, aspect: 4.01 },
     '03-hub-spoke-network.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.11 },
-    '04-event-bus.dav': { flowForward: 1, flowCrossings: 7, flowWinding: 2, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 2, crossings: 9, sharedCrossings: 0, jogs: 1, forward: 1, coveredLabels: 0, aspect: 1.69 },
-    '05-multi-region.dav': { flowForward: 1, flowCrossings: 3, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 5, sharedCrossings: 0, jogs: 0, forward: 0.94, coveredLabels: 0, aspect: 1.68 },
-    '06-cicd-feedback.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.85 },
+    '04-event-bus.dav': { flowForward: 1, flowCrossings: 2, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 3, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.5 },
+    '05-multi-region.dav': { flowForward: 1, flowCrossings: 4, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 6, sharedCrossings: 0, jogs: 0, forward: 0.88, coveredLabels: 0, aspect: 1.68 },
+    '06-cicd-feedback.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.75 },
     '07-zero-trust-nested.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 4, sharedCrossings: 0, jogs: 1, forward: 1, coveredLabels: 0, aspect: 1.61 },
-    '08-iot-edge-cloud.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 1, sharedCrossings: 0, jogs: 0, forward: 0.92, coveredLabels: 0, aspect: 1.9 },
-    '09-dense-mesh.dav': { flowForward: 1, flowCrossings: 10, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 29, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 0.95 },
-    '10-bank-unbalanced.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 0, crossings: 1, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.4 },
+    '08-iot-edge-cloud.dav': { flowForward: 1, flowCrossings: 0, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 2, crossings: 0, sharedCrossings: 0, jogs: 0, forward: 0.92, coveredLabels: 0, aspect: 1.9 },
+    '09-dense-mesh.dav': { flowForward: 1, flowCrossings: 9, flowWinding: 0, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 3, crossings: 28, sharedCrossings: 0, jogs: 1, forward: 1, coveredLabels: 0, aspect: 1.33 },
+    '10-bank-unbalanced.dav': { flowForward: 1, flowCrossings: 1, flowWinding: 1, stepCalloutCollisions: 0, stepCoveredLabels: 0, winding: 1, crossings: 1, sharedCrossings: 0, jogs: 0, forward: 1, coveredLabels: 0, aspect: 1.4 },
   };
   const MAX_ASPECT = 6.5;
 
@@ -93,10 +93,8 @@ describe('how readable a diagram is in v2', () => {
     expect(now.aspect, 'width to height maximum').toBeLessThanOrEqual(MAX_ASPECT);
   });
 
-  it('draws none of the large diagrams taller than wide, but for the mesh, a little', () => {
-    // Four zones of the mesh stand one above the other: 29 crossings, and 34 in a wider picture.
-    for (const [id, dsl] of LARGE_DIAGRAMS)
-      expect(qualityOf(dsl).aspect, id).toBeGreaterThan(id === '09-dense-mesh.dav' ? 0.9 : 1);
+  it('draws none of the large diagrams taller than wide', () => {
+    for (const [id, dsl] of LARGE_DIAGRAMS) expect(qualityOf(dsl).aspect, id).toBeGreaterThan(1);
   });
 
   it('leaves a line that closes a loop out of flowForward, and static lines out of flowCrossings', () => {

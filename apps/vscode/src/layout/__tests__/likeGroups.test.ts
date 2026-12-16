@@ -1082,7 +1082,12 @@ step "Requests" {
       Math.sign((short.az2?.x ?? 0) - (short.az1?.x ?? 0)),
       Math.sign((short.az2?.y ?? 0) - (short.az1?.y ?? 0)),
     ]);
-    expect(layout.groups.s1a?.width).toBe(short.s1a?.width);
+    // It widens the four by no more than itself, so that no line runs through it: once, not again
+    // for each pair of copies.
+    const wider = (layout.groups.s1a?.width ?? 0) - (short.s1a?.width ?? 0);
+    expect(wider).toBeLessThanOrEqual(model.titleEnd[i2b] as number);
+    for (const id of ['s1b', 's2a', 's2b'])
+      expect(layout.groups[id]?.width, id).toBe(layout.groups.s1a?.width);
   });
 
   it('gives groups written like one another the loop and static-label room any of them asks', () => {
