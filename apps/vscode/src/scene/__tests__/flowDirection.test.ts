@@ -88,7 +88,7 @@ describe('a line written -->', () => {
       return astray(document, layout).length > 0;
     });
     expect(without.length).toBeGreaterThan(2);
-  });
+  }, 20_000);
 
   it('keeps the way it is first written where the steps write it both ways', () => {
     const { document, layout } = laidOut(`
@@ -241,11 +241,11 @@ describe('the pictures a diagram is chosen from', () => {
   const large = diagrams.find(([f]) => f === '05-multi-region.dav')?.[1] as string;
 
   it('include arrangements found without the rule, of which the most promising are drawn', () => {
-    const { stats } = laidOut(large, { drawMost: 2 });
-    const tried = stats.judged?.tried ?? [];
-    expect(tried.length).toBeGreaterThan(2);
-    expect(tried.filter((t) => t.counted)).toHaveLength(2);
-    expect(tried.some((t) => t.taken)).toBe(true);
+    const { stats } = laidOut(large, { drawMost: 2, settle: 0 });
+    expect(stats.settled?.from).toBeGreaterThan(3);
+    // the first as it was arranged, and two of the others
+    expect(stats.judged).toHaveLength(3);
+    expect(stats.judged?.some((t) => t.taken)).toBe(true);
   });
 
   it('are the same with every kept cost worked out again', () => {

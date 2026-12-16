@@ -231,10 +231,11 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
       }
     }
     expect(faces.size).toBeGreaterThan(0);
-    // The broker has a loop above it: beside a loop the rails of a face keep to one half of it.
+    // The broker has a loop at its top right corner: beside a loop the rails of a face keep to one half
+    // of it, above and on the right.
     expect(view.edges.some((e) => e.from === 'broker' && e.to === 'broker')).toBe(true);
     for (const [face, tracks] of faces) {
-      const apart = face === 'top' ? 6 : 7;
+      const apart = face === 'top' || face === 'right' ? 6 : 7;
       const sorted = [...tracks].sort((a, b) => a - b);
       for (let i = 1; i < sorted.length; i++) {
         expect(

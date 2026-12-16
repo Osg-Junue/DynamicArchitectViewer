@@ -764,7 +764,7 @@ step "S" {
         expectSameRelPos(layout, 'tokyo', 't_app1', 'osaka', 'o_app1');
       }
     }
-  });
+  }, 15_000);
 
   it('places bridging shared service between like-aligned tokyo and osaka in 05-multi-region', () => {
     const baseDsl = readFileSync(

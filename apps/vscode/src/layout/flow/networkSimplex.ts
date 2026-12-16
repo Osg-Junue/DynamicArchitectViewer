@@ -46,6 +46,7 @@ export function networkSimplex(
     for (let e = 0; e < m; e++) indeg[head[e] as number] = (indeg[head[e] as number] as number) + 1;
     const q: number[] = [];
     for (let i = 0; i < nv; i++) if (indeg[i] === 0) q.push(i);
+    const free = q.length;
     for (let hq = 0; hq < q.length; hq++) {
       const v = q[hq] as number;
       for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
@@ -75,6 +76,18 @@ export function networkSimplex(
         if (!changed) break;
         if (round >= nv) return null;
       }
+    }
+    // What nothing pushes (node 0 apart) stands right before what it pushes: the tree below then
+    // grows in fewer steps.
+    for (let i = 0; i < free; i++) {
+      const v = q[i] as number;
+      if (v === 0 || start[v] === start[v + 1]) continue;
+      let least = Number.POSITIVE_INFINITY;
+      for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
+        const e = inc[k] as number;
+        least = Math.min(least, (x[head[e] as number] as number) - (len[e] as number));
+      }
+      x[v] = least;
     }
   }
   if (nv <= 1 || m === 0) return x;

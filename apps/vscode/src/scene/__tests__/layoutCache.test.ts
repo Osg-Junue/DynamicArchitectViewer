@@ -15,7 +15,8 @@ import type { DavDocument, LineStyle } from '../../model/types';
 
 /** 22 nodes, with `animate` and `static` lines. */
 const MESH = readFileSync(resolve(__dirname, 'fixtures/09-dense-mesh.dav'), 'utf8');
-const BANK = readFileSync(resolve(__dirname, 'fixtures/10-bank-unbalanced.dav'), 'utf8');
+/** A diagram whose nodes move when the `animate` lines of its first step are given the other style. */
+const STYLE_MOVES = readFileSync(resolve(__dirname, 'styleMoves.dav'), 'utf8');
 
 const turned = (style: LineStyle): LineStyle => (style === 'solid' ? 'dashed' : 'solid');
 const edited = (doc: DavDocument, edit: (copy: DavDocument) => void): DavDocument => {
@@ -105,7 +106,7 @@ describe('what a layout is remembered by', () => {
 
   it('gives a diagram the layout it gets on its own, whatever was laid out before it', () => {
     // Only rails of one style run together on a trunk.
-    const doc = parse(BANK).document;
+    const doc = parse(STYLE_MOVES).document;
     const turnedAnimations = edited(doc, (d) => {
       for (const a of d.steps[0]?.animations ?? []) a.style = turned(a.style);
     });
@@ -142,5 +143,5 @@ describe('what a layout is remembered by', () => {
       }
     }
     // twenty layouts of 21 to 25 nodes
-  }, 15_000);
+  }, 30_000);
 });

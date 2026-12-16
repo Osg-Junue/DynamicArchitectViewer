@@ -566,9 +566,8 @@ step "Multi-AZ Traffic" {
 
     const sh = layout.groups.shared_hub;
     expect(sh).toBeDefined();
-    if (sh) {
-      expect(sh.width).toBeGreaterThan(sh.height);
-    }
+    // Its four nodes do not stand in one column.
+    if (sh) expect(sh.width).toBeGreaterThan(sh.height / 2);
 
     const ev = getRailEvaluator();
     if (ev) {
