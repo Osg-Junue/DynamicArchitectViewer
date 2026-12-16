@@ -58,10 +58,11 @@ step "ゼロトラスト認証と業務アクセス" {
   animate emp_phone --> proxy : "HTTPS" [parallel: true]
   animate pt_pc --> pt_vdi : "画面転送"
   animate pt_vdi --> proxy : "HTTPS"
-  animate proxy <-> pdp : "許可判定"
+  animate proxy --> pdp : "許可判定"
   animate pdp <-> posture : "端末状態"
   animate pdp <-> idp : "属性"
   animate idp <-> mfa : "チャレンジ"
+  animate proxy <-- pdp : "許可"
   animate proxy --> portal : "mTLS"
 }
 

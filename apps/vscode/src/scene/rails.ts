@@ -24,15 +24,7 @@ import {
   selfLoop,
 } from './geometry';
 import type { ResolvedEdge, ResolvedNode } from './resolve';
-import {
-  type GridCorners,
-  keepRoutesOnGrid,
-  type RoutedRail,
-  type RouteEdge,
-  routeEdges,
-  routeEdgesKeeping,
-  routesOnGrid,
-} from './route';
+import { type RoutedRail, type RouteEdge, routeEdges } from './route';
 import {
   BADGE_MAX_WIDTH,
   BADGE_SIZE,
@@ -80,6 +72,29 @@ function loopLabelSpot(curve: Bezier): EdgeLabelSpot {
     y: down ? middle.y + LOOP_LABEL_LIFT + EDGE_LABEL_FONT_SIZE : middle.y - LOOP_LABEL_LIFT,
     anchor: 'middle',
   };
+}
+
+/**
+ * The spot of a loop's label, moved to the right of a rail that runs straight up where the label
+ * would stand over it or over a stop on it: the rail at the top of the loop's own node.
+ */
+function besideRails(
+  label: string,
+  spot: EdgeLabelSpot,
+  rails: Iterable<{ route: Route }>,
+): EdgeLabelSpot {
+  const area = edgeLabelArea(label, spot);
+  const gap = STOP_RADIUS + 1;
+  let left = area.x;
+  for (const { route } of rails) {
+    route.points.forEach((p, i) => {
+      const q = route.points[i + 1];
+      if (!q || p.x !== q.x || p.x <= area.x - gap || p.x >= spot.x) return;
+      if (Math.max(p.y, q.y) <= area.y || Math.min(p.y, q.y) >= area.y + area.height) return;
+      left = Math.max(left, p.x + gap);
+    });
+  }
+  return left === area.x ? spot : { ...spot, x: spot.x + left - area.x };
 }
 
 /** The sizes a group's loop is tried at, largest first, round each corner of its frame. */
@@ -325,8 +340,7 @@ function wrapNodeLabelMetrics(node: {
 /**
  * How wide the box of a node's label and `sub` is under its station, in a cell `width` wide: no
  * narrower than the room every station keeps, no wider than the cell. It is all a rail reads of
- * the two texts, and so all the layout does (`RailTextReader`, which reads it at `NODE_SIZE.width`,
- * the width of every node of a layout, where a rail reads it at the node's own width).
+ * the two texts.
  */
 export function nodeLabelBoxWidth(label: string, sub: string | undefined, width: number): number {
   const cacheKey = `${label}\0${sub ?? ''}\0${width}`;
@@ -1269,7 +1283,7 @@ function placeLabels(
   return result;
 }
 
-type CachedRoutes = { key: string; found: Map<string, RoutedRail>; fromSeed?: boolean };
+type CachedRoutes = { key: string; found: Map<string, RoutedRail> };
 
 /**
  * Routing takes a while on a large diagram, and a diagram is laid out afresh after every edit.
@@ -1317,12 +1331,10 @@ export function useRoutedAhead(routed: RoutedAhead | undefined): void {
  * Offers rails routed elsewhere (such as in a layout worker) for the next routing lookup.
  * Consumed on the next routing lookup (whether it matches or misses) so unrelated edits and help
  * figures are never affected; falls back to normal routing if the lookup key is not in `routed`.
- * Passing `undefined` clears any pending seed and discards a cached routing populated from one
- * (which carries no grid corners for `withQuickRouting`).
+ * Passing `undefined` clears any pending seed.
  */
 export function seedRoutedAhead(routed: RoutedAhead | undefined): void {
   seeded = routed;
-  if (!routed && lastFound?.fromSeed) lastFound = undefined;
 }
 
 /** A short name for everything a routing is given: two 32-bit hashes of its key. */
@@ -1460,7 +1472,6 @@ function routesFor(...args: Parameters<typeof routeEdges>): Map<string, RoutedRa
             ]),
           )
         : routeEdges(...args),
-      fromSeed: !ahead && Boolean(routed),
     };
   }
   if (recording) {
@@ -1620,22 +1631,7 @@ function routeDiagram(
   }));
   // Other rails go round a loop as round a zone's name, instead of through it.
   const routeWalls = [...names, ...loopRoom, ...loopLabels];
-  let found: Map<string, RoutedRail>;
-  if (quickRun) {
-    // only the links at the nodes that moved are routed again; the rest keep the last full routing
-    const moved = new Set<number>();
-    for (const id of quickRun.moved) {
-      const i = endpointIndex.get(id);
-      if (i !== undefined) moved.add(i);
-    }
-    const redo = new Set(
-      wanted.filter((e) => moved.has(e.from) || moved.has(e.to)).map((e) => e.id),
-    );
-    const keep = lastFound ? quickRun.onGrid(lastFound.found) : undefined;
-    found = quickRun.route(routeNodes, routeGroups, routeWalls, wanted, keep ?? new Map(), redo);
-  } else {
-    found = routesFor(routeNodes, routeGroups, routeWalls, wanted);
-  }
+  const found = routesFor(routeNodes, routeGroups, routeWalls, wanted);
 
   const rails = new Map<string, StoredRail>();
   const epOf = (id: string): RailEndpoint | undefined => {
@@ -1681,30 +1677,6 @@ function routeDiagram(
   };
 }
 
-/** While set, the rails are drawn quickly: see `withQuickRouting`. */
-let quickRun:
-  | {
-      moved: ReadonlySet<string>;
-      route: typeof routeEdgesKeeping;
-      onGrid: typeof routesOnGrid;
-    }
-  | undefined;
-
-/**
- * Runs `run` with the rails drawn quickly: only the links at the `moved` nodes are routed again,
- * and every other link keeps the route of the last layout routed in full (read from `lastFound`).
- * Nothing is written to the cache.
- */
-export function withQuickRouting<T>(moved: Iterable<string>, run: () => T): T {
-  const was = quickRun;
-  quickRun = { moved: new Set(moved), route: routeEdgesKeeping, onGrid: routesOnGrid };
-  try {
-    return run();
-  } finally {
-    quickRun = was;
-  }
-}
-
 /** The route cache as it stands, so that a chosen layout can have its routes put back. */
 export interface RouteCacheSnapshot {
   found: CachedRoutes | undefined;
@@ -1720,32 +1692,6 @@ export function snapshotRouteCaches(): RouteCacheSnapshot {
 export function restoreRouteCaches(snapshot: RouteCacheSnapshot): void {
   lastFound = snapshot.found;
   seeded = snapshot.seeded;
-}
-
-/**
- * The last routing, with the routes as they were found on the grid, to be kept by the router of
- * another thread (`keepRouting`): what a structured clone carries. `undefined` after rails
- * routed elsewhere were read.
- */
-export interface Routing {
-  key: string;
-  found: Map<string, RoutedRail>;
-  onGrid: ReadonlyMap<string, GridCorners> | undefined;
-}
-
-export function lastRouting(): Routing | undefined {
-  if (!lastFound || lastFound.fromSeed) return undefined;
-  return { key: lastFound.key, found: lastFound.found, onGrid: routesOnGrid(lastFound.found) };
-}
-
-/**
- * Keeps a routing made by the same router on another thread, as if it had been made here: the
- * next routing of everything it was given reads it, and a quick routing starts from it.
- */
-export function keepRouting(routing: Routing): void {
-  if (routing.onGrid) keepRoutesOnGrid(routing.found, routing.onGrid);
-  lastFound = { key: routing.key, found: routing.found };
-  seeded = undefined;
 }
 
 /**
@@ -1807,7 +1753,7 @@ export class RailRouter {
             ? selfLoop(stationRect(node.rect, node.icon), 0)
             : this.#routed.groupLoops.get(e.from);
           if (curve) {
-            e.labelAt = loopLabelSpot(curve);
+            e.labelAt = besideRails(e.label, loopLabelSpot(curve), this.#routed.rails.values());
             const room = edgeLabelArea(e.label, e.labelAt);
             extra.push(room);
             extraDrawn.push(labelInk(room));

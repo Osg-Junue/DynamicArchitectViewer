@@ -10,8 +10,8 @@ const SEARCHED_DSL = readFileSync(
 );
 
 /** A diagram whose nodes move when its `animate` lines are given the other style. */
-const MESH_DSL = readFileSync(
-  new URL('../src/scene/__tests__/fixtures/09-dense-mesh.dav', import.meta.url),
+const EVENTS_DSL = readFileSync(
+  new URL('../src/scene/__tests__/fixtures/04-event-bus.dav', import.meta.url),
   'utf8',
 );
 const OTHER_STYLE: Record<string, string> = {
@@ -20,7 +20,7 @@ const OTHER_STYLE: Record<string, string> = {
   '<->': '<.>',
   '<.>': '<->',
 };
-const MESH_TURNED = MESH_DSL.split('\n')
+const EVENTS_TURNED = EVENTS_DSL.split('\n')
   .map((line) =>
     /^\s*animate /.test(line)
       ? line
@@ -142,17 +142,17 @@ test.describe('searching for where the zones go', () => {
       await page.close();
       return where;
     };
-    const before = await opened(MESH_DSL);
-    const after = await opened(MESH_TURNED);
+    const before = await opened(EVENTS_DSL);
+    const after = await opened(EVENTS_TURNED);
     // The style of the lines moves nodes in this diagram, or this test proves nothing.
     expect(after).not.toEqual(before);
 
     // The edit is drawn at once on the layout the diagram had, and then on its own.
     const page = await browser.newPage();
     await underWebviewPolicy(page, true);
-    await openWebview(page, MESH_DSL);
+    await openWebview(page, EVENTS_DSL);
     await expect.poll(() => placesOf(page)).toEqual(before);
-    await sendDsl(page, MESH_TURNED);
+    await sendDsl(page, EVENTS_TURNED);
     await expect.poll(() => placesOf(page)).toEqual(after);
     await page.close();
   });

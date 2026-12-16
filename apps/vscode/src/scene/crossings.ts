@@ -36,20 +36,6 @@ export function measureRailsFromEdges(edges: readonly RoutedEdgeLike[]): Omit<Ra
   let railBends = 0;
   let length = 0;
   let left = 0;
-  const tangled = new Map<string, number>();
-  // the ends of the rails on each face of a node, by where they stand along the face
-  const ends = new Map<string, number[]>();
-  const end = (id: string, at: Point | undefined, next: Point | undefined): void => {
-    if (!at || !next) return;
-    const level = Math.abs(next.x - at.x) > Math.abs(next.y - at.y);
-    const key = `${id}|${level ? (next.x > at.x ? 'r' : 'l') : next.y > at.y ? 'b' : 't'}`;
-    let list = ends.get(key);
-    if (!list) {
-      list = [];
-      ends.set(key, list);
-    }
-    list.push(level ? at.y : at.x);
-  };
 
   for (const edge of edges) {
     if (!('points' in edge.path)) continue;
@@ -61,8 +47,6 @@ export function measureRailsFromEdges(edges: readonly RoutedEdgeLike[]): Omit<Ra
     let y0 = p0.y;
     let y1 = p0.y;
     railBends += Math.max(0, pts.length - 2);
-    end(edge.from, pts[0], pts[1]);
-    end(edge.to, pts[pts.length - 1], pts[pts.length - 2]);
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1] as Point;
       const b = pts[i] as Point;
@@ -135,32 +119,13 @@ export function measureRailsFromEdges(edges: readonly RoutedEdgeLike[]): Omit<Ra
       }
       if (shared === 0) crossings += count;
       else sharedCrossings += count;
-      if (count > 0) {
-        // each end of the one with each end of the other: two nodes whose rails cross
-        for (const x of [a.from, a.to])
-          for (const y of [b.from, b.to])
-            if (x !== y) {
-              const key = x < y ? `${x}|${y}` : `${y}|${x}`;
-              tangled.set(key, (tangled.get(key) ?? 0) + count);
-            }
-      }
     }
-  }
-
-  // two ends at one point are one arrowhead of a shared trunk; closer than two rail widths, they nearly touch
-  let crowdedEnds = 0;
-  for (const list of ends.values()) {
-    const at = [...new Set(list.map((v) => Math.round(v * 10) / 10))].sort((a, b) => a - b);
-    for (let i = 1; i < at.length; i++)
-      if ((at[i] as number) - (at[i - 1] as number) < 6) crowdedEnds++;
   }
 
   return {
     crossings,
     sharedCrossings,
     railBends,
-    tangled,
-    crowdedEnds,
     railLen: Math.round(length * 1000) / 1000,
     railLeft: Math.round(left * 1000) / 1000,
     y1: Math.log(crossings + 1) + Math.log(railBends + 1),

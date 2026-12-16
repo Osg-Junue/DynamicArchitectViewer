@@ -97,7 +97,7 @@ step "Anomaly scoring, workflow & MES work order sync" {
   animate step_fn --> sns_alert : "Notify Crew" [parallel: true, color: red, desc: "Publishes urgent field inspection alert to SNS"]
   animate sns_alert --> field_tech : "Mobile Push" [icon: mobile, color: red, desc: "Delivers work ticket and asset location to technician app"]
   animate sqs_wo --> vpce : "Poll WO" [desc: "PrivateLink endpoint bridges SQS queue traffic into the VPC"]
-  animate vpce <-> eks_twin_a : "WO / AWS API" [desc: "EKS Digital Twin API consumes work order and updates AWS services"]
+  animate eks_twin_a <-> vpce : "WO / AWS API" [desc: "EKS Digital Twin API consumes work order and updates AWS services"]
   animate eks_twin_a --> dx_gw : "Sync MES" [desc: "Routes ERP sync payload to the Direct Connect gateway"]
   animate dx_gw <-> cgw : "Direct Connect" [desc: "Traverses dedicated private circuit to the factory router"]
   animate cgw <-> mes_erp : "Work Order ERP" [desc: "Creates maintenance order WO-8841 in on-premises SAP/MES"]

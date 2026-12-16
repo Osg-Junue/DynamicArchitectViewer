@@ -48,12 +48,12 @@ step "開発とCI検証" {
   animate runner --> unit : "ジョブ" [parallel: true]
   animate build --> scan : "イメージ"
   animate scan --> sbom : "生成"
-  animate unit ..> review : "結果コメント"
-  animate scan ..> review : "結果コメント" [parallel: true]
+  animate review <.. unit : "結果コメント"
+  animate review <.. scan : "結果コメント" [parallel: true]
 }
 
 step "検証環境への展開と承認" {
-  static registry --> argo : "イメージ参照"
+  static argo --> registry : "イメージ参照"
   animate build --> registry : "push"
   animate registry --> stg_k8s : "デプロイ"
   animate stg_k8s --> e2e : "対象"
@@ -61,7 +61,7 @@ step "検証環境への展開と承認" {
 }
 
 step "本番リリースとフィードバック" {
-  static prod_k8s --> metrics : "スクレイプ"
+  static metrics --> prod_k8s : "スクレイプ"
   static canary --> canary : "重み更新"
   animate approve --> argo : "タグ更新"
   animate argo --> canary : "同期"

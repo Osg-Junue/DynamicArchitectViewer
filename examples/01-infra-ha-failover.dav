@@ -29,7 +29,7 @@ step "Fast response from the cache" {
   state redis [color: green, badge: "CACHE HIT"]
   static db_pri ..> db_sby : "Sync Replication"
   animate alb --> api : "Forward" [desc: "The load balancer picks an ECS Fargate task from the target group"]
-  animate api --> redis : "GET product:101" [desc: "Product data comes from memory in ElastiCache"]
+  animate api <-> redis : "GET product:101" [desc: "Product data comes from memory in ElastiCache"]
 }
 
 step "Writing the order and replicating it" {

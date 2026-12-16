@@ -50,7 +50,7 @@ step "通常トラフィック（東京リージョン）" {
   static t_app2 ..> secret : "取得"
   static o_app2 ..> secret : "取得"
   animate user --> dns : "名前解決"
-  animate user --> cdn : "HTTPS" [parallel: true]
+  animate user --> cdn : "HTTPS"
   animate dns --> t_lb : "重み 100"
   animate cdn --> t_lb : "オリジン"
   animate t_lb --> t_app1 : "HTTP"

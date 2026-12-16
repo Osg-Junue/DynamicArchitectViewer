@@ -40,7 +40,7 @@ step "Creating the order and reserving stock" {
   state order [badge: "PENDING", color: yellow]
   animate order --> order : "→ PENDING" [color: yellow, desc: "The saga starts and the order becomes PENDING"]
   animate order --> stock : "Reserve" [icon: database, desc: "Stock is reserved for each item"]
-  animate stock --> order : "Reserved" [color: green, desc: "Every item was reserved"]
+  animate order <-- stock : "Reserved" [color: green, desc: "Every item was reserved"]
 }
 
 step "A temporary payment failure" {
@@ -49,7 +49,7 @@ step "A temporary payment failure" {
   state psp [badge: "503", color: red]
   animate order --> payment : "Charge" [icon: payment, desc: "With stock reserved, payment is requested"]
   animate payment --> psp : "Authorize" [icon: payment, desc: "The provider is asked to authorize the charge"]
-  animate psp --> payment : "503" [color: red, desc: "The provider is temporarily unavailable"]
+  animate payment <-- psp : "503" [color: red, desc: "The provider is temporarily unavailable"]
 }
 
 step "Backoff and first retry" {
@@ -58,7 +58,7 @@ step "Backoff and first retry" {
   state psp [badge: "503", color: red]
   animate payment --> payment : "Wait 1s" [color: orange, desc: "Waits before the first retry"]
   animate payment --> psp : "Retry #1" [icon: payment, desc: "Sent again with the same idempotency key"]
-  animate psp --> payment : "503" [color: red, desc: "The outage continues"]
+  animate payment <-- psp : "503" [color: red, desc: "The outage continues"]
 }
 
 step "Backoff and second retry" {
@@ -67,16 +67,16 @@ step "Backoff and second retry" {
   state psp [badge: "200", color: green]
   animate payment --> payment : "Wait 2s" [color: orange, desc: "Doubles the wait before retrying"]
   animate payment --> psp : "Retry #2" [icon: payment, desc: "Sent again with the same idempotency key"]
-  animate psp --> payment : "200 OK" [color: green, desc: "The charge is authorized"]
+  animate payment <-- psp : "200 OK" [color: green, desc: "The charge is authorized"]
 }
 
 step "Confirming the order and responding" {
   desc "The order is confirmed. The customer's response and the event are sent at the same time."
   state payment [badge: "PAID", color: green]
   state order [badge: "CONFIRMED", color: green]
-  animate payment --> order : "Charged" [color: green, desc: "Reports that payment is complete"]
+  animate order <-- payment : "Charged" [color: green, desc: "Reports that payment is complete"]
   animate order --> order : "→ CONFIRMED" [color: green, desc: "The order becomes CONFIRMED"]
-  animate order --> gw : "201 Created" [desc: "Returns the created order"] {
+  animate gw <-- order : "201 Created" [desc: "Returns the created order"] {
     code json ```
       { "orderId": "ord_01JCK9X7", "status": "CONFIRMED" }
     ```
@@ -89,7 +89,7 @@ step "Confirming the order and responding" {
       }
     ```
   }
-  animate gw --> client : "201 Created" [desc: "Tells the customer the order is complete"]
+  animate client <-- gw : "201 Created" [desc: "Tells the customer the order is complete"]
 }
 
 step "Asynchronous fulfillment" {

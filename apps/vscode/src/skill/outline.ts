@@ -122,6 +122,11 @@ export const arrowOf = (e: { direction: Direction; style: LineStyle; response?: 
         ? '..>'
         : '-->';
 
+/** An animation or a static link as it is written: a response names the one that asked first. */
+export const asWritten = (
+  e: Parameters<typeof arrowOf>[0] & { from: string; to: string },
+): string => (e.response ? `${e.to} ${arrowOf(e)} ${e.from}` : `${e.from} ${arrowOf(e)} ${e.to}`);
+
 /**
  * The first step that shows a hidden node, or 0 when no step does: as the viewer shows it, with all
  * the step's statements taken together (`stepState`).

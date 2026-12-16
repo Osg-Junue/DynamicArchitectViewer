@@ -68,7 +68,7 @@ step "ルール振り分けと異常・画像分析" {
   animate stream --> anomaly : "推論" [parallel: true]
   animate stream --> lake : "アーカイブ" [parallel: true]
   animate media --> vision : "推論" [parallel: true]
-  animate tsdb --> dash : "クエリ"
+  animate dash <-> tsdb : "クエリ"
   animate anomaly --> alarm : "異常" [parallel: true]
   animate vision --> alarm : "不良" [parallel: true]
   animate vision --> erp : "検査結果" [parallel: true]

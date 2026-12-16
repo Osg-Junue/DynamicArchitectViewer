@@ -2,6 +2,7 @@
 // layout, to the routing or to the placing of labels and callouts can be held to.
 import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectOverlaps, stationRect } from '../../layout';
+import { turnsToNextRow, writtenBothWays } from '../../layout/__tests__/arrows';
 import { flowLines } from '../../layout/flow2d';
 import { enclosingRect } from '../../layout/metrics';
 import { zoneOfGroups, zoneOfNodes } from '../../model/zones';
@@ -11,10 +12,10 @@ import { edgeLabelArea } from '../rails';
 
 export interface Quality {
   /**
-   * Of the lines of the flow between zones, the share that runs to the right or straight down:
-   * the two ways a diagram is read. The flow is what the steps animate, in the order they do;
-   * a line that closes a loop (a response, a retry) may run the other way and is left out, and
-   * so are static lines. 1 without such lines.
+   * Of the lines of work between zones (written `-->`), the share that runs as the rule of the
+   * arrows asks: to the right, straight down, or from the end of a row to the start of the next. A
+   * line that closes a loop, a response (`<--`) and a round trip (`<->`) may run the other way and
+   * are left out, and so are static lines. 1 without such lines.
    */
   flowForward: number;
   /** Drawn crossings between rails of the flow that share no station. */
@@ -41,8 +42,7 @@ export interface Quality {
    */
   jogs: number;
   /**
-   * Of all the links between zones but those that close a loop, static ones included, the share
-   * that runs to the right or straight down. 1 without such links.
+   * The same of the lines of work and the static ones together. 1 without such links.
    */
   forward: number;
   /** Edge labels written over another edge's label, or over a rail that is not their own. */
@@ -225,7 +225,7 @@ export function qualityOf(dsl: string): Quality {
       return [n.id, { x: station.x + station.width / 2, y: station.y + station.height / 2 }];
     }),
   );
-  // A line runs with the reading when it goes to the right, or straight down.
+  const eitherWay = writtenBothWays(doc);
   const between = lines.flatMap((l) => {
     const from = stationOf.get(l.from);
     const to = stationOf.get(l.to);
@@ -233,13 +233,16 @@ export function qualityOf(dsl: string): Quality {
       l.kind === 'return' ||
       l.kind === 'response' ||
       ownerOf(l.from) === ownerOf(l.to) ||
+      eitherWay(l.from, l.to) ||
       !from ||
       !to
     )
       return [];
     const dx = to.x - from.x;
     const dy = to.y - from.y;
-    return [{ kind: l.kind, forward: dx > 8 || (Math.abs(dx) <= 8 && dy > 0) }];
+    const forward =
+      dx > 8 || (Math.abs(dx) <= 8 && dy > 0) || turnsToNextRow(doc, layout, l.from, l.to);
+    return [{ kind: l.kind, forward }];
   });
   const flowBetween = between.filter((l) => l.kind === 'flow');
   const share = (of: readonly { forward: boolean }[]): number =>

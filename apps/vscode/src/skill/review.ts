@@ -2,7 +2,7 @@ import '../scene/registerLayoutEvaluator';
 import { computeLayout } from '../layout';
 import type { Animation, DavDocument, DavStep } from '../model/types';
 import { CALLOUT_CODE_MAX_LINES, type TextCut, textCuts } from '../scene/textCuts';
-import { arrowOf } from './outline';
+import { asWritten } from './outline';
 
 /**
  * What `dav-check --detail` reports on a file that already compiles: where a diagram says less
@@ -28,7 +28,7 @@ export const HINT_CODES = [
 const CODE_WORTH_FROM = 3;
 
 const stepName = (step: DavStep): string => `step ${step.index + 1} "${step.title}"`;
-const packetName = (a: Animation): string => `animate ${a.from} ${arrowOf(a)} ${a.to}`;
+const packetName = (a: Animation): string => `animate ${asWritten(a)}`;
 
 function cutHint(cut: TextCut, doc: DavDocument): string {
   const step = 'step' in cut ? doc.steps[cut.step] : undefined;
@@ -48,7 +48,7 @@ function cutHint(cut: TextCut, doc: DavDocument): string {
       const link = step?.statics.find(
         (s) => s.from === cut.from && s.to === cut.to && s.label === cut.text,
       );
-      return `${where}the label of static ${cut.from} ${link ? arrowOf(link) : '-->'} ${cut.to} is too long and is cut off: "${cut.text}". Shorten it.`;
+      return `${where}the label of static ${link ? asWritten(link) : `${cut.from} --> ${cut.to}`} is too long and is cut off: "${cut.text}". Shorten it.`;
     }
     case 'packet-label':
       return `${where}the label of the packet from ${cut.from} to ${cut.to} is too long and is cut off: "${cut.text}". Keep the label short, and move the rest into desc.`;

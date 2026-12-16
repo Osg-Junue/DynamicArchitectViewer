@@ -23,7 +23,7 @@ step "Accepting the job (202 Accepted)" {
       }
     ```
   }
-  animate apigw --> user : "202 Accepted" [desc: "Returns the accepted job ID immediately while the worker runs asynchronously"]
+  animate user <-- apigw : "202 Accepted" [desc: "Returns the accepted job ID immediately while the worker runs asynchronously"]
 }
 
 step "Generating and storing the PDF" {
@@ -39,5 +39,5 @@ step "Downloading with a signed URL" {
   desc "When the report is ready, the client downloads it directly from S3 with a presigned URL."
   focus user, s3
   state user [badge: "DOWNLOADED"]
-  animate user ..> s3 : "GET Presigned URL" [desc: "The browser downloads the PDF from S3 without going through the API"]
+  animate user <.> s3 : "GET Presigned URL" [desc: "The browser downloads the PDF from S3 without going through the API"]
 }

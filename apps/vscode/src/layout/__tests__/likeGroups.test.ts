@@ -1073,10 +1073,16 @@ step "Requests" {
     const az2 = layout.groups.az2;
     expect(az1 && az2).toBeTruthy();
     if (!az1 || !az2) return;
-    // az1 and az2 stay stacked vertically, not pushed side-by-side by fixpoint title inflation.
-    expect(az1.x).toBe(az2.x);
-    expect(az2.y).toBeGreaterThan(az1.y + az1.height);
-    expect(layout.groups.s1a?.width).toBeLessThan(layout.groups.s2b?.width ?? 0);
+    // The long title moves neither zone past the other, as fixpoint title inflation once did.
+    const short = computeLayout(
+      parse(dsl.replace('Subnet 2b, the private subnet of the batch workers', 'Subnet 2b'))
+        .document,
+    ).groups;
+    expect([Math.sign(az2.x - az1.x), Math.sign(az2.y - az1.y)]).toEqual([
+      Math.sign((short.az2?.x ?? 0) - (short.az1?.x ?? 0)),
+      Math.sign((short.az2?.y ?? 0) - (short.az1?.y ?? 0)),
+    ]);
+    expect(layout.groups.s1a?.width).toBe(short.s1a?.width);
   });
 
   it('gives groups written like one another the loop and static-label room any of them asks', () => {

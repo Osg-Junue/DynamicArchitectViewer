@@ -12,6 +12,11 @@ export const PIN_CORNER = 44;
 /** From the end of a group's name to the middle of a node that stands on its top side. */
 export const PIN_CLEAR = 32;
 
+/** Costs the search can also start with (`FlowParams.starts`). */
+export type Start = Partial<
+  Pick<FlowParams, 'ahead' | 'aheadFix' | 'upFix' | 'upPer' | 'mu' | 'block' | 'dead' | 'cross'>
+>;
+
 export interface FlowParams {
   gapFlowX: number;
   gapPeerY: number;
@@ -24,11 +29,50 @@ export interface FlowParams {
   leftPer: number;
   upFix: number;
   upPer: number;
+  /**
+   * The rule of the arrows: a line written `-->` (`Edge.work`) leads to the right, down, or up on
+   * its way to the right, never to the left nor straight up. 1 holds those lines to it: their ends
+   * are packed so wherever the other rules let them, one that stands against it costs this much more
+   * (`aheadFix`, and `aheadPer` for each pitch), and of two pictures the one that draws fewer lines
+   * of the flow against it is taken. A line that leads up to the right costs `upFix` and `upPer`. A
+   * round trip (`<->`) may run either way and costs nothing for it; a response runs back, and pays
+   * for its direction as below (`staticDir`). 0: every line only pays for its direction.
+   */
+  ahead: number;
+  aheadFix: number;
+  aheadPer: number;
+  /** How much of `aheadFix` and `aheadPer` a static line pays: no packet runs along it. */
+  aheadStatic: number;
+  /**
+   * Where the search ends depends on where it starts. So the diagram is also arranged with other
+   * costs, once for each of these sets, and the passes run on from that arrangement with the costs
+   * here. Both arrangements are pictures to choose from. Empty: the diagram is arranged once.
+   */
+  starts: ReadonlyArray<Start>;
+  /**
+   * The weights of `estimate`, which foretells `readingCost` before the lines are drawn: of their
+   * length, of each turn, of each node met on the way, of each group run through, and of each
+   * crossing of their simplest routes (`crossed`) and of straight lines (`straight`), and of each
+   * node where the flow turns.
+   */
+  estimate: {
+    length: number;
+    turn: number;
+    met: number;
+    through: number;
+    crossed: number;
+    straight: number;
+    flowTurn: number;
+  };
+  /**
+   * The pictures of one diagram whose lines are drawn to choose between them, at most: those
+   * foretold to ask least of their reader (`asksOf`). Drawing takes most of the time.
+   */
+  drawMost: number;
+  /** How many arrangements of a box of groups are carried on while its children are placed. */
   beam: number;
-  hint: number;
+  /** Cost of the width and the height of what is judged, per step to the right or down (`mu`). */
   area: number;
-  /** Cost of a box where the flow between it and its siblings changes between across and down. */
-  mix: number;
   /** Cost of a node whose first line onward does not run straight to the right. */
   main: number;
   /**
@@ -46,6 +90,8 @@ export interface FlowParams {
   chainRows: number;
   /** Two nodes one above the other with no line between them keep the pitch of a row (1) or the wider gap (0). */
   tightRows: number;
+  /** Cost of a node where the flow turns: it comes in across and only leads on down, or the reverse. */
+  flowTurn: number;
   /** Cost of each node that stands in the straight way of a line. */
   block: number;
   /** Cost of unused room inside a box, per node-sized cell. */
@@ -80,8 +126,8 @@ export interface FlowParams {
    * Sibling groups built the same way that stand at the same stage of the flow are copies of one
    * another. With them standing one after the other along the flow, the line to the second runs
    * over the first. So the diagram is also laid out with such groups one above the other (this
-   * is what it costs there to leave two of them side by side; 0 never tries), and that picture
-   * is taken where its drawn lines are no worse in any respect.
+   * is what it costs there to leave two of them side by side; 0 never tries), and that picture is
+   * one of those to choose from.
    */
   peerCost: number;
   /** 1: lay the diagram out with such groups one above the other, without comparing. */
@@ -97,74 +143,26 @@ export interface FlowParams {
   /**
    * A rule changes where the search for an arrangement ends, for the whole diagram. So a diagram
    * with such groups is also arranged for its lines alone first, with the rule applied to that
-   * arrangement, and that picture is taken where its drawn lines are no worse in any respect.
-   * 0 never tries.
+   * arrangement, and that picture is one of those to choose from. 0 never tries.
    */
   likeLate: number;
   /** 1 while the diagram is being arranged for its lines alone. */
   likeOff: number;
   /**
-   * A box that two or more sibling groups drawn alike have lines with, and that feeds none of
-   * them, is shared by them: it is no stage of the flow. So the diagram is also laid out with
-   * such a box between two of the groups, its lines free of any direction (this is what it costs
-   * in that picture to stand elsewhere; 0 never tries), once for each such box, and a picture is
-   * taken where its drawn lines are no worse in any respect.
-   */
-  shared: number;
-  /** Which shared box is being stood between its groups: its number, from 1. 0 for none. */
-  useShared: number;
-  /** How many shared boxes are tried at most. */
-  sharedTries: number;
-  /**
-   * Where pictures are compared on their drawn lines, short lines come first: a picture may have
-   * one bend more for each part of this size (a tenth) that its lines are shorter by. 0 lets no
-   * bend pass.
-   */
-  bendFor: number;
-  /**
-   * Where two arrangements of the whole diagram are compared on their drawn lines (not when nodes
-   * are swapped at the end), a crossing weighs more than a bend: a picture may have this many
-   * bends more for each crossing fewer. 0 lets no bend pass for crossings.
-   */
-  bendPerCross: number;
-  /**
    * 1: a line back (a response, or a line that closes a loop) is judged as a line drawn round what
    * stands between its ends (`Engine.roundabout`). On straight lines alone such a line looks short
-   * where it is drawn long, and the rows it has to cross are not seen. The diagram is then also
-   * laid out with those lines judged straight, like the others, and that picture is taken where
-   * its drawn lines are no worse in any respect: short lines back are often straight. 0: they are
-   * judged straight.
+   * where it is drawn long, and the rows it has to cross are not seen. 0: it is judged straight.
    */
   round: number;
   /**
-   * What is not seen when two pictures are compared: this part more (a tenth) of the way the flow
-   * leads against its natural direction, and of the size against the screen, and a tenth of it
-   * (a hundredth) more of the crossings counted with the crossed bundles. 0: a node's pitch, a
-   * twentieth and nothing, as it was.
+   * The last moves, of one part at a time, judged on finished pictures (`settle`): the rounds at
+   * most (0: none), the best other places of each child looked at, the moves finished a round, and
+   * how many of those are drawn at most before the moves end.
    */
-  unseen: number;
-  /**
-   * The order of the nodes inside a group is chosen on straight lines between their stations,
-   * which do not show how the drawn rails turn and run together. At the end, two nodes of one
-   * group whose rails cross each other are swapped and the lines drawn again; a swap is kept
-   * where its lines are better and its flow leads no further against its natural way. The work
-   * this may take, counted in full drawings of the diagram's lines. 0: never.
-   */
-  polish: number;
-  /**
-   * The longest lines are also tried shorter, with the boxes inside following (`reachLines`): how
-   * many lines. The picture so found is taken where its drawn lines are no worse in any respect
-   * and better in one. 0: never.
-   */
-  reach: number;
-  /** The rounds of the improvement passes at most, each time they run while lines are tried shorter. */
-  reachRounds: number;
-  /**
-   * Rounds of post-search drawn-rail refinement on free-layout boxes whose drawn flow rails are
-   * obstructed by a non-intermediate sibling, pinned out of alignment by a tight sibling
-   * constraint, or forced backwards (`refineFree`). 0: never.
-   */
-  refineFree: number;
+  settle: number;
+  settlePlaces: number;
+  settleTries: number;
+  settleDraw: number;
   wFlow: number;
   /** Weight of the length of a line back: a response, or a line that closes a loop. */
   wBack: number;
@@ -186,18 +184,37 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   tightRows: 1,
   main: 0,
   staticDir: 0.5,
-  mu: 1.5,
+  mu: 1.25,
   leftFix: 8,
   leftPer: 3,
-  upFix: 1.5,
+  upFix: 3,
   upPer: 1,
-  beam: 6,
-  hint: 0.25,
+  ahead: 1,
+  aheadFix: 100,
+  aheadPer: 5,
+  aheadStatic: 0.2,
+  starts: [
+    { ahead: 0, upFix: 0.5, upPer: 0.5 },
+    { ahead: 0, mu: 1.5, cross: 0.5, block: 1 },
+    { cross: 6 },
+    { aheadFix: 1.5, block: 1 },
+  ],
+  estimate: {
+    length: 0.1,
+    turn: 0.2,
+    met: 0.25,
+    through: 0.15,
+    crossed: 0.28,
+    straight: 0.12,
+    flowTurn: 0.25,
+  },
+  drawMost: 3,
+  beam: 2,
   area: 0.02,
-  mix: 1,
-  block: 1,
-  dead: 0.06,
-  cross: 0.5,
+  flowTurn: 1,
+  block: 4,
+  dead: 0.12,
+  cross: 3,
   staged: 1,
   strip: 4,
   wide: 8,
@@ -205,7 +222,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   fitW: 2400,
   fitH: 1500,
   fold: 1,
-  fit: 25,
+  fit: 40,
   sweepLen: 0.1,
   staticRule: 1,
   peerCost: 12,
@@ -213,17 +230,11 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   likeStack: 1_000_000,
   likeLate: 1,
   likeOff: 0,
-  shared: 1000,
-  useShared: 0,
-  sharedTries: 2,
-  bendFor: 0.1,
-  bendPerCross: 1,
   round: 1,
-  unseen: 0.1,
-  polish: 4,
-  reach: 1,
-  reachRounds: 1,
-  refineFree: 2,
+  settle: 6,
+  settlePlaces: 2,
+  settleTries: 32,
+  settleDraw: 2,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,

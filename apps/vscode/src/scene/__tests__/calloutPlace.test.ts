@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeLayout, type Rect, rectContains, rectOverlaps } from '../../layout';
+import { computeLayout, type Layout, type Rect, rectContains, rectOverlaps } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { CALLOUT_GAP, measureCalloutsWith } from '../callout';
 import {
@@ -399,7 +399,23 @@ step "Topology" {
   animate api --> worker : "Authorize"
 }
 `).document;
-    const stressLayout = computeLayout(stressDoc);
+    // Places that leave little room beside the rails, whatever the layout makes of this diagram.
+    const stressLayout: Layout = {
+      nodes: {
+        browser: { x: 40, y: 176, width: 176, height: 118 },
+        cache: { x: 744, y: 74, width: 176, height: 118 },
+        queue: { x: 744, y: 338, width: 176, height: 118 },
+        db: { x: 744, y: 206, width: 176, height: 118 },
+        worker: { x: 504, y: 338, width: 176, height: 118 },
+        api: { x: 504, y: 176, width: 176, height: 118 },
+        gw: { x: 264, y: 176, width: 176, height: 118 },
+      },
+      groups: {
+        data: { x: 728, y: 40, width: 208, height: 432 },
+        app: { x: 488, y: 142, width: 208, height: 330 },
+        edge: { x: 248, y: 142, width: 208, height: 168 },
+      },
+    };
 
     const fanoutView = resolveView(stressDoc, stressLayout, 0);
     const [dbPkt, cachePkt] = fanoutView.phases[0] ?? [];
@@ -949,7 +965,9 @@ describe('exactness and determinism of accelerated callout placement', () => {
     }
   });
 
-  it('matches frozen 0a3b6fb golden callout coordinates across all 17 repo diagrams and all views', () => {
+  // The recorded places hang on where the layout puts the nodes: a change to the layout alone
+  // (none in this folder's calloutPlace.ts, callout.ts or railSamples.ts) asks for a new record.
+  it('places every callout where it is recorded, in all views of the 17 diagrams of the repository', () => {
     type GoldenCoords = Record<
       string,
       {
@@ -1002,7 +1020,7 @@ describe('exactness and determinism of accelerated callout placement', () => {
       measureCalloutsWith(was);
     }
     expect(totalViews).toBe(156);
-    expect(totalPackets).toBe(698);
+    expect(totalPackets).toBe(700);
   });
 
   it('does not cache around.closed by array reference when obstacles are updated between calls', () => {

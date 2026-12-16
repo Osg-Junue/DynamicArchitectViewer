@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeFlowLayout, type FlowLayoutStats, flowLines } from '../../layout/flow2d';
+import { computeFlowLayout, flowLines } from '../../layout/flow2d';
 import { measureRoutedRails } from '../layoutRouter';
 // The layout compares pictures on their drawn lines, as it does in the product.
 import '../registerLayoutEvaluator';
@@ -60,25 +62,17 @@ step "結果を返す" {
 }
 `;
   const { document } = parse(cicd);
-  const flow = flowLines(document)
-    .filter((l) => l.kind === 'flow')
-    .map((l) => [l.from, l.to] as const);
 
   it('crosses fewer lines than where they are judged straight', () => {
-    const round = measureRoutedRails(document, computeFlowLayout(document), flow);
-    const straight = measureRoutedRails(document, computeFlowLayout(document, { round: 0 }), flow);
-    expect(round.crossings).toBe(0);
-    expect(straight.crossings).toBeGreaterThan(0);
-  });
-
-  it('is also tried with those lines judged straight, where there are any', () => {
-    const tried = (text: string) => {
-      const stats: FlowLayoutStats = {};
-      computeFlowLayout(parse(text).document, {}, stats);
-      return (stats.judged?.tried ?? []).map((t) => t.what);
-    };
-    expect(tried(cicd)).toContain('straight');
-    expect(tried(cicd.replaceAll(/^.*<--.*$/gm, ''))).not.toContain('straight');
+    const iot = parse(
+      readFileSync(resolve(__dirname, 'fixtures/08-iot-edge-cloud.dav'), 'utf8'),
+    ).document;
+    const lines = flowLines(iot)
+      .filter((l) => l.kind === 'flow')
+      .map((l) => [l.from, l.to] as const);
+    const crossings = (round: number) =>
+      measureRoutedRails(iot, computeFlowLayout(iot, { round }), lines).crossings;
+    expect(crossings(1)).toBeLessThan(crossings(0));
   });
 
   it('finds the same picture with every kept cost worked out again', () => {

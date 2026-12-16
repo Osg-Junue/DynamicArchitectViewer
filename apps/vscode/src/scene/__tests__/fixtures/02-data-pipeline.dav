@@ -73,7 +73,7 @@ step "分析活用と監視連携" {
   static airflow --> mon : "ジョブ状態"
   static mon --> pager : "通知"
   animate dwh --> mart : "集計"
-  animate mart --> bi : "SQL"
+  animate bi <-> mart : "SQL"
   animate dwh --> ml : "学習データ" [parallel: true]
   animate feature --> ml : "オンライン特徴量"
   animate mart --> retl : "同期"

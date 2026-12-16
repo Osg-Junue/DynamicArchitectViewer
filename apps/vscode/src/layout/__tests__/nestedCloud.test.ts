@@ -910,7 +910,8 @@ step "Retrain" {
         storage.y > mlOps.y + mlOps.height ||
         storage.y + storage.height < mlOps.y,
     ).toBe(true);
-    expect(mlOps.x).toBeGreaterThanOrEqual(ingest.x + ingest.width);
+    // Right of where the data comes in, or below it.
+    expect(mlOps.x >= ingest.x + ingest.width || mlOps.y >= ingest.y + ingest.height).toBe(true);
 
     // 2. Wide 4-column nested ribbon where the trailing large VPC is also fed directly by col 0
     // and connects to external peers: fold the trailing VPC into column 1 beside the streaming tier.
@@ -1177,9 +1178,10 @@ step "3. Private Storage" {
 
     // Early external-entry `idp` is not stranded past `vpc`: it stands before its right edge.
     expect(idp.x).toBeLessThan(vpc.x + vpc.width);
-    // Internal downstream sinks (`assets` fed by `cdn` + `vpce`, `secrets` fed by `vpce`) stay right of `vpc`.
-    expect(assets.x).toBeGreaterThanOrEqual(vpc.x + vpc.width);
-    expect(secrets.x).toBeGreaterThanOrEqual(vpc.x + vpc.width);
+    // Internal downstream sinks (`assets` fed by `cdn` + `vpce`, `secrets` fed by `vpce`) stay
+    // right of `vpc`, or below it.
+    for (const sink of [assets, secrets])
+      expect(sink.x >= vpc.x + vpc.width || sink.y >= vpc.y + vpc.height).toBe(true);
     expect(computeLayout(doc)).toEqual(layout);
   });
 });

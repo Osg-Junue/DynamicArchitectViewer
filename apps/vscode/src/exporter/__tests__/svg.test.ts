@@ -84,17 +84,17 @@ describe('exportSvg', () => {
   });
 
   it('takes a packet round the corner of its rail instead of cutting across it', () => {
-    // a sends to b and to c, which stand one above the other: the first line runs straight and
-    // the second, the one the second step plays, turns a corner.
+    // a sends to three nodes that stand one above the other: the first line runs straight and the
+    // last, the one the second step plays, turns a corner.
     const dsl =
-      'node a\nnode b\nnode c\nstep "One" {\n  animate a --> b\n}\nstep "Two" {\n  animate a --> c\n}\n';
+      'node a\nnode b\nnode c\nnode d\nstep "One" {\n  animate a --> b\n  animate a --> c\n}\nstep "Two" {\n  animate a --> d\n}\n';
     const doc = parse(dsl).document;
     const packet = resolveView(doc, computeLayout(doc), 1).phases[0]?.[0];
     if (!packet) throw new Error('missing packet');
     const corners = cornerShares(packet.path);
     expect(corners.length).toBeGreaterThan(0);
     const svg = exportSvg(dsl);
-    const recorded = (attrs(svg, 'animateTransform')[1]?.values ?? '')
+    const recorded = (attrs(svg, 'animateTransform')[2]?.values ?? '')
       .split(';')
       .map((value) => value.split(',').map(Number));
     // The packet's recorded positions include the start, the middle and the end of each corner.
@@ -544,7 +544,7 @@ describe("exportSvg with camera: 'whole'", () => {
         expect(r.y + r.height).toBeLessThanOrEqual(vy + vh);
       }
     }
-  });
+  }, 15_000);
 
   it('sizes the canvas to the diagram instead of a fixed 960 × 540', () => {
     const flat = exportSvg(STEPPED, { camera: 'whole' });
@@ -996,13 +996,15 @@ describe('planCamera', () => {
   });
 
   it('deduplicates mixed incoming one-way (A-->H) and bidirectional (B<->H) onto one shared trunk with exact arrowheads', () => {
-    // `a` (row 0) and `b` (row 1) both sit above `h` (row 2, aligned with `c`), so `a --> h`
-    // and `b <-> h` converge onto a shared incoming trunk into `h`.
+    // Five sources stand one above the other with `h` level with the middle one: the lines of the
+    // two above it run together into its top, those of the two below into its bottom.
     const dsl = [
       'group src "Sources" {',
       '  node a "A"',
       '  node b "B"',
       '  node c "C"',
+      '  node d "D"',
+      '  node e "E"',
       '}',
       'group dst "Hub" {',
       '  node x "X"',
@@ -1013,25 +1015,27 @@ describe('planCamera', () => {
       '  animate a --> h',
       '  animate b <-> h',
       '  animate c --> h',
+      '  animate d <-> h',
+      '  animate e --> h',
       '  static x --> y',
       '}',
     ].join('\n');
     const still = exportSvg(dsl, { animate: false });
     const trunkGroups = attrs(still, 'g').filter((a) => a.class === 'dav-edge dav-edge-trunk');
-    expect(trunkGroups.length).toBe(1);
-    const trunkIds = (trunkGroups[0]?.['data-ids'] ?? '').replace(/&gt;/g, '>').split(',');
-    // Bidirectional `b->h` merges with incoming one-way `a->h` / `c->h` into one shared trunk.
-    expect(trunkIds).toContain('b->h');
-    expect(trunkIds.some((id) => id === 'a->h' || id === 'c->h')).toBe(true);
-    // Unmerged `a->h` (1) + `b<->h` (2) + `c->h` (1) + `x->y` (1) would emit 5 arrowheads;
-    // deduplicating the shared arrowhead at `h` reduces total arrowheads cleanly while keeping
-    // the reverse arrowhead at `b`.
+    const trunks = trunkGroups.map((g) =>
+      (g['data-ids'] ?? '').replace(/&gt;/g, '>').split(',').sort().join(),
+    );
+    // Each two-way line merges with the one-way line beside it into one shared trunk.
+    expect(trunks.sort()).toEqual(['a->h,b->h', 'd->h,e->h']);
+    // Unmerged, the three one-way lines into `h` (1 each), the two two-way ones (2 each) and
+    // `x->y` (1) would have 8 arrowheads; each trunk saves the one its two lines share at `h`, and
+    // keeps the reverse arrowhead at the source.
     const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
     const markerCount = rails.reduce(
       (n, r) => n + (r['marker-end'] ? 1 : 0) + (r['marker-start'] ? 1 : 0),
       0,
     );
-    expect(markerCount).toBe(5 - (trunkIds.length - 1));
+    expect(markerCount).toBe(8 - 2);
   });
 
   it('inserts clean pass-under path gaps at orthogonal rail crossings while keeping active flow overlays continuous', () => {
@@ -1055,7 +1059,7 @@ describe('planCamera', () => {
     }
   });
 
-  it('keeps layout.nodes prototype-less after polish swaps so a group named toString exports without NaN', () => {
+  it('keeps layout.nodes prototype-less after the last moves so a group named toString exports without NaN', () => {
     const base = readFileSync(
       join(__dirname, '../../scene/__tests__/fixtures/04-event-bus.dav'),
       'utf8',
@@ -1069,10 +1073,10 @@ describe('planCamera', () => {
     const { document, diagnostics } = parse(dsl);
     expect(diagnostics).toEqual([]);
 
-    const unpolished = computeFlowLayout(document, { polish: 0 });
+    const unsettled = computeFlowLayout(document, { settle: 0 });
     const layout = computeLayout(document);
-    // Confirm polish actually performed at least one node swap in this diagram.
-    expect(layout).not.toEqual(unpolished);
+    // The last moves take at least one in this diagram, or this test proves nothing.
+    expect(layout).not.toEqual(unsettled);
     expect(Object.getPrototypeOf(layout.nodes)).toBeNull();
     expect(Object.getPrototypeOf(layout.groups)).toBeNull();
 

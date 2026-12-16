@@ -15,5 +15,5 @@ step "Place an order" {
 
 step "Charge the card" {
   animate api --> pay : "Charge"
-  animate pay --> db : "Mark paid"
+  animate db --> pay : "Change stream"
 }

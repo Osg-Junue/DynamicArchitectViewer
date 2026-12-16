@@ -17,7 +17,7 @@ step "Signing in and getting a token" {
   desc "The user submits credentials. The Auth Service verifies them and issues a JWT, then the app opens the catalog."
   focus scr_login, auth_api, scr_catalog
   state scr_login [badge: "INPUT"]
-  animate scr_login --> auth_api : "POST /auth/login" [desc: "The credentials are sent to the Auth Service in exchange for a JWT"]
+  animate scr_login <-> auth_api : "POST /auth/login" [desc: "The credentials are sent to the Auth Service in exchange for a JWT"]
   animate scr_login --> scr_catalog : "Redirect /catalog" [desc: "After sign-in, the SPA router opens the catalog"]
 }
 
@@ -25,7 +25,7 @@ step "Loading products and opening the payment dialog" {
   desc "The catalog loads current stock from the API. Clicking Checkout opens the payment dialog."
   focus scr_catalog, shop_api, mod_pay
   state mod_pay [visible: true, badge: "OPEN"]
-  animate scr_catalog --> shop_api : "GET /items (200 OK)" [desc: "The Checkout API returns the catalog and stock status"]
+  animate scr_catalog <-> shop_api : "GET /items (200 OK)" [desc: "The Checkout API returns the catalog and stock status"]
   animate scr_catalog --> mod_pay : "Open Modal" [desc: "The payment dialog opens over the catalog, without a page change"]
 }
 

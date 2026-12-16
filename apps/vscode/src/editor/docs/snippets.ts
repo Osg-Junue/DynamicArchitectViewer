@@ -56,7 +56,7 @@ node c "Backup" [icon: database]
 step "Opposite directions" {
   desc "Connections in opposite directions share one merged overview rail."
   animate a --> b : "request"
-  animate b --> a : "callback"
+  animate a <-- b : "callback"
 }
 
 step "Static fallback link" {

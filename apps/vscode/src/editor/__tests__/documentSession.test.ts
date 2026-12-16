@@ -24,12 +24,13 @@ step "Two" {
 `;
 /** A text with an error and nothing to draw. */
 const BROKEN = 'dav 1\nnode\n';
-/** The text with something added to the name of its first node. */
-const renameFirst = (text: string, more: string): string =>
-  text.replace(/(node \w+ ")([^"]*)(")/, `$1$2${more}$3`);
-/** Words that widen the box under the first node's station, which the rails keep clear of. */
-const WIDER = ' and a longer name';
-const WIDEST = ' and a much longer name';
+/** The text with its first `count` lines of steps made dashed: the shape of the diagram stays. */
+const dashed = (text: string, count: number): string => {
+  let left = count;
+  return text.replace(/^( +animate \w+ )-->/gm, (line, start: string) =>
+    left-- > 0 ? `${start}..>` : line,
+  );
+};
 
 /** Everything the session told the page, in order. */
 function setup() {
@@ -208,22 +209,22 @@ describe('DocumentSession', () => {
     expect(told).toEqual(['cursor null step 1']);
   });
 
-  it('draws a renamed node at once on the layout it had, and again only where its own differs', () => {
+  it('draws a line made dashed at once on the layout it had, and again only where its own differs', () => {
     const { session, worker, told } = setup();
     session.docChanged({ dsl: SEARCHED });
     worker.answer();
     told.length = 0;
 
-    const renamed = renameFirst(SEARCHED, WIDER);
-    session.docChanged({ dsl: renamed });
+    const restyled = dashed(SEARCHED, 1);
+    session.docChanged({ dsl: restyled });
     expect(told).toEqual(['text ok', 'show 9 nodes']);
-    expect(session.valid.dsl).toBe(renamed);
+    expect(session.valid.dsl).toBe(restyled);
     // Its own layout is still worked out. It places every node as before, so nothing is drawn again.
     expect(worker.posted).toHaveLength(2);
     worker.answer();
     expect(told).toEqual(['text ok', 'show 9 nodes']);
 
-    session.docChanged({ dsl: renameFirst(SEARCHED, WIDEST) });
+    session.docChanged({ dsl: dashed(SEARCHED, 2) });
     const request = worker.posted.at(-1);
     if (!request) throw new Error('nothing was posted');
     const own = planLayout(request.doc);
@@ -242,9 +243,9 @@ describe('DocumentSession', () => {
     worker.answer();
     told.length = 0;
 
-    const renamed = renameFirst(SEARCHED, WIDER);
-    session.docChanged({ dsl: renamed });
-    session.cursorMoved(renamed.indexOf('step "Reserve stock"') + 8);
+    const restyled = dashed(SEARCHED, 1);
+    session.docChanged({ dsl: restyled });
+    session.cursorMoved(restyled.indexOf('step "Reserve stock"') + 8);
     expect(told).toEqual(['text ok', 'show 9 nodes', 'cursor null step 1']);
   });
 
@@ -432,16 +433,16 @@ describe('DocumentSession', () => {
     worker.answer();
     told.length = 0;
 
-    const renamed = renameFirst(SEARCHED, WIDER);
-    session.docChanged({ dsl: renamed, uri: 'file:///a.dav', version: 2 });
+    const restyled = dashed(SEARCHED, 1);
+    session.docChanged({ dsl: restyled, uri: 'file:///a.dav', version: 2 });
     expect(told).toEqual(['text ok', 'show 9 nodes']);
     expect(worker.posted).toHaveLength(2);
 
-    // Comment edit while the renamed diagram's search is still in-flight.
-    const renamedCommented = `// note\n${renamed}`;
-    session.docChanged({ dsl: renamedCommented, uri: 'file:///a.dav', version: 3 });
+    // Comment edit while the search of the restyled diagram is still in-flight.
+    const restyledCommented = `// note\n${restyled}`;
+    session.docChanged({ dsl: restyledCommented, uri: 'file:///a.dav', version: 3 });
     expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok']);
-    expect(session.valid.dsl).toBe(renamedCommented);
+    expect(session.valid.dsl).toBe(restyledCommented);
 
     // Worker completes with a shifted layout: must draw it while keeping the commented DSL/sourceMap.
     const request = worker.posted.at(-1);
@@ -453,9 +454,9 @@ describe('DocumentSession', () => {
     worker.onmessage?.({ data: { key: request.key, layout: own } });
 
     expect(told).toEqual(['text ok', 'show 9 nodes', 'text ok', 'show 9 nodes']);
-    expect(session.valid.dsl).toBe(renamedCommented);
+    expect(session.valid.dsl).toBe(restyledCommented);
     expect(session.valid.layout).toEqual(own);
-    session.cursorMoved(renamedCommented.indexOf('step "Reserve stock"') + 8);
+    session.cursorMoved(restyledCommented.indexOf('step "Reserve stock"') + 8);
     expect(told.at(-1)).toBe('cursor null step 1');
   });
 });

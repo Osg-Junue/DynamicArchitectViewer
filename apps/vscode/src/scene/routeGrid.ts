@@ -141,7 +141,7 @@ function gridLines(marks: Mark[]): number[] {
  * A line through every station, beside every node (including wide labels), above the room of
  * every badge, on both sides of every zone's border, and on all four sides of every wall.
  */
-export function linesOf(
+function linesOf(
   nodes: readonly RouteNode[],
   groups: readonly RouteGroup[],
   walls: readonly Rect[],
@@ -212,7 +212,7 @@ export function linesOf(
  * through a linked station that is only a little off them, and off-center vertical ports when
  * a wall (such as a zone label) sits over the node's centerline above the station.
  */
-export function portsOf(
+function portsOf(
   nodes: readonly RouteNode[],
   edges: readonly RouteEdge[],
   walls: readonly Rect[],
@@ -259,7 +259,7 @@ export function portsOf(
 }
 
 /** The first of the sorted `values` that is greater than `value`; their number when none is. */
-export function firstAbove(values: readonly number[], value: number): number {
+function firstAbove(values: readonly number[], value: number): number {
   let lo = 0;
   let hi = values.length;
   while (lo < hi) {
@@ -290,7 +290,7 @@ export const NODE_BOTTOM_CLEAR = 3.5;
  * Expands a node's `area` / `labelArea` downward for grid closing so foreign horizontal rails
  * cannot graze its bottom edge (`close` uses open intervals) or cross its downward port.
  */
-export function nodeCloseBox(box: Rect): Rect {
+function nodeCloseBox(box: Rect): Rect {
   return {
     x: box.x,
     y: box.y,
@@ -304,7 +304,7 @@ export function nodeCloseBox(box: Rect): Rect {
  * which may enter along the lines of `own`. When `skipLines` is given, stretches sitting on a
  * station's centerline are left untouched so wall padding never seals off a station port.
  */
-export function close(
+function close(
   grid: Grid,
   box: Rect,
   who: number,
@@ -460,8 +460,8 @@ interface GridBufferPool {
 
 /**
  * The buffers of the last grid built, used again by the next one: only one pooled grid can be in
- * use at a time (a quick base grid is built without the pool). `poolW` here is the width the lanes
- * were laid out for, not the width of `routeSearch`'s pools.
+ * use at a time. `poolW` here is the width the lanes were laid out for, not the width of
+ * `routeSearch`'s pools.
  */
 const gridPoolBox: { current: GridBufferPool | undefined } = { current: undefined };
 let poolW = -1;
