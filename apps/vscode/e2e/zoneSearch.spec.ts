@@ -9,9 +9,9 @@ const SEARCHED_DSL = readFileSync(
   'utf8',
 );
 
-/** A diagram whose nodes move when its `animate` lines are given the other style. */
-const EVENTS_DSL = readFileSync(
-  new URL('../src/scene/__tests__/fixtures/04-event-bus.dav', import.meta.url),
+/** A diagram whose nodes move when the `animate` lines of its first step are given the other style. */
+const BANK_DSL = readFileSync(
+  new URL('../src/scene/__tests__/fixtures/10-bank-unbalanced.dav', import.meta.url),
   'utf8',
 );
 const OTHER_STYLE: Record<string, string> = {
@@ -20,9 +20,10 @@ const OTHER_STYLE: Record<string, string> = {
   '<->': '<.>',
   '<.>': '<->',
 };
-const EVENTS_TURNED = EVENTS_DSL.split('\n')
-  .map((line) =>
-    /^\s*animate /.test(line)
+const SECOND_STEP = BANK_DSL.split('\n').findLastIndex((line) => line.startsWith('step '));
+const BANK_TURNED = BANK_DSL.split('\n')
+  .map((line, i) =>
+    i < SECOND_STEP && /^\s*animate /.test(line)
       ? line
           .split(' ')
           .map((word) => OTHER_STYLE[word] ?? word)
@@ -137,22 +138,22 @@ test.describe('searching for where the zones go', () => {
       const page = await browser.newPage();
       await underWebviewPolicy(page, true);
       await openWebview(page, text);
-      await expect(page.locator('.dav-node')).toHaveCount(22);
+      await expect(page.locator('.dav-node')).toHaveCount(24);
       const where = await placesOf(page);
       await page.close();
       return where;
     };
-    const before = await opened(EVENTS_DSL);
-    const after = await opened(EVENTS_TURNED);
+    const before = await opened(BANK_DSL);
+    const after = await opened(BANK_TURNED);
     // The style of the lines moves nodes in this diagram, or this test proves nothing.
     expect(after).not.toEqual(before);
 
     // The edit is drawn at once on the layout the diagram had, and then on its own.
     const page = await browser.newPage();
     await underWebviewPolicy(page, true);
-    await openWebview(page, EVENTS_DSL);
+    await openWebview(page, BANK_DSL);
     await expect.poll(() => placesOf(page)).toEqual(before);
-    await sendDsl(page, EVENTS_TURNED);
+    await sendDsl(page, BANK_TURNED);
     await expect.poll(() => placesOf(page)).toEqual(after);
     await page.close();
   });

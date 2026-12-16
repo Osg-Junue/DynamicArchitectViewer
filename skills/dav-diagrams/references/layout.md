@@ -106,7 +106,7 @@ step "Answers" {
 }
 ```
 
-*Figure: Customer, Gateway, Orders and Payments in one row, Bank below Payments; the receipt runs back over the top from Payments to Customer, the answer of the bank underneath to Gateway*
+*Figure: Customer, Gateway, Orders, Payments and Bank in one row; the answer of the bank runs back over the top to Gateway, the receipt underneath from Payments to Customer*
 
 ### Loops
 
@@ -363,6 +363,8 @@ step "Release" {
 
 The lines ("rails") are routed after the layout, once for the whole diagram: a rail keeps its course from step to step. They run level and upright with rounded corners, keep clear of nodes, zone names and the labels under nodes, and avoid running tightly along a border.
 
+A line takes the way that costs least among the other lines. Its length counts, and so does each turn, each line it crosses, and each zone it runs through that neither of its ends is in. A crossing weighs as much as a little over two columns of nodes, so a line goes that far out of its way to save one, and no further. The short lines are led first, as they have the least room to give way; then each line is led once more, now that all the others are there.
+
 ### Trunks and shared arrowheads
 
 Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. Here the two sign-ins run on one trunk, and end in one arrowhead:
@@ -395,7 +397,7 @@ step "Sign in" {
 }
 ```
 
-*Figure: Web and Mobile app side by side in the Clients zone; their lines to Sign-in leave downwards and join one trunk, which ends in one arrowhead; Front door is reached straight from Mobile app, and over the top from Web*
+*Figure: Web above Mobile app in the Clients zone, the Edge zone below it; their lines to Sign-in leave to the right and join one trunk, which ends in one arrowhead; Front door is reached straight down from Mobile app, and round the left from Web*
 
 A line that runs straight from one such end to another belongs to the trunk at each of them. Lines never share a track where that would read as a connection that is not written.
 
@@ -409,7 +411,7 @@ Two lines of one style that cannot share a track, and still run close side by si
 
 ### Crossing gaps
 
-Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. In the picture of the two availability zones [above](#zones-that-are-alike-group-b-like-a), the dotted line to the standby is cut where the charge of Zone C runs down across it. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
+Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. In the picture of the two availability zones [drawn without `like`](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/zones-apart.svg), the dotted line to the standby is cut where the charge of Zone C runs down across it. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
 
 ### Loops of a group, and labels
 

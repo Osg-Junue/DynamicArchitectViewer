@@ -131,31 +131,25 @@ step "S" {
 
   it('start from more than one picture, as the best before them need not be the best after', () => {
     const diagram = flowOf(`
-node users
-group cloud {
-  node dns
-  node waf
-  node cdn
-  group region {
-    node bucket
-    node api
-    node fn
-    node table
-    node auth
-    node logs
-  }
+group front {
+  node api
+  node admin
+}
+group core {
+  node files
+  node accounts
+  node metrics
+  node orders
 }
 step "S" {
-  animate users ..> dns
-  animate users --> waf
-  animate waf --> cdn
-  animate cdn --> bucket
-  animate users ..> auth
-  animate cdn --> api
-  animate api ..> auth
-  animate api --> fn
-  animate fn <-> table
-  static fn ..> logs
+  static api --> files
+  static api --> accounts
+  animate api --> metrics
+  animate api --> orders
+  static admin <-> files
+  animate admin <-> accounts
+  static admin --> metrics
+  static orders --> accounts
 }
 `);
     const asks = (effort: number): number =>
@@ -819,10 +813,12 @@ describe('comparing two pictures', () => {
     railLen: number,
     over = 1,
     flowTurns = 0,
+    zonesPassed = 0,
   ): Drawn => ({
     lines: {
       crossings,
       sharedCrossings: 0,
+      zonesPassed,
       railBends: bends,
       railLen,
       railLeft: 0,
@@ -833,10 +829,30 @@ describe('comparing two pictures', () => {
     over,
   });
 
+  it('counts a zone that a line runs through with neither of its ends in it', () => {
+    // a tall zone between a and b: the way round it is longer than a line goes to keep out of it
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    const passed = (line: string): number => {
+      const { document, flow } = flowOf(
+        `node a\ngroup mid {\n  node m\n}\nnode b\nstep "S" {\n  ${line}\n}`,
+      );
+      const layout: Layout = {
+        nodes: { a: at(0, 600), m: at(340, 1000), b: at(680, 600) },
+        groups: { mid: { x: 300, y: 0, width: 256, height: 1300 } },
+      };
+      return measureRoutedRails(document, layout, flow).zonesPassed;
+    };
+    expect(passed('animate a --> b')).toBe(1);
+    expect(passed('animate a --> m')).toBe(0);
+    expect(passed('animate m --> b')).toBe(0);
+  });
+
   it('adds up what a whole picture asks of its reader', () => {
     // a crossing is worth four bends, or ten node pitches of line
     expect(readingCost(pic(5, 13, 100))).toBeLessThan(readingCost(pic(6, 10, 100)));
     expect(readingCost(pic(5, 14, 100))).toBe(readingCost(pic(6, 10, 100)));
+    // as much as a line through a zone it has nothing to do with
+    expect(readingCost(pic(5, 10, 100, 1, 0, 1))).toBe(readingCost(pic(6, 10, 100)));
     expect(readingCost(pic(5, 10, 111))).toBeGreaterThan(readingCost(pic(6, 10, 100)));
     // a picture a tenth over the screen asks for a little more than half a crossing
     expect(readingCost(pic(5, 10, 100, 1.1))).toBeCloseTo(readingCost(pic(5, 10, 100)) + 0.6);

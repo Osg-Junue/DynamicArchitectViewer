@@ -5,58 +5,44 @@ import {
   type Grid,
   headingOf,
   type Lane,
+  occupy,
   pathCrossesAt,
   stationCenter,
   UNDER_BADGE,
+  unoccupy,
 } from './routeGrid';
 
-/** What the 1st, 2nd, and 3rd+ turns cost, as a length. */
-const BEND_COSTS = [40, 52, 115] as const;
-const BEND_REM = new Int32Array([
-  0,
-  0,
-  0,
-  0,
-  BEND_COSTS[0],
-  BEND_COSTS[1],
-  BEND_COSTS[2],
-  BEND_COSTS[2],
-  BEND_COSTS[0] + BEND_COSTS[1],
-  BEND_COSTS[1] + BEND_COSTS[2],
-  BEND_COSTS[2] * 2,
-  BEND_COSTS[2] * 2,
-]);
+/**
+ * What a turn costs, as a length. It and `CROSS` are weighed against length much as the reader weighs
+ * them (`readingCost` in `layout/flow/judge.ts`), only with length counting more: a rail may go a
+ * little out of its way for a crossing less, not around the whole diagram.
+ */
+const BEND = 300;
 /** A length inside a zone the link has nothing to do with counts this many times. */
-const THROUGH = 4;
+const THROUGH = 3;
 /** Progressive cost for crowding multiple rails onto the same side of a node. */
 const PORT_CROWD_COSTS = [0, 0, 0, 0, 0, 80, 150] as const;
 /** Mild cost for mixing incoming and outgoing rails on an already busy side of a node. */
 const PORT_MIX_COST = 6;
 /**
- * Default length multiplier during initial/crossing search (`1.0` keeps Pass 0/1/2 heuristic
- * exact and avoids trading bends/crossings for trunks before all siblings exist; Pass 2
- * consolidation passes `< 1` under strict zero-regression turn/crossing gates).
+ * A length beside a sibling whose trunk the link can join counts this many times: links of one node
+ * are drawn as one line as far as they go the same way.
  */
-const DEFAULT_TRUNK_MULT = 1.0;
+const ON_TRUNK = 0.75;
 /** What crossing another unrelated route costs, as a length. */
-const CROSS = 160;
+const CROSS = 480;
+/**
+ * What going in or out of a zone the link has nothing to do with costs: a zone that a rail runs
+ * through counts as a crossing to the reader (`readingCost`), however short the way through it is.
+ */
+const BORDER = CROSS / 2;
 /**
  * Turning at a crossing where an unrelated rail turns, the two corners not one inside the other,
  * costs this many crossings: the drawing would read as a crossing, or as one rail running on.
  */
 const CLASH = 1;
-/**
- * What crossing a route that shares one station with the link costs in Pass 0, as a share of
- * `CROSS`. Kept low (`0.25`) during initial skeleton routing so rails do not take 3-turn
- * winding detours before siblings are placed; Pass 1/2 and Layer 2 raise this via
- * `REROUTE_SHARED_CROSS` under explicit turn/winding bounds.
- */
-export const SHARED_STATION_CROSS = 0.25;
-/**
- * Elevated shared-station crossing share used during bounded reroute / trunk consolidation
- * (`0.75 * 160 = 120px`, beating 1st/2nd bends `40`/`52px` and `0 -> 2` bends `92px`).
- */
-export const REROUTE_SHARED_CROSS = 0.75;
+/** What crossing a route that shares one station with the link costs, as a share of `CROSS`. */
+const SHARED_CROSS = 0.5;
 /** What leaving a node downwards costs: that route starts below the node's labels, away from its station. */
 const OWN_LABELS = 30;
 /** Extra cost to use the top port of a node whose self-loop sits at its upper right. */
@@ -246,38 +232,52 @@ function lowerBound(values: readonly number[], value: number): number {
   return lo;
 }
 
+/** The crossings of the way that led to a state. */
+function wayTo(state: number): number[] {
+  const path: number[] = [];
+  for (let s = state; s !== -1; s = poolCameFrom[s] as number) path.push(s >> 2);
+  return path.reverse();
+}
+
 /** For a crossing where a node's links may start or end: what each heading costs there. */
 type Doors = Map<number, Float64Array>;
 
-/** Optional per-edge trunk-compatibility metadata passed into `RouteSearch`. */
-export interface RouteEdgeMeta {
-  readonly style?: 'solid' | 'dashed';
-  readonly bothWays?: boolean;
-  readonly bundleFrom?: HubRole;
-  readonly bundleTo?: HubRole;
+/** What a search, and the cost of a way that is there already, both need to know of a link. */
+interface Prepared {
+  run: number;
+  starts: Doors;
+  goals: Doors;
+  startX: number;
+  startY: number;
+  goal: { x: number; y: number };
+  goalX: number;
+  goalY: number;
 }
 
+const styleCode = (s: RouteEdge['style']): number => (s === 'solid' ? 1 : s === 'dashed' ? 2 : 0);
 const roleCode = (r: HubRole): number => (r === 'in' ? 2 : r === 'out' ? 1 : 0);
 
 /**
- * Finds the cheapest way over the grid for one link at a time (A*). A state is a crossing,
- * the heading it was reached with, and the number of turns taken so far (capped at 3), numbered
- * `(crossing * 4 + heading) * 4 + turns`, so progressive bend costs stay exact.
+ * Finds the cheapest way over the grid for one link at a time (A*). A state is a crossing and the
+ * heading it was reached with, numbered `crossing * 4 + heading`.
  */
 export class RouteSearch {
   readonly #grid: Grid;
   readonly #nodes: readonly RouteNode[];
-  readonly #edgeEnds: ReadonlyArray<readonly [number, number]>;
+  readonly #edges: readonly RouteEdge[];
   readonly #edgeStyle: Uint8Array;
   readonly #edgeFromRole: Uint8Array;
   readonly #edgeToRole: Uint8Array;
   #hasTrunkSibs = false;
-  #trunkMult = DEFAULT_TRUNK_MULT;
-  #sharedCrossShare = SHARED_STATION_CROSS;
-  #searchBox: readonly [number, number, number, number] | undefined = undefined;
   readonly #adjEdges: number[][];
   readonly #edgePaths: Array<readonly number[] | undefined>;
   #run = 0;
+  /** What each link paid when it was last looked at (`find`). */
+  readonly #paid: Float64Array;
+  /** When each link last got another way, and when it was last looked at: by `#clock`, one for each way. */
+  readonly #ledAt: Int32Array;
+  readonly #lookedAt: Int32Array;
+  #clock = 0;
   readonly #friend: Uint8Array;
   readonly #sideUse: Uint8Array;
   readonly #sideInUse: Uint8Array;
@@ -286,57 +286,26 @@ export class RouteSearch {
   readonly #doorCache: Array<Doors | undefined>;
   readonly #doorSig: Float64Array;
 
-  /** Exact optimal cost of the path returned by the most recent `find`/`reroute` call. */
-  lastOptimalCost = Number.POSITIVE_INFINITY;
-
-  constructor(
-    grid: Grid,
-    nodes: readonly RouteNode[],
-    edgeEnds: ReadonlyArray<readonly [number, number]> = [],
-    zoneCount?: number,
-    edgeMeta?: readonly RouteEdgeMeta[],
-  ) {
-    const size = grid.W * grid.H;
-    const states = size * 16;
-    let zones = zoneCount ?? 0;
-    if (zoneCount === undefined) {
-      for (const lane of [grid.level, grid.upright]) {
-        const zArr = lane.zone;
-        for (let i = 0; i < zArr.length; i++) {
-          const z = zArr[i] as number;
-          if (z >= zones) zones = z + 1;
-        }
-      }
-    }
-    ensurePool(states, size, zones, grid.W, grid.H);
+  constructor(grid: Grid, nodes: readonly RouteNode[], zones: number, edges: readonly RouteEdge[]) {
+    const states = grid.W * grid.H * 4;
+    ensurePool(states, grid.W * grid.H, zones, grid.W, grid.H);
 
     this.#grid = grid;
     this.#nodes = nodes;
-    this.#edgeEnds = edgeEnds;
-    const edgeStyle = new Uint8Array(edgeEnds.length);
-    const edgeFromRole = new Uint8Array(edgeEnds.length);
-    const edgeToRole = new Uint8Array(edgeEnds.length);
-    if (edgeMeta) {
-      for (let i = 0; i < edgeEnds.length; i++) {
-        const m = edgeMeta[i];
-        if (!m) continue;
-        edgeStyle[i] = m.style === 'solid' ? 1 : m.style === 'dashed' ? 2 : 0;
-        edgeFromRole[i] = roleCode(edgeHubRole(m, false));
-        edgeToRole[i] = roleCode(edgeHubRole(m, true));
-      }
+    this.#edges = edges;
+    this.#edgeStyle = Uint8Array.from(edges, (e) => styleCode(e.style));
+    this.#edgeFromRole = Uint8Array.from(edges, (e) => roleCode(edgeHubRole(e, false)));
+    this.#edgeToRole = Uint8Array.from(edges, (e) => roleCode(edgeHubRole(e, true)));
+    this.#adjEdges = nodes.map(() => []);
+    for (const [i, e] of edges.entries()) {
+      this.#adjEdges[e.from]?.push(i);
+      if (e.to !== e.from) this.#adjEdges[e.to]?.push(i);
     }
-    this.#edgeStyle = edgeStyle;
-    this.#edgeFromRole = edgeFromRole;
-    this.#edgeToRole = edgeToRole;
-    const adjEdges: number[][] = Array.from({ length: nodes.length }, () => []);
-    for (let i = 0; i < edgeEnds.length; i++) {
-      const ends = edgeEnds[i] as readonly [number, number];
-      adjEdges[ends[0]]?.push(i);
-      if (ends[1] !== ends[0]) adjEdges[ends[1]]?.push(i);
-    }
-    this.#adjEdges = adjEdges;
-    this.#edgePaths = new Array(edgeEnds.length);
-    this.#friend = new Uint8Array(edgeEnds.length);
+    this.#edgePaths = new Array(edges.length);
+    this.#paid = new Float64Array(edges.length);
+    this.#ledAt = new Int32Array(edges.length);
+    this.#lookedAt = new Int32Array(edges.length);
+    this.#friend = new Uint8Array(edges.length);
     this.#sideUse = new Uint8Array(nodes.length * 4);
     this.#sideInUse = new Uint8Array(nodes.length * 4);
     this.#sideOutUse = new Uint8Array(nodes.length * 4);
@@ -344,8 +313,22 @@ export class RouteSearch {
     this.#doorSig = new Float64Array(nodes.length * 2).fill(-1);
   }
 
-  #adjustPorts(edge: RouteEdge, path: readonly number[], delta: 1 | -1, edgeIdx: number): void {
-    if (edgeIdx >= 0) this.#edgePaths[edgeIdx] = delta > 0 ? path : undefined;
+  /** Puts link `i` on the grid along `way`: it makes what it runs on dearer for the others. */
+  put(i: number, way: readonly number[]): void {
+    occupy(this.#grid, way, i);
+    this.#edgePaths[i] = way;
+    this.#countPorts(i, way, 1);
+  }
+
+  /** Takes link `i`, put along `way`, off the grid again. */
+  take(i: number, way: readonly number[]): void {
+    unoccupy(this.#grid, way, i);
+    this.#edgePaths[i] = undefined;
+    this.#countPorts(i, way, -1);
+  }
+
+  #countPorts(i: number, path: readonly number[], delta: 1 | -1): void {
+    const edge = this.#edges[i] as RouteEdge;
     if (path.length < 2) return;
     const W = this.#grid.W;
     const fromSlot = edge.from * 4 + headingOf(path[0] as number, path[1] as number, W);
@@ -360,14 +343,6 @@ export class RouteSearch {
     bump(this.#sideOutUse, fromSlot);
     bump(this.#sideUse, toSlot);
     bump(this.#sideInUse, toSlot);
-  }
-
-  recordPorts(edge: RouteEdge, path: readonly number[], edgeIdx = -1): void {
-    this.#adjustPorts(edge, path, 1, edgeIdx);
-  }
-
-  removePorts(edge: RouteEdge, path: readonly number[], edgeIdx = -1): void {
-    this.#adjustPorts(edge, path, -1, edgeIdx);
   }
 
   #portSig(k: number, incoming: boolean): number {
@@ -394,7 +369,6 @@ export class RouteSearch {
     if (!list) return 0;
     const friend = this.#friend;
     const edgePaths = this.#edgePaths;
-    const edgeEnds = this.#edgeEnds;
     const edgeFromRole = this.#edgeFromRole;
     const edgeToRole = this.#edgeToRole;
     const W = this.#grid.W;
@@ -404,11 +378,11 @@ export class RouteSearch {
       if ((friend[idx] as number) < 3) continue;
       const fp = edgePaths[idx];
       if (!fp || fp.length < 2) continue;
-      const ends = edgeEnds[idx] as readonly [number, number];
-      if (ends[0] === k && edgeFromRole[idx] === wantRole) {
+      const sibling = this.#edges[idx] as RouteEdge;
+      if (sibling.from === k && edgeFromRole[idx] === wantRole) {
         mask |= 1 << headingOf(fp[0] as number, fp[1] as number, W);
       }
-      if (ends[1] === k && edgeToRole[idx] === wantRole) {
+      if (sibling.to === k && edgeToRole[idx] === wantRole) {
         mask |=
           1 << ((headingOf(fp[fp.length - 2] as number, fp[fp.length - 1] as number, W) + 2) & 3);
       }
@@ -613,7 +587,7 @@ export class RouteSearch {
       if (!splitBoth && (nd === otherBack || nd === otherOn)) continue;
       if (back !== otherBack && back !== otherOn) {
         if (straightNd && otherOn === ((otherBack + 2) & 3)) {
-          count += shared !== 0 ? this.#sharedCrossShare : 1;
+          count += shared !== 0 ? SHARED_CROSS : 1;
           if (count > maxCount) return count;
         }
         continue;
@@ -629,7 +603,7 @@ export class RouteSearch {
       let walk = cameFrom[state] as number;
       let joinDiff = 9;
       while (walk !== -1) {
-        const wList = vertexRoutes[walk >> 4];
+        const wList = vertexRoutes[walk >> 2];
         let there = -1;
         if (wList) {
           for (let k = 0; k < wList.length; k++) {
@@ -641,7 +615,7 @@ export class RouteSearch {
           }
         }
         if (there < 0) break;
-        const into = (walk >> 2) & 3;
+        const into = walk & 3;
         const cameArm = (into + 2) & 3;
         const thereBack = (((there >> 2) & 3) + 2) & 3;
         const otherFrom = thereBack === forward ? there & 3 : thereBack;
@@ -655,7 +629,7 @@ export class RouteSearch {
         walk = cameFrom[walk] as number;
       }
       if (joinDiff !== 9) {
-        const w = shared !== 0 ? this.#sharedCrossShare : 1;
+        const w = shared !== 0 ? SHARED_CROSS : 1;
         if (splitBoth) {
           if (joinDiff >= 0) cL += w;
           if (joinDiff <= 0) cR += w;
@@ -698,19 +672,17 @@ export class RouteSearch {
     const run = nextGlobalRun();
     this.#run = run;
     const friend = this.#friend;
-    const edgeEnds = this.#edgeEnds;
+    const edges = this.#edges;
     const edgeStyle = this.#edgeStyle;
     const edgeFromRole = this.#edgeFromRole;
     const edgeToRole = this.#edgeToRole;
     const eFrom = edge.from;
     const eTo = edge.to;
-    const eStyle = edge.style === 'solid' ? 1 : edge.style === 'dashed' ? 2 : 0;
+    const eStyle = styleCode(edge.style);
     const eFromRole = roleCode(edgeHubRole(edge, false));
     const eToRole = roleCode(edgeHubRole(edge, true));
-    for (let idx = 0; idx < edgeEnds.length; idx++) {
-      const ends = edgeEnds[idx] as readonly [number, number];
-      const u = ends[0];
-      const v = ends[1];
+    for (let idx = 0; idx < edges.length; idx++) {
+      const { from: u, to: v } = edges[idx] as RouteEdge;
       if ((u === eFrom && v === eTo) || (u === eTo && v === eFrom)) friend[idx] = 2;
       else if (u === eFrom || u === eTo || v === eFrom || v === eTo) {
         const sFromRole = edgeFromRole[idx] as number;
@@ -743,11 +715,6 @@ export class RouteSearch {
     const thX = poolTrunkHasX;
     const thY = poolTrunkHasY;
     const edgePaths = this.#edgePaths;
-    const box = this.#searchBox;
-    const bx0 = box ? box[0] : 0;
-    const bx1 = box ? box[1] : W - 1;
-    const by0 = box ? box[2] : 0;
-    const by1 = box ? box[3] : this.#grid.H - 1;
     let hasTrunk = false;
     const markAdj = (list: readonly number[] | undefined) => {
       if (!list) return;
@@ -767,9 +734,7 @@ export class RouteSearch {
             fc0[stretch] = run;
             if (isTrunk) {
               tr0[stretch] = run;
-              const sx = pToX[stretch] as number;
-              const sy = pToY[stretch] as number;
-              if (sy >= by0 && sy <= by1 && sx >= bx0 && sx < bx1) thX[sx] = run;
+              thX[pToX[stretch] as number] = run;
             }
             const at = pToY[stretch] as number;
             if (at > 0 && nearRow[at - 1] === 1) fc0[stretch - W] = run;
@@ -778,9 +743,7 @@ export class RouteSearch {
             fc1[stretch] = run;
             if (isTrunk) {
               tr1[stretch] = run;
-              const sx = pToX[stretch] as number;
-              const sy = pToY[stretch] as number;
-              if (sx >= bx0 && sx <= bx1 && sy >= by0 && sy < by1) thY[sy] = run;
+              thY[pToY[stretch] as number] = run;
             }
             const at = pToX[stretch] as number;
             if (at > 0 && nearCol[at - 1] === 1) fc1[stretch - 1] = run;
@@ -795,17 +758,9 @@ export class RouteSearch {
     return run;
   }
 
-  #evalPathPrepared(
-    edge: RouteEdge,
-    path: readonly number[],
-    run: number,
-    starts: Doors,
-    goals: Doors,
-    startX: number,
-    startY: number,
-    goalX: number,
-    goalY: number,
-  ): number {
+  /** What the way `path` of `edge` costs, as the search counts it. */
+  #priceOf(edge: RouteEdge, path: readonly number[], ctx: Prepared): number {
+    const { run, starts, goals, startX, startY, goalX, goalY } = ctx;
     if (path.length < 2) return Number.POSITIVE_INFINITY;
     const grid = this.#grid;
     const { xs, ys, W, vertexUse, vertexRoutes } = grid;
@@ -822,7 +777,7 @@ export class RouteSearch {
     const homeMult = poolHomeMult;
     const friend = this.#friend;
     let d = d0;
-    let turns = 0;
+    let cameZone = -1;
     const lastIdx = path.length - 1;
     for (let k = 0; k < lastIdx; k++) {
       const p = path[k] as number;
@@ -853,8 +808,11 @@ export class RouteSearch {
       const alongBorder = lane.border[stretch] === 1 && !onEndpointCenterline;
       const trunkMult =
         this.#hasTrunkSibs && (level ? poolTrunkRun0 : poolTrunkRun1)[stretch] === run
-          ? this.#trunkMult
+          ? ON_TRUNK
           : 1;
+      const zone = lane.zone[stretch] as number;
+      if (k > 0 && zone !== cameZone) cost += this.#borderCost(cameZone, zone);
+      cameZone = zone;
       let step =
         length *
         zoneMult *
@@ -865,13 +823,11 @@ export class RouteSearch {
           ? 1 + this.#crowding(lane, level ? 0 : 1, stretch)
           : 1);
 
-      let nextTurns = turns;
       if (k > 0 && nd !== d) {
-        step += BEND_COSTS[Math.min(2, turns)] as number;
-        nextTurns = Math.min(3, turns + 1);
+        step += BEND;
         const x = xs[ix] as number;
         const y = ys[iy] as number;
-        // Deliberate difference from A*: #evalPathPrepared applies SHORT_END on any turn near an
+        // Deliberate difference from A*: `#priceOf` applies SHORT_END on any turn near an
         // endpoint, whereas A* leaves `endBox` empty for group borders (skipping `#endTurnExtra`).
         // Left unaligned on purpose: aligning moved rails on 5 of 745 test diagrams with no gain
         // and one slight regression (shared crossings 0 -> 1).
@@ -900,7 +856,7 @@ export class RouteSearch {
                 ? straightNd && otherOn === ((otherBack + 2) & 3)
                 : pathCrossesAt(vertexRoutes, other, path, k, W, d, nd);
             if (crossed) {
-              crossCnt += shared !== 0 ? this.#sharedCrossShare : 1;
+              crossCnt += shared !== 0 ? SHARED_CROSS : 1;
             }
           }
           step += CROSS * crossCnt;
@@ -912,12 +868,17 @@ export class RouteSearch {
       if (k === 0 && !startNode.groupBorder && nd === DOWN) step += OWN_LABELS;
       cost += step;
       d = nd;
-      turns = nextTurns;
     }
     return cost;
   }
 
-  #prepareEdgeContext(edge: RouteEdge) {
+  /** What going from zone `a` into zone `b` (-1: the canvas) costs the link being led. */
+  #borderCost(a: number, b: number): number {
+    const foreign = (poolHomeMult[a + 1] as number) > 1 || (poolHomeMult[b + 1] as number) > 1;
+    return foreign ? BORDER : 0;
+  }
+
+  #prepareEdgeContext(edge: RouteEdge): Prepared {
     const grid = this.#grid;
     const startNode = this.#nodes[edge.from] as RouteNode;
     const goalNode = this.#nodes[edge.to] as RouteNode;
@@ -934,92 +895,39 @@ export class RouteSearch {
   }
 
   /**
-   * Combined exact reroute check + search: shares `#prepareRun` and cached `#doors`, skips A*
-   * when Pass-1 monotone optimality holds, and bounds A* by `oldCost` otherwise.
-   * Returns `{ skipped: true }` when `oldPath` is provably still optimal without running A*.
+   * The cheapest way from the start of link `i` to its end, as the crossings it passes; undefined when
+   * there is none. The link itself must be off the grid (`take`).
+   *
+   * With `now`, the way it had, only a way that costs less. None is looked for where the link pays no
+   * more than when it was last looked at and no sibling whose trunk it could join has got another way
+   * since: there is hardly ever one, and looking in vain takes longest.
    */
-  reroute(
-    edge: RouteEdge,
-    oldPath: readonly number[],
-    lastOptCost: number,
-    canSkipMono: boolean,
-    outMask?: Uint32Array,
-    maskOff = 0,
-    tilesW = 0,
-    maskWords = 0,
-    useStrictCutoff = false,
-    trunkMult = DEFAULT_TRUNK_MULT,
-    maxTurns = 255,
-    searchBox?: readonly [number, number, number, number],
-    sharedCrossShare = SHARED_STATION_CROSS,
-  ): { skipped: true } | { skipped: false; path: number[] | undefined; oldCost: number } {
-    this.#trunkMult = trunkMult;
-    this.#sharedCrossShare = sharedCrossShare;
-    this.#searchBox = searchBox;
+  find(i: number, now?: readonly number[]): number[] | undefined {
+    const edge = this.#edges[i] as RouteEdge;
     const ctx = this.#prepareEdgeContext(edge);
-    const oldCost = this.#evalPathPrepared(
-      edge,
-      oldPath,
-      ctx.run,
-      ctx.starts,
-      ctx.goals,
-      ctx.startX,
-      ctx.startY,
-      ctx.goalX,
-      ctx.goalY,
-    );
-    if (canSkipMono && oldCost <= lastOptCost + 1e-9) return { skipped: true };
-    if (outMask && maskWords > 0) outMask.fill(0, maskOff, maskOff + maskWords);
-    const path = this.#findPrepared(
-      edge,
-      ctx.run,
-      ctx.starts,
-      ctx.goals,
-      ctx.startX,
-      ctx.startY,
-      ctx.goal,
-      ctx.goalX,
-      ctx.goalY,
-      useStrictCutoff ? oldCost - 1e-7 : Number.POSITIVE_INFINITY,
-      outMask,
-      maskOff,
-      tilesW,
-      maxTurns,
-      searchBox,
-    );
-    return { skipped: false, path, oldCost };
+    const pays = now ? this.#priceOf(edge, now, ctx) : Number.POSITIVE_INFINITY;
+    if (now && pays <= (this.#paid[i] as number) + 1e-6 && !this.#siblingMoved(i)) return undefined;
+    const end = this.#search(edge, ctx, pays - 1e-7);
+    this.#paid[i] = end < 0 ? pays : (poolBest[end] as number);
+    if (end >= 0) this.#ledAt[i] = ++this.#clock;
+    this.#lookedAt[i] = this.#clock;
+    return end < 0 ? undefined : wayTo(end);
   }
 
-  /** The crossings a route passes, from its start to its end; undefined when there is no way. */
-  find(
-    edge: RouteEdge,
-    outMask?: Uint32Array,
-    maskOff = 0,
-    tilesW = 0,
-    maskWords = 0,
-    trunkMult = DEFAULT_TRUNK_MULT,
-  ): number[] | undefined {
-    this.#trunkMult = trunkMult;
-    this.#sharedCrossShare = SHARED_STATION_CROSS;
-    this.#searchBox = undefined;
-    const ctx = this.#prepareEdgeContext(edge);
-    if (outMask && maskWords > 0) outMask.fill(0, maskOff, maskOff + maskWords);
-    return this.#findPrepared(
-      edge,
-      ctx.run,
-      ctx.starts,
-      ctx.goals,
-      ctx.startX,
-      ctx.startY,
-      ctx.goal,
-      ctx.goalX,
-      ctx.goalY,
-      Number.POSITIVE_INFINITY,
-      outMask,
-      maskOff,
-      tilesW,
-      255,
-      undefined,
+  /** What link `i`, off the grid, would pay for `way` beside the links on it. */
+  costOf(i: number, way: readonly number[]): number {
+    const edge = this.#edges[i] as RouteEdge;
+    return this.#priceOf(edge, way, this.#prepareEdgeContext(edge));
+  }
+
+  /** Whether a link whose trunk link `i` could join has got another way since `i` was looked at. */
+  #siblingMoved(i: number): boolean {
+    const { from, to } = this.#edges[i] as RouteEdge;
+    const since = this.#lookedAt[i] as number;
+    return [from, to].some((k) =>
+      this.#adjEdges[k]?.some(
+        (j) => (this.#friend[j] as number) >= 3 && (this.#ledAt[j] as number) > since,
+      ),
     );
   }
 
@@ -1044,8 +952,7 @@ export class RouteSearch {
 
     // Compute exact admissible 1D distances BEFORE scanning goal ports so off-center port
     // `minGoalExtra` uses the same weighted 1D metric (exact triangle inequality).
-    const hasTrunk = this.#hasTrunkSibs && this.#trunkMult < 1;
-    const tMult = this.#trunkMult;
+    const hasTrunk = this.#hasTrunkSibs;
     const thX = poolTrunkHasX;
     const thY = poolTrunkHasY;
     const fill1D = (
@@ -1071,14 +978,14 @@ export class RouteSearch {
         const next = i + 1 < len ? (coords[i + 1] as number) : loVal;
         const seg = Math.min(next, loVal) - cur;
         const base = i + 1 < iL ? (out[i + 1] as number) : 0;
-        out[i] = base + (hasArr[i] === run ? seg * tMult : seg);
+        out[i] = base + (hasArr[i] === run ? seg * ON_TRUNK : seg);
       }
       for (let i = Math.max(0, iR + 1); i < len; i++) {
         const cur = coords[i] as number;
         const prev = i > 0 ? (coords[i - 1] as number) : hiVal;
         const seg = cur - Math.max(prev, hiVal);
         const base = i - 1 > iR ? (out[i - 1] as number) : 0;
-        out[i] = base + (i > 0 && hasArr[i - 1] === run ? seg * tMult : seg);
+        out[i] = base + (i > 0 && hasArr[i - 1] === run ? seg * ON_TRUNK : seg);
       }
     };
     if (goalBorder) {
@@ -1154,11 +1061,6 @@ export class RouteSearch {
     goalIsBorder: boolean,
     openTag: number,
     cutoff: number,
-    maxTurns: number,
-    minIx: number,
-    maxIx: number,
-    minIy: number,
-    maxIy: number,
   ): number {
     const { pToX, pToY } = this.#grid;
     const best = poolBest;
@@ -1173,15 +1075,11 @@ export class RouteSearch {
     const minUpright = scMinUpright;
     const maxUpright = scMaxUpright;
     const minGoalExtra = scMinGoalExtra;
-    const b0 = BEND_COSTS[0];
-    const b1 = BEND_COSTS[1];
-    const limitTurns = maxTurns <= 3;
     let heapSize = 0;
 
     for (const [start, costs] of starts) {
       const sy = pToY[start] as number;
       const sx = pToX[start] as number;
-      if (sx < minIx || sx > maxIx || sy < minIy || sy > maxIy) continue;
       const baseDist = (hDistX[sx] as number) + (hDistY[sy] as number) + minGoalExtra;
       for (let d = 0; d < 4; d++) {
         const cost = costs[d] as number;
@@ -1212,13 +1110,11 @@ export class RouteSearch {
                     : minLevel <= sy
                       ? 1
                       : 2;
-          if (limitTurns && more > maxTurns) continue;
-          if (more === 1) h += b0;
-          else if (more === 2) h += b0 + b1;
+          h += more * BEND;
         }
         const f = cost + h;
         if (f > cutoff) continue;
-        const state = (start * 4 + d) * 4;
+        const state = start * 4 + d;
         best[state] = cost;
         cameFrom[state] = -1;
         stamp[state] = openTag;
@@ -1272,21 +1168,13 @@ export class RouteSearch {
         const otherBack = (((other >> 2) & 3) + 2) & 3;
         const otherOn = other & 3;
         if (nd !== otherBack && nd !== otherOn && otherOn === ((otherBack + 2) & 3)) {
-          crossCnt += shared !== 0 ? this.#sharedCrossShare : 1;
+          crossCnt += shared !== 0 ? SHARED_CROSS : 1;
         }
       }
     }
     poolStraightCrossRun[scKey] = run;
     poolStraightCrossVal[scKey] = crossCnt;
     return poolStraightCrossVal[scKey] as number;
-  }
-
-  #extractPath(state: number, cost: number): number[] {
-    const cameFrom = poolCameFrom;
-    const path: number[] = [];
-    for (let s = state; s !== -1; s = cameFrom[s] as number) path.push(s >> 4);
-    this.lastOptimalCost = cost;
-    return path.reverse();
   }
 
   #endTurnExtra(
@@ -1324,23 +1212,9 @@ export class RouteSearch {
     return count;
   }
 
-  #findPrepared(
-    edge: RouteEdge,
-    run: number,
-    starts: Doors,
-    goals: Doors,
-    startX: number,
-    startY: number,
-    goal: { x: number; y: number },
-    goalX: number,
-    goalY: number,
-    maxCost: number,
-    outMask: Uint32Array | undefined,
-    maskOff: number,
-    tilesW: number,
-    maxTurns = 255,
-    searchBox?: readonly [number, number, number, number],
-  ): number[] | undefined {
+  /** The state that ends the cheapest way for `edge` that costs no more than `maxCost`; -1 for none. */
+  #search(edge: RouteEdge, ctx: Prepared, maxCost: number): number {
+    const { run, starts, goals, startX, startY, goal, goalX, goalY } = ctx;
     const grid = this.#grid;
     const { W, vertexUse, pToX, pToY } = grid;
     const startNode = this.#nodes[edge.from] as RouteNode;
@@ -1366,7 +1240,6 @@ export class RouteSearch {
     const minUpright = scMinUpright;
     const maxUpright = scMaxUpright;
     const minGoalExtra = scMinGoalExtra;
-    const bendRem0 = BEND_REM;
     let cutoff = maxCost;
 
     const lvlBlock = grid.level.block;
@@ -1379,8 +1252,7 @@ export class RouteSearch {
     const upPlain = grid.upright.plainBase;
     const upFull = grid.upright.fullBase;
     const upNearUse = grid.upright.nearUse;
-    const hasTrunk = this.#hasTrunkSibs && this.#trunkMult < 1;
-    const tMult = this.#trunkMult;
+    const hasTrunk = this.#hasTrunkSibs;
 
     const cStartY = startNode.mountedAxis !== 'y' ? startY : -1;
     const cGoalY = goalNode.mountedAxis !== 'y' ? goalY : -1;
@@ -1388,25 +1260,10 @@ export class RouteSearch {
     const cGoalX = goalNode.mountedAxis !== 'x' ? goalX : -1;
     const eFrom = edge.from;
     const eTo = edge.to;
-    const minIx = searchBox ? searchBox[0] : 0;
-    const maxIx = searchBox ? searchBox[1] : W - 1;
-    const minIy = searchBox ? searchBox[2] : 0;
-    const maxIy = searchBox ? searchBox[3] : grid.H - 1;
-    const limitTurns = maxTurns <= 3;
+    const maxIx = W - 1;
+    const maxIy = grid.H - 1;
 
-    let heapSize = this.#seedStarts(
-      starts,
-      goalX,
-      goalY,
-      goalIsBorder,
-      startOpenTag,
-      cutoff,
-      maxTurns,
-      minIx,
-      maxIx,
-      minIy,
-      maxIy,
-    );
+    let heapSize = this.#seedStarts(starts, goalX, goalY, goalIsBorder, startOpenTag, cutoff);
     let heapCost = heapCostPool;
     let heapState = heapStatePool;
     let heapCap = heapCost.length;
@@ -1438,17 +1295,11 @@ export class RouteSearch {
       if ((st & 1) !== 0) continue;
       stamp[state] = st + 1;
 
-      const p = state >> 4;
+      const p = state >> 2;
       const iy = pToY[p] as number;
       const ix = pToX[p] as number;
-      if (outMask !== undefined) {
-        const ti = (iy >> 2) * tilesW + (ix >> 2);
-        const wi = maskOff + (ti >> 5);
-        outMask[wi] = (outMask[wi] as number) | (1 << (ti & 31));
-      }
 
-      const d = (state >> 2) & 3;
-      const turns = state & 3;
+      const d = state & 3;
       const cost = best[state] as number;
       const leaving = st === startOpenTag;
       if (
@@ -1457,10 +1308,14 @@ export class RouteSearch {
         goalRun[p] === run &&
         Number.isFinite(poolGoalCost[p * 4 + d] as number)
       ) {
-        return this.#extractPath(state, cost);
+        return state;
       }
 
       const revD = (d + 2) & 3;
+      const cameZone =
+        (d & 1) === 0
+          ? (lvlZone[d === RIGHT ? p - 1 : p] as number)
+          : (upZone[d === DOWN ? p - W : p] as number);
       const rowIsCenter = iy === cStartY || iy === cGoalY;
       const colIsCenter = ix === cStartX || ix === cGoalX;
       const vUse = !leaving ? (vertexUse[p] as number) : 0;
@@ -1485,7 +1340,7 @@ export class RouteSearch {
             q = p + 1;
             stretch = p;
           } else {
-            if (ix <= minIx) continue;
+            if (ix <= 0) continue;
             nx = ix - 1;
             q = p - 1;
             stretch = p - 1;
@@ -1503,7 +1358,7 @@ export class RouteSearch {
           step =
             ((rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number) *
             (homeMult[(lvlZone[stretch] as number) + 1] as number);
-          if (hasTrunk && poolTrunkRun0[stretch] === run) step *= tMult;
+          if (hasTrunk && poolTrunkRun0[stretch] === run) step *= ON_TRUNK;
         } else {
           if (nd === DOWN) {
             if (iy >= maxIy) continue;
@@ -1511,7 +1366,7 @@ export class RouteSearch {
             q = p + W;
             stretch = p;
           } else {
-            if (iy <= minIy) continue;
+            if (iy <= 0) continue;
             ny = iy - 1;
             q = p - W;
             stretch = p - W;
@@ -1529,16 +1384,14 @@ export class RouteSearch {
           step =
             ((colIsCenter ? upPlain[stretch] : upFull[stretch]) as number) *
             (homeMult[(upZone[stretch] as number) + 1] as number);
-          if (hasTrunk && poolTrunkRun1[stretch] === run) step *= tMult;
+          if (hasTrunk && poolTrunkRun1[stretch] === run) step *= ON_TRUNK;
         }
 
         let bendExtra = 0;
-        let nextTurns = turns;
+        const zone = (isUp === 0 ? lvlZone[stretch] : upZone[stretch]) as number;
+        if (zone !== cameZone && !leaving) bendExtra += this.#borderCost(cameZone, zone);
         if (nd !== d) {
-          if (limitTurns && turns >= maxTurns) continue;
-          // BEND_COSTS written out: change both together
-          bendExtra = turns === 0 ? 40 : turns === 1 ? 52 : 115;
-          nextTurns = limitTurns ? turns + 1 : turns < 2 ? turns + 1 : 2;
+          bendExtra += BEND;
           if (isNearEnd) bendExtra += this.#endTurnExtra(eFrom, eTo, ix, iy, revD, nd);
         }
         let endExtra = 0;
@@ -1554,33 +1407,12 @@ export class RouteSearch {
 
         let total = cost + (step + bendExtra + endExtra);
 
-        const next = (q << 4) | (nd << 2) | nextTurns;
-        let bestCap =
+        const next = (q << 2) | nd;
+        const bestCap =
           (stamp[next] as number) >= startOpenTag
             ? (best[next] as number)
             : Number.POSITIVE_INFINITY;
         if (bestCap <= total) continue;
-
-        if (nextTurns > 0) {
-          const f0 = next - nextTurns;
-          if ((stamp[f0] as number) >= openTag) {
-            const c0 = best[f0] as number;
-            if (c0 <= total) continue;
-            if (c0 < bestCap) bestCap = c0;
-          }
-          if (nextTurns >= 2) {
-            if ((stamp[f0 + 1] as number) >= openTag) {
-              const c1 = best[f0 + 1] as number;
-              if (c1 <= total) continue;
-              if (c1 < bestCap) bestCap = c1;
-            }
-            if (nextTurns === 3 && (stamp[f0 + 2] as number) >= openTag) {
-              const c2 = best[f0 + 2] as number;
-              if (c2 <= total) continue;
-              if (c2 < bestCap) bestCap = c2;
-            }
-          }
-        }
 
         let bendRem = 0;
         if (!goalIsBorder && !isGoalHit) {
@@ -1610,8 +1442,7 @@ export class RouteSearch {
                   : minLevel <= ny
                     ? 1
                     : 2;
-          if (limitTurns && nextTurns + more > maxTurns) continue;
-          bendRem = bendRem0[(more << 2) | nextTurns] as number;
+          bendRem = more * BEND;
         }
         const h = isGoalHit
           ? 0
@@ -1696,7 +1527,6 @@ export class RouteSearch {
       }
     }
 
-    this.lastOptimalCost = Number.POSITIVE_INFINITY;
-    return undefined;
+    return -1;
   }
 }

@@ -6,6 +6,8 @@ export interface RailMeasure {
   crossings: number;
   sharedCrossings: number;
   railBends: number;
+  /** How often a rail runs through a zone that neither of its ends is in. */
+  zonesPassed: number;
   railLen: number;
   railLeft: number;
   /**
