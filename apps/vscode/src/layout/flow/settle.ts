@@ -30,9 +30,9 @@ export interface Arrangement {
   stackCopies: boolean;
 }
 
-/** How often the picture the engine finished last breaks the rules that come before the lines. */
-export function rulesOf(eng: Engine): { unstacked: number; astray: number } {
-  return { unstacked: eng.unstacked() + eng.misdrawn, astray: eng.astray };
+/** How often the picture the engine finished last breaks the rules that come before the lines, and how many twins it draws unlike. */
+export function rulesOf(eng: Engine): { unstacked: number; astray: number; unlike: number } {
+  return { unstacked: eng.unstacked() + eng.misdrawn, astray: eng.astray, unlike: eng.unlike };
 }
 
 const hair = (cost: number): number => Math.round(cost * 1e6);
@@ -100,7 +100,8 @@ export function settle(
       const rules = rulesOf(eng);
       const broken = byRules(rules, stats);
       const text = JSON.stringify(layout);
-      if (broken <= 0 && !seen.has(text)) {
+      // Twins drawn the same stay so: a little less line is not worth two zones that look unlike.
+      if (broken <= 0 && rules.unlike <= (stats.unlike ?? 0) && !seen.has(text)) {
         seen.add(text);
         const over = sizeOf(layout, prm);
         const next = asksOf(eng.m, layout, over, prm);

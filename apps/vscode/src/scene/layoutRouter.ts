@@ -15,6 +15,20 @@ function headingBit(a: Point | undefined, b: Point | undefined): number {
   return a.y < b.y ? 4 : 8;
 }
 
+/** Whether a rail of level and upright pieces has one inside `r`. */
+function runsThrough(points: readonly Point[], r: Rect): boolean {
+  return points.some((a, i) => {
+    const b = points[i + 1];
+    return (
+      b !== undefined &&
+      Math.max(a.x, b.x) > r.x &&
+      Math.min(a.x, b.x) < r.x + r.width &&
+      Math.max(a.y, b.y) > r.y &&
+      Math.min(a.y, b.y) < r.y + r.height
+    );
+  });
+}
+
 /**
  * Evaluates a candidate whole-diagram layout using the real overview `RailRouter` directly
  * (avoiding `resolve.ts` / `calloutPlace.ts` overhead and side effects).
@@ -47,9 +61,11 @@ export function measureRoutedRails(
   }
 
   const groupById = new Map<string, { id: string; rect: Rect }>();
+  const parentOf = new Map(doc.nodes.map((n) => [n.id, n.parentId]));
   for (const g of doc.groups) {
     const rect = layout.groups[g.id];
     if (rect) groupById.set(g.id, { id: g.id, rect });
+    parentOf.set(g.id, g.parentId);
   }
 
   // Rails a worker routed ahead are those of the picture to be shown, not of one to be compared.
@@ -110,8 +126,19 @@ export function measureRoutedRails(
     }
   }
 
+  let zonesPassed = 0;
+  for (const { from, to, path } of edges) {
+    if (!('points' in path)) continue;
+    const own = new Set<string>();
+    for (const end of [from, to])
+      for (let id: string | undefined = end; id; id = parentOf.get(id)) own.add(id);
+    for (const { id, rect } of groupById.values())
+      if (!own.has(id) && runsThrough(path.points, rect)) zonesPassed++;
+  }
+
   return {
     ...measureRailsFromEdges(edges),
+    zonesPassed,
     ...(flow ? { flowAgainst, flowTurns } : {}),
   };
 }

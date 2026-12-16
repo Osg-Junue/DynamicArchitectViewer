@@ -39,7 +39,15 @@ function runFullSearch(
   const candidates: Layout[] = [];
   registerRailEvaluator((_doc, layout) => {
     candidates.push(layout);
-    return { crossings: 0, sharedCrossings: 0, railBends: 0, railLen: 0, railLeft: 0, y1: 0 };
+    return {
+      crossings: 0,
+      sharedCrossings: 0,
+      zonesPassed: 0,
+      railBends: 0,
+      railLen: 0,
+      railLeft: 0,
+      y1: 0,
+    };
   });
   try {
     const layout = computeFlowLayout(doc, {}, undefined, options);

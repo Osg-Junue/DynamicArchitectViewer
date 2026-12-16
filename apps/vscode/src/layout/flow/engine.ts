@@ -263,6 +263,8 @@ export class Engine {
    * stands one above the other out of one column. `flow2d.ts` counts it with `unstacked`.
    */
   misdrawn = 0;
+  /** How many pairs of twins (not written `like`) the last `finish` did not draw the same. */
+  unlike = 0;
   /**
    * How many lines of the flow the last `finish` drew against the rule of the arrows
    * (`FlowParams.ahead`): to the left or straight up, read on its rectangles.
@@ -4745,7 +4747,8 @@ export class Engine {
    * ties of `finish` were meant to make: a pair written `like` not drawn at one size, or with a
    * part of the copy elsewhere in it than its counterpart in the original; a pair that is to stand
    * one above the other and does, but not in one column (a pair out of order is `unstacked`). A
-   * group drawn with no size (rules that could not be solved) is drawn like no other.
+   * group drawn with no size (rules that could not be solved) is drawn like no other. Twins are
+   * under no such rule, and the pairs not drawn the same are counted apart (`unlike`).
    */
   private misdrawnAlike(
     left: Float64Array,
@@ -4759,9 +4762,10 @@ export class Engine {
     const h = (g: number): number => (bottom[g] as number) - (top[g] as number);
     const drawn = (g: number): boolean => w(g) >= 0.5 && h(g) >= 0.5;
     let broken = 0;
+    this.unlike = 0;
     for (const tp of m.twinPairs) {
       const { a, b } = tp;
-      if (!tp.written || !this.has(a) || !this.has(b)) continue;
+      if (!this.has(a) || !this.has(b)) continue;
       let same = drawn(a) && drawn(b) && near(w(a), w(b)) && near(h(a), h(b));
       const walk = (ga: number, gb: number): void => {
         const entry = (m.followers.get(ga) ?? []).find((f) => f.target === gb);
@@ -4786,7 +4790,9 @@ export class Engine {
         }
       };
       walk(a, b);
-      if (!same) broken++;
+      if (same) continue;
+      if (tp.written) broken++;
+      else this.unlike++;
     }
     for (const [a, b] of this.alike) {
       if (!this.has(a) || !this.has(b) || this.rel(a, b) !== ABOVE) continue;

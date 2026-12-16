@@ -34,6 +34,8 @@ export interface FlowLayoutStats {
   unstacked?: number;
   /** How many lines of work the picture draws to the left or straight up (`Engine.astray`). */
   astray?: number;
+  /** How many pairs of twins the picture does not draw the same (`Engine.unlike`). */
+  unlike?: number;
   /**
    * What was counted on the pictures, where the diagram was also laid out another way (`Tried`):
    * the first, then the others, each one drawn compared with the best before it.
@@ -83,15 +85,16 @@ export function byRules(a: FlowLayoutStats, b: FlowLayoutStats): number {
 const PER_SCREEN = 6;
 
 /**
- * What a whole picture asks of its reader, in crossings: a place where a bundle of lines is crossed
- * counts half; a bend, and a node where the flow turns, a quarter; each unit of length a tenth; and
- * each time the size of the screen six. Pictures are compared so because hardly ever is one of them
- * no worse in every respect.
+ * What a whole picture asks of its reader, in crossings: a line through a zone it has nothing to do
+ * with counts as one; a place where a bundle of lines is crossed half; a bend, and a node where the
+ * flow turns, a quarter; each unit of length a tenth; and each time the size of the screen six.
+ * Pictures are compared so because hardly ever is one of them no worse in every respect.
  */
 export function readingCost(d: Drawn): number {
-  const { crossings, sharedCrossings, railBends, railLen, flowTurns = 0 } = d.lines;
+  const { crossings, sharedCrossings, railBends, railLen, zonesPassed, flowTurns = 0 } = d.lines;
   return (
     crossings +
+    zonesPassed +
     0.5 * sharedCrossings +
     0.25 * (railBends + flowTurns) +
     0.1 * railLen +

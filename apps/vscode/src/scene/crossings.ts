@@ -22,7 +22,9 @@ function segmentsCross(a: Point, b: Point, c: Point, d: Point): boolean {
  * Measures drawn overview rail metrics (`crossings`, `sharedCrossings`, `railBends`, `railLen`,
  * `railLeft`, and `y1 = ln(crossings + 1) + ln(railBends + 1)`) from routed overview edges.
  */
-export function measureRailsFromEdges(edges: readonly RoutedEdgeLike[]): Omit<RailMeasure, 'pin'> {
+export function measureRailsFromEdges(
+  edges: readonly RoutedEdgeLike[],
+): Omit<RailMeasure, 'zonesPassed'> {
   const rails: Array<{
     from: string;
     to: string;

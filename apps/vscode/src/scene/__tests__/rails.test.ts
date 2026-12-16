@@ -330,12 +330,7 @@ describe('a line beside another', () => {
       if (x >= 200 && x <= 800) busy.push(row * grid.W + ix);
     });
     occupy(grid, busy, 3);
-    const search = new RouteSearch(
-      grid,
-      nodes,
-      edges.map((e) => [e.from, e.to] as const),
-    );
-    const path = search.find(edges[0] as RouteEdge) ?? [];
+    const path = new RouteSearch(grid, nodes, 0, edges).find(0) ?? [];
     const ys = new Set(path.map((p) => grid.ys[(p / grid.W) | 0]));
     expect([...ys]).toEqual([300]);
   });
@@ -347,70 +342,31 @@ describe('a line beside another', () => {
     //   upper: right along y = 100, then down into Node 2
     //   lower: down at x = 240, then right along y = 300 (sharing edge 1's trunk)
     const nodes = [node(240, 100), node(100, 300), node(900, 300)];
-    const edges = [edge('e0', 0, 2), edge('e1', 1, 2)];
-    const grid = buildGrid(nodes, [], [], edges);
-    const row300 = grid.yIndex.get(300) as number;
-    const trunkCells: number[] = [];
-    grid.xs.forEach((x, ix) => {
-      if (x >= 100 && x <= 900) trunkCells.push(row300 * grid.W + ix);
-    });
-    occupy(grid, trunkCells, 1);
-
-    const sameStyle = new RouteSearch(
-      grid,
-      nodes,
-      edges.map((e) => [e.from, e.to] as const),
-      undefined,
-      [
-        { style: 'dashed', bothWays: false },
-        { style: 'dashed', bothWays: false },
-      ],
-    );
-    sameStyle.recordPorts(edges[1] as RouteEdge, trunkCells, 1);
-    const merged =
-      sameStyle.find(
-        { ...(edges[0] as RouteEdge), style: 'dashed', bothWays: false },
-        undefined,
-        0,
-        0,
-        0,
-        0.62,
-      ) ?? [];
-    const mergedOn300 = merged.filter((p) => grid.ys[(p / grid.W) | 0] === 300).length;
-    expect(mergedOn300).toBeGreaterThanOrEqual(3);
-
-    const diffStyle = new RouteSearch(
-      grid,
-      nodes,
-      edges.map((e) => [e.from, e.to] as const),
-      undefined,
-      [
-        { style: 'solid', bothWays: false },
-        { style: 'dashed', bothWays: false },
-      ],
-    );
-    diffStyle.recordPorts(edges[1] as RouteEdge, trunkCells, 1);
-    const separate =
-      diffStyle.find(
-        { ...(edges[0] as RouteEdge), style: 'solid', bothWays: false },
-        undefined,
-        0,
-        0,
-        0,
-        0.62,
-      ) ?? [];
-    const separateOn100 = separate.filter((p) => grid.ys[(p / grid.W) | 0] === 100).length;
-    expect(separateOn100).toBeGreaterThanOrEqual(3);
+    /** On how many crossings of the row `y` edge 0 runs, where it is drawn in `style`. */
+    const runsOn = (y: number, style: 'solid' | 'dashed'): number => {
+      const edges: RouteEdge[] = [
+        { ...edge('e0', 0, 2), style },
+        { ...edge('e1', 1, 2), style: 'dashed' },
+      ];
+      const grid = buildGrid(nodes, [], [], edges);
+      const row = grid.yIndex.get(300) as number;
+      const trunk = grid.xs.flatMap((x, ix) => (x >= 100 && x <= 900 ? [row * grid.W + ix] : []));
+      const search = new RouteSearch(grid, nodes, 0, edges);
+      search.put(1, trunk);
+      return (search.find(0) ?? []).filter((p) => grid.ys[(p / grid.W) | 0] === y).length;
+    };
+    expect(runsOn(300, 'dashed')).toBeGreaterThanOrEqual(3);
+    expect(runsOn(100, 'solid')).toBeGreaterThanOrEqual(3);
   });
 
   it('penalizes splitting across an opposite-heading trunk sibling that routeSpread cannot merge', () => {
     // Edge 1 (`1 -> 2`, solid) travels RIGHT along y = 300 from x = 100 to hub 2 at x = 900.
     // On the exact same corridor y = 300:
     // - `eSame` (`0 <-> 2`, solid) enters from UP at x = 300, travels RIGHT to x = 700 (matching
-    //   `hubTravelDir`), and exits DOWN -> merges on one track, so raising `sharedCrossShare` adds 0.
+    //   `hubTravelDir`), and exits DOWN -> merges on one track, and crosses nothing.
     // - `eOpp` (`3 <-> 2`, solid) enters from UP at x = 700, travels LEFT to x = 300 (opposite
-    //   `hubTravelDir`), and exits DOWN -> `routeSpread` cannot merge them, so raising
-    //   `sharedCrossShare` from 0.25 to 0.75 adds exactly `0.5 * CROSS = 80`.
+    //   `hubTravelDir`), and exits DOWN -> `routeSpread` cannot merge them, so it crosses the trunk.
+    // `eOpp` is 400 units longer, and turns as often.
     const nodes = [node(300, 100), node(100, 300), node(900, 300), node(700, 100), node(100, 500)];
     const edges: RouteEdge[] = [
       { ...edge('eSame', 0, 2), style: 'solid', bothWays: true },
@@ -447,20 +403,8 @@ describe('a line beside another', () => {
       [x100, y300],
       [x900, y300],
     ]);
-    occupy(grid, e1Path, 1);
-
-    const search = new RouteSearch(
-      grid,
-      nodes,
-      edges.map((e) => [e.from, e.to] as const),
-      undefined,
-      [
-        { style: 'solid', bothWays: true },
-        { style: 'solid', bothWays: false },
-        { style: 'solid', bothWays: true },
-      ],
-    );
-    search.recordPorts(edges[1] as RouteEdge, e1Path, 1);
+    const search = new RouteSearch(grid, nodes, 0, edges);
+    search.put(1, e1Path);
 
     const sameDirPath = linePath([
       [x300, y100],
@@ -478,33 +422,11 @@ describe('a line beside another', () => {
       [x900, y500],
       [x900, y300],
     ]);
-    const evalCost = (e: RouteEdge, p: number[], share: number): number => {
-      const r = search.reroute(
-        e,
-        p,
-        0,
-        false,
-        undefined,
-        0,
-        0,
-        0,
-        false,
-        1.0,
-        255,
-        undefined,
-        share,
-      );
-      expect(r.skipped).toBe(false);
-      return r.skipped ? Number.NaN : r.oldCost;
-    };
-    const sameDelta =
-      evalCost(edges[0] as RouteEdge, sameDirPath, 0.75) -
-      evalCost(edges[0] as RouteEdge, sameDirPath, 0.25);
-    const oppDelta =
-      evalCost(edges[2] as RouteEdge, oppDirPath, 0.75) -
-      evalCost(edges[2] as RouteEdge, oppDirPath, 0.25);
-    expect(sameDelta).toBeCloseTo(0, 5);
-    expect(oppDelta).toBeCloseTo(80, 5);
+    const crossing = 240;
+    expect(search.costOf(2, oppDirPath) - search.costOf(0, sameDirPath)).toBeCloseTo(
+      400 + crossing,
+      5,
+    );
   });
 });
 
