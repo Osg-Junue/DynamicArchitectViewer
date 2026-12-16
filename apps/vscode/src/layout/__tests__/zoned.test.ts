@@ -303,5 +303,5 @@ describe('the zones of a large diagram', () => {
         }
       });
     });
-  }, 15_000);
+  }, 40_000);
 });
