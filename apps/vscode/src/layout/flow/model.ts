@@ -39,7 +39,17 @@ export interface Edge {
   reply: boolean;
 }
 
-export interface Model {
+/** What the names and labels of a diagram ask of its final coordinates. */
+export interface Names {
+  labels: string[];
+  minW: Float64Array;
+  /** How far the name of a group reaches from its left border. */
+  titleEnd: Float64Array;
+  /** The gap two neighbouring nodes need for the label of the static line between them. */
+  labelNeed: Map<number, number>;
+}
+
+export interface Model extends Names {
   n: number;
   ids: string[];
   isGroup: Uint8Array;
@@ -50,14 +60,10 @@ export interface Model {
   edges: Edge[];
   flowIdx: Float64Array;
   grank: Int32Array;
-  minW: Float64Array;
-  labels: string[];
   hasIcon: Uint8Array;
   loop: Float64Array;
   connected: Uint8Array;
   dag: number[][];
-  /** How far the name of a group reaches from its left border. */
-  titleEnd: Float64Array;
   /** For a box that leads others built the same way: each follower and which child goes where. */
   followers: Map<number, Follower[]>;
   isFollower: Uint8Array;
@@ -69,8 +75,6 @@ export interface Model {
   twinPairs: TwinPair[];
   /** 1 for an empty place kept in a group written `like` another that has a part this one lacks. */
   phantom: Uint8Array;
-  /** The gap two neighbouring nodes need for the label of the static line between them. */
-  labelNeed: Map<number, number>;
   /** 1 for a node written `mount: border` inside a group. */
   mounted: Uint8Array;
   /**

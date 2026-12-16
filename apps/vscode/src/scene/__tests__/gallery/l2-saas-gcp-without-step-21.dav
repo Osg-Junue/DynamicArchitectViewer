@@ -271,7 +271,7 @@ step "プランを変更する" {
 step "決済の結果を Webhook で受ける" {
   desc "Stripe が支払い結果を Webhook で返す。LB を通って業務 API に届き、契約を有効にする。"
   state tk_sql [badge: "ACTIVE", color: green]
-  animate stripe ..> glb : "invoice.paid" [icon: payment, desc: "Stripe からの Webhook。署名ヘッダーが付く"] {
+  animate glb <.. stripe : "invoice.paid" [icon: payment, desc: "Stripe からの Webhook。署名ヘッダーが付く"] {
     code json "Webhook" ```
       {
         "type": "invoice.paid",
@@ -346,10 +346,10 @@ step "ビルドしてイメージを登録する" {
 step "東京、大阪の順にロールアウトする" {
   desc "Cloud Deploy が東京の GKE に先にロールアウトし、問題がなければ大阪へ進める。各クラスタはイメージを取りに行く。"
   state cloud_deploy [badge: "v1.42.0"]
-  static cloud_deploy --> z_tk_gke : "ロールアウト"
-  static z_tk_gke ..> artifact_reg : "イメージ取得"
-  static cloud_deploy --> z_os_gke : "ロールアウト"
-  static z_os_gke ..> artifact_reg : "イメージ取得"
+  animate cloud_deploy --> z_tk_gke : "ロールアウト"
+  animate z_tk_gke <.> artifact_reg : "イメージ取得"
+  animate cloud_deploy --> z_os_gke : "ロールアウト"
+  animate z_os_gke <.> artifact_reg : "イメージ取得"
 }
 
 // ---- 補足: シナリオに入らない接続
@@ -386,8 +386,6 @@ step "基幹システムが席数を変える（大阪）" {
   animate os_billing --> stripe : "POST /v1/subscription_items" [icon: payment, desc: "席数に合わせて請求の数量を変える"]
   animate os_billing --> tk_sql : "UPDATE contracts（東京へ）" [desc: "管理 DB の書き込みは常に東京のプライマリへ送る"]
 }
-
-
 
 step "基幹システムが書き出しを取りに来る" {
   desc "基幹システムは API で書き出しを依頼し、完了後に署名付き URL でファイルを取る。"

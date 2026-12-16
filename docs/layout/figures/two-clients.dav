@@ -9,14 +9,18 @@ group clients "Clients" {
 group edge "Edge" {
   node door "Front door" [icon: cdn]
   node signin "Sign-in" [icon: auth]
+  node shop "Shop" [icon: api]
+  node users "Users" [icon: database]
 }
 
 step "Open" {
   animate web --> door : "Load page"
   animate app --> door : "Load data" [parallel: true]
+  animate door --> shop : "Forward"
 }
 
 step "Sign in" {
   animate web --> signin : "Sign in"
   animate app --> signin : "Sign in" [parallel: true]
+  animate signin --> users : "Look up"
 }

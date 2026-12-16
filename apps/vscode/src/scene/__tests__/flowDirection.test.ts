@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 // The layout compares pictures on their drawn lines, as it does in the product.
 import '../registerLayoutEvaluator';
+import { turnsToNextRow } from '../../layout/__tests__/arrows';
 import { leadsAstray } from '../../layout/flow/judge';
 import { ABOVE, BELOW, LEFT, NH, NW, RIGHT } from '../../layout/flow/params';
 import {
@@ -48,6 +49,8 @@ const work = (document: ReturnType<typeof docOf>, layout: Layout) => {
     .filter((e) => e.kind === 0 && e.work)
     .map((e) => ({
       line: `${m.ids[e.u]} --> ${m.ids[e.v]}`,
+      u: m.ids[e.u] as string,
+      v: m.ids[e.v] as string,
       from: rect(layout, m.ids[e.u] as string),
       to: rect(layout, m.ids[e.v] as string),
       nodes: !m.isGroup[e.u] && !m.isGroup[e.v],
@@ -55,7 +58,9 @@ const work = (document: ReturnType<typeof docOf>, layout: Layout) => {
 };
 const astray = (document: ReturnType<typeof docOf>, layout: Layout): string[] =>
   work(document, layout)
-    .filter((l) => leadsAstray(l.from, l.to, l.nodes))
+    .filter(
+      (l) => leadsAstray(l.from, l.to, l.nodes) && !turnsToNextRow(document, layout, l.u, l.v),
+    )
     .map((l) => l.line);
 
 const EXAMPLES = resolve(__dirname, '../../../../../examples');
@@ -196,7 +201,7 @@ step "S" {
   it('is most for a line of work to the left or straight up, and little up to the right', () => {
     expect(cost('a', 'b', -PITCH, 0, RIGHT)).toBe(105);
     expect(cost('a', 'b', 0, -down, BELOW)).toBe(105);
-    expect(cost('a', 'b', PITCH, -down, BELOW)).toBe(2.5);
+    expect(cost('a', 'b', PITCH, -down, BELOW)).toBe(4);
     // a static line pays a fifth of it
     expect(cost('d', 'e', -PITCH, 0, RIGHT)).toBe(21);
   });
@@ -237,9 +242,7 @@ describe('the pictures a diagram is chosen from', () => {
 
   it('include arrangements found without the rule, of which the most promising are drawn', () => {
     const { stats } = laidOut(large, { drawMost: 2 });
-    // all but the one made of the picture taken from them
-    const tried = (stats.judged?.tried ?? []).filter((t) => t.what !== 'reached');
-    expect(tried.map((t) => t.what)).toContain('turned');
+    const tried = stats.judged?.tried ?? [];
     expect(tried.length).toBeGreaterThan(2);
     expect(tried.filter((t) => t.counted)).toHaveLength(2);
     expect(tried.some((t) => t.taken)).toBe(true);

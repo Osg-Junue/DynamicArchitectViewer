@@ -55,9 +55,9 @@ group aws_org "AWS Organization" [color: orange] {
     node risk_api "Risk Scoring API" [icon: api, sub: "Amazon EKS"]
     node flink "Flink Stream" [icon: logic, sub: "Apache Flink"]
     node sagemaker "SageMaker Fraud ML" [icon: ai, sub: "Real-Time Model"]
-    node feature_db "Feature Store" [icon: database, sub: "DynamoDB"]
     node redshift "Risk DWH" [icon: warehouse, sub: "Amazon Redshift"]
   }
+  node feature_db "Feature Store" [icon: database, sub: "DynamoDB"]
 
   group sec_acct "Security & Compliance Account" [color: red] {
     node kms "AWS KMS" [icon: key, sub: "HSM Keys"]
@@ -87,15 +87,18 @@ step "Cross-VPC fraud scoring via Transit Gateway" {
   animate eks_pay_a <-> secrets : "Get API Key" [parallel: true, desc: "Fetches acquirer signing credentials"]
   animate eks_pay_a --> tgw_pay : "Risk Check A" [desc: "Sends private east-west fraud RPC from AZ-a"]
   animate eks_pay_b --> tgw_pay : "Risk Check B" [parallel: true, desc: "Sends private east-west fraud RPC from AZ-b"]
-  animate tgw_pay <-> tgw : "TGW Mesh" [desc: "Transit Gateway routes between Payment and Fraud VPCs"]
-  animate tgw <-> tgw_fraud : "Forward Risk" [desc: "Delivers scoring request to Fraud VPC attachment"]
-  animate tgw_fraud <-> risk_api : "Score TX" [desc: "Invokes Risk Scoring API on EKS"]
+  animate tgw_pay --> tgw : "TGW Mesh" [desc: "Transit Gateway routes between Payment and Fraud VPCs"]
+  animate tgw --> tgw_fraud : "Forward Risk" [desc: "Delivers scoring request to Fraud VPC attachment"]
+  animate tgw_fraud --> risk_api : "Score TX" [desc: "Invokes Risk Scoring API on EKS"]
   animate risk_api <-> feature_db : "Load Features" [desc: "Reads real-time card velocity and device history"]
   animate risk_api <-> sagemaker : "Fraud ML" [icon: ai, parallel: true, desc: "Runs ensemble fraud model inference"] {
     code json "Risk Result" ```
       { "txId": "ent_904", "score": 0.02, "action": "ALLOW" }
     ```
   }
+  animate tgw_fraud <-- risk_api : "Score"
+  animate tgw <-- tgw_fraud : "Score"
+  animate tgw_pay <-- tgw : "Score"
   animate risk_api --> flink : "Emit Feature" [desc: "Streams scored event for rolling window updates"]
   animate flink --> feature_db : "Update Store" [desc: "Refreshes online feature table in DynamoDB"]
   animate flink --> redshift : "Archive Risk" [parallel: true, desc: "Loads risk analytics into Redshift DWH"]
@@ -122,6 +125,7 @@ step "Async settlement to on-premises mainframe and compliance audit" {
   animate msk --> eks_settle_a : "Consume A" [desc: "Dispatches settlement partition to AZ-a worker"]
   animate msk --> eks_settle_b : "Consume B" [parallel: true, desc: "Dispatches settlement partition to AZ-b worker"]
   animate eks_settle_a --> tgw_pay : "Clearing RPC" [desc: "Sends clearing payload toward hybrid network hub"]
+  animate tgw_pay --> tgw : "Clearing RPC"
   animate tgw <-> dxgw : "Route On-Prem" [desc: "Forwards clearing traffic to Direct Connect Gateway"]
   animate dxgw <-> dx_router : "Direct Connect" [desc: "Crosses dedicated redundant 10Gbps DX circuit"]
   animate dx_router <-> core_ledger : "Post Core" [desc: "Commits final settlement to on-premises mainframe"]

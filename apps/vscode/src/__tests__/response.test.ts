@@ -6,6 +6,7 @@ import { format, parse } from '../dsl';
 import { computeLayout } from '../layout';
 import { flowLines, loopClosers } from '../layout/flow2d';
 import { runOutline } from '../skill/outline';
+import { reviewDetail } from '../skill/review';
 
 /** The response arrows: `a <-- b` and `a <.. b`, a message that b sends back to a. */
 
@@ -108,6 +109,21 @@ describe('the layout of a response', () => {
       'node a\nnode b\nstep "S" {\n  animate a <-- b : "Answer"\n}\nstep "T" {\n  animate a --> b\n}\n',
     );
     expect(x('a')).toBeLessThan(x('b'));
+  });
+});
+
+describe('the hints on a response', () => {
+  it('name it the way it is written', () => {
+    const label = 'A label that is far too long to stand beside a static line of the diagram';
+    const hints = reviewDetail(
+      parse(`node a\nnode b\nstep "S" {\n  static a <.. b : "${label}"\n  animate a <-- b\n}\n`)
+        .document,
+    ).map((h) => h.message);
+    expect(hints).toContainEqual(expect.stringContaining('animate a <-- b has no label'));
+    expect(hints).toContainEqual(expect.stringContaining('animate a <-- b has no desc'));
+    expect(hints).toContainEqual(
+      expect.stringContaining('the label of static a <.. b is too long'),
+    );
   });
 });
 

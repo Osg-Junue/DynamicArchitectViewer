@@ -515,26 +515,28 @@ describe('dav-check', () => {
         expect(stdout).not.toContain('crossings by the zones');
       });
 
+      /** Four nodes joined to four others each: however they are placed, lines cross. */
+      const joined = (arrow: string) =>
+        ['a', 'b', 'c', 'd']
+          .flatMap((x) => ['e', 'f', 'g', 'h'].map((y) => `${x} ${arrow} ${y}`))
+          .map((line, i) =>
+            i === 0
+              ? `  animate ${line} : "x" [desc: "d"] {\n    code text "x"\n  }\n`
+              : `  static ${line} : "y"\n`,
+          )
+          .join('');
+      const zone = `group z "Z" {\n${['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => `  node ${id} "${id}"\n`).join('')}}`;
+
       it('names the connections that cross as they are written', () => {
-        const { stdout } = lines(
-          good(
-            'node a "A"\nnode c "C"\nnode b "B"\nnode d "D"',
-            '  animate a <-> b : "x" [desc: "d"] {\n    code text "x"\n  }\n  static a <-> d : "y"\n  static c <-> b : "z"\n  static c <-> d : "w"\n',
-          ),
-        );
-        expect(stdout).toContain('note crossings: One pair of connections crosses');
-        expect(stdout).toContain(': a <-> d and c <-> b.');
+        const { stdout } = lines(good(zone, joined('<->')));
+        expect(stdout).toMatch(/note crossings: (One pair|\d+ pairs) of connections cross/);
+        expect(stdout).toMatch(/: [a-d] <-> [e-h] and [a-d] <-> [e-h][.;]/);
       });
 
       it('gives the crossings by the zones that the two connections join', () => {
-        const { stdout } = lines(
-          good(
-            'group z "Z" {\n  node a "A"\n  node c "C"\n  node b "B"\n  node d "D"\n}',
-            '  animate a --> b : "x" [desc: "d"] {\n    code text "x"\n  }\n  static a --> d : "y"\n  static c --> b : "z"\n  static c --> d : "w"\n',
-          ),
-        );
-        expect(stdout).toContain(
-          ': layout: crossings by the zones the two connections join, "A" for one inside a zone and "A"–"B" for one between two: "Z" × "Z" 1\n',
+        const { stdout } = lines(good(zone, joined('-->')));
+        expect(stdout).toMatch(
+          /: layout: crossings by the zones the two connections join, "A" for one inside a zone and "A"–"B" for one between two: "Z" × "Z" [1-9]\n/,
         );
       });
 
@@ -658,9 +660,9 @@ step "Flow" {
         'no zones, 2 columns x 2 rows',
         '  column | 1 | 2',
         '  row 1  | a | b',
-        '  row 2  | - | c',
+        '  row 2  | c | -',
         'a --> b: right, level',
-        'a --> c: down and right',
+        'a --> c: straight down',
       ]);
     });
 

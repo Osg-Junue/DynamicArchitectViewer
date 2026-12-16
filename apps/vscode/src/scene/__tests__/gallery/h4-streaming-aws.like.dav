@@ -51,13 +51,13 @@ group aws "AWS Cloud" [color: yellow, icon: cloud] {
 
       group use1_data "Data tier" [border: dashed] {
         node use1_users_db "Accounts DB" [icon: database, sub: "Aurora PostgreSQL"]
-        node use1_ent "Entitlements" [icon: nosql, sub: "DynamoDB global table"]
         node use1_catalog_db "Catalogue DB" [icon: database, sub: "Aurora Global DB writer"]
-        node use1_recs_store "Recs Store" [icon: nosql, sub: "DynamoDB global table"]
-        node use1_keys "Content Keys" [icon: vault, sub: "DynamoDB global, KMS"]
         node use1_cache "Session Cache" [icon: cache, sub: "ElastiCache Redis"]
       }
     }
+    node use1_ent "Entitlements" [icon: nosql, sub: "DynamoDB global table"]
+    node use1_recs_store "Recs Store" [icon: nosql, sub: "DynamoDB global table"]
+    node use1_keys "Content Keys" [icon: vault, sub: "DynamoDB global, KMS"]
   }
 
   group euw1 like use1 "eu-west-1 (secondary)" [color: blue, icon: region] {
@@ -79,13 +79,13 @@ group aws "AWS Cloud" [color: yellow, icon: cloud] {
       }
 
       group euw1_data "Data tier" [border: dashed] {
-        node euw1_ent "Entitlements" [icon: nosql, sub: "Global table replica"]
         node euw1_catalog_db "Catalogue DB" [icon: database, sub: "Aurora Global DB reader"]
-        node euw1_recs_store "Recs Store" [icon: nosql, sub: "Global table replica"]
-        node euw1_keys "Content Keys" [icon: vault, sub: "Global table replica"]
         node euw1_cache "Session Cache" [icon: cache, sub: "ElastiCache Redis"]
       }
     }
+    node euw1_ent "Entitlements" [icon: nosql, sub: "Global table replica"]
+    node euw1_recs_store "Recs Store" [icon: nosql, sub: "Global table replica"]
+    node euw1_keys "Content Keys" [icon: vault, sub: "Global table replica"]
   }
 
   group data_ml "Data & ML Account" [color: teal, icon: account] {
@@ -168,7 +168,7 @@ step "Pay with Stripe" {
       &line_items[0][price]=price_standard_us
     ```
   }
-  animate stripe ..> use1_billing : "Webhook invoice.paid" [icon: payment, color: green, desc: "After the charge succeeds Stripe calls back; the signature is checked before anything changes"] {
+  animate use1_billing <.. stripe : "Webhook invoice.paid" [icon: payment, color: green, desc: "After the charge succeeds Stripe calls back; the signature is checked before anything changes"] {
     code json ```
       {
         "type": "invoice.paid",
@@ -226,7 +226,7 @@ step "Start playback" {
   animate use1_bff --> use1_playback : "startPlayback(ttl_4410)" [icon: file, desc: "The BFF asks for a play session for this title and device"]
   animate use1_playback <-> use1_ent : "GetItem entitlement" [desc: "STANDARD plan, 2 streams allowed, valid: playback may start"]
   animate use1_playback <-> use1_catalog : "Asset, rights window" [desc: "The asset ID and the rights window confirm the title can play in the US today"]
-  animate use1_playback --> use1_bff : "Session URL + token" [color: green, desc: "The answer goes back to the TV with a MediaTailor session URL and a signed playback token"] {
+  animate use1_bff <-- use1_playback : "Session URL + token" [color: green, desc: "The answer goes back to the TV with a MediaTailor session URL and a signed playback token"] {
     code json ```
       { "sessionId": "ps_9c03",
         "manifestUrl": "/v1/session/sn/ttl_4410.m3u8",
@@ -339,7 +339,7 @@ step "Transcode and encrypt" {
     ```
   }
   animate key_provider --> use1_keys : "Store content keys" [icon: key, desc: "Keys are stored encrypted under KMS for the licence servers"]
-  animate use1_keys <.> euw1_keys : "Replicate kid_6a1e" [color: teal, desc: "The global table copies the keys so eu-west-1 can issue licences"]
+  animate use1_keys ..> euw1_keys : "Replicate kid_6a1e" [color: teal, desc: "The global table copies the keys so eu-west-1 can issue licences"]
   animate transcode --> use1_origin : "Write CMAF renditions" [icon: file, desc: "Encrypted segments and manifests land in the origin bucket"]
   animate use1_origin ..> euw1_origin : "S3 replication" [icon: file, color: teal, desc: "Cross-region replication fills the failover origin"]
 }
@@ -403,7 +403,7 @@ step "New recommendations" {
                     "titles": ["ttl_4410", "ttl_3307"] } ] }
     ```
   }
-  animate use1_recs_store <.> euw1_recs_store : "Replicate recs" [color: teal, desc: "Both regions serve the same recommendations"]
+  animate use1_recs_store ..> euw1_recs_store : "Replicate recs" [color: teal, desc: "Both regions serve the same recommendations"]
 }
 
 // ---------- S6: release and observe ----------
@@ -423,8 +423,8 @@ step "Build a release" {
 
 step "Deploy to both regions" {
   desc "Argo CD syncs the Helm release to the EKS service tier in each region, us-east-1 first."
-  static argocd ..> use1_svc : "Deploy (Helm)"
-  static argocd ..> euw1_svc : "Deploy (Helm)"
+  animate argocd ..> use1_svc : "Deploy (Helm)"
+  animate argocd ..> euw1_svc : "Deploy (Helm)"
   state argocd [badge: "SYNCING"]
 }
 

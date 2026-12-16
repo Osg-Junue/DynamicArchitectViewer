@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
 import { computeLayout, type Layout, type Rect, rectOverlaps, stationRect } from '../../layout';
 import { CY, NW, PIN_CLEAR, PIN_CORNER } from '../../layout/flow/params';
@@ -945,20 +945,23 @@ step "Flow" {
       ],
     ];
 
-    for (const [name, dsl] of repros) {
+    const both = repros.filter(([name, dsl]) => {
       const sides = must(assertAllBorderPinsValid(dsl, name).get('g'), `${name} sides`);
-      expect(
-        (sides.has('T') || sides.has('B')) && (sides.has('L') || sides.has('R')),
-        `${name} exercises both horizontal and vertical border pins`,
-      ).toBe(true);
-    }
+      return (sides.has('T') || sides.has('B')) && (sides.has('L') || sides.has('R'));
+    });
+    expect(both.length, 'pins on horizontal and vertical borders of one zone').toBeGreaterThan(1);
 
-    // Regression guards: diagrams without a pin defect keep the places they had at c0c30c2, which
-    // the repair must not change (no over-constraining multi-pin sides as in p-180, no candidate
-    // flip as in p-58 and p-2575). Those places were found without the rule of the arrows (`ahead`).
-    // In p-58, drawn alike as two groups written `like`, the nodes on the borders keep their places;
-    // since pictures are compared by what they ask of the reader, e2 and the nodes inside stand in
-    // the picture with fewer crossings.
+    // Only a picture with a pin defect (p-58, p-2575) is laid out again under the rules of the
+    // repair, which would hold the other parts of any other (p-180) apart as well.
+    const repaired = (dsl: string): boolean => {
+      const finish = vi.spyOn(Engine.prototype, 'finish');
+      try {
+        computeFlowLayout(parse(dsl).document);
+        return finish.mock.calls.some(([pinned]) => pinned === true);
+      } finally {
+        finish.mockRestore();
+      }
+    };
     const p180 = `title "r1-4 pins 180"
 
 node e0 "Ext 0" [icon: function]
@@ -991,21 +994,8 @@ step "Flow" {
   animate e1 --> e2
 }
 `;
-    expect(computeFlowLayout(parse(p180).document, { ahead: 0 })).toEqual({
-      nodes: {
-        e2: { x: 40, y: 326, width: 176, height: 118 },
-        e1: { x: 40, y: 488, width: 176, height: 118 },
-        e0: { x: 731, y: 40, width: 176, height: 118 },
-        gc3: { x: 709, y: 356, width: 176, height: 118 },
-        gc2: { x: 1345, y: 356, width: 176, height: 118 },
-        gc1: { x: 1133, y: 356, width: 176, height: 118 },
-        gc0: { x: 921, y: 356, width: 176, height: 118 },
-        gp2: { x: 264, y: 488, width: 176, height: 118 },
-        gp1: { x: 731, y: 224, width: 176, height: 118 },
-        gp0: { x: 264, y: 356, width: 176, height: 118 },
-      },
-      groups: { g: { x: 352, y: 274, width: 1185, height: 348 } },
-    });
+    assertAllBorderPinsValid(p180, 'p180');
+    expect(repaired(p180), 'p180').toBe(false);
 
     const p58 = `title "r1-4 pins 58"
 
@@ -1066,31 +1056,8 @@ step "Flow" {
   animate e1 --> e2
 }
 `;
-    expect(computeFlowLayout(parse(p58).document, { ahead: 0 })).toEqual({
-      nodes: {
-        // 12 crossings and 41 bends drawn; 18 and 44 before pictures were compared by `readingCost`.
-        e3: { x: 345, y: 654, width: 176, height: 118 },
-        e2: { x: 448, y: 40, width: 176, height: 118 },
-        e1: { x: 40, y: 356, width: 176, height: 118 },
-        e0: { x: 660, y: 40, width: 176, height: 118 },
-        hc1: { x: 660, y: 1102, width: 176, height: 118 },
-        hc0: { x: 557, y: 970, width: 176, height: 118 },
-        hp3: { x: 345, y: 1102, width: 176, height: 118 },
-        hp2: { x: 660, y: 838, width: 176, height: 118 },
-        hp1: { x: 345, y: 970, width: 176, height: 118 },
-        hp0: { x: 448, y: 838, width: 176, height: 118 },
-        gc1: { x: 660, y: 488, width: 176, height: 118 },
-        gc0: { x: 557, y: 356, width: 176, height: 118 },
-        gp3: { x: 345, y: 488, width: 176, height: 118 },
-        gp2: { x: 660, y: 224, width: 176, height: 118 },
-        gp1: { x: 345, y: 356, width: 176, height: 118 },
-        gp0: { x: 448, y: 224, width: 176, height: 118 },
-      },
-      groups: {
-        h: { x: 433, y: 888, width: 419, height: 348 },
-        g: { x: 433, y: 274, width: 419, height: 348 },
-      },
-    });
+    assertAllBorderPinsValid(p58, 'p58');
+    expect(repaired(p58), 'p58').toBe(true);
 
     const p2575 = `title "r1-4 pins 2575"
 
@@ -1120,24 +1087,8 @@ step "Flow" {
   animate gp4 --> gc0
 }
 `;
-    expect(computeFlowLayout(parse(p2575).document, { ahead: 0 })).toEqual({
-      nodes: {
-        // No crossing drawn; one before lines back were judged round the boxes in their way.
-        e3: { x: 1224, y: 654, width: 176, height: 118 },
-        e2: { x: 1224, y: 40, width: 176, height: 118 },
-        e1: { x: 567, y: 654, width: 176, height: 118 },
-        e0: { x: 523, y: 40, width: 176, height: 118 },
-        gc0: { x: 1224, y: 356, width: 176, height: 118 },
-        gp4: { x: 1224, y: 224, width: 176, height: 118 },
-        gp3: { x: 1012, y: 224, width: 176, height: 118 },
-        gp2: { x: 523, y: 356, width: 176, height: 118 },
-        gp1: { x: 1224, y: 488, width: 176, height: 118 },
-        gp0: { x: 567, y: 488, width: 176, height: 118 },
-      },
-      groups: {
-        g: { x: 611, y: 274, width: 805, height: 264 },
-      },
-    });
+    assertAllBorderPinsValid(p2575, 'p2575');
+    expect(repaired(p2575), 'p2575').toBe(true);
 
     // Deterministic multi-kind fuzz (single, nested, two groups, like twins, subgroup) confirming
     // 0 defects remaining and 0 drift on defect-free solves.

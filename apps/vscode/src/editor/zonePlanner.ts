@@ -270,10 +270,7 @@ export class ZonePlanner {
   }
 
   #searchHere(job: Job): void {
-    // Discard any pending worker seed and any cached routing populated from one before running
-    // `planLayout` on this thread: seeded rails lack grid corners (`routesOnGrid`), so a later
-    // `polish` quick-routing pass could otherwise hit `lastFound` with no kept routes and diverge
-    // from a fresh layout search.
+    // Rails the worker sent ahead are for drawing the picture it sent, not for this search.
     seedRoutedAhead(undefined);
     adoptLayout(job.search.key, planLayout(job.search.doc));
     job.ready?.();

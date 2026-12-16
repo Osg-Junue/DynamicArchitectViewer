@@ -268,10 +268,11 @@ describe('the zones of a large diagram', () => {
     },
   );
 
-  it('moves no zone up, down or to the left for a static label, however long', () => {
+  it('moves no zone up or down for a static label, however long, and widens one at most', () => {
     // Zones were moved once more after a placement was applied, to put stations level again:
     // with the sizes the labels give, so that typing a label could shift a zone by tens of
-    // units. A label may only widen its zone, which pushes the zones beside it to the right.
+    // units. A label may only widen its zone, which pushes the zones beside it to the right, or
+    // takes the room to the left of it, and then its right side stays where it was.
     const [, dsl] = LARGE_DIAGRAMS.find(([file]) => file.startsWith('09-')) ?? ['', ''];
     const doc = parse(dsl).document;
     const before = computeLayout(doc);
@@ -294,9 +295,11 @@ describe('the zones of a large diagram', () => {
           const was = before.groups[zone] as Rect;
           const is = after.groups[zone] as Rect;
           expect(is.y, `${zone} for the label of ${st.from} to ${st.to}`).toBe(was.y);
-          expect(is.x, `${zone} for the label of ${st.from} to ${st.to}`).toBeGreaterThanOrEqual(
-            was.x,
-          );
+          if (is.x < was.x) {
+            expect(is.x + is.width, `${zone} for the label of ${st.from} to ${st.to}`).toBe(
+              was.x + was.width,
+            );
+          }
         }
       });
     });

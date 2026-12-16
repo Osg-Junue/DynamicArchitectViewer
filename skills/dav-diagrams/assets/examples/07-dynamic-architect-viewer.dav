@@ -37,7 +37,7 @@ step "Editing a .dav file and running language diagnostics" {
     ```
   }
   animate dsl --> dsl : "analyze (AST)" [color: blue, desc: "The Lezer grammar builds the syntax tree and produces DavDocument, Diagnostics and SourceMap"]
-  animate dsl --> ext : "Diagnostics / Completions" [color: teal, desc: "Diagnostics, Quick Fix suggestions and completion items are returned"] {
+  animate ext <-- dsl : "Diagnostics / Completions" [color: teal, desc: "Diagnostics, Quick Fix suggestions and completion items are returned"] {
     code json "Diagnostic" ```
       {
         "code": "undefined-reference",
@@ -47,7 +47,7 @@ step "Editing a .dav file and running language diagnostics" {
       }
     ```
   }
-  animate ext --> editor : "set(uri, diagnostics)" [color: teal, desc: "Squiggles, Quick Fixes and document symbols are updated in the editor"]
+  animate editor <-- ext : "set(uri, diagnostics)" [color: teal, desc: "Squiggles, Quick Fixes and document symbols are updated in the editor"]
 }
 
 step "Computing the layout from flow and zone structure" {

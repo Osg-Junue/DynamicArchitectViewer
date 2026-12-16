@@ -1,0 +1,15 @@
+// dav export --still
+title "A job that is tried again"
+
+node jobs "Jobs" [icon: queue]
+node worker "Worker" [icon: function]
+node failed "Failed jobs" [icon: storage]
+
+step "Work" {
+  animate jobs --> worker : "Deliver"
+  animate worker --> failed : "Give up"
+}
+
+step "Retry" {
+  animate failed --> jobs : "Put back"
+}

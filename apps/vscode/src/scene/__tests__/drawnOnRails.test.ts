@@ -276,19 +276,35 @@ describe('arrowheads under badges and stops', () => {
     }
   });
 
+  /** A node with a badge below another zone, whose rail comes straight down into it. */
+  const below = (badge: string) => `group top "Top" {
+  node a "A"
+  node a2 "A2"
+}
+group bottom like top "Bottom" {
+  node b "B" [badge: "${badge}"]
+  node b2 "B2"
+}
+step "Flow" {
+  animate a --> a2
+  animate b --> b2
+  animate a --> b
+}
+`;
+
   it('ends a rail from above over the badge where it comes straight down far enough', () => {
-    // Example 06, step 6: the rail from the UTM comes 72 units straight down into the LTE router.
-    const all = views(readExample('06-lan-office-network.dav'));
-    const step = all[6];
-    const edge = step?.edges.find((e) => e.id === 'utm->lte');
-    const badge = step ? drawnBadges(step).get('lte')?.rect : undefined;
+    const step = views(below('ALERT'))[1];
+    const edge = step?.edges.find((e) => e.id === 'a->b');
+    const badge = step ? drawnBadges(step).get('b')?.rect : undefined;
     if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into a badge');
-    const end = edge.path.points[edge.path.points.length - 1] as Point;
+    const [start, end] = [edge.path.points[0], edge.path.points.at(-1)] as [Point, Point];
+    expect(start.x).toBe(end.x);
+    expect(end.y - start.y).toBeGreaterThan(40);
     expect(end.y).toBe(badge.y - 2);
     // Above the station, in the middle.
     expect(badge.x + badge.width / 2).toBe(end.x);
     // The packet still rides the whole rail, into the station.
-    const whole = step?.phases.flat().find((p) => p.from === 'utm' && p.to === 'lte')?.path;
+    const whole = step?.phases.flat().find((p) => p.from === 'a' && p.to === 'b')?.path;
     expect(whole && 'points' in whole ? (whole.points[1] as Point).y : 0).toBe(end.y + 25);
   });
 
@@ -306,52 +322,28 @@ describe('arrowheads under badges and stops', () => {
     ['a long badge', 'CRITICAL ALERT'],
     ['a short badge', 'ALERT'],
   ])('tests a side for %s where the badge would stand there', (_, text) => {
-    // The only rail into the top of `a`, from `b`, comes in 11 units left of its middle, so the
+    // The only rail into the top of `b`, from `a`, comes in 11 units left of its middle, so the
     // way past it on the right starts left of the middle. That way was tested where a badge on the
     // left would stand, on the rail: the long badge stayed in the middle, across the rail, and the
     // short one went left, the longer way.
-    const dsl = `node src "Source"
-node sink "Sink"
-group g3 "Top Copy" {
-  node l3 "L3"
-  node b3 "B3"
-  node e3 "E3"
-}
-group g2 like g3 "Top Branch" {
-  node l2 "L2"
-  node b "B"
-  node e2 "E2"
-}
-group g1 "Bot Branch" {
-  node l1 "L1"
-  node a "A" [badge: "${text}"]
-  node e1 "E1"
-}
+    const doc = parse(
+      `node a "A"
+node b "B" [badge: "${text}"]
+node c "C"
 step "Flow" {
-  animate src --> l3
-  animate l3 --> b3
-  static b3 --> e3 : "aaaaaaaaaaaaaaaaaaaaaa"
-  animate e3 --> sink
-  animate src --> l2
-  animate l2 --> b
-  static b --> e2 : "aaaaaaaaaaaaaaaaaaaaaa"
-  animate e2 --> sink
-  animate src --> l1
-  static l1 --> a : "aaaaaaaaaaaaaaaaaaaaaa"
-  animate a --> e1
-  animate e1 --> sink
-  animate l3 --> l2
-  animate l2 --> l1
-  animate e3 --> e2
-  animate e2 --> e1
-  static b --> a
-  animate l1 --> b
-  static l2 --> e1
+  animate a --> c
+  animate a --> b
 }
-`;
-    for (const view of views(dsl)) {
-      const badge = drawnBadges(view).get('a')?.rect;
-      const edge = view.edges.find((e) => e.from === 'b' && e.to === 'a');
+`,
+    ).document;
+    // b stands right below a, too near for the rail to end over the badge.
+    const layout = structuredClone(computeLayout(doc));
+    expect(layout.nodes.b?.x).toBe(layout.nodes.a?.x);
+    (layout.nodes.b as Rect).x += 11;
+    for (const step of [null, 0]) {
+      const view = resolveView(doc, layout, step);
+      const badge = drawnBadges(view).get('b')?.rect;
+      const edge = view.edges.find((e) => e.from === 'a' && e.to === 'b');
       if (!badge || !edge || !('points' in edge.path)) throw new Error('no rail into a badge');
       const end = edge.path.points[edge.path.points.length - 1] as Point;
       const across = view.edges.filter((e) => {

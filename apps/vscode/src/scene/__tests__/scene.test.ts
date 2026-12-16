@@ -751,12 +751,14 @@ describe('self-loops', () => {
   });
 
   it('reserves room above the node, and keeps rows level and groups around the loop', () => {
-    const plain = sourced('node a\nnode b\nstep "S" {\n  animate a --> b\n}').layout;
-    const looped = sourced(
-      'node a\nnode b\nstep "S" {\n  animate a --> a\n  animate a --> b\n}',
-    ).layout;
+    const row = (loop: string) =>
+      sourced(`node a\nnode b\nnode c\nstep "S" {\n${loop}  animate a --> b\n  animate b --> c\n}`)
+        .layout;
+    const plain = row('');
+    const looped = row('  animate a --> a\n');
     expect((looped.nodes.a as Rect).y).toBeGreaterThan((plain.nodes.a as Rect).y);
     expect((looped.nodes.a as Rect).y).toBe((looped.nodes.b as Rect).y);
+    expect((looped.nodes.a as Rect).y).toBe((looped.nodes.c as Rect).y);
 
     const grouped = sourced('group g { node a }\nstep "S" {\n  animate a --> a\n}').layout;
     expect((grouped.groups.g as Rect).y).toBeLessThanOrEqual((grouped.nodes.a as Rect).y - 30 - 34);

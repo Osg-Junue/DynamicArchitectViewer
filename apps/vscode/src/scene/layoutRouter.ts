@@ -2,22 +2,22 @@ import type { Layout, Rect } from '../layout/metrics';
 import type { RailMeasure } from '../layout/routerHook';
 import type { DavDocument } from '../model/types';
 import { measureRailsFromEdges, type RoutedEdgeLike } from './crossings';
-import {
-  docConnections,
-  RailRouter,
-  restoreRouteCaches,
-  seedRoutedAhead,
-  snapshotRouteCaches,
-  withQuickRouting,
-} from './rails';
+import type { Point } from './geometry';
+import { docConnections, RailRouter, seedRoutedAhead } from './rails';
 import type { ResolvedNode } from './resolve';
 
 const flowAskedCache = new WeakMap<ReadonlyArray<readonly [string, string]>, Set<string>>();
 
+/** The way a straight piece of a rail leads, as one bit: right, left, down or up; 0 for none. */
+function headingBit(a: Point | undefined, b: Point | undefined): number {
+  if (!a || !b) return 0;
+  if (a.y === b.y) return a.x === b.x ? 0 : a.x < b.x ? 1 : 2;
+  return a.y < b.y ? 4 : 8;
+}
+
 /**
  * Evaluates a candidate whole-diagram layout using the real overview `RailRouter` directly
- * (avoiding `resolve.ts` / `calloutPlace.ts` overhead and side effects) and captures a
- * route-cache snapshot so the winning layout can be pinned for zero double-routing.
+ * (avoiding `resolve.ts` / `calloutPlace.ts` overhead and side effects).
  */
 export function measureRoutedRails(
   doc: DavDocument,
@@ -52,12 +52,10 @@ export function measureRoutedRails(
     if (rect) groupById.set(g.id, { id: g.id, rect });
   }
 
-  // Layout scoring relies on grid corners (`routesOnGrid`) for `polish` quick routing; never
-  // consume a worker seed or reuse a seed-populated `lastFound` (which carries no grid corners).
+  // Rails a worker routed ahead are those of the picture to be shown, not of one to be compared.
   seedRoutedAhead(undefined);
   const connections = docConnections(doc);
   const rails = new RailRouter(doc, layout, nodes, connections);
-  const snap = snapshotRouteCaches();
 
   const endpointOf = (id: string) => {
     const n = nodeById.get(id);
@@ -79,58 +77,41 @@ export function measureRoutedRails(
     });
   }
 
-  // How far the given lines of the flow lead to the left or upwards along their drawn rails.
-  let flowAgainst: number | undefined;
-  let bentFlow: Array<readonly [string, string, number, number]> | undefined;
+  // How far the given lines of the flow lead to the left or upwards along their drawn rails, and at
+  // how many nodes they turn.
+  let flowAgainst = 0;
+  let flowTurns = 0;
   if (flow) {
     let asked = flowAskedCache.get(flow);
     if (!asked) {
       asked = new Set(flow.map(([from, to]) => `${from} > ${to}`));
       flowAskedCache.set(flow, asked);
     }
-    flowAgainst = 0;
+    const comesIn = new Map<string, number>();
+    const leadsOn = new Map<string, number>();
     for (const edge of edges) {
       if (!('points' in edge.path)) continue;
       const along = asked.has(`${edge.from} > ${edge.to}`);
       if (!along && !asked.has(`${edge.to} > ${edge.from}`)) continue;
       const pts = along ? edge.path.points : [...edge.path.points].reverse();
-      let against = 0;
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1];
         const b = pts[i];
-        if (a && b) against += Math.max(0, a.x - b.x) + Math.max(0, a.y - b.y);
+        if (a && b) flowAgainst += Math.max(0, a.x - b.x) + Math.max(0, a.y - b.y);
       }
-      flowAgainst += against;
-      const bends = Math.max(0, pts.length - 2);
-      if (bends >= 2 || (bends >= 1 && against > 0)) {
-        const from = along ? edge.from : edge.to;
-        const to = along ? edge.to : edge.from;
-        if (!bentFlow) bentFlow = [];
-        bentFlow.push([from, to, bends, against]);
-      }
+      const [from, to] = along ? [edge.from, edge.to] : [edge.to, edge.from];
+      const last = pts.length - 1;
+      leadsOn.set(from, (leadsOn.get(from) ?? 0) | headingBit(pts[0], pts[1]));
+      comesIn.set(to, (comesIn.get(to) ?? 0) | headingBit(pts[last - 1], pts[last]));
+    }
+    for (const [id, inward] of comesIn) {
+      const onward = leadsOn.get(id);
+      if (onward && nodeById.has(id) && (inward & onward) === 0) flowTurns++;
     }
   }
 
   return {
     ...measureRailsFromEdges(edges),
-    ...(flowAgainst !== undefined ? { flowAgainst } : {}),
-    ...(bentFlow ? { bentFlow } : {}),
-    pin: () => restoreRouteCaches(snap),
+    ...(flow ? { flowAgainst, flowTurns } : {}),
   };
-}
-
-/**
- * Measures a layout quickly, against the last layout measured in full: only the links at the
- * `moved` nodes are routed again (see `withQuickRouting`). For choosing what to measure in full.
- */
-export function measureRoutedRailsQuickly(
-  doc: DavDocument,
-  layout: Layout,
-  moved: readonly string[],
-  flow?: ReadonlyArray<readonly [string, string]>,
-): RailMeasure {
-  const { pin: _pin, ...measured } = withQuickRouting(moved, () =>
-    measureRoutedRails(doc, layout, flow),
-  );
-  return measured;
 }

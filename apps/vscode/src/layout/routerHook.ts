@@ -14,34 +14,11 @@ export interface RailMeasure {
    */
   flowAgainst?: number;
   /**
-   * Flow lines asked about whose drawn rail bends at least twice, or bends while leading against
-   * the flow: `[from, to, bends, againstPx]` in the flow direction asked about.
+   * At how many nodes the flow asked about turns: no line leads on from the node the way one came
+   * in. Only measured when the evaluator is given those lines.
    */
-  bentFlow?: ReadonlyArray<readonly [string, string, number, number]>;
-  /** Two nodes, as `a|b` with `a < b`, rails of which cross each other: how many times. */
-  tangled?: ReadonlyMap<string, number>;
-  /** How many rail ends stand less than two rail widths from the next on the same face of a node. */
-  crowdedEnds?: number;
+  flowTurns?: number;
   y1: number;
-  /** Restores the scene router's 1-slot cache to this routed layout so `resolveView` hits cache. */
-  pin?: () => void;
-}
-
-/**
- * What the router reads of a node's label and `sub`: one number, the same for any two texts it
- * keeps its rails as clear of. The layout sees those texts through the router alone, so the
- * layout key holds this number in their place (`drawnKey` in `layout/index.ts`).
- */
-export type RailTextReader = (label: string, sub: string | undefined) => number;
-
-let railTextReader: RailTextReader | undefined;
-
-export function registerRailTextReader(reader: RailTextReader | undefined): void {
-  railTextReader = reader;
-}
-
-export function getRailTextReader(): RailTextReader | undefined {
-  return railTextReader;
 }
 
 /** `flow`: lines of the flow as [from, to], to measure how far they lead against their natural way. */
@@ -71,7 +48,7 @@ export interface RailsHandedOver {
   /**
    * The measure of picture `i`, the same as the rail evaluator gives here, waiting for it while
    * another thread draws it; `undefined` where no other thread has started it or one failed,
-   * and it is then drawn here. Pinned, the router here keeps the routing made there.
+   * and it is then drawn here.
    */
   take(i: number): RailMeasure | undefined;
   /** Nothing more will be asked for: no other thread starts what it has not started. */
@@ -97,57 +74,4 @@ export function registerRailsElsewhere(handOver: RailsElsewhere | undefined): vo
 
 export function getRailsElsewhere(): RailsElsewhere | undefined {
   return railsElsewhere;
-}
-
-/**
- * Measures a layout quickly, against the layout last measured in full by the rail evaluator:
- * only the links at the `moved` nodes are routed again.
- */
-export type QuickRailEvaluator = (
-  doc: DavDocument,
-  layout: Layout,
-  moved: readonly string[],
-  flow?: ReadonlyArray<readonly [string, string]>,
-) => RailMeasure;
-
-let quickRailEvaluator: QuickRailEvaluator | undefined;
-
-export function registerQuickRailEvaluator(evaluator: QuickRailEvaluator | undefined): void {
-  quickRailEvaluator = evaluator;
-}
-
-export function getQuickRailEvaluator(): QuickRailEvaluator | undefined {
-  return quickRailEvaluator;
-}
-
-/** The layouts `GlancesElsewhere` was handed, as they are measured quickly on other threads too. */
-export interface GlancesHandedOver {
-  /**
-   * The quick measure of layout `i`, the same as the quick rail evaluator gives here: as another
-   * thread measured it, or measured here.
-   */
-  take(i: number): RailMeasure;
-  /** Nothing more will be asked for: no other thread starts what it has not started. */
-  done(): void;
-}
-
-/**
- * Hands the layouts polishing measures quickly, each with the nodes moved in it, to other threads
- * as well, or gives `undefined` where no other thread can measure them. Each is measured against
- * the layout last measured in full here. Only Node has one (`exporter/threads.ts`).
- */
-export type GlancesElsewhere = (
-  doc: DavDocument,
-  swaps: ReadonlyArray<{ layout: Layout; moved: readonly string[] }>,
-  flow: ReadonlyArray<readonly [string, string]>,
-) => GlancesHandedOver | undefined;
-
-let glancesElsewhere: GlancesElsewhere | undefined;
-
-export function registerGlancesElsewhere(handOver: GlancesElsewhere | undefined): void {
-  glancesElsewhere = handOver;
-}
-
-export function getGlancesElsewhere(): GlancesElsewhere | undefined {
-  return glancesElsewhere;
 }

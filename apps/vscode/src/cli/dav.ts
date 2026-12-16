@@ -1,4 +1,4 @@
-import { glanceOnThreads, serveThreads, startThreads } from '../exporter/threads';
+import { serveThreads, startThreads } from '../exporter/threads';
 import { exportTask } from './export';
 import { runCli } from './main';
 
@@ -10,7 +10,6 @@ declare const __DAV_VERSION__: string;
  * command exports and draws on (`exporter/threads.ts`), which are started from this file.
  */
 if (!serveThreads({ export: exportTask })) {
-  const threads = startThreads(new URL(import.meta.url));
-  if (threads) glanceOnThreads(threads);
+  startThreads(new URL(import.meta.url));
   process.exitCode = await runCli(process.argv.slice(2), __DAV_VERSION__);
 }

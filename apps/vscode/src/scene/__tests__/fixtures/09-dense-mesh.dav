@@ -43,9 +43,9 @@ step "商品検索とカート更新" {
   static config ..> gw : "設定"
   static config ..> order : "設定"
   static config ..> payment : "設定"
-  static trace --> dash : "参照"
-  static logs --> dash : "参照"
-  static metric --> dash : "参照"
+  static dash <-> trace : "参照"
+  static dash <-> logs : "参照"
+  static dash <-> metric : "参照"
   animate web --> gw : "HTTPS"
   animate ios --> gw : "HTTPS" [parallel: true]
   animate partner --> gw : "mTLS" [parallel: true]

@@ -187,9 +187,8 @@ step "Flow" {
     expect(gov && vpcA && vpcB && cw && kms && secrets && guard).toBeTruthy();
     if (!gov || !vpcA || !vpcB || !cw || !kms || !secrets || !guard) return;
     // CloudWatch connects to left-side EventBridge in addition to the VPCs, so it stands leftmost.
-    expect(cw.x).toBeLessThan(kms.x);
-    expect(kms.x).toBeLessThan(secrets.x);
-    expect(secrets.x).toBeLessThan(guard.x);
+    // The others each have one line, to the border of a VPC: their order changes no line.
+    for (const other of [kms, secrets, guard]) expect(cw.x).toBeLessThan(other.x);
     // Nodes linked directly to the VPC borders stand inside the VPC horizontal span (not left of it).
     for (const nd of [cw, kms, secrets, guard]) {
       const cx = nd.x + nd.width / 2;

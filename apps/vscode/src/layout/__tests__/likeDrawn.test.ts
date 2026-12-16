@@ -699,16 +699,26 @@ step "Static files in site B" {
     expect(theirs()).toEqual(asLead);
   });
 
-  it('tries no line inside a copy shorter: the copy keeps the inside of its original', () => {
-    // The trial moved the copy's storage next to its edge, and the copy was no longer alike.
+  it('moves nothing inside a copy for a line of its own: the copy keeps the inside of its original', () => {
+    // A move once put the copy's storage next to its edge, and the copy was no longer alike.
     const { document } = parse(dsl);
     const model = buildModel(document, DEFAULT_FLOW_PARAMS);
     const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
     eng.arrangeAll();
     eng.improveAll();
-    eng.reachLines(DEFAULT_FLOW_PARAMS.reach, DEFAULT_FLOW_PARAMS.reachRounds);
-    expect(likeBroken(document, eng.finish())).toEqual(NONE);
-    expect(eng.misdrawn).toBe(0);
+    const back = eng.keep();
+    const moves = eng.moves(DEFAULT_FLOW_PARAMS.settlePlaces);
+    expect(moves.length).toBeGreaterThan(5);
+    for (const move of moves) {
+      move.apply();
+      const broken = likeBroken(document, eng.finish());
+      expect(broken.notAlike).toEqual([]);
+      expect(eng.misdrawn).toBe(0);
+      // A move may set the copy beside its original, and is then known to break the rule.
+      if (broken.apart.length + broken.beside.length > 0)
+        expect(eng.unstacked()).toBeGreaterThan(0);
+      back();
+    }
   });
 });
 
@@ -785,55 +795,42 @@ step "Region B" {
 });
 
 describe('a line that only a copy has', () => {
-  it('is tried shorter in the group the copy is arranged as', () => {
-    // Only the DR site has the lines fw2 --> bak2 and bak2 --> erpdb2. No line inside a copy was
-    // tried shorter (a copy takes the arrangement of its original): the backup stood a row below
-    // the database, apart from the firewall it is fed by.
-    // Without the rule of the arrows (`ahead`): with it, the main site runs in one row from the
-    // firewall to the backup, and its copy with it.
+  it('counts where the group the copy is arranged as is arranged', () => {
+    // Only the DR site has the line gw2 --> arch2. Without it the archive stands after the database.
     const dsl = `
 node staff "Staff" [icon: users]
 group main "Main site" {
-  node fw1 "Firewall" [icon: firewall]
-  group dmz1 "DMZ" {
-    node proxy1 "Proxy" [icon: gateway]
-  }
-  group inside1 "Internal" {
-    node erp1 "ERP" [icon: server]
-    node erpdb1 "ERP DB" [icon: database]
-  }
-  node bak1 "Backup" [icon: storage]
+  node gw1 "Gateway" [icon: gateway]
+  node app1 "App" [icon: server]
+  node db1 "DB" [icon: database]
+  node arch1 "Archive" [icon: storage]
 }
 group dr like main "DR site" {
-  node fw2 "Firewall" [icon: firewall]
-  group dmz2 "DMZ" {
-    node proxy2 "Proxy" [icon: gateway]
-  }
-  group inside2 "Internal" {
-    node erp2 "ERP" [icon: server]
-    node erpdb2 "ERP DB" [icon: database]
-  }
-  node bak2 "Backup" [icon: storage]
+  node gw2 "Gateway" [icon: gateway]
+  node app2 "App" [icon: server]
+  node db2 "DB" [icon: database]
+  node arch2 "Archive" [icon: storage]
 }
 step "Daily work" {
-  animate staff --> fw1
-  animate fw1 --> proxy1
-  animate proxy1 --> erp1
-  animate erp1 --> erpdb1
+  animate staff --> gw1
+  animate gw1 --> app1
+  animate app1 --> db1
 }
-step "Backup" {
-  animate erpdb1 --> bak1
-  static bak1 ..> bak2 : "nightly copy"
-}
-step "Restore at the DR site" {
-  animate bak2 --> erpdb2
-  animate fw2 --> bak2
+step "At the DR site" {
+  animate staff --> gw2
+  animate gw2 --> app2
+  animate gw2 --> arch2
 }
 `;
     const { document } = parse(dsl);
-    const layout = computeFlowLayout(document, { ahead: 0 });
+    const layout = computeFlowLayout(document);
     expect(likeBroken(document, layout)).toEqual(NONE);
-    expect(layout.nodes.bak2?.y).toBe(layout.nodes.fw2?.y);
+    for (const n of [1, 2]) {
+      expect(layout.nodes[`arch${n}`]?.x).toBe(layout.nodes[`gw${n}`]?.x);
+      expect(layout.nodes[`arch${n}`]?.y).toBeGreaterThan(layout.nodes[`gw${n}`]?.y as number);
+    }
+    const without = computeFlowLayout(parse(dsl.replace('  animate gw2 --> arch2\n', '')).document);
+    expect(without.nodes.arch2?.y).toBe(without.nodes.gw2?.y);
   });
 });
 

@@ -6,16 +6,16 @@ import { parse } from '../../dsl';
 import {
   adoptLayout,
   computeLayout,
-  NODE_SIZE,
   pendingLayout,
   planLayout,
   provisionalLayout,
+  type Rect,
 } from '../../layout';
 import type { DavDocument, LineStyle } from '../../model/types';
 
 /** 22 nodes, with `animate` and `static` lines. */
 const MESH = readFileSync(resolve(__dirname, 'fixtures/09-dense-mesh.dav'), 'utf8');
-const BUS = readFileSync(resolve(__dirname, 'fixtures/04-event-bus.dav'), 'utf8');
+const FEEDBACK = readFileSync(resolve(__dirname, 'fixtures/06-cicd-feedback.dav'), 'utf8');
 
 const turned = (style: LineStyle): LineStyle => (style === 'solid' ? 'dashed' : 'solid');
 const edited = (doc: DavDocument, edit: (copy: DavDocument) => void): DavDocument => {
@@ -40,18 +40,10 @@ describe('what a layout is remembered by', () => {
   // The layout remembers its last plan; each test starts without one.
   beforeEach(() => adoptLayout('', undefined));
 
-  it('works the layout out again for a new name, a second line, or a line of another style or direction', () => {
+  it('works the layout out again for a line of another style or direction', () => {
     const doc = parse(MESH).document;
     const layout = computeLayout(doc);
-    // The rails keep clear of the box under a node's station, as wide as its label and `sub`:
-    // these two edits widen it.
     const edits: Record<string, DavDocument> = {
-      'a node renamed': edited(doc, (d) => {
-        firstNode(d).label += ' with a longer name';
-      }),
-      'a second line under a node': edited(doc, (d) => {
-        firstNode(d).sub = `${firstNode(d).sub ?? ''} and a longer line`;
-      }),
       'an animate line of the other style': edited(doc, (d) => {
         const a = firstAnimation(d);
         a.style = turned(a.style);
@@ -92,12 +84,11 @@ describe('what a layout is remembered by', () => {
       'a badge': edited(doc, (d) => {
         firstNode(d).badge = 'NEW';
       }),
-      // The box under the station stays as wide: the rails read nothing else of the two texts.
-      'a node renamed within its box': edited(doc, (d) => {
-        firstNode(d).label = 'Webb';
+      'a node renamed': edited(doc, (d) => {
+        firstNode(d).label += ' with a much longer name than before';
       }),
-      'a second line under a node within its box': edited(doc, (d) => {
-        firstNode(d).sub = 'Nuxt';
+      'a second line under a node': edited(doc, (d) => {
+        firstNode(d).sub = 'A longer line than any node had before';
       }),
       'the label of a packet': edited(doc, (d) => {
         firstAnimation(d).label = 'Renamed';
@@ -113,8 +104,8 @@ describe('what a layout is remembered by', () => {
   });
 
   it('gives a diagram the layout it gets on its own, whatever was laid out before it', () => {
-    const doc = parse(BUS).document;
     // Only rails of one style run together on a trunk.
+    const doc = parse(FEEDBACK).document;
     const turnedAnimations = edited(doc, (d) => {
       for (const a of d.steps.flatMap((s) => s.animations)) a.style = turned(a.style);
     });
@@ -126,14 +117,29 @@ describe('what a layout is remembered by', () => {
     expect(computeLayout(turnedAnimations)).toEqual(own);
   });
 
-  it('lays every node out as wide as the layout key reads its texts', () => {
-    // The key holds the box of a node's label and `sub` at NODE_SIZE.width; the rails read it at
-    // the width of the node's rectangle. The two are one only while every node has that width.
+  it('moves no part of a diagram past another for the names and labels written in it', () => {
+    // Names and labels take room in the finished picture, but pictures are compared without them.
     const dir = resolve(__dirname, 'fixtures');
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.dav'))) {
-      const layout = planLayout(parse(readFileSync(resolve(dir, file), 'utf8')).document);
-      const widths = new Set(Object.values(layout.nodes).map((r) => r.width));
-      expect([...widths], file).toEqual([NODE_SIZE.width]);
+      const doc = parse(readFileSync(resolve(dir, file), 'utf8')).document;
+      const named = edited(doc, (d) => {
+        for (const g of d.groups) g.label += ' of the whole company, for all of its teams';
+        for (const s of d.steps) for (const l of s.statics) if (l.label) l.label += ', every hour';
+      });
+      const before = planLayout(doc);
+      const after = planLayout(named);
+      expect(after, file).not.toEqual(before);
+      for (const a of doc.nodes) {
+        for (const b of doc.nodes) {
+          if (a.parentId !== b.parentId) continue;
+          const [p, q] = [before.nodes[a.id] as Rect, before.nodes[b.id] as Rect];
+          const [u, v] = [after.nodes[a.id] as Rect, after.nodes[b.id] as Rect];
+          if (p.x + p.width <= q.x)
+            expect(u.x, `${file}: ${a.id}, ${b.id}`).toBeLessThanOrEqual(v.x);
+          if (p.y + p.height <= q.y)
+            expect(u.y, `${file}: ${a.id}, ${b.id}`).toBeLessThanOrEqual(v.y);
+        }
+      }
     }
   });
 });

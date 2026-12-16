@@ -8,6 +8,7 @@ import { flowLines, loopClosers } from '../flow2d';
 import {
   computeLayout,
   countCrossings,
+  type Layout,
   NODE_SIZE,
   type Rect,
   rectContains,
@@ -146,13 +147,20 @@ describe('layout', () => {
     expect(layout.nodes.s).toMatchObject(NODE_SIZE);
   });
 
-  it('ranks nodes left to right along edges', () => {
+  /** Whether a line leads on as a diagram is read: to the right, or straight down. */
+  const leadsOn = (layout: Layout, from: string, to: string): boolean => {
+    const a = layout.nodes[from] as Rect;
+    const b = layout.nodes[to] as Rect;
+    return a.x < b.x || (a.x === b.x && a.y < b.y);
+  };
+
+  it('ranks nodes along edges, to the right or down', () => {
     const { layout } = layoutOf(
       'node c\nnode b\nnode a\nstep "S" {\n  static a --> b\n  static b --> c\n  static a --> c\n}',
     );
-    const x = (id: string) => layout.nodes[id]?.x ?? Number.NaN;
-    expect(x('a')).toBeLessThan(x('b'));
-    expect(x('b')).toBeLessThan(x('c'));
+    expect(leadsOn(layout, 'a', 'b')).toBe(true);
+    expect(leadsOn(layout, 'b', 'c')).toBe(true);
+    expect(leadsOn(layout, 'a', 'c')).toBe(true);
   });
 
   it('places disjoint-rank groups side-by-side horizontally and stacks overlapping-rank groups vertically', () => {
@@ -215,15 +223,14 @@ step "S" {
       'node x\nnode a\nnode b\nnode c\nstep "S" {\n  static x --> b\n  static a --> b\n  static b --> c\n  static c --> a\n}',
     );
     expect(loopClosers(document)).toEqual([{ from: 'c', to: 'a', loop: ['a', 'b', 'c'] }]);
-    // One line of the loop has to point back: the other three lines of the diagram point right.
-    const x = (id: string) => layout.nodes[id]?.x ?? Number.NaN;
+    // One line of the loop has to point back: the other three lines of the diagram lead on.
     const lines = [
       ['x', 'b'],
       ['a', 'b'],
       ['b', 'c'],
       ['c', 'a'],
     ] as const;
-    expect(lines.filter(([from, to]) => x(from) < x(to))).toHaveLength(3);
+    expect(lines.filter(([from, to]) => leadsOn(layout, from, to))).toHaveLength(3);
     // A self-loop closes no loop of columns, and a two-way edge counts one way only.
     expect(
       loopClosers(

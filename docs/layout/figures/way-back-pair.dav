@@ -15,6 +15,6 @@ step "Pay" {
 }
 
 step "Answers" {
-  animate bank --> gw : "Settled"
-  animate pay --> client : "Receipt"
+  animate gw <-- bank : "Settled"
+  animate client <-- pay : "Receipt"
 }

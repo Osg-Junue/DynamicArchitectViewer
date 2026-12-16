@@ -49,7 +49,7 @@ step "Charge the card" {
 }
 ```
 
-*Figure: Customer, Web shop, Order API and Orders in one row from left to right; Payments below Orders, reached from Order API by a line that turns right*
+*Figure: Customer, Web shop, Order API and Orders in one row from left to right; Payments below Order API*
 
 Nothing in the text says where a node goes. The steps say that the customer calls the web shop, which calls the order API, which writes the order and then charges the card. So the nodes stand in that order from left to right, each after the node that leads to it. Orders and Payments both follow the order API: they stand at the same place in the flow, one above the other in one column. The overview has no labels on its lines; the labels show in the steps that play them.
 
@@ -84,43 +84,67 @@ A two-way arrow (`animate client <-> api`, or `<.>`) sends a packet to the secon
 
 A response arrow (`animate client <-- api`, or `<..`) is a message the second node sends back to the first: an answer, a result, a callback. Its packet goes from `api` to `client`, and it is always a way back, drawn against the flow. The connections that move the work on (`-->`) decide first what stands before what, in the order of the steps, and the two-way ones (`<->`) after them. A response follows both: it never turns the work round, whichever step it is written in, and where the work does not set the order of its two ends, the node that asked, `client`, stands before the one that answers. This holds only for what is written `<--`: `-->` always moves the work on, whichever zone it leads to.
 
+```dav
+title "Two answers on their way back"
+
+node client "Customer" [icon: user]
+node gw "Gateway" [icon: gateway]
+node orders "Orders" [icon: api]
+node pay "Payments" [icon: payment]
+node bank "Bank" [icon: building]
+
+step "Pay" {
+  animate client --> gw : "Checkout"
+  animate gw --> orders : "Place"
+  animate orders --> pay : "Charge"
+  animate pay --> bank : "Authorize"
+}
+
+step "Answers" {
+  animate gw <-- bank : "Settled"
+  animate client <-- pay : "Receipt"
+}
+```
+
+*Figure: Customer, Gateway, Orders and Payments in one row, Bank below Payments; the receipt runs back over the top from Payments to Customer, the answer of the bank underneath to Gateway*
+
 ### Loops
 
 An `animate` connection closes a loop when the lines of the flow before it already lead from its end to its start. Such a connection is a way back: it is drawn against the flow, and it does not set the order of its two ends: the connections written before it do. Its length still counts, as that of any line.
 
 ```dav
-title "A job and its result"
+title "A job that is tried again"
 
-node web "Web app" [icon: browser]
-node queue "Jobs" [icon: queue]
+node jobs "Jobs" [icon: queue]
 node worker "Worker" [icon: function]
+node failed "Failed jobs" [icon: storage]
 
-step "Submit" {
-  animate web --> queue : "Enqueue"
-  animate queue --> worker : "Deliver"
+step "Work" {
+  animate jobs --> worker : "Deliver"
+  animate worker --> failed : "Give up"
 }
 
-step "Report" {
-  animate worker --> web : "Done"
+step "Retry" {
+  animate failed --> jobs : "Put back"
 }
 ```
 
-So the order of the steps decides where a loop starts: the node the steps reach first stands first. The same three connections with the report written as the first step ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/loop-report-first.dav)) start the loop at the worker:
+So the order of the steps decides where a loop starts: the node the steps reach first stands first. The same three connections with the retry written as the first step ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/loop-retry-first.dav)) start the loop at the failed jobs:
 
 ```dav
-step "Report" {
-  animate worker --> web : "Done"
+step "Retry" {
+  animate failed --> jobs : "Put back"
 }
 
-step "Submit" {
-  animate web --> queue : "Enqueue"
-  animate queue --> worker : "Deliver"
+step "Work" {
+  animate jobs --> worker : "Deliver"
+  animate worker --> failed : "Give up"
 }
 ```
 
-| Submit written first | Report written first |
+| Work written first | Retry written first |
 | :---: | :---: |
-| *Figure: Web app, Jobs and Worker from left to right; the line from Worker back to Web app runs over the top* | *Figure: Worker, Web app and Jobs from left to right; the line from Jobs back to Worker runs over the top* |
+| *Figure: Jobs, Worker and Failed jobs from left to right; the line from Failed jobs back to Jobs runs over the top* | *Figure: Failed jobs, Jobs and Worker from left to right; the line from Worker back to Failed jobs runs over the top* |
 
 All statements that join the same two ends are one line, so a request and its response close no loop. Where any of them is a two-way `animate`, the line may run either way; where any other is `animate`, it counts as the first `-->` that joins the two; where all are `static`, as the first `static`. A two-way arrow closes no loop. A self-loop (`a --> a`) is no line of the flow: it sets no direction. A response written `<--` or `<..` closes no loop either way: the layout reads it as a way back without looking for one, so where a reply is written with its own arrow, which way it points does not depend on the order of the steps.
 
@@ -157,9 +181,9 @@ Written as `animate` ([source](https://github.com/Osg-Junue/DynamicArchitectView
 
 | Written as `static` | Written as `animate` |
 | :---: | :---: |
-| *Figure: The order flow in one straight row, with Logs below it, reached by two dashed lines (drawn as dots) that join before its one arrowhead* | *Figure: Logs in the row of the flow after Order API, and Orders pushed below it* |
+| *Figure: The order flow in one straight row, with Logs below Order API, reached by two dashed lines (drawn as dots)* | *Figure: The same places; the two lines to Logs are solid, with arrows like those of the flow* |
 
-As `static`, the order flow stays one straight row, and the logs stand below it, in the column after Order API. As `animate`, the logs are a stage of the flow and take the place of the orders. Each picture shows what its file says.
+The places are the same here, as there is room for both lines beside the order flow. In a fuller diagram the logs written as `static` make way first. And each picture shows what its file says: dots for a relation, a solid line for a movement.
 
 ## Zones keep what belongs together
 
@@ -198,7 +222,7 @@ step "Place an order" {
 - **A node written `[mount: border]`** stands on the border of its group, on the side that gives the whole diagram the best layout: here the gateway faces the customer. You do not choose the side.
 - **A group can be an endpoint** of `static` or `animate`, for a connection of the whole group, such as its logs. The line ends on the group's border.
 - **Every zone is placed as a whole.** Zones follow the flow, not the order of their declarations: a zone stands after the zones whose lines lead into it.
-- **What lines do not join stands apart.** Zones and nodes at the top level that no line joins to the diagram are laid out on their own, in rows below it; [the exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md#the-placement) give their order. Adding one with no line at all moves nothing in the diagram, unless the picture is larger than the screen.
+- **What lines do not join stands apart.** Zones and nodes at the top level that no line joins to the diagram are laid out on their own, in rows below it; [the exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md#the-placement) give their order. Adding one with no line at all moves nothing in the diagram.
 
 ### Zones that are alike: `group b like a`
 
@@ -266,34 +290,35 @@ group az_c "Zone C" [border: dashed] {
 
 draws each zone for its own lines:
 
-*Figure: Zone C on the left, lower down, its public and private subnets side by side; Zone A on the right, its public subnet above its private subnet*
+*Figure: Zone C at the upper right, its public and private subnets side by side; Zone A lower, its private subnet above its public subnet*
 
-A group or node shared by groups drawn alike (two or more of them have lines with it, and it feeds none of them, such as a bus or shared services) is no stage of the flow. The layout also tries it between two of those groups, and keeps that picture where the comparison of whole pictures takes it.
+A group or node shared by groups drawn alike (two or more of them have lines with it, and it feeds none of them, such as a bus or shared services) is no stage of the flow. Its `static` connections and responses with them may lead either way, so it can stand between two of those groups.
 
 ## It compares whole pictures
 
-The layout does not place nodes one at a time and leave each where it first fits. It looks for the arrangement in which the whole diagram costs least, by what [the goal](#the-goal) counts. A few other whole pictures are made as well, the most promising are drawn, rails and all, and they are compared on what a reader will see: how many lines cross, how many bends they make, how long they are, and how large the picture is against the screen. The picture that asks least of its reader, all this added up, is taken. Two rules come before that sum: a picture in which more groups written `like` stand apart than in another is never taken, nor, where they are even in that, one in which more connections written `-->` lead to the left or straight up. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and what each thing counts.
+The layout does not place nodes one at a time and leave each where it first fits. It looks for the arrangement in which the whole diagram costs least, by what [the goal](#the-goal) counts. It looks from several starts, as where a search ends depends on where it begins, and finishes the whole picture of each. The most promising are drawn, rails and all, and compared on what a reader will see: how many lines cross, how many bends they make, at how many nodes the flow turns, how long the lines are, and how large the picture is against the screen. The picture that asks least of its reader, all this added up, is taken. Then one part after another is moved, a zone, a node or the side of a border a gateway stands on, as long as the drawn picture gets better by it. Two rules come before that sum: a picture in which more groups written `like` stand apart than in another is never taken, nor, where they are even in that, one in which more connections written `-->` lead to the left or straight up. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and what each thing counts.
 
-Because the picture is chosen as a whole, one more connection can rearrange it. Add one line to the first diagram, the payment service marking the order paid ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/one-more-line.dav)):
+Because the picture is chosen as a whole, one more connection can rearrange it. Add one line to the first diagram, the change stream of the orders that the payment service follows ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/one-more-line.dav)):
 
 ```dav
 step "Charge the card" {
   animate api --> pay : "Charge"
-  animate pay --> db : "Mark paid"
+  animate db --> pay : "Change stream"
 }
 ```
 
 | Before | With the one line more |
 | :---: | :---: |
-| *Figure: Customer, Web shop, Order API and Orders in one row; Payments below Orders* | *Figure: All five nodes in one row: Customer, Web shop, Order API, Payments, Orders; a line from Order API runs over the top to Orders* |
+| *Figure: Customer, Web shop, Order API and Orders in one row; Payments below Order API* | *Figure: Customer, Web shop and Order API in one row; Orders below Order API, and Payments to the right of Orders, reached from both* |
 
-Payments now leads to Orders, so the orders move to the end of the row, after the payments, and the line from the API to the orders runs over the top.
+Payments now comes after Orders as well, so the two stand side by side below the API, and the line from the API to the payments turns once.
 
 What the layout reads decides what can move nodes:
 
-- **Nothing moves** for the title, the titles of steps, descriptions, `code`, the labels, icons and colors of packets, `parallel`, `badge`, `color`, `border`, `focus` and `state`, nor for a step of only those: the layout does not read them, but for the label of a packet on a group's self-loop (below).
-- **Nodes can move** for the groups and nodes, how they nest, their `mount`, `like` and the `icon` of a node (the nodes of a copy are paired by icon), and for the connections, which way each points, a two-way `animate` included, and the order they are written in. A longer name of a group, or an `icon` beside it, can widen the group, and a longer label of a `static` connection can set its two ends further apart.
-- **Seldom, nodes move** for what changes only the lines drawn to compare pictures: the name and `sub` of a node, where they take a wider or narrower box under it, which lines keep clear of; the style of a line, as lines run together only with lines of their own style; a `static` connection made two-way; a node made `visible: false`, whose lines show only in the steps; a `screen` or `modal` icon, whose symbol is wider; and the label of a packet on a group's self-loop, as the loop takes a corner with room for it.
+- **Nothing moves** for the title, the titles of steps, the name and `sub` of a node, descriptions, `code`, the labels, icons and colors of packets, `parallel`, `badge`, `color`, `border`, `focus` and `state`, nor for a step of only those: the layout does not read them.
+- **Nothing trades places, but room is made** for a longer name of a group, or an `icon` beside it, which can widen the group, and for a longer label of a `static` connection, which can set its two ends further apart. Everything keeps its side of everything else.
+- **Nodes can move** for the groups and nodes, how they nest, their `mount`, `like` and the `icon` of a node (the nodes of a copy are paired by icon), and for the connections, which way each points, a two-way `animate` included, and the order they are written in.
+- **Seldom, nodes move** for what changes only the lines drawn to compare pictures: the style of a line, as lines run together only with lines of their own style; a `static` connection made two-way; a node made `visible: false`, whose lines show only in the steps; and a `screen` or `modal` icon, whose symbol is wider.
 
 ## A long line folds into rows
 
@@ -340,7 +365,7 @@ The lines ("rails") are routed after the layout, once for the whole diagram: a r
 
 ### Trunks and shared arrowheads
 
-Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leaving the topic above, and the two log lines arriving at Logs. A line that runs straight from one such end to another belongs to the trunk at each of them, so where two sources each lead to the same two targets, each target gets one arrowhead:
+Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. Here the two sign-ins run on one trunk, and end in one arrowhead:
 
 ```dav
 title "Two clients, two doors"
@@ -353,85 +378,42 @@ group clients "Clients" {
 group edge "Edge" {
   node door "Front door" [icon: cdn]
   node signin "Sign-in" [icon: auth]
+  node shop "Shop" [icon: api]
+  node users "Users" [icon: database]
 }
 
 step "Open" {
   animate web --> door : "Load page"
   animate app --> door : "Load data" [parallel: true]
+  animate door --> shop : "Forward"
 }
 
 step "Sign in" {
   animate web --> signin : "Sign in"
   animate app --> signin : "Sign in" [parallel: true]
+  animate signin --> users : "Look up"
 }
 ```
 
-*Figure: Web and Mobile app in the Clients zone, Front door and Sign-in in the Edge zone; the two crossing lines stand well apart, one of them inside the Edge zone, like the two rails of a ladder; each target has one arrowhead*
+*Figure: Web and Mobile app side by side in the Clients zone; their lines to Sign-in leave downwards and join one trunk, which ends in one arrowhead; Front door is reached straight from Mobile app, and over the top from Web*
 
-Lines never share a track where that would read as a connection that is not written.
+A line that runs straight from one such end to another belongs to the trunk at each of them. Lines never share a track where that would read as a connection that is not written.
 
 ### Lines set apart
 
 Two lines of one style that cannot share a track, and still run close side by side, read as one double line or as a tangle. So they are moved apart as far as there is room:
 
-- **Ladders.** Two lines that turn off at both ends of the stretch where they run side by side read as one closed loop, such as the two lines that cross where two sources each lead to the same two targets. Above, they stand well apart; the one on the right moved into the Edge zone, which it enters anyway.
-- **Double lines.** Two lines that run side by side for a long way, such as the two answers below, which both run back over the top:
-
-```dav
-title "Two answers on their way back"
-
-node client "Customer" [icon: user]
-node gw "Gateway" [icon: gateway]
-node orders "Orders" [icon: api]
-node pay "Payments" [icon: payment]
-node bank "Bank" [icon: building]
-
-step "Pay" {
-  animate client --> gw : "Checkout"
-  animate gw --> orders : "Place"
-  animate orders --> pay : "Charge"
-  animate pay --> bank : "Authorize"
-}
-
-step "Answers" {
-  animate bank --> gw : "Settled"
-  animate pay --> client : "Receipt"
-}
-```
-
-*Figure: Five nodes in a row; two ways back run over the top, well apart: Bank to Gateway higher, Payments to Customer lower; where the higher one comes down to the Gateway it passes under the lower one, with a small gap*
-
-- **Ends slid along a node.** Two lines that run into one side of a node, or leave it, a few units apart read as two hooks. Their ends slide a little along the side of the node, so that each arrowhead stands clear:
-
-```dav
-title "Two arrowheads on one node"
-
-node web "Storefront" [icon: browser]
-node api "Mobile API" [icon: api]
-node orders "Order service" [icon: function]
-node db "Orders" [icon: database]
-node carts "Carts" [icon: cache]
-node jobs "Jobs" [icon: queue]
-
-step "Shop" {
-  animate web --> orders : "Order"
-  animate web --> carts : "Save cart" [parallel: true]
-  animate api --> carts : "Load cart"
-  animate api --> jobs : "Notify"
-  animate orders --> db : "INSERT"
-  animate orders --> jobs : "Ship"
-}
-```
-
-*Figure: Storefront and Mobile API on the left; Carts receives two arrowheads on its left side, one above the other, one from each; the trunk leaving Mobile API also starts below the middle of its node*
+- **Ladders.** Two lines that turn off at both ends of the stretch where they run side by side read as one closed loop, such as the two lines that cross where two sources, one above the other, each lead to the same two targets. Where there is no room between two zones, one of them moves into a zone that it enters anyway.
+- **Double lines.** Two lines that run side by side for a long way, such as two answers that both run back over the top.
+- **Ends slid along a node.** Two lines that run into one side of a node, or leave it, a few units apart read as two hooks. Their ends slide a little along the side of the node, so that each arrowhead stands clear.
 
 ### Crossing gaps
 
-Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. In the picture of the two answers, the line from the bank comes down to the gateway under the receipt. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
+Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. In the picture of the two availability zones [above](#zones-that-are-alike-group-b-like-a), the dotted line to the standby is cut where the charge of Zone C runs down across it. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
 
 ### Loops of a group, and labels
 
-A self-loop on a node stays a curve at the upper right of its node, and the layout keeps room above the node for it. A self-loop on a group goes round a corner of the group's frame, the upper right first, where the loop and its label keep clear of other zones, nodes and zone names.
+A self-loop on a node stays a curve at the upper right of its node, and the layout keeps room above the node for it. Its label is written above the loop, to the right of a line that runs into the top of the same node. A self-loop on a group goes round a corner of the group's frame, the upper right first, where the loop and its label keep clear of other zones, nodes and zone names.
 
 ```dav
 title "A payment that retries"
