@@ -188,9 +188,17 @@ const BOOL_COMPLETIONS: readonly DslCompletionItem[] = [
   { label: 'false', kind: 'keyword' },
 ];
 
-const ARROW_PATTERN = ARROW_TOKENS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-const AFTER_ARROW_RE = new RegExp(`(?:${ARROW_PATTERN})\\s*\\w*$`);
-const CONNECTION_STMT_RE = new RegExp(`${ARROW_PATTERN}|^\\s*(?:animate|static)\\b`);
+/**
+ * Code that ends right after an arrow, and code that holds one or starts a connection. Marked pure, so
+ * that a bundle that takes only other things from here, as the checker's script does, leaves it out.
+ */
+const ARROW = /* @__PURE__ */ (() => {
+  const any = ARROW_TOKENS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return {
+    before: new RegExp(`(?:${any})\\s*\\w*$`),
+    inStatement: new RegExp(`${any}|^\\s*(?:animate|static)\\b`),
+  };
+})();
 
 /** The statements of the syntax tree that hold an attribute block, by what owns its attributes. */
 const ATTRIBUTE_OWNER: Readonly<Record<string, AttrOwner>> = {
@@ -539,10 +547,10 @@ export function computeCompletions(
   }
   if (/^\s*state\s+\w*$/.test(code)) return { from, to: pos, items: ids() };
   if (/^\s*state\b/.test(code)) return null;
-  if (AFTER_ARROW_RE.test(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {
+  if (ARROW.before.test(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {
     return { from, to: pos, items: ids() };
   }
-  if (CONNECTION_STMT_RE.test(code)) return null;
+  if (ARROW.inStatement.test(code)) return null;
 
   if (wordLength === 0 && !explicit) return null;
 
