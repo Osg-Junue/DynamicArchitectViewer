@@ -80,7 +80,8 @@ for (let fwd = 0; fwd < 4; fwd++) {
  * How an entry is known to belong to the search under way:
  * - `poolBest`, `poolCameFrom`: where `poolStamp` holds the tag of this search (`nextStampTag`,
  *   steps of 4 so that 2 more tags fit; all cleared before the byte would overflow).
- * - The arrays read through a `...Run` array (crowding, friends, trunks, goals, straight crossings):
+ * - The arrays read through a `...Run` array (crowding, friends, trunks, goals, straight crossings,
+ *   the cheapest way to a crossing so far: what it costs, `poolCameFor`, and its heading, `poolCameBy`):
  *   where that array holds the number of this run (`nextGlobalRun`, once per edge searched). Growth
  *   fills them with 0, which no run has. An array added to these must also be cleared in
  *   `nextGlobalRun`, where the counter starts again.
@@ -110,6 +111,9 @@ let poolCrowd0 = new Float64Array(0);
 let poolCrowd1 = new Float64Array(0);
 let poolCrowdRun0 = new Uint32Array(0);
 let poolCrowdRun1 = new Uint32Array(0);
+let poolCameRun = new Uint32Array(0);
+let poolCameBy = new Uint8Array(0);
+let poolCameFor = new Float64Array(0);
 let poolGoalRun = new Uint32Array(0);
 let poolGoalCost = new Float64Array(0);
 let poolZones = 0;
@@ -161,6 +165,9 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolCrowd1 = new Float64Array(size);
     poolCrowdRun0 = new Uint32Array(size);
     poolCrowdRun1 = new Uint32Array(size);
+    poolCameRun = new Uint32Array(size);
+    poolCameBy = new Uint8Array(size);
+    poolCameFor = new Float64Array(size);
     poolGoalRun = new Uint32Array(size);
     poolGoalCost = new Float64Array(size * 4);
     poolSize = size;
@@ -195,6 +202,7 @@ function nextGlobalRun(): number {
     poolTrunkHasY.fill(0);
     poolCrowdRun0.fill(0);
     poolCrowdRun1.fill(0);
+    poolCameRun.fill(0);
     poolGoalRun.fill(0);
     poolRun = 0;
   }
@@ -1263,6 +1271,11 @@ export class RouteSearch {
     const maxIx = W - 1;
     const maxIy = grid.H - 1;
 
+    /** Whether a crossing is so near an end of the link that turning there costs more (`#endTurnExtra`). */
+    const nearEnd = (x: number, y: number): boolean =>
+      (x >= scSEndX0 && x <= scSEndX1 && y >= scSEndY0 && y <= scSEndY1) ||
+      (x >= scGEndX0 && x <= scGEndX1 && y >= scGEndY0 && y <= scGEndY1);
+
     let heapSize = this.#seedStarts(starts, goalX, goalY, goalIsBorder, startOpenTag, cutoff);
     let heapCost = heapCostPool;
     let heapState = heapStatePool;
@@ -1320,9 +1333,7 @@ export class RouteSearch {
       const colIsCenter = ix === cStartX || ix === cGoalX;
       const vUse = !leaving ? (vertexUse[p] as number) : 0;
       let splitDone = false;
-      const isNearEnd =
-        (ix >= scSEndX0 && ix <= scSEndX1 && iy >= scSEndY0 && iy <= scSEndY1) ||
-        (ix >= scGEndX0 && ix <= scGEndX1 && iy >= scGEndY0 && iy <= scGEndY1);
+      const isNearEnd = nearEnd(ix, iy);
 
       const ndEnd = leaving ? d + 1 : 4;
       for (let nd = leaving ? d : 0; nd < ndEnd; nd++) {
@@ -1413,6 +1424,18 @@ export class RouteSearch {
             ? (best[next] as number)
             : Number.POSITIVE_INFINITY;
         if (bestCap <= total) continue;
+        // Where another way came to that crossing for less by what turning there can cost, all this one
+        // could lead on to is had from that one for no more. Told without looking how the two go on,
+        // so in one search of a thousand a way is missed that costs a little less.
+        if (poolCameRun[q] === run && !isGoalHit && !nearEnd(nx, ny)) {
+          const more = total - (poolCameFor[q] as number) - BEND;
+          if (more >= 0) {
+            const by = poolCameBy[q] as number;
+            const byZone =
+              (by & 1) === 0 ? lvlZone[by === RIGHT ? q - 1 : q] : upZone[by === DOWN ? q - W : q];
+            if (more >= (vertexUse[q] !== 0 ? CROSS : 0) + (byZone !== zone ? BORDER : 0)) continue;
+          }
+        }
 
         let bendRem = 0;
         if (!goalIsBorder && !isGoalHit) {
@@ -1505,6 +1528,11 @@ export class RouteSearch {
         stamp[next] = openTag;
         best[next] = total;
         cameFrom[next] = state;
+        if (poolCameRun[q] !== run || total < (poolCameFor[q] as number)) {
+          poolCameRun[q] = run;
+          poolCameFor[q] = total;
+          poolCameBy[q] = nd;
+        }
 
         if (heapSize + 1 >= heapCap) {
           growHeapPool();

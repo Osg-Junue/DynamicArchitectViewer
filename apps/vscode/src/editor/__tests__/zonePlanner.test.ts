@@ -18,6 +18,9 @@ const REPO = resolve(__dirname, '../../../../..');
 /** A diagram with links long enough that its zones are searched for a better place. */
 const SEARCHED = readFileSync(resolve(REPO, 'promo/pv/architecture-en.dav'), 'utf8');
 const searched = (extra = ''): DavDocument => parse(`${SEARCHED}\n${extra}`).document;
+/** So many nodes more: diagrams that differ in their number are arranged each on its own. */
+const more = (count: number): string =>
+  Array.from({ length: count }, (_, i) => `node more_${i} "More"`).join('\n');
 const plain = parse('dav 1\nnode a "A"\nnode b "B"\na --> b : "x"').document;
 
 const setup = () => {
@@ -105,12 +108,12 @@ describe('ZonePlanner', () => {
     };
 
     it('ends its worker once it has run END_UNWAITED_AFTER_MS, counted from its start', () => {
-      const third = searched('node extra_m3 "C"');
+      const third = searched(more(3));
       const { planner, workers } = setupMany();
       const called: string[] = [];
-      planner.whenPlanned(searched('node extra_m1 "A"'), () => called.push('first'));
+      planner.whenPlanned(searched(more(1)), () => called.push('first'));
       vi.advanceTimersByTime(END_UNWAITED_AFTER_MS - 100);
-      planner.whenPlanned(searched('node extra_m2 "B"'), () => called.push('second'));
+      planner.whenPlanned(searched(more(2)), () => called.push('second'));
       vi.advanceTimersByTime(99);
       planner.whenPlanned(third, () => called.push('third'));
       expect(workers.map((w) => w.terminated)).toEqual([false]);
@@ -129,9 +132,9 @@ describe('ZonePlanner', () => {
     it('ends its worker at once when nothing is on screen until the next is drawn', () => {
       const { planner, workers } = setupMany();
       const called: string[] = [];
-      planner.whenPlanned(searched('node extra_u1 "A"'), () => called.push('first'));
+      planner.whenPlanned(searched(more(1)), () => called.push('first'));
       planner.cancel();
-      planner.whenPlanned(searched('node extra_u2 "B"'), () => called.push('other'), true);
+      planner.whenPlanned(searched(more(2)), () => called.push('other'), true);
       expect(workers.map((w) => [w.terminated, w.busy])).toEqual([
         [true, false],
         [false, true],
@@ -433,9 +436,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
   });
 
   it('cancels a pending settling timer when a subsequent request hits the LRU cache', () => {
-    const docA = large('node lru_settle_a');
-    const docB = large('node lru_settle_b');
-    const docC = large('node lru_settle_c');
+    const [docA, docB, docC] = [large(more(1)), large(more(2)), large(more(3))];
     const { planner, workers } = setupLarge(false);
     const answerWithLayout = () => {
       const worker = workers.at(-1);
@@ -498,8 +499,8 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
   it('ends a large search nobody waits for at once when the next one is urgent', () => {
     const { planner, workers } = setupLarge();
     const called: string[] = [];
-    planner.whenPlanned(large('node extra_c'), () => called.push('first'), true);
-    planner.whenPlanned(large('node extra_d'), () => called.push('second'), true);
+    planner.whenPlanned(large(more(1)), () => called.push('first'), true);
+    planner.whenPlanned(large(more(2)), () => called.push('second'), true);
     expect(workers.map((w) => [w.terminated, w.busy])).toEqual([
       [true, false],
       [false, true],
@@ -512,8 +513,8 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
   it('ends the search a settled edit replaces once that search has run long enough', () => {
     const { planner, workers } = setupLarge();
     const called: string[] = [];
-    planner.whenPlanned(large('node extra_s1'), () => called.push('first'), true);
-    planner.whenPlanned(large('node extra_s2'), () => called.push('second'));
+    planner.whenPlanned(large(more(1)), () => called.push('first'), true);
+    planner.whenPlanned(large(more(2)), () => called.push('second'));
     // While the text settles the first search runs on, and the second then waits for it until
     // it has run END_UNWAITED_AFTER_MS from its start.
     vi.advanceTimersByTime(SETTLE_MS);
@@ -529,7 +530,7 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
   it('answers an edit of a search waiting behind another with that search, on no new timer', () => {
     const { planner, workers } = setupLarge();
     const called: string[] = [];
-    planner.whenPlanned(large('node extra_w1'), () => called.push('first'), true);
+    planner.whenPlanned(large(more(2)), () => called.push('first'), true);
     planner.whenPlanned(large('node extra_w2 "W"'), () => called.push('old'));
     vi.advanceTimersByTime(SETTLE_MS);
     // The second waits for the worker; an edit the layout does not depend on finds it there.
@@ -552,6 +553,29 @@ describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
     answerAll(workers);
     expect(called).toEqual(['new']);
     expect(workers.some((w) => w.terminated)).toBe(false);
+  });
+
+  it('asks for other names at once, and lets the search that arranges them finish', () => {
+    const { planner, workers } = setupLarge();
+    const called: string[] = [];
+    const named = (name: string): DavDocument => large(`group zone "${name}" {\n  node in_zone\n}`);
+    planner.whenPlanned(named('O'), () => called.push('first'), true);
+    // The search under way arranges this one too: its worker is not ended, however long it runs.
+    planner.whenPlanned(named('Or'), () => called.push('second'));
+    vi.advanceTimersByTime(END_UNWAITED_AFTER_MS + SETTLE_MS);
+    expect(workers.map((w) => [w.terminated, w.posted.length])).toEqual([[false, 1]]);
+    workers[0]?.answer();
+    workers[0]?.answer();
+    expect(called).toEqual(['second']);
+
+    // It is arranged now: what is typed on does not wait for the text to settle.
+    planner.whenPlanned(named('Orders'), () => called.push('third'));
+    expect(workers[0]?.posted).toHaveLength(3);
+    planner.whenPlanned(large(more(1)), () => called.push('other'));
+    expect(workers[0]?.posted).toHaveLength(3);
+    vi.advanceTimersByTime(SETTLE_MS);
+    answerAll(workers);
+    expect(called.at(-1)).toBe('other');
   });
 
   it('calls nothing back after cancel, and starts no search that was waiting', () => {

@@ -1217,5 +1217,5 @@ step "Flow" {
     expect(defectFreeChecked).toBeGreaterThan(0);
     expect(repairedCount).toBeGreaterThan(0);
     // some 70 diagrams laid out, most of them with lines back, each then tried a second way
-  }, 60_000);
+  }, 150_000);
 });

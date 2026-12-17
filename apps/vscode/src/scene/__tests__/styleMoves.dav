@@ -40,7 +40,7 @@ step "All lines" {
   animate n5 --> n6 : "c17"
   static n5 --> n7 : "c18"
   static n5 --> n8 : "c19"
-  static n5 --> n9 : "c20"
+  static n5 <-> n9 : "c20"
 }
 
 step "One again" {

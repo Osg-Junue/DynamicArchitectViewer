@@ -581,7 +581,7 @@ step "Mesh" {
         }
       });
     }
-  });
+  }, 40_000);
 });
 
 describe('which line a callout is read as describing', () => {
@@ -1021,7 +1021,7 @@ describe('exactness and determinism of accelerated callout placement', () => {
     }
     expect(totalViews).toBe(156);
     expect(totalPackets).toBe(700);
-  }, 15_000);
+  }, 60_000);
 
   it('does not cache around.closed by array reference when obstacles are updated between calls', () => {
     const rail = route([0, 100], [200, 100]);

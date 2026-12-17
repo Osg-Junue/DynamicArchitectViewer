@@ -39,8 +39,9 @@ export interface Edge {
   reply: boolean;
 }
 
-/** What the names and labels of a diagram ask of its final coordinates. */
+/** What a diagram is written with, and what its names and labels ask of its final coordinates. */
 export interface Names {
+  ids: string[];
   labels: string[];
   minW: Float64Array;
   /** How far the name of a group reaches from its left border. */
@@ -51,7 +52,6 @@ export interface Names {
 
 export interface Model extends Names {
   n: number;
-  ids: string[];
   isGroup: Uint8Array;
   parent: Int32Array;
   kids: number[][];

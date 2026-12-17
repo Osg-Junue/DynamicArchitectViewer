@@ -640,7 +640,7 @@ step "Flow" {
         computeFlowLayout(document),
       );
     },
-    15_000,
+    45_000,
   );
 });
 

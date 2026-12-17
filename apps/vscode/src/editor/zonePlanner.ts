@@ -73,6 +73,8 @@ export class ZonePlanner {
   #next: Job | null = null;
   /** Ends the worker of `#running` when it has run `END_UNWAITED_AFTER_MS`. */
   #ending: ReturnType<typeof setTimeout> | null = null;
+  /** What the worker arranges, or arranged last (`LayoutJob.arrangement`): other names for it take it a moment. */
+  #arranged: string | undefined;
   /** A large non-urgent search waiting for the text to settle. */
   #settling: { job: Job; timer: ReturnType<typeof setTimeout> } | null = null;
   /** Bounded LRU of completed worker plans (oldest first), so switching back reuses layout and rails. */
@@ -111,7 +113,8 @@ export class ZonePlanner {
       return;
     }
     const job: Job = { search, ready };
-    if (!urgent && search.links >= SETTLE_FROM_LINKS && this.#worker !== null) {
+    const long = search.links >= SETTLE_FROM_LINKS && search.arrangement !== this.#arranged;
+    if (!urgent && long && this.#worker !== null) {
       const timer = setTimeout(() => {
         this.#settling = null;
         this.#enqueue(job, false);
@@ -188,6 +191,8 @@ export class ZonePlanner {
     // once; otherwise this one waits for it until it has run `END_UNWAITED_AFTER_MS`.
     this.#next = job;
     this.#stopEnding();
+    // The search under way arranges this one too: once it is done, only other names are given room.
+    if (this.#running.search.arrangement === job.search.arrangement) return;
     const left = urgent ? 0 : END_UNWAITED_AFTER_MS - (performance.now() - this.#startedAt);
     if (left <= 0) this.#replaceWorker();
     else this.#ending = setTimeout(() => this.#replaceWorker(), left);
@@ -239,6 +244,7 @@ export class ZonePlanner {
 
   #start(worker: SearchWorker, job: Job): void {
     this.#running = job;
+    this.#arranged = job.search.arrangement;
     this.#startedAt = performance.now();
     worker.postMessage(job.search);
   }

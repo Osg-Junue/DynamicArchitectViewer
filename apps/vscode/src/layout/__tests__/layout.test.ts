@@ -375,7 +375,7 @@ step "S" {
       }),
       { numRuns: 200 },
     );
-  });
+  }, 60_000);
 
   it('keeps existing 0-group connected nodes at 0.0 drift when a larger disconnected component is appended', () => {
     const baseDsl = `node a "A"

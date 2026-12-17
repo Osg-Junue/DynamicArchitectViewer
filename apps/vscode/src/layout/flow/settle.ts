@@ -28,6 +28,12 @@ const DRAWING = 40;
 /** No picture goes on after this many times `FlowParams.effort`. */
 const AT_MOST = 10;
 
+/** At most so many parts are set elsewhere at once when a picture is shaken (`shake`). */
+const SHAKEN = 4;
+
+/** A picture is shaken no more once nothing came of it so many times running. */
+const IDLE = 40;
+
 /** A picture less than this much easier to read (`readingCost`) is not seen to be so. */
 const SEEN = 0.25;
 
@@ -44,7 +50,9 @@ class Work {
   private readonly from: number;
 
   constructor(private readonly engines: readonly Engine[]) {
-    this.lines = (engines[0]?.m.edges.length ?? 0) + 10;
+    const [eng] = engines;
+    // Those of the piece being laid out: another piece beside it changes nothing of it.
+    this.lines = (eng?.m.edges.filter(({ u, v }) => eng.has(u) && eng.has(v)).length ?? 0) + 10;
     this.from = this.evals();
   }
 
@@ -78,6 +86,12 @@ export function distinct(pictures: readonly Picture[]): Picture[] {
   });
 }
 
+/** What was told of a picture: how often it breaks the rules, and what it asks of its reader. */
+type Told = Pick<Picture, 'stats'> & { asks: number };
+
+/** What was told of the pictures finished so far, by their arrangement (`Engine.signature`). */
+type Known = Map<string, Told>;
+
 /** A picture on its way (`settle`). */
 interface Way {
   picture: Picture;
@@ -88,6 +102,13 @@ interface Way {
   /** No move was taken in the last round. */
   ended: boolean;
 }
+
+const wayFrom = (picture: Picture, prm: FlowParams): Way => ({
+  picture,
+  asks: foretold(picture, prm),
+  tried: new Set(),
+  ended: false,
+});
 
 /** Which of two keeps the rules better, or as well and is foretold to ask less. */
 const better = (a: Way, b: Way): number =>
@@ -109,10 +130,9 @@ export function settle(
   pictures: readonly Picture[],
   prm: FlowParams,
 ): { pictures: Picture[]; settled: Settled } {
-  let ways = pictures.map(
-    (picture): Way => ({ picture, asks: foretold(picture, prm), tried: new Set(), ended: false }),
-  );
+  let ways = pictures.map((picture) => wayFrom(picture, prm));
   const work = new Work(pictures.map(({ eng }) => eng));
+  const known: Known = new Map();
   let rounds = 0;
   for (let taken = -1; rounds < prm.settle && work.taken > taken; rounds++) {
     ({ taken } = work);
@@ -125,7 +145,7 @@ export function settle(
     for (const way of [best, ...others]) {
       const on = way === best || unstacked + astray > 0;
       const most = on ? AT_MOST * prm.effort : prm.effort;
-      if (!way.ended && work.done() < most) goOn(way, prm, work);
+      if (!way.ended && work.done() < most) goOn(way, prm, work, known);
     }
   }
   ways.sort(better);
@@ -136,23 +156,38 @@ export function settle(
 /**
  * One round of a picture: the places that cost the search least (`Engine.moves`) are finished one
  * after another, each from the arrangement as those taken before it have left it, and taken where
- * the picture keeps the rules better, or as well and is foretold to ask less.
+ * the picture keeps the rules better, or as well and is foretold to ask less. With `only`, the places
+ * of these parts, and then also of those around one that was moved.
  */
-function goOn(way: Way, prm: FlowParams, work: Work): void {
+function goOn(way: Way, prm: FlowParams, work: Work, known: Known, only?: Set<number>): void {
   way.picture.restore();
   way.ended = true;
   /** The boxes whose stages were set in this round: a move found before it would undo that. */
   const set = new Set<number>();
-  for (const move of way.picture.eng.moves(prm.settleTries, prm.settlePlaces, way.tried)) {
+  const { settleTries, settlePlaces } = prm;
+  for (const move of way.picture.eng.moves(settleTries, settlePlaces, way.tried, only)) {
     if (move.stages !== undefined && set.has(move.stages)) continue;
     work.tried++;
-    const next = after(move, way.picture, prm);
-    const asks = next ? foretold(next, prm) : 0;
-    if (next && (byRules(next.stats, way.picture.stats) < 0 || asks < way.asks - prm.settleGain)) {
+    const { eng, stats } = way.picture;
+    const easier = (told: Told): boolean => {
+      const rules = byRules(told.stats, stats);
+      return rules < 0 || (rules === 0 && told.asks < way.asks - prm.settleGain);
+    };
+    move.apply();
+    const text = eng.signature();
+    let told = known.get(text);
+    let next: Picture | undefined;
+    if (!told || easier(told)) {
+      next = pictureOf(eng, prm);
+      told = { stats: next.stats, asks: foretold(next, prm) };
+      known.set(text, told);
+    }
+    if (next && easier(told)) {
       way.picture = next;
-      way.asks = asks;
+      way.asks = told.asks;
       way.ended = false;
       if (move.stages !== undefined) set.add(move.stages);
+      if (only) for (const b of eng.around([move.part])) only.add(b);
       work.taken++;
     } else {
       way.tried.add(move.more);
@@ -170,18 +205,18 @@ function goOn(way: Way, prm: FlowParams, work: Work): void {
  * (`readingCost`): so a diagram that reads well as it was arranged stays so. From there one part after
  * another is moved again, now whatever the picture is foretold to ask: the `prm.settleDraw` that are
  * foretold best are drawn, and the first that is seen to ask less is taken, until none does or
- * `prm.effort` is used up.
+ * `prm.effort` is used up. What no single move makes better is then shaken (`shake`).
  */
 export function settleDrawn(
   first: Picture,
   settled: readonly Picture[],
   prm: FlowParams,
   draw: (layouts: readonly Layout[]) => RailsHandedOver,
-): { picture: Picture; judged: Counted[]; settled: Settled } {
+): { picture: Picture; judged: Counted[]; settled: Settled; shaken: Settled } {
   let best = settled[0] as Picture;
   let least = Number.POSITIVE_INFINITY;
   const judged: Counted[] = [];
-  /** The pictures drawn so far. */
+  /** The pictures drawn so far, as texts. */
   const seen = new Set<string>();
   const work = new Work([best.eng]);
   /** Draws these and takes each that is seen to ask less than the best, or only the first that is. */
@@ -239,5 +274,87 @@ export function settleDrawn(
       if (any) work.taken++;
     }
   }
-  return { picture: best, judged, settled: { rounds, tried: work.tried, taken: work.taken } };
+  const { tried, taken } = work;
+  const { picture, shaken } = shake(best, least, prm, draw, seen);
+  return { picture, judged, settled: { rounds, tried, taken }, shaken };
+}
+
+/** Lots from 0 up to 1, the same ones every time: so a diagram always gets the same picture. */
+function* lots(): Generator<number, never> {
+  for (let s = 7; ; ) {
+    s = (s * 1_103_515_245 + 12_345) % 2_147_483_648;
+    yield s / 2_147_483_648;
+  }
+}
+
+/**
+ * Shakes a picture: where no single move makes it better, several at once may. Again and again up to
+ * `SHAKEN` parts are set elsewhere, whatever that costs, and what stands around them is moved one part
+ * after another as in `settle`; in the first round the parts shaken stay where they were put, or they
+ * would only be put back. What comes of it is drawn, unless it was before (`seen`), and taken where it
+ * asks less of its reader than the best so far (`first` asks `cost`). Which parts are shaken was found
+ * to matter little, and how often to matter much: so they are drawn by lot, until `prm.shake` is used up
+ * or nothing came of it `IDLE` times running. The picture stays as it was where the gain is not seen.
+ */
+function shake(
+  first: Picture,
+  cost: number,
+  prm: FlowParams,
+  draw: (layouts: readonly Layout[]) => RailsHandedOver,
+  seen: Set<string>,
+): { picture: Picture; shaken: Settled } {
+  let best = first;
+  let least = cost;
+  const { eng } = first;
+  const lot = lots();
+  const work = new Work([eng]);
+  const known: Known = new Map();
+  const shakes = { rounds: 0, taken: 0 };
+  let moves: ReturnType<Engine['moves']> = [];
+  let from: Picture | undefined;
+  const most = prm.settle > 0 ? prm.shake : 0;
+  for (let idle = 0; idle < IDLE && work.done() < most; idle++) {
+    shakes.rounds++;
+    best.restore();
+    if (from !== best) moves = eng.moves(prm.settleTries, prm.settlePlaces);
+    from = best;
+    if (moves.length === 0) break;
+    const shaken: number[] = [];
+    /** The boxes whose stages were set: a second move would undo the first. */
+    const set = new Set<number>();
+    for (let i = Math.floor(lot.next().value * SHAKEN); i >= 0; i--) {
+      const { part, stages, apply } = moves[Math.floor(lot.next().value * moves.length)] as Move;
+      if (stages !== undefined && set.has(stages)) continue;
+      if (stages !== undefined) set.add(stages);
+      apply();
+      shaken.push(part);
+    }
+    const way = wayFrom(pictureOf(eng, prm), prm);
+    work.tried++;
+    const around = eng.around(shaken);
+    const others = new Set([...around].filter((b) => !shaken.includes(b)));
+    goOn(way, prm, work, known, others);
+    for (const b of others) around.add(b);
+    way.ended = false;
+    while (!way.ended) goOn(way, prm, work, known, around);
+    const { picture } = way;
+    const text = JSON.stringify(picture.layout);
+    if (seen.has(text) || byRules(picture.stats, best.stats) > 0) continue;
+    seen.add(text);
+    const drawings = draw([picture.layout]);
+    const lines = drawings.take(0);
+    drawings.done();
+    work.drawn++;
+    if (!lines) break;
+    const asks = readingCost({ ...picture, lines });
+    if (asks > least - 1e-6) continue;
+    best = picture;
+    least = asks;
+    idle = -1;
+    shakes.taken++;
+  }
+  return {
+    picture: least < cost - SEEN ? best : first,
+    shaken: { ...shakes, tried: work.tried },
+  };
 }

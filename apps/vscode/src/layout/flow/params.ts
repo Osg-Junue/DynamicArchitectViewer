@@ -77,7 +77,7 @@ export interface FlowParams {
   staticDir: number;
   /** Gap between two boxes joined by a line that ends at a box itself. */
   gapLinked: number;
-  /** Weight, in the final coordinates, of the first line onward of a node (other lines of the flow weigh 300). */
+  /** Weight, in the final coordinates, of the first line onward of a node (`PULL` in `alignment.ts`). */
   mainAlign: number;
   /** Cost of a node where the flow turns: it comes in across and only leads on down, or the reverse. */
   flowTurn: number;
@@ -132,6 +132,8 @@ export interface FlowParams {
    * as much is spent again where the drawing decides.
    */
   effort: number;
+  /** How much work is done on the picture taken by setting several parts elsewhere at once (`shake`). */
+  shake: number;
   wFlow: number;
   /** Weight of the length of a line back: a response, or a line that closes a loop. */
   wBack: number;
@@ -193,6 +195,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   settleGain: 0.05,
   settleDraw: 6,
   effort: 1_000_000,
+  shake: 3_000_000,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,

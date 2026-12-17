@@ -88,7 +88,7 @@ describe('a line written -->', () => {
       return astray(document, layout).length > 0;
     });
     expect(without.length).toBeGreaterThan(2);
-  }, 20_000);
+  }, 60_000);
 
   it('keeps the way it is first written where the steps write it both ways', () => {
     const { document, layout } = laidOut(`

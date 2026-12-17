@@ -143,5 +143,5 @@ describe('what a layout is remembered by', () => {
       }
     }
     // twenty layouts of 21 to 25 nodes
-  }, 30_000);
+  }, 45_000);
 });

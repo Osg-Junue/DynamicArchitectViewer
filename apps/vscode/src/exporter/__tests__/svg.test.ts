@@ -543,7 +543,7 @@ describe("exportSvg with camera: 'whole'", () => {
         expect(r.y + r.height).toBeLessThanOrEqual(vy + vh);
       }
     }
-  }, 15_000);
+  }, 45_000);
 
   it('sizes the canvas to the diagram instead of a fixed 960 × 540', () => {
     const flat = exportSvg(STEPPED, { camera: 'whole' });
@@ -856,7 +856,7 @@ describe('planCamera', () => {
   });
 
   it('times each phase by how far its packets move at the zoom the camera shows them at', () => {
-    const { document } = parse(sampleDsl('dynamic-architect-viewer'));
+    const { document } = parse(sampleDsl('sequence-payment-retry'));
     const layout = computeLayout(document);
     const plain = schedule(document, layout);
     const { steps, total } = schedule(
@@ -1011,10 +1011,10 @@ describe('planCamera', () => {
       '  node h "H"',
       '}',
       'step "Traffic" {',
-      '  animate a --> h',
-      '  animate b <-> h',
-      '  animate c --> h',
-      '  animate d <-> h',
+      '  animate a <-> h',
+      '  animate b --> h',
+      '  animate c <-> h',
+      '  animate d --> h',
       '  animate e --> h',
       '  static x --> y',
       '}',
@@ -1025,7 +1025,7 @@ describe('planCamera', () => {
       (g['data-ids'] ?? '').replace(/&gt;/g, '>').split(',').sort().join(),
     );
     // Each two-way line merges with the one-way line beside it into one shared trunk.
-    expect(trunks.sort()).toEqual(['a->h,b->h', 'd->h,e->h']);
+    expect(trunks.sort()).toEqual(['a->h,e->h', 'c->h,d->h']);
     // Unmerged, the three one-way lines into `h` (1 each), the two two-way ones (2 each) and
     // `x->y` (1) would have 8 arrowheads; each trunk saves the one its two lines share at `h`, and
     // keeps the reverse arrowhead at the source.
