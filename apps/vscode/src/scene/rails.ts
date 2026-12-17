@@ -721,12 +721,21 @@ export function stopSurroundings(
   zoneNames: readonly Rect[],
 ): StopSurroundings {
   const heads: Point[][] = [];
+  // Lines that share a trunk end under one arrowhead: it is covered once.
+  const drawn = new Set<string>();
+  const way = (v: number): number => Math.sign(Math.round(v));
+  const head = (from: Point, end: Point): void => {
+    const key = `${Math.round(end.x)},${Math.round(end.y)},${way(end.x - from.x)},${way(end.y - from.y)}`;
+    if (drawn.has(key)) return;
+    drawn.add(key);
+    heads.push(headPoints(from, end));
+  };
   for (const { path, direction } of edges) {
     const p = 'points' in path ? path.points : [path.p0, path.p1, path.p2, path.p3];
     const [a, b] = [p[p.length - 2], p[p.length - 1]];
-    if (a && b) heads.push(headPoints(a, b));
+    if (a && b) head(a, b);
     const [c, d] = [p[1], p[0]];
-    if (direction === 'bidirectional' && c && d) heads.push(headPoints(c, d));
+    if (direction === 'bidirectional' && c && d) head(c, d);
   }
   const rails = edges.map((e) => e.path);
   return {
@@ -737,6 +746,9 @@ export function stopSurroundings(
     railBoxes: rails.map((r) => ('points' in r ? boundsOf(r.points) : undefined)),
   };
 }
+
+/** How much of what a stop covers it pays for, by how deep it reaches into it (`STOP_GRAZE`). */
+const grazed = (depth: number): number => clamp(depth / STOP_GRAZE, 0, 1);
 
 function distanceToStretch(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
@@ -826,13 +838,16 @@ function stopCost(at: Point, own: Route, around: StopSurroundings, grow = 0): nu
       const b = pts[i + 1] as Point;
       const d = distanceToStretch(at, a, b);
       if (d >= reach) continue;
-      if (Math.abs(a.y - b.y) < 0.5 !== level) worst = STOP_ON_CROSSING;
-      else if (d < 1.5) {
+      // As with a node, the rim of the disc only grazing a crossing or a junction pays a little.
+      if (Math.abs(a.y - b.y) < 0.5 !== level) {
+        worst = Math.max(worst, STOP_ON_CROSSING * grazed(reach - d));
+      } else if (d < 1.5) {
         // A shared stretch; where the other rail turns off it under the stop, a junction.
-        const turnsOff =
-          (i > 0 && Math.hypot(at.x - a.x, at.y - a.y) < reach) ||
-          (i + 2 < pts.length && Math.hypot(at.x - b.x, at.y - b.y) < reach);
-        worst = Math.max(worst, turnsOff ? STOP_ON_CROSSING : STOP_ON_SHARED);
+        const turn = Math.min(
+          i > 0 ? Math.hypot(at.x - a.x, at.y - a.y) : Number.POSITIVE_INFINITY,
+          i + 2 < pts.length ? Math.hypot(at.x - b.x, at.y - b.y) : Number.POSITIVE_INFINITY,
+        );
+        worst = Math.max(worst, STOP_ON_SHARED, STOP_ON_CROSSING * grazed(reach - turn));
       }
     }
     cost += worst;

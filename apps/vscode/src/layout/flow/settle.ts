@@ -208,6 +208,10 @@ function goOn(way: Way, prm: FlowParams, work: Work, known: Known, only?: Set<nu
  * another is moved again, now whatever the picture is foretold to ask: the `prm.settleDraw` that are
  * foretold best are drawn, and the first that is seen to ask less is taken, until none does or
  * `prm.effort` is used up. What no single move makes better is then shaken (`shake`).
+ *
+ * A picture that loses as it was arranged may read best once its parts are moved: so this is done
+ * from each of the `prm.drawnOn` that read best when first drawn, and the one that then reads best is
+ * taken; the first of them where the others are not seen to read better.
  */
 export function settleDrawn(
   first: Picture,
@@ -221,6 +225,8 @@ export function settleDrawn(
   /** The pictures drawn so far, as texts. */
   const seen = new Set<string>();
   const work = new Work([best.eng]);
+  /** The pictures drawn first, with what each asks. */
+  const met: Array<{ picture: Picture; asked: Asked }> = [];
   /** Draws these and takes each that is seen to read better than the best, or only the first that is. */
   const choose = (these: readonly Picture[], only: boolean): boolean => {
     const drawings = draw(these.map(({ layout }) => layout));
@@ -233,6 +239,7 @@ export function settleDrawn(
         seen.add(JSON.stringify(picture.layout));
         const drawn = { ...picture, lines };
         const asked = askedOf(drawn);
+        if (!only) met.push({ picture, asked });
         const taken = readsBetter(asked, least, SEEN);
         judged.push({ ...countedOf(drawn), taken });
         if (!taken) continue;
@@ -253,9 +260,10 @@ export function settleDrawn(
     .filter(asSeldom)
     .slice(0, prm.drawMost);
   let rounds = 0;
-  if (choose(asSeldom(first) ? [first, ...others] : others, false) && prm.settle > 0) {
+  /** One part after another is moved from the best, while a move is seen to make it read better. */
+  const descend = (until: number): void => {
     const tried = new Set<number>();
-    for (let any = true; any && work.done() < prm.effort; rounds++) {
+    for (let any = true; any && work.done() < until; rounds++) {
       best.restore();
       const known = new Set(seen);
       const next: Array<{ picture: Picture; asks: number }> = [];
@@ -276,9 +284,32 @@ export function settleDrawn(
       );
       if (any) work.taken++;
     }
+  };
+  const drawnFirst = choose(asSeldom(first) ? [first, ...others] : others, false);
+  const order = (a: { asked: Asked }, b: { asked: Asked }): number =>
+    a.asked.misread - b.asked.misread || a.asked.cost - b.asked.cost;
+  const from = { picture: best, asked: least };
+  const goers =
+    drawnFirst && prm.settle > 0
+      ? [from, ...met.filter(({ picture }) => picture !== from.picture).sort(order)].slice(
+          0,
+          Math.max(1, prm.drawnOn),
+        )
+      : [from];
+  let end: { picture: Picture; asked: Asked } | undefined;
+  const shaken: Settled = { rounds: 0, taken: 0, tried: 0 };
+  for (const [i, goer] of goers.entries()) {
+    best = goer.picture;
+    least = goer.asked;
+    if (drawnFirst && prm.settle > 0) descend(i === 0 ? prm.effort : work.done() + prm.effort);
+    const done = shake(best, least, prm, draw, seen);
+    shaken.rounds += done.shaken.rounds;
+    shaken.taken += done.shaken.taken;
+    shaken.tried += done.shaken.tried;
+    if (!end || readsBetter(done.asked, end.asked, SEEN)) end = done;
   }
   const { tried, taken } = work;
-  const { picture, shaken } = shake(best, least, prm, draw, seen);
+  const { picture } = end as { picture: Picture; asked: Asked };
   return { picture, judged, settled: { rounds, tried, taken }, shaken };
 }
 
@@ -305,7 +336,7 @@ function shake(
   prm: FlowParams,
   draw: (layouts: readonly Layout[]) => RailsHandedOver,
   seen: Set<string>,
-): { picture: Picture; shaken: Settled } {
+): { picture: Picture; asked: Asked; shaken: Settled } {
   let best = first;
   let least = asked;
   const { eng } = first;
@@ -356,8 +387,10 @@ function shake(
     idle = -1;
     shakes.taken++;
   }
+  const better = readsBetter(least, asked, SEEN);
   return {
-    picture: readsBetter(least, asked, SEEN) ? best : first,
+    picture: better ? best : first,
+    asked: better ? least : asked,
     shaken: { ...shakes, tried: work.tried },
   };
 }

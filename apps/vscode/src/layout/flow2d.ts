@@ -84,8 +84,9 @@ export function computeFlowLayout(
  * 2. From each of these pictures, one part after another is moved while the picture is foretold to
  *    ask less of its reader (`settle`). Where a line then still leads against the arrows in all of
  *    them, the same is done from the starts in `FlowParams.strict`.
- * 3. The lines of those that promise most are drawn, the one that asks least is taken, and one part
- *    after another moved once more while its drawn lines get better (`settleDrawn`).
+ * 3. The lines of those that promise most are drawn. The two that ask least go on: one part after
+ *    another is moved once more while their drawn lines get better, then they are shaken, and the one
+ *    that then asks least is taken (`settleDrawn`).
  *
  * Two rules come before the lines, in this order (`byRules`): that groups written `like` stand one
  * above the other, and that a line written `-->` leads to the right, down, or up on its way to the

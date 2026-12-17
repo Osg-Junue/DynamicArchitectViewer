@@ -134,6 +134,13 @@ export interface FlowParams {
   settleGain: number;
   settleDraw: number;
   /**
+   * How many of the pictures drawn first go on to be moved and shaken (`settleDrawn`). With 2 rather
+   * than 1, crossings on the 867 test diagrams fall by a twentieth, and the time grows by about a
+   * half: where the best picture was given up after its first drawing, as one with a node between
+   * two groups piled.
+   */
+  drawnOn: number;
+  /**
    * All the pictures go on until this much work is done on them, and after that the best alone. It is
    * counted so that it stands for about the same time whatever the size of the diagram (`Work`), and
    * as much is spent again where the drawing decides.
@@ -205,6 +212,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   settlePlaces: 3,
   settleGain: 0.05,
   settleDraw: 6,
+  drawnOn: 2,
   effort: 1_000_000,
   shake: 3_000_000,
   wFlow: 1,
