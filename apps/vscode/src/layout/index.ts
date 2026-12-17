@@ -1,6 +1,6 @@
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
-import { computeFlowLayout, type FlowParams } from './flow2d';
+import { type Arranged, arrangeFlow, type FlowParams, finishFlow, unnamed } from './flow2d';
 import { bareLayout, type Layout } from './metrics';
 
 export { countCrossings } from './links';
@@ -89,6 +89,8 @@ export function computeLayout(doc: DavDocument): Layout {
 export interface LayoutJob {
   key: string;
   doc: DavDocument;
+  /** The same for every diagram that differs in ids, names and labels only: it is arranged once (`planLayout`). */
+  arrangement: string;
   /** How many lines the diagram has: the time the layout takes grows with them. */
   links: number;
 }
@@ -105,7 +107,8 @@ export function pendingLayout(doc: DavDocument): LayoutJob | undefined {
   if (doc.nodes.length < AT_ONCE_BELOW) return undefined;
   const key = layoutKey(doc);
   if (known?.key === key) return undefined;
-  return { key, doc, links: synthesizedConnections(doc).length };
+  const arrangement = layoutKey(unnamed(doc));
+  return { key, doc, arrangement, links: synthesizedConnections(doc).length };
 }
 
 /**
@@ -122,9 +125,17 @@ export function provisionalLayout(doc: DavDocument): Layout | undefined {
   return `${shape}\n${drawnKey(doc)}` === known.key ? undefined : known.layout;
 }
 
-/** Works the layout of a diagram out: what `computeLayout` answers with, wherever it is run. */
+/** The last arrangement, and the diagrams it serves (`LayoutJob.arrangement`). */
+let arranged: { key: string; flow: Arranged } | undefined;
+
+/**
+ * Works the layout of a diagram out: what `computeLayout` answers with, wherever it is run. The last
+ * arrangement is remembered: while only names and labels are typed, they are just given their room.
+ */
 export function planLayout(doc: DavDocument): Layout {
-  return computeFlowLayout(doc, trialParams());
+  const key = layoutKey(unnamed(doc));
+  if (arranged?.key !== key) arranged = { key, flow: arrangeFlow(doc, trialParams()) };
+  return finishFlow(arranged.flow, doc);
 }
 
 /**

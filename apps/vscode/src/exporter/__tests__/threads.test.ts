@@ -82,7 +82,8 @@ async function exported(
   });
   const { Threads } = await import('../threads');
   const { registerRailsElsewhere } = await import('../../layout/routerHook');
-  const { computeLayout, planLayout } = await import('../../layout');
+  const { computeLayout } = await import('../../layout');
+  const { computeFlowLayout } = await import('../../layout/flow2d');
   const { parse } = await import('../../dsl');
   const { exportSvg } = await import('../svg');
   const { exportHtml } = await import('../export');
@@ -90,7 +91,8 @@ async function exported(
   registerRailsElsewhere(threads && ((doc, layouts, flow) => threads.handOver(doc, layouts, flow)));
   try {
     await before?.(
-      () => planLayout(parse(TEXT).document),
+      // not by `planLayout`, which remembers what it arranged
+      () => computeFlowLayout(parse(TEXT).document),
       () => threads?.drawnElsewhere ?? 0,
     );
     const counted = threads?.drawnElsewhere ?? 0;

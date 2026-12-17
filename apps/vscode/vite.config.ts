@@ -23,5 +23,7 @@ export default defineConfig({
     css: true,
     include: ['src/**/*.test.ts'],
     setupFiles: ['./src/scene/registerLayoutEvaluator.ts'],
+    // Many tests lay out several diagrams, each up to a second or two, and CI takes up to three times as long.
+    testTimeout: 20_000,
   },
 });

@@ -5,8 +5,10 @@
  */
 import type { Place } from './arrangement';
 import { Costs } from './cost';
+import type { Model } from './model';
 import { acrossOrder, downOrder } from './order';
-import { ABOVE, NW, PAD } from './params';
+import type { EngineOptions } from './packing';
+import { ABOVE, type FlowParams, NW, PAD } from './params';
 import { hair, Shortlist } from './shortlist';
 
 /** A box is folded into no more rows than this. */
@@ -14,6 +16,8 @@ const MOST_ROWS = 12;
 
 /** A part set in another place (`Engine.partsIn`). */
 export interface Move {
+  /** The box it sets elsewhere, or lays the other way. */
+  part: number;
   /** Makes the move from the arrangement as it stands. */
   apply: () => void;
   /** The box whose stages it sets, all of them as they stood when it was found. */
@@ -29,6 +33,30 @@ type Part = (list: Shortlist<Move>) => void;
 export class Search extends Costs {
   /** How many boxes hold a single line of children too large for the screen: what can be folded. */
   lines = 0;
+  /** For each box, the lines of work between two of its children, or between boxes inside them: [from, to]. */
+  private readonly works: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+
+  constructor(m: Model, prm: FlowParams, options?: EngineOptions) {
+    super(m, prm, options);
+    const works: Array<Array<readonly [number, number]>> = m.ids.map(() => []);
+    for (const { lca, kind, work, cu, cv } of m.edges)
+      if (kind === 0 && work && cu !== cv) works[lca]?.push([cu, cv]);
+    this.works = works;
+  }
+
+  /**
+   * How many lines of work between the children of box g lead to the left where `left(a, b)` tells that
+   * child a stands left of child b. Breaking the rule of the arrows costs more than a place gains by it
+   * (`FlowParams.aheadFix`), so one that does it more often than another is not worked out; nor by the
+   * start that asks little for it (`FlowParams.starts`), which found no better picture that way.
+   */
+  private leadBack(g: number, left: (a: number, b: number) => boolean): number {
+    if (this.prm.ahead <= 0) return 0;
+    let back = 0;
+    for (const [from, to] of this.works[g] as ReadonlyArray<readonly [number, number]>)
+      if (left(to, from)) back++;
+    return back;
+  }
 
   /**
    * Folds a single line of children into rows where the subtree of s then fits the screen better
@@ -132,6 +160,17 @@ export class Search extends Costs {
     const full = P.length < this.prm.fullSearchKids;
     const ci = this.candidates(g, c, P, full);
     const cj = this.candidates(g, c, M, full);
+    const inP = new Map(P.map((b, k) => [b, k]));
+    const inM = new Map(M.map((b, k) => [b, k]));
+    const back = (i: number, j: number): number =>
+      this.leadBack(g, (a, b) =>
+        a === c
+          ? i <= (inP.get(b) as number) && j <= (inM.get(b) as number)
+          : b === c && i > (inP.get(a) as number) && j > (inM.get(a) as number),
+      );
+    const most = was
+      ? back(was.i, was.j)
+      : Math.min(...ci.flatMap((i) => cj.map((j) => back(i, j))));
     this.setActive(c, 1);
     for (const v of this.variants(c)) {
       this.setVariant(c, v);
@@ -139,7 +178,7 @@ export class Search extends Costs {
       for (const i of ci) {
         P.splice(i, 0, c);
         for (const j of cj) {
-          if (asWas && i === was.i && j === was.j) continue;
+          if ((asWas && i === was.i && j === was.j) || back(i, j) > most) continue;
           M.splice(j, 0, c);
           this.reindex(g);
           const cost = this.evaluate(scope, list.limit);
@@ -497,19 +536,21 @@ export class Search extends Costs {
    * The parts of box g that can stand elsewhere while all the others stay, one after another: the
    * direction of a box laid in stages, its children, and the nodes on its border. Each is looked at
    * where the ones before it have been put. A box folded into rows is read like a text: its children
-   * keep their rows, and it the number of them.
+   * keep their rows, and it the number of them. With `only`, no other parts than these.
    */
-  private *partsIn(g: number): Generator<Part> {
+  private *partsIn(g: number, only?: ReadonlySet<number>): Generator<Part> {
+    const asked = (b: number): boolean => !only || only.has(b);
     if (this.coreKids(g).length > 0 && !((this.orient[g] as number) >= 2)) {
-      if (this.layered[g] && !this.rowsOfGroups[g]) yield (list) => this.turn(g, list);
+      if (this.layered[g] && !this.rowsOfGroups[g] && asked(g)) yield (list) => this.turn(g, list);
       if (!this.rowsOfGroups[g] && !this.isRow(g)) {
         for (const c of this.childrenInTurn(g)) {
+          if (!asked(c)) continue;
           if (this.layered[g]) yield (list) => this.placesInStages(g, c, list);
           else yield (list) => this.placesFree(g, c, list);
         }
       }
     }
-    for (const k of this.pinsOf[g] ?? []) yield (list) => this.otherSides(g, k, list);
+    for (const k of this.pinsOf[g] ?? []) if (asked(k)) yield (list) => this.otherSides(g, k, list);
   }
 
   /** The children of box g that can stand elsewhere, in the order they are looked at. */
@@ -563,18 +604,20 @@ export class Search extends Costs {
    * The `most` moves of one part each that cost the whole diagram least, the best first, with at
    * most `each` of one part; with `more`, how much more the diagram costs than before, to a hair. Two
    * that cost the same are one picture with like parts swapped: one of them is given. What costs as
-   * much more as one `tried` before is the same move again, and left out.
+   * much more as one `tried` before is the same move again, and left out. With `only`, the moves of
+   * these parts.
    */
   moves(
     most: number,
     each: number,
     tried: ReadonlySet<number> = new Set(),
+    only?: ReadonlySet<number>,
   ): Array<Move & { more: number }> {
     const base = this.evaluate(0);
     const costs = new Set([...tried, hair(0)]);
     const all = new Shortlist<Move>(most);
     for (const g of this.arranged()) {
-      for (const part of this.partsIn(g)) {
+      for (const part of this.partsIn(g, only)) {
         const list = new Shortlist<Move>(each, all.limit, (cost) => costs.has(hair(cost - base)));
         part(list);
         for (const { cost, what } of list.kept) {
@@ -585,6 +628,35 @@ export class Search extends Costs {
       }
     }
     return all.kept.map(({ cost, what }) => ({ ...what, more: hair(cost - base) }));
+  }
+
+  /**
+   * What may stand better elsewhere once these parts have moved: they themselves, the children of the
+   * same box and their own, the boxes they are in, and what lines join to any of them.
+   */
+  around(parts: readonly number[]): Set<number> {
+    const { parent, kids, edges } = this.m;
+    const moved = new Set(parts);
+    const near = new Set(parts);
+    const withBoxes = (b: number): void => {
+      for (let x = b; x > 0; x = parent[x] as number) near.add(x);
+    };
+    for (const b of parts) {
+      withBoxes(b);
+      for (const k of kids[b] as number[]) near.add(k);
+      if (b > 0) for (const k of kids[parent[b] as number] as number[]) near.add(k);
+    }
+    const within = (b: number): boolean => {
+      let x = b;
+      while (x > 0 && !moved.has(x)) x = parent[x] as number;
+      return moved.has(x);
+    };
+    for (const { u, v } of edges) {
+      if (!within(u) && !within(v)) continue;
+      withBoxes(u);
+      withBoxes(v);
+    }
+    return near;
   }
 
   /** Makes each of these moves in turn and offers it to `list`. The last one stays. */
@@ -604,7 +676,7 @@ export class Search extends Costs {
     };
     const [other] = this.variants(g).filter((v) => v >= 0 && v !== was);
     if (other === undefined) return;
-    this.tryEach([{ apply: () => turn(other) }], list);
+    this.tryEach([{ part: g, apply: () => turn(other) }], list);
     turn(was);
   }
 
@@ -617,7 +689,7 @@ export class Search extends Costs {
     };
     const sides = [0, 1, 2, 3].filter((side) => side !== was);
     this.tryEach(
-      sides.map((side) => ({ apply: () => put(side) })),
+      sides.map((side) => ({ part: k, apply: () => put(side) })),
       list,
     );
     put(was);
@@ -627,6 +699,7 @@ export class Search extends Costs {
   private placesFree(g: number, c: number, list: Shortlist<Move>): void {
     const was = this.takeOut(g, c);
     const move = (place: Place): Move => ({
+      part: c,
       apply: () => {
         this.takeOut(g, c);
         this.putAt(g, c, place);
@@ -646,9 +719,17 @@ export class Search extends Costs {
       this.ranks[g] = next;
       this.setLayered(g);
     };
-    const others = [...this.otherStages(g, c), ...this.chainsMoved(g, c)];
+    const back = (stages: number[][]): number => {
+      if (this.orient[g] !== 0) return 0;
+      const at = new Map(stages.flatMap((stage, r) => stage.map((x) => [x, r] as const)));
+      return this.leadBack(g, (a, b) => (at.get(a) as number) < (at.get(b) as number));
+    };
+    const most = back(ranks);
+    const others = [...this.otherStages(g, c), ...this.chainsMoved(g, c)].filter(
+      (next) => back(next) <= most,
+    );
     this.tryEach(
-      others.map((next) => ({ apply: () => stand(next), stages: g })),
+      others.map((next) => ({ part: c, apply: () => stand(next), stages: g })),
       list,
     );
     stand(ranks);

@@ -53,8 +53,31 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
   }));
 }
 
+/** A diagram arranged (`arrangeFlow`): all of its layout but the room its names and labels ask for. */
+export interface Arranged {
+  /** The picture taken, and all that went before it. */
+  readonly picture: Picture;
+  readonly prm: FlowParams;
+  readonly options: EngineOptions | undefined;
+  /** What was noted on the way to it. */
+  readonly noted: FlowLayoutStats;
+}
+
 /**
- * Lays the diagram out, in three parts.
+ * Lays the diagram out: arranges it (`arrangeFlow`), which takes nearly all the time, and gives the
+ * arrangement its names (`finishFlow`).
+ */
+export function computeFlowLayout(
+  doc: DavDocument,
+  params: Partial<FlowParams> = {},
+  stats?: FlowLayoutStats,
+  options?: EngineOptions,
+): Layout {
+  return finishFlow(arrangeFlow(doc, params, options), doc, stats);
+}
+
+/**
+ * Arranges the diagram, in three parts.
  *
  * 1. It is arranged from several starts: with the costs as they are (`arrange`), and with each of the
  *    sets in `FlowParams.starts`.
@@ -67,24 +90,21 @@ export function loopClosers(doc: DavDocument): Array<{ from: string; to: string;
  * above the other, and that a line written `-->` leads to the right, down, or up on its way to the
  * right (`FlowParams.ahead`). A picture that breaks them more often than another is never taken.
  *
- * All this is done on the diagram alone, its names and labels left out (`unnamed`): the arrangement
- * taken is then finished with them, and the other pieces (nodes without a line, or joined only to
- * one another) put below (`withOtherPieces`). So neither typing a name nor adding such a node moves
- * one part of the diagram past another.
+ * All this is done on the diagram alone, its ids, names and labels left out (`unnamed`): so typing one
+ * moves no part of the diagram past another, and the arrangement serves every diagram that differs in
+ * them only.
  */
-export function computeFlowLayout(
+export function arrangeFlow(
   doc: DavDocument,
   params: Partial<FlowParams> = {},
-  stats?: FlowLayoutStats,
   options?: EngineOptions,
-): Layout {
+): Arranged {
   const prm = { ...DEFAULT_FLOW_PARAMS, ...params };
-  const model = buildModel(doc, prm);
   const bare = unnamed(doc);
-  const names = buildModel(bare, prm);
+  const model = buildModel(bare, prm);
   const noted: FlowLayoutStats = {};
   const lay = (p: FlowParams, start?: Start): Picture =>
-    layOut(new Engine(model, { ...p, ...start }, options), names, p, start);
+    layOut(new Engine(model, { ...p, ...start }, options), p, start);
   let best = arrange(prm, lay);
   const { evals, lines, copies, alike, pieceLined } = best.eng;
   Object.assign(noted, { evals, lines, copies: copies.length, alike: alike.length });
@@ -98,29 +118,63 @@ export function computeFlowLayout(
     const told = settle(pictures, prm);
     const draw = (layouts: readonly Layout[]): RailsHandedOver => drawInTurn(bare, layouts, flow);
     const drawn = settleDrawn(best, told.pictures, prm, draw);
-    noted.settled = { from: pictures.length, ...told.settled, drawn: drawn.settled };
+    noted.settled = {
+      from: pictures.length,
+      ...told.settled,
+      drawn: drawn.settled,
+      shaken: drawn.shaken,
+    };
     noted.judged = drawn.judged;
     best = drawn.picture;
   }
-  const { eng, restore } = best;
-  restore();
-  const layout = withOtherPieces(eng, () => new Engine(model, { ...prm }, options), model, noted);
-  if (stats) Object.assign(stats, noted);
+  return { picture: best, prm, options, noted };
+}
+
+/**
+ * The layout of an arrangement with the ids, names and labels of `doc`: the diagram it was made for, or one
+ * that differs in them only. The other pieces (nodes without a line, or joined only to one another) are
+ * put below (`withOtherPieces`), so adding such a node moves nothing of the diagram either.
+ */
+export function finishFlow(
+  { picture, prm, options, noted }: Arranged,
+  doc: DavDocument,
+  stats?: FlowLayoutStats,
+): Layout {
+  const model = buildModel(doc, prm);
+  picture.restore();
+  const found = { ...noted };
+  const fresh = (): Engine => new Engine(model, { ...prm }, options);
+  const layout = withOtherPieces(picture.eng, fresh, model, found);
+  if (stats) Object.assign(stats, found);
   return layout;
 }
 
 /**
- * The diagram with one name for every group and node, and no label on a line: what pictures are
- * compared on. The room that names and labels take would otherwise decide between two pictures that
- * are nearly as good, and typing one would rearrange the diagram.
+ * The diagram with one name for every group and node, its groups and nodes numbered in place of their
+ * ids, and no label on a line: what pictures are compared on. The room that names and labels take would
+ * otherwise decide between two pictures that are nearly as good, and typing one would rearrange the
+ * diagram.
  */
-function unnamed(doc: DavDocument): DavDocument {
-  const bare = <T extends { label?: string }>({ label: _label, ...line }: T): Omit<T, 'label'> =>
-    line;
+export function unnamed(doc: DavDocument): DavDocument {
+  const numbers = new Map([...doc.groups, ...doc.nodes].map(({ id }, i) => [id, `${i}`]));
+  const of = (id: string): string => numbers.get(id) ?? id;
+  const box = <T extends { id: string; parentId?: string }>(b: T): T => ({
+    ...b,
+    id: of(b.id),
+    ...(b.parentId === undefined ? {} : { parentId: of(b.parentId) }),
+  });
+  const bare = <T extends { from: string; to: string; label?: string }>({
+    label: _label,
+    ...line
+  }: T) => ({ ...line, from: of(line.from), to: of(line.to) });
   return {
     ...doc,
-    groups: doc.groups.map((g) => ({ ...g, label: 'Group name' })),
-    nodes: doc.nodes.map((n) => ({ ...n, label: 'Node name', sub: 'Description' })),
+    groups: doc.groups.map((g) => ({
+      ...box(g),
+      label: 'Group name',
+      ...(g.like === undefined ? {} : { like: of(g.like) }),
+    })),
+    nodes: doc.nodes.map((n) => ({ ...box(n), label: 'Node name', sub: 'Description' })),
     steps: doc.steps.map((step) => ({
       ...step,
       animations: step.animations.map(bare),
@@ -148,8 +202,7 @@ function arrange(prm: FlowParams, lay: (p: FlowParams) => Picture): Picture {
  * round of passes over it; or, without one, with the costs as they are and passes to their end. The
  * costs are those of `prm` afterwards.
  */
-function layOut(eng: Engine, names: Names, prm: FlowParams, start?: Start): Picture {
-  eng.names = names;
+function layOut(eng: Engine, prm: FlowParams, start?: Start): Picture {
   eng.arrangeAll();
   if (start) eng.improveAll(1);
   else improve(eng);
@@ -214,7 +267,7 @@ function withOtherPieces(
     let top = k;
     while ((m.parent[top] as number) > 0) top = m.parent[top] as number;
     const side = (mainFirst && eng.piece[top] === 0 ? eng : rest).pinSide[k] as number;
-    if (side >= 0) sides.set(m.ids[k] as string, sideNames[side] as (typeof sideNames)[number]);
+    if (side >= 0) sides.set(names.ids[k] as string, sideNames[side] as (typeof sideNames)[number]);
   }
   Object.assign(noted, rules, { mountSides: sides });
   return inRows(main, parts);

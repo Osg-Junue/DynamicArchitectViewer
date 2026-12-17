@@ -2,7 +2,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeLayout, planLayout } from '../index';
+import { computeFlowLayout } from '../flow2d';
+import {
+  computeLayout,
+  getRailEvaluator,
+  planLayout,
+  type RailEvaluator,
+  registerRailEvaluator,
+} from '../index';
 
 const FIXTURES = resolve(__dirname, '../../scene/__tests__/fixtures');
 
@@ -53,5 +60,42 @@ describe('the layout remembered for a diagram', () => {
     }
     expect(computeLayout(edited)).toBe(first);
     expect(planLayout(edited)).toEqual(first);
+  });
+
+  it('is only given room for other names and ids, not arranged again for them', () => {
+    const drawn = getRailEvaluator() as RailEvaluator;
+    let drawings = 0;
+    registerRailEvaluator((...args) => {
+      drawings++;
+      return drawn(...args);
+    });
+    try {
+      const text = readFileSync(resolve(FIXTURES, '07-zero-trust-nested.dav'), 'utf8');
+      planLayout(diagram('Retry', 'Tick')); // another one: the test before this arranged the same
+      drawings = 0;
+      planLayout(parse(text).document);
+      expect(drawings).toBeGreaterThan(0);
+      drawings = 0;
+      const { document } = parse(text);
+      for (const g of document.groups) g.label = `${g.label}, a zone with a much longer name`;
+      for (const s of document.steps) for (const l of s.statics) l.label = 'A label it had not';
+      const ids = new Map(
+        [...document.groups, ...document.nodes].map(({ id }, i) => [id, `z${99 - i}`]),
+      );
+      const of = (id: string): string => ids.get(id) as string;
+      for (const b of [...document.groups, ...document.nodes]) {
+        b.id = of(b.id);
+        if (b.parentId !== undefined) b.parentId = of(b.parentId);
+      }
+      for (const g of document.groups) if (g.like !== undefined) g.like = of(g.like);
+      for (const s of document.steps)
+        for (const l of [...s.animations, ...s.statics]) [l.from, l.to] = [of(l.from), of(l.to)];
+      const layout = planLayout(document);
+      expect(drawings).toBe(0);
+      expect(layout).toEqual(computeFlowLayout(document));
+      expect(Object.keys(layout.nodes).sort()).toEqual(document.nodes.map((n) => n.id).sort());
+    } finally {
+      registerRailEvaluator(drawn);
+    }
   });
 });

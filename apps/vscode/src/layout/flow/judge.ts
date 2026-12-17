@@ -44,7 +44,7 @@ export interface FlowLayoutStats {
   /** The side of its group that each node standing on a border was given. */
   mountSides?: Map<string, 'left' | 'right' | 'top' | 'bottom'>;
   /** What came of the last moves, by the forecast from so many pictures (`from`), and by the drawing. */
-  settled?: Settled & { from: number; drawn: Settled };
+  settled?: Settled & { from: number; drawn: Settled; shaken: Settled };
 }
 
 /** What is seen of a picture besides its lines. */

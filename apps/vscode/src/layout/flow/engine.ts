@@ -152,7 +152,7 @@ export class Engine extends Search {
       if (b === 0 || m.phantom[b]) continue;
       const { x, y, width, height } = rectOf(places, b);
       const rect = { x: ORIGIN.x + x, y: ORIGIN.y + y, width, height };
-      const id = m.ids[b] as string;
+      const id = this.names.ids[b] as string;
       if (m.isGroup[b]) groups[id] = rect;
       else nodes[id] = { ...rect, width: NW, height: NH };
     }

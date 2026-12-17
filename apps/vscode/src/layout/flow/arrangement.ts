@@ -358,6 +358,17 @@ export class Arrangement {
     }
   }
 
+  /** All of the arrangement that the final coordinates are worked out from (`finish`). */
+  private get asPlaced(): Array<Int32Array | Uint8Array | Int8Array> {
+    const { pp, pm, layered, orient, pinSide, bandOf, rowHead, rowTail } = this;
+    return [pp, pm, layered, orient, pinSide, bandOf, rowHead, rowTail];
+  }
+
+  /** The arrangement as a text: two with the same one are finished as the same picture. */
+  signature(): string {
+    return this.asPlaced.map((a) => a.join()).join(';');
+  }
+
   /** Notes the arrangement as it stands; the function returned brings it back. */
   keep(): () => void {
     const lists = (from: number[][]): number[][] => from.map((a) => a.slice());
@@ -365,17 +376,7 @@ export class Arrangement {
     const M = lists(this.M);
     const ranks = this.ranks.map(lists);
     const iso = this.isoOf.map((a) => a?.slice());
-    const arrays = [
-      this.pp,
-      this.pm,
-      this.layered,
-      this.orient,
-      this.pinSide,
-      this.bandOf,
-      this.rowHead,
-      this.rowTail,
-      this.rowsOfGroups,
-    ];
+    const arrays = [...this.asPlaced, this.rowsOfGroups];
     const kept = arrays.map((a) => a.slice());
     return () => {
       for (let g = 0; g < P.length; g++) {

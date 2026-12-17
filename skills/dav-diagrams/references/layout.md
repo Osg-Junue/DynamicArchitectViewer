@@ -290,7 +290,7 @@ group az_c "Zone C" [border: dashed] {
 
 draws each zone for its own lines:
 
-*Figure: Zone C at the upper right, its public and private subnets side by side; Zone A lower, its private subnet above its public subnet*
+*Figure: Zone A above, its public subnet above its private subnet; Zone C below and wider, its public and private subnets side by side*
 
 A group or node shared by groups drawn alike (two or more of them have lines with it, and it feeds none of them, such as a bus or shared services) is no stage of the flow. Its `static` connections and responses with them may lead either way, so it can stand between two of those groups.
 
@@ -302,7 +302,7 @@ The layout does not place nodes one at a time and leave each where it first fits
 - **The way it is read**: how many lines of the flow lead down rather than to the right, and how many branches of a node stand out of the order the steps tell them in.
 - **The shape**: in how many rows and columns the nodes stand, whether groups built alike are drawn alike, and how large the picture is against the screen.
 
-The picture that asks least of its reader, all this added up, is taken, and its parts are moved once more as long as the drawn picture gets better by it. Two rules come before that sum: a picture in which more groups written `like` stand apart than in another is never taken in its place, nor, where they are even in that, one in which more connections written `-->` lead to the left or straight up. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and what each thing counts.
+The picture that asks least of its reader, all this added up, is taken, and its parts are moved once more as long as the drawn picture gets better by it. Where no single move helps any more, a few parts at a time are set elsewhere at once and what stands around them is put in order again, many times over, and what comes of it is taken where it is drawn better. Two rules come before that sum: a picture in which more groups written `like` stand apart than in another is never taken in its place, nor, where they are even in that, one in which more connections written `-->` lead to the left or straight up. [The exact rules](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/rules.md) give the search, the pictures tried and what each thing counts.
 
 Because the picture is chosen as a whole, one more connection can rearrange it. Add one line to the first diagram, the change stream of the orders that the payment service follows ([source](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/one-more-line.dav)):
 
@@ -417,7 +417,7 @@ Two lines of one style that cannot share a track, and still run close side by si
 
 ### Crossing gaps
 
-Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. In the picture of the two availability zones [drawn without `like`](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/zones-apart.svg), the dotted line to the standby is cut where the charge of Zone C runs down across it. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
+Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
 
 ### Loops of a group, and labels
 

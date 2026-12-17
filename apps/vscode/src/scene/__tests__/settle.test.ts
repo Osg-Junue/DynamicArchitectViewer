@@ -52,7 +52,7 @@ describe('the last moves, judged on the drawn lines', () => {
     }
     expect(moved).toBeGreaterThan(LARGE_DIAGRAMS.length / 3);
     expect(after).toBeLessThan(before);
-  }, 15_000);
+  }, 60_000);
 
   it('may set a node into any other place, or a stage of its own', () => {
     const { document } = flowOf(`
@@ -78,8 +78,9 @@ step "S" {
       back();
     }
     const rows = [...seen].map((s) => new Set(s.match(/,\d+/g)).size);
-    // in one row in another order, with two of them one above the other, and all three so
-    expect(new Set(rows)).toEqual(new Set([1, 2, 3]));
+    // with two of them one above the other, and all three so; not in one row in another order, which
+    // would only turn lines of work back
+    expect(new Set(rows)).toEqual(new Set([2, 3]));
   });
 
   it.each([
@@ -138,10 +139,71 @@ step "S" {
       const diagram = flowOf(dsl);
       const asks = (prm: Partial<FlowParams>): number =>
         readingCost(drawnOf(diagram, computeFlowLayout(diagram.document, prm)));
-      one += asks({ starts: [] });
-      all += asks({});
+      // shaking, which comes after it, would find some of it from one start as well
+      one += asks({ starts: [], shake: 0 });
+      all += asks({ shake: 0 });
     }
     expect(all).toBeLessThan(one - 1);
+  });
+
+  it('shake the best picture, and take what is seen to be better by it', () => {
+    let before = 0;
+    let after = 0;
+    let better = 0;
+    for (const [id, dsl] of LARGE_DIAGRAMS) {
+      const diagram = flowOf(dsl);
+      const was: FlowLayoutStats = {};
+      const is: FlowLayoutStats = {};
+      const still = computeFlowLayout(diagram.document, { shake: 0 }, was);
+      const shaken = computeFlowLayout(diagram.document, {}, is);
+      expect(was.settled?.shaken, id).toEqual({ rounds: 0, tried: 0, taken: 0 });
+      expect(is.settled?.shaken.rounds, id).toBeGreaterThan(0);
+      expect(byRules(is, was), id).toBeLessThanOrEqual(0);
+      if (JSON.stringify(shaken) === JSON.stringify(still)) continue;
+      expect(is.settled?.shaken.taken, id).toBeGreaterThan(0);
+      better++;
+      before += readingCost(drawnOf(diagram, still));
+      after += readingCost(drawnOf(diagram, shaken));
+    }
+    expect(better).toBeGreaterThan(LARGE_DIAGRAMS.length / 4);
+    expect(after).toBeLessThan(before - better / 4);
+  }, 60_000);
+
+  it('shake no picture where no last moves are made', () => {
+    const { document } = flowOf(LARGE_DIAGRAMS[0]?.[1] ?? '');
+    const stats: FlowLayoutStats = {};
+    computeFlowLayout(document, { settle: 0 }, stats);
+    expect(stats.settled?.shaken.rounds).toBe(0);
+  });
+
+  it('look around the parts shaken: beside them, inside and around them, and along their lines', () => {
+    const { document } = flowOf(`
+group g {
+  node a
+  node b
+  group h {
+    node c
+  }
+}
+group k {
+  node d
+  node e
+}
+node f
+node z
+step "S" {
+  animate a --> d
+  animate e --> f
+  animate f --> z
+}
+`);
+    const model = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
+    const of = (...ids: string[]): string[] =>
+      [...eng.around(ids.map((id) => model.ids.indexOf(id)))].map((b) => model.ids[b] ?? '').sort();
+    expect(of('a')).toEqual(['a', 'b', 'd', 'g', 'h', 'k']);
+    expect(of('h')).toEqual(['a', 'b', 'c', 'g', 'h']);
+    expect(of('d', 'e')).toEqual(['a', 'd', 'e', 'f', 'g', 'k']);
   });
 
   it('keep the first of two nodes that one leads on to straight ahead of it', () => {
@@ -525,7 +587,7 @@ step "Flow" {
     expect(modesWithMoves.has(0)).toBe(true);
     expect(modesWithMoves.has(1)).toBe(true);
     expect(modesWithMoves.has(2)).toBe(true);
-  }, 30_000);
+  }, 60_000);
 
   // Two accounts written `like` one another and a shared governance bar: the original keeps empty
   // places for the copy's gateways, and the copy for the original's training network.
