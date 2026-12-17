@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout } from '../../layout';
 import { likeBroken } from '../../layout/__tests__/drawnAlike';
-import { byRules, type Drawn, readingCost, shapeOf } from '../../layout/flow/judge';
+import { byRules, type Drawn, readingCost, readsBetter, shapeOf } from '../../layout/flow/judge';
 import {
   buildModel,
   computeFlowLayout,
@@ -17,6 +17,8 @@ import { LARGE_DIAGRAMS } from './helpers';
 import '../registerLayoutEvaluator';
 
 const NONE = { notAlike: [], apart: [], beside: [] };
+/** A gain less than a bend is not seen (`SEEN` in `settle.ts`). */
+const SEEN_FOR_TEST = 0.25;
 
 const flowOf = (dsl: string) => {
   const { document, diagnostics } = parse(dsl);
@@ -204,6 +206,15 @@ step "S" {
     expect(of('a')).toEqual(['a', 'b', 'd', 'g', 'h', 'k']);
     expect(of('h')).toEqual(['a', 'b', 'c', 'g', 'h']);
     expect(of('d', 'e')).toEqual(['a', 'd', 'e', 'f', 'g', 'k']);
+  });
+
+  it('take the picture that reads as fewer connections that are not written, whatever its lines', () => {
+    const says = (misread: number, cost: number) => ({ misread, cost });
+    expect(readsBetter(says(0, 40), says(1, 10), SEEN_FOR_TEST)).toBe(true);
+    expect(readsBetter(says(1, 10), says(0, 40), SEEN_FOR_TEST)).toBe(false);
+    // as few: the one that asks less, by more than is seen
+    expect(readsBetter(says(1, 9), says(1, 10), SEEN_FOR_TEST)).toBe(true);
+    expect(readsBetter(says(1, 9.9), says(1, 10), SEEN_FOR_TEST)).toBe(false);
   });
 
   it('keep the first of two nodes that one leads on to straight ahead of it', () => {

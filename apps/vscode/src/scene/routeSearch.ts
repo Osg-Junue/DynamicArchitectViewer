@@ -32,6 +32,11 @@ const ON_TRUNK = 0.75;
 /** What crossing another unrelated route costs, as a length. */
 const CROSS = 480;
 /**
+ * A line a link may not run on, where it was drawn so that it read as a connection that is not written
+ * (`avoid`), costs it per unit as much as a zone it has nothing to do with.
+ */
+const AVOIDED = 3;
+/**
  * What going in or out of a zone the link has nothing to do with costs: a zone that a rail runs
  * through counts as a crossing to the reader (`readingCost`), however short the way through it is.
  */
@@ -106,6 +111,8 @@ let poolFriendCrowdRun0 = new Uint32Array(0);
 let poolFriendCrowdRun1 = new Uint32Array(0);
 let poolFriendVertexRun = new Uint32Array(0);
 let poolTrunkRun0 = new Uint32Array(0);
+let poolAvoidRun0 = new Uint32Array(0);
+let poolAvoidRun1 = new Uint32Array(0);
 let poolTrunkRun1 = new Uint32Array(0);
 let poolCrowd0 = new Float64Array(0);
 let poolCrowd1 = new Float64Array(0);
@@ -160,6 +167,8 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolFriendCrowdRun1 = new Uint32Array(size);
     poolFriendVertexRun = new Uint32Array(size);
     poolTrunkRun0 = new Uint32Array(size);
+    poolAvoidRun0 = new Uint32Array(size);
+    poolAvoidRun1 = new Uint32Array(size);
     poolTrunkRun1 = new Uint32Array(size);
     poolCrowd0 = new Float64Array(size);
     poolCrowd1 = new Float64Array(size);
@@ -197,6 +206,8 @@ function nextGlobalRun(): number {
     poolFriendCrowdRun1.fill(0);
     poolFriendVertexRun.fill(0);
     poolTrunkRun0.fill(0);
+    poolAvoidRun0.fill(0);
+    poolAvoidRun1.fill(0);
     poolTrunkRun1.fill(0);
     poolTrunkHasX.fill(0);
     poolTrunkHasY.fill(0);
@@ -277,6 +288,10 @@ export class RouteSearch {
   readonly #edgeFromRole: Uint8Array;
   readonly #edgeToRole: Uint8Array;
   #hasTrunkSibs = false;
+  /** The link being looked at has lines it may not run on (`avoid`), marked for this run. */
+  #hasAvoid = false;
+  /** For each link, the lines of the grid it may not run on: a row (`level`) or a column, by number. */
+  readonly #avoid = new Map<RouteEdge, Array<{ level: boolean; line: number }>>();
   readonly #adjEdges: number[][];
   readonly #edgePaths: Array<readonly number[] | undefined>;
   #run = 0;
@@ -326,6 +341,17 @@ export class RouteSearch {
     occupy(this.#grid, way, i);
     this.#edgePaths[i] = way;
     this.#countPorts(i, way, 1);
+  }
+
+  /**
+   * Makes link `i` pay `AVOIDED` times its length for running on a row (`level`) or a column of the
+   * grid, from the next time it is looked at.
+   */
+  avoid(i: number, level: boolean, line: number): void {
+    const edge = this.#edges[i] as RouteEdge;
+    const lines = this.#avoid.get(edge) ?? [];
+    if (!lines.some((l) => l.level === level && l.line === line)) lines.push({ level, line });
+    this.#avoid.set(edge, lines);
   }
 
   /** Takes link `i`, put along `way`, off the grid again. */
@@ -763,6 +789,13 @@ export class RouteSearch {
     markAdj(this.#adjEdges[eFrom]);
     if (eTo !== eFrom) markAdj(this.#adjEdges[eTo]);
     this.#hasTrunkSibs = hasTrunk;
+    const avoided = this.#avoid.get(edge);
+    this.#hasAvoid = avoided !== undefined;
+    for (const { level, line } of avoided ?? []) {
+      const H = this.#grid.H;
+      if (level) for (let x = 0; x + 1 < W; x++) poolAvoidRun0[line * W + x] = run;
+      else for (let y = 0; y + 1 < H; y++) poolAvoidRun1[y * W + line] = run;
+    }
     return run;
   }
 
@@ -815,9 +848,10 @@ export class RouteSearch {
           (ix === goalX && goalNode.mountedAxis !== 'x');
       const alongBorder = lane.border[stretch] === 1 && !onEndpointCenterline;
       const trunkMult =
-        this.#hasTrunkSibs && (level ? poolTrunkRun0 : poolTrunkRun1)[stretch] === run
+        (this.#hasTrunkSibs && (level ? poolTrunkRun0 : poolTrunkRun1)[stretch] === run
           ? ON_TRUNK
-          : 1;
+          : 1) *
+        (this.#hasAvoid && (level ? poolAvoidRun0 : poolAvoidRun1)[stretch] === run ? AVOIDED : 1);
       const zone = lane.zone[stretch] as number;
       if (k > 0 && zone !== cameZone) cost += this.#borderCost(cameZone, zone);
       cameZone = zone;
@@ -1261,6 +1295,7 @@ export class RouteSearch {
     const upFull = grid.upright.fullBase;
     const upNearUse = grid.upright.nearUse;
     const hasTrunk = this.#hasTrunkSibs;
+    const hasAvoid = this.#hasAvoid;
 
     const cStartY = startNode.mountedAxis !== 'y' ? startY : -1;
     const cGoalY = goalNode.mountedAxis !== 'y' ? goalY : -1;
@@ -1370,6 +1405,7 @@ export class RouteSearch {
             ((rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number) *
             (homeMult[(lvlZone[stretch] as number) + 1] as number);
           if (hasTrunk && poolTrunkRun0[stretch] === run) step *= ON_TRUNK;
+          if (hasAvoid && poolAvoidRun0[stretch] === run) step *= AVOIDED;
         } else {
           if (nd === DOWN) {
             if (iy >= maxIy) continue;
@@ -1396,6 +1432,7 @@ export class RouteSearch {
             ((colIsCenter ? upPlain[stretch] : upFull[stretch]) as number) *
             (homeMult[(upZone[stretch] as number) + 1] as number);
           if (hasTrunk && poolTrunkRun1[stretch] === run) step *= ON_TRUNK;
+          if (hasAvoid && poolAvoidRun1[stretch] === run) step *= AVOIDED;
         }
 
         let bendExtra = 0;

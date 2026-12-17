@@ -405,7 +405,7 @@ step "Sign in" {
 
 *Figure: Web above Mobile app in the Clients zone, the Edge zone to the right of it; Web leads straight to Front door and Mobile app straight to Sign-in; between the two zones each also turns to the other door, joins the line that runs there already, and shares its arrowhead*
 
-A line that runs straight from one such end to another belongs to the trunk at each of them. Lines never share a track where that would read as a connection that is not written.
+A line that runs straight from one such end to another belongs to the trunk at each of them. Lines never share a track where that would read as a connection that is not written. Lines that only meet end to end can still read so: two lines into one node that come onto their trunk from both sides make one straight line, and a third line on it reads as joined to the far end. So every drawing is read as it is drawn, and a line that makes such a reading is led again, off that line.
 
 ### Lines set apart
 

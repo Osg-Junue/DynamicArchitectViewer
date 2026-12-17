@@ -18,6 +18,7 @@ export interface Counted {
   length: number;
   against: number;
   over: number;
+  misread: number;
   taken: boolean;
 }
 
@@ -157,9 +158,29 @@ export function readingCost(d: Drawn): number {
   );
 }
 
+/**
+ * What a drawn picture asks of its reader. First how many connections that are not written its lines
+ * read as (`RailMeasure.misread`): a picture must say what is written, so of two pictures the one that
+ * says less that is not is taken, whatever its lines; then what its lines and shape ask (`readingCost`).
+ */
+export interface Asked {
+  misread: number;
+  cost: number;
+}
+
+export const askedOf = (d: Drawn): Asked => ({
+  misread: d.lines.misread ?? 0,
+  cost: readingCost(d),
+});
+
+/** Whether `a` reads better than `b`: it says less that is not written, or as little and asks less by more than `by`. */
+export const readsBetter = (a: Asked, b: Asked, by: number): boolean =>
+  a.misread < b.misread || (a.misread === b.misread && a.cost < b.cost - by);
+
 /** What is counted on a drawn picture. */
 export function countedOf({ lines, over }: Drawn): Omit<Counted, 'taken'> {
   return {
+    misread: lines.misread ?? 0,
     crossings: lines.crossings,
     sharedCrossings: lines.sharedCrossings,
     bends: lines.railBends,
