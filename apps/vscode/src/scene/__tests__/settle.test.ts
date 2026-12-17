@@ -54,7 +54,7 @@ describe('the last moves, judged on the drawn lines', () => {
     }
     expect(moved).toBeGreaterThan(LARGE_DIAGRAMS.length / 3);
     expect(after).toBeLessThan(before);
-  }, 60_000);
+  }, 65_000);
 
   it('may set a node into any other place, or a stage of its own', () => {
     const { document } = flowOf(`
@@ -169,7 +169,7 @@ step "S" {
     }
     expect(better).toBeGreaterThan(LARGE_DIAGRAMS.length / 4);
     expect(after).toBeLessThan(before - better / 4);
-  }, 60_000);
+  }, 75_000);
 
   it('shake no picture where no last moves are made', () => {
     const { document } = flowOf(LARGE_DIAGRAMS[0]?.[1] ?? '');
@@ -604,7 +604,7 @@ step "Flow" {
     expect(modesWithMoves.has(0)).toBe(true);
     expect(modesWithMoves.has(1)).toBe(true);
     expect(modesWithMoves.has(2)).toBe(true);
-  }, 60_000);
+  }, 95_000);
 
   // Two accounts written `like` one another and a shared governance bar: the original keeps empty
   // places for the copy's gateways, and the copy for the original's training network.

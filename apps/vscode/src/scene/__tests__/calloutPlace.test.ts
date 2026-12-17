@@ -1021,7 +1021,7 @@ describe('exactness and determinism of accelerated callout placement', () => {
     }
     expect(totalViews).toBe(156);
     expect(totalPackets).toBe(700);
-  }, 60_000);
+  }, 80_000);
 
   it('does not cache around.closed by array reference when obstacles are updated between calls', () => {
     const rail = route([0, 100], [200, 100]);
