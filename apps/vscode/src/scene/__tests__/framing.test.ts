@@ -31,8 +31,8 @@ function need<T>(value: T | null | undefined, what: string): T {
   return value;
 }
 
-/** Ten nodes in a row; the second step plays at one end, at both ends at once, then mid-row. */
-const ROW_OF_TEN = `title "Row"
+/** Twelve nodes in a row; the second step plays at one end, at both ends at once, then mid-row. */
+const ROW_OF_TWELVE = `title "Row"
 node a1 "One"
 node a2 "Two"
 node a3 "Three"
@@ -43,6 +43,8 @@ node a7 "Seven"
 node a8 "Eight"
 node a9 "Nine"
 node a10 "Ten"
+node a11 "Eleven"
+node a12 "Twelve"
 step "Chain" {
   static a1 --> a2
   static a2 --> a3
@@ -53,11 +55,13 @@ step "Chain" {
   static a7 --> a8
   static a8 --> a9
   static a9 --> a10
+  static a10 --> a11
+  static a11 --> a12
 }
 step "Ends far apart, then close" {
   animate a1 --> a2
   animate a1 --> a2
-  animate a9 --> a10 [parallel: true]
+  animate a11 --> a12 [parallel: true]
   animate a5 --> a6
 }
 `;
@@ -77,7 +81,7 @@ step "In" {
 }
 `;
 
-/** Six nodes in one zone; its frame can be read, though not by much. */
+/** Eight nodes in one zone; its frame can be read, though not by much. */
 const LONG_ZONE = `title "Long zone"
 group z "Zone" {
   node n1 "One"
@@ -86,6 +90,8 @@ group z "Zone" {
   node n4 "Four"
   node n5 "Five"
   node n6 "Six"
+  node n7 "Seven"
+  node n8 "Eight"
 }
 step "Along" {
   static n1 --> n2
@@ -93,12 +99,14 @@ step "Along" {
   animate n3 --> n4
   static n4 --> n5
   static n5 --> n6
+  static n6 --> n7
+  static n7 --> n8
 }
 `;
 
 describe('the calm camera', () => {
   it('closes in again on a phase it holds too small to read, once that phase can be read', () => {
-    const { layout, view } = stepOf(ROW_OF_TEN, 1);
+    const { layout, view } = stepOf(ROW_OF_TWELVE, 1);
     const mid = need(view.phases[2], 'third phase');
     const poses = automaticPoses(CANVAS, layout, view);
     const wide = need(poses[1], 'second pose');

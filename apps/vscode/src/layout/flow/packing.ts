@@ -37,6 +37,7 @@ import { Rules } from './rules';
 const CY = P.CY;
 const NH = P.NH;
 const NW = P.NW;
+const BODY = P.BODY;
 const PAD = P.PAD;
 
 /** Optional switches for the engine, used by tests to exercise the reference packing paths. */
@@ -1054,8 +1055,8 @@ export class Packing extends Rules {
       if (left !== prevLeft) {
         prevLeft = left;
         const xCenter = left + NW / 2;
-        const xFrom = xCenter - NW + 40;
-        const xTo = xCenter - 40;
+        const xFrom = xCenter - NW / 2 - BODY;
+        const xTo = xCenter - NW / 2 + BODY;
         while (loX < nn && (byXLeft[loX] as number) <= xFrom) loX++;
         while (hiX < nn && (byXLeft[hiX] as number) < xTo) hiX++;
       }

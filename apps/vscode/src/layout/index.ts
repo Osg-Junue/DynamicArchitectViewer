@@ -1,13 +1,14 @@
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
 import { type Arranged, arrangeFlow, type FlowParams, finishFlow, unnamed } from './flow2d';
-import { bareLayout, type Layout } from './metrics';
+import { bareLayout, type Layout, lineLabelGap, nodeWidth } from './metrics';
 
 export { countCrossings } from './links';
 export {
   bareLayout,
   type Layout,
   NODE_SIZE,
+  NODE_TEXT_WIDTH,
   type Rect,
   rectContains,
   rectOverlaps,
@@ -32,8 +33,8 @@ function trialParams(): Partial<FlowParams> {
 
 /**
  * What of a diagram decides the room its layout gives everything: the groups, the nodes, which
- * lines there are, and the labels of the `static` ones. Any layout of a diagram with the same
- * shape places every node and group of this one.
+ * lines there are, and what room the texts of nodes and lines ask for. Any layout of a diagram with
+ * the same shape places every node and group of this one.
  *
  * Group `color` and `border` are omitted because layout never reads them (only rendering in
  * `scene/build.ts` does). Keep this list in lockstep with every field layout reads: PR #100
@@ -42,10 +43,17 @@ function trialParams(): Partial<FlowParams> {
 function shapeKey(doc: DavDocument): string {
   return JSON.stringify([
     doc.groups.map((g) => [g.id, g.parentId, g.label, g.icon, g.like]),
-    doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, n.visible]),
+    doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, n.visible, nodeWidth(n.label, n.sub)]),
     doc.steps.map((step) => [
-      step.animations.map((a) => [a.from, a.to, a.direction, a.response === true]),
-      step.statics.map((s) => [s.from, s.to, s.label, s.response === true]),
+      step.animations.map((a) => [
+        a.from,
+        a.to,
+        a.direction,
+        a.response === true,
+        // a loop writes its label above its node, and asks for no gap
+        a.from === a.to ? 0 : lineLabelGap(a.label),
+      ]),
+      step.statics.map((s) => [s.from, s.to, s.response === true, lineLabelGap(s.label)]),
     ]),
     trialParams(),
   ]);
@@ -54,9 +62,9 @@ function shapeKey(doc: DavDocument): string {
 /**
  * Everything of a diagram that its layout depends on: its shape, and what changes the rails the
  * layout draws to compare arrangements, the style and direction of each line. They are drawn
- * without names and labels (`unnamed` in `flow2d.ts`), so typing the name of a node, a
- * description, a caption, a badge or a color changes none of it. The shape comes first, up to a
- * line feed, which JSON never holds.
+ * without names and labels (`unnamed` in `flow2d.ts`), so typing a description, a caption, a badge or
+ * a color changes none of it, nor does typing a name or a label until it asks for more room. The
+ * shape comes first, up to a line feed, which JSON never holds.
  */
 function drawnKey(doc: DavDocument): string {
   return JSON.stringify(

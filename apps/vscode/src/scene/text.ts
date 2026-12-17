@@ -1,13 +1,11 @@
-import { isWide, type TextStyle, textWidth } from '../model/text';
+import { isWide, NODE_LABEL_SIZE, NODE_SUB_SIZE, type TextStyle, textWidth } from '../model/text';
 
-export { type TextStyle, textWidth };
+export { NODE_LABEL_SIZE, NODE_SUB_SIZE, type TextStyle, textWidth };
 
 /** How wide a text is: `textWidth`, an estimate, unless a browser is there to measure it. */
 export type TextMeasure = (text: string, fontSize: number, style?: TextStyle) => number;
 
-/** Sizes of the text a node carries. Its labels may take the width of its cell. */
-export const NODE_LABEL_SIZE = 14;
-export const NODE_SUB_SIZE = 11.5;
+/** Sizes of the badge of a node. */
 export const BADGE_SIZE = 11;
 export const BADGE_MAX_WIDTH = 120;
 

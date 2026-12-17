@@ -2,16 +2,15 @@ import type { Rect } from '../layout';
 import type { Point } from './geometry';
 import type { RouteEdge, RouteGroup, RouteNode } from './route';
 
-/** How far beside a node, beside its wider label block, and beside a zone's border, a line of the grid runs. */
+/** How far beside a node or its wider label block, and beside a zone's border, a line of the grid runs. */
 const NODE_MARGIN = 8;
-const LABEL_MARGIN = 12;
 const ZONE_MARGIN = 12;
 /** Parallel distance below which a track is treated as hugging a zone border. */
 const BORDER_CLEARANCE = 5;
 /** How wide a rail is drawn: `.dav-rail` in `runtime/scene.css` has to say the same. */
 export const RAIL_WIDTH = 3;
 /** Distance between two routes that run on one line. */
-export const RAIL_GAP = 7;
+export const RAIL_GAP = 10;
 /**
  * Lines of the grid nearer than this become one: two lines nearer than rails are set apart
  * would be drawn as one anyway, and every line costs each search time.
@@ -163,8 +162,8 @@ function linesOf(
     xMarks.push([n.area.x - NODE_MARGIN, false], [n.area.x + n.area.width + NODE_MARGIN, false]);
     if (n.labelArea) {
       xMarks.push(
-        [n.labelArea.x - LABEL_MARGIN, false],
-        [n.labelArea.x + n.labelArea.width + LABEL_MARGIN, false],
+        [n.labelArea.x - NODE_MARGIN, false],
+        [n.labelArea.x + n.labelArea.width + NODE_MARGIN, false],
       );
     }
     yMarks.push(

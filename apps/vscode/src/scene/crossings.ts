@@ -1,8 +1,8 @@
 import type { RailMeasure } from '../layout/routerHook';
 import type { Point, Rail } from './geometry';
 
-/** Horizontal pitch between adjacent columns (176px node + 36px gap), used for rail length units. */
-const RAIL_PITCH = 212;
+/** What the length of rails is counted in, as it is foretold (`UNIT` in `layout/flow/estimate.ts`). */
+const RAIL_UNIT = 212;
 
 export interface RoutedEdgeLike {
   from: string;
@@ -19,8 +19,8 @@ function segmentsCross(a: Point, b: Point, c: Point, d: Point): boolean {
 }
 
 /**
- * Measures drawn overview rail metrics (`crossings`, `sharedCrossings`, `railBends`, `railLen`,
- * `railLeft`, and `y1 = ln(crossings + 1) + ln(railBends + 1)`) from routed overview edges.
+ * Measures drawn overview rail metrics (`crossings`, `sharedCrossings`, `railBends`,
+ * `railWinds`, `railLen`, `railLeft`, and `y1 = ln(crossings + 1) + ln(railBends + 1)`) from routed overview edges.
  */
 export function measureRailsFromEdges(
   edges: readonly RoutedEdgeLike[],
@@ -36,6 +36,7 @@ export function measureRailsFromEdges(
   }> = [];
 
   let railBends = 0;
+  let railWinds = 0;
   let length = 0;
   let left = 0;
 
@@ -49,6 +50,7 @@ export function measureRailsFromEdges(
     let y0 = p0.y;
     let y1 = p0.y;
     railBends += Math.max(0, pts.length - 2);
+    railWinds += Math.max(0, pts.length - 4);
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1] as Point;
       const b = pts[i] as Point;
@@ -56,8 +58,8 @@ export function measureRailsFromEdges(
       if (b.x > x1) x1 = b.x;
       if (b.y < y0) y0 = b.y;
       if (b.y > y1) y1 = b.y;
-      length += Math.hypot(b.x - a.x, b.y - a.y) / RAIL_PITCH;
-      if (b.x < a.x) left += (a.x - b.x) / RAIL_PITCH;
+      length += Math.hypot(b.x - a.x, b.y - a.y) / RAIL_UNIT;
+      if (b.x < a.x) left += (a.x - b.x) / RAIL_UNIT;
     }
     rails.push({ from: edge.from, to: edge.to, pts, x0, x1, y0, y1 });
   }
@@ -128,6 +130,7 @@ export function measureRailsFromEdges(
     crossings,
     sharedCrossings,
     railBends,
+    railWinds,
     railLen: Math.round(length * 1000) / 1000,
     railLeft: Math.round(left * 1000) / 1000,
     y1: Math.log(crossings + 1) + Math.log(railBends + 1),

@@ -4,6 +4,8 @@ import { GROUP_PADDING, NODE_SIZE } from '../metrics';
 export const NW = NODE_SIZE.width;
 export const NH = NODE_SIZE.height;
 export const CY = 50;
+/** How far to each side of its middle a node stands in the way of a line: its station, and most of its name. */
+export const BODY = 48;
 export const PAD = GROUP_PADDING;
 /** How far in from the outer rule a side is drawn when nodes stand on it: through their stations. */
 export const PIN_INSET = GROUP_PADDING + NODE_SIZE.width / 2;
@@ -23,7 +25,10 @@ export interface FlowParams {
   gapFlowY: number;
   gapPeerX: number;
   gapBox: number;
-  /** Cost of one step down, counted in steps to the right. */
+  /**
+   * Cost of one step down, counted in steps to the right: as much more of the height of the screen as
+   * it takes (162 of `fitH`) than a step to the right takes of its width (148 of `fitW`).
+   */
   mu: number;
   leftFix: number;
   leftPer: number;
@@ -49,6 +54,8 @@ export interface FlowParams {
    * pictures. Empty: the diagram is arranged once.
    */
   starts: ReadonlyArray<Start>;
+  /** The starts looked at as well where every picture from those breaks the rule of the arrows. */
+  strict: ReadonlyArray<Start>;
   /**
    * The weights of `estimate`, which foretells `readingCost` before the lines are drawn: of their
    * length, of each turn, of each node met on the way, of each place where two lines without a
@@ -151,13 +158,13 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   gapLinked: 64,
   mainAlign: 600,
   staticDir: 0.5,
-  mu: 1.25,
+  mu: 1.8,
   leftFix: 8,
   leftPer: 3,
   upFix: 3,
   upPer: 1,
   ahead: 1,
-  aheadFix: 100,
+  aheadFix: 200,
   aheadPer: 5,
   aheadStatic: 0.2,
   starts: [
@@ -165,6 +172,10 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
     { ahead: 0, mu: 1.5, cross: 0.5, block: 1 },
     { cross: 6, block: 10, flowTurn: 4 },
     { aheadFix: 1.5, block: 1 },
+  ],
+  strict: [
+    { aheadFix: 1000, mu: 1 },
+    { aheadFix: 1000, cross: 1 },
   ],
   estimate: {
     length: 0.11,
@@ -183,10 +194,10 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   strip: 4,
   wide: 8,
   tall: 1.15,
-  fitW: 2400,
-  fitH: 1500,
+  fitW: 2200,
+  fitH: 1375,
   fold: 1,
-  fit: 40,
+  fit: 80,
   likeStack: 1_000_000,
   round: 1,
   settle: 12,

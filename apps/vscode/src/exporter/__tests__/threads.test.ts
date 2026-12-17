@@ -29,7 +29,7 @@ function strayThread(name: string, answer: 'nothing' | 'failed' | 'earlier'): UR
 const { port, signal } = workerData.davThreads;
 const said = new BroadcastChannel('${name}');
 let before;
-const best = { crossings: 0, sharedCrossings: 0, zonesPassed: 0, railBends: 0, railLen: 0, railLeft: 0, flowAgainst: 0, y1: 0 };
+const best = { crossings: 0, sharedCrossings: 0, zonesPassed: 0, railBends: 0, railWinds: 0, railLen: 0, railLeft: 0, flowAgainst: 0, y1: 0 };
 port.on('message', ({ batch, layouts, claims }) => {
   for (let i = 0; i < layouts.length; i++) {
     if (Atomics.compareExchange(claims, i, 0, 99) !== 0) continue;

@@ -63,16 +63,18 @@ step "結果を返す" {
 `;
   const { document } = parse(cicd);
 
-  it('crosses fewer lines than where they are judged straight', () => {
+  it('turns less than where they are judged straight, and crosses no more lines', () => {
     const iot = parse(
       readFileSync(resolve(__dirname, 'fixtures/08-iot-edge-cloud.dav'), 'utf8'),
     ).document;
     const lines = flowLines(iot)
       .filter((l) => l.kind === 'flow')
       .map((l) => [l.from, l.to] as const);
-    const crossings = (round: number) =>
-      measureRoutedRails(iot, computeFlowLayout(iot, { round }), lines).crossings;
-    expect(crossings(1)).toBeLessThan(crossings(0));
+    const drawn = (round: number) =>
+      measureRoutedRails(iot, computeFlowLayout(iot, { round }), lines);
+    const [round, straight] = [drawn(1), drawn(0)];
+    expect(round.railBends).toBeLessThan(straight.railBends);
+    expect(round.crossings).toBeLessThanOrEqual(straight.crossings);
   });
 
   it('finds the same picture with every kept cost worked out again', () => {

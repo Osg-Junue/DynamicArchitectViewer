@@ -508,15 +508,15 @@ describe("exportSvg with camera: 'whole'", () => {
 
   it('fits every node of a >6400px wide diagram without clamping zoom or showing a minimap', () => {
     // A line that branches is not folded into rows, and stays wider than the screen. (A single
-    // line of 65 nodes is folded, and drawn at the width it is folded to.)
+    // line of 80 nodes is folded, and drawn at the width it is folded to.)
     const veryWide = [
       'group z "Zone" {',
-      ...Array.from({ length: 65 }, (_, i) => `  node n${i} "Node ${i}"`),
+      ...Array.from({ length: 80 }, (_, i) => `  node n${i} "Node ${i}"`),
       '  node b "Branch"',
       '}',
       'step "Traverse" {',
       '  animate n0 --> n1 : "Hop"',
-      ...Array.from({ length: 63 }, (_, i) => `  static n${i + 1} --> n${i + 2}`),
+      ...Array.from({ length: 78 }, (_, i) => `  static n${i + 1} --> n${i + 2}`),
       '  static n0 --> b',
       '}',
     ].join('\n');
@@ -677,12 +677,19 @@ describe('exportSvg with step', () => {
         'node edge "Edge"',
         'group backend "Backend" {',
         '  node db "DB"',
+        '  node replica "Replica"',
+        '  node archive "Archive"',
         '}',
         'step "Outside" {',
         '  animate client --> edge : "Ping"',
         '}',
         'step "Into zone" {',
         '  animate edge --> db : "Query"',
+        '}',
+        // long enough for the camera that follows to show only a part of it, with the small map
+        'step "Later" {',
+        '  static db --> replica',
+        '  static replica --> archive',
         '}',
       ].join('\n'),
     );
@@ -856,7 +863,7 @@ describe('planCamera', () => {
   });
 
   it('times each phase by how far its packets move at the zoom the camera shows them at', () => {
-    const { document } = parse(sampleDsl('sequence-payment-retry'));
+    const { document } = parse(sampleDsl('enterprise-zero-trust-10anim'));
     const layout = computeLayout(document);
     const plain = schedule(document, layout);
     const { steps, total } = schedule(
@@ -1024,11 +1031,11 @@ describe('planCamera', () => {
     const trunks = trunkGroups.map((g) =>
       (g['data-ids'] ?? '').replace(/&gt;/g, '>').split(',').sort().join(),
     );
-    // Each two-way line merges with the one-way line beside it into one shared trunk.
-    expect(trunks.sort()).toEqual(['a->h,e->h', 'c->h,d->h']);
+    // The two-way line from `a` merges with the one-way line beside it into one shared trunk.
+    expect(trunks.sort()).toEqual(['a->h,b->h', 'd->h,e->h']);
     // Unmerged, the three one-way lines into `h` (1 each), the two two-way ones (2 each) and
     // `x->y` (1) would have 8 arrowheads; each trunk saves the one its two lines share at `h`, and
-    // keeps the reverse arrowhead at the source.
+    // that of `a` keeps the reverse arrowhead at its source.
     const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
     const markerCount = rails.reduce(
       (n, r) => n + (r['marker-end'] ? 1 : 0) + (r['marker-start'] ? 1 : 0),

@@ -79,7 +79,8 @@ describe('a line written -->', () => {
     expect(stats.astray).toBe(0);
     // One that leads up ends a pitch or more to the right of its start.
     for (const { line, from, to, nodes } of work(document, layout))
-      if (nodes && to.y < from.y - NH) expect(to.x - from.x, line).toBeGreaterThanOrEqual(PITCH);
+      if (nodes && to.y < from.y - NH)
+        expect(to.x + to.width / 2 - from.x - from.width / 2, line).toBeGreaterThanOrEqual(PITCH);
   });
 
   it('is held to it by the rule: without it some would lead astray', () => {
@@ -88,6 +89,16 @@ describe('a line written -->', () => {
       return astray(document, layout).length > 0;
     });
     expect(without.length).toBeGreaterThan(2);
+  }, 60_000);
+
+  it('is looked for harder where every picture still breaks it', () => {
+    // With the rule left out of the costs, and no last moves, some pictures break it: they are put
+    // right from the starts that hold to it harder (`FlowParams.strict`).
+    const lax: Partial<FlowParams> = { aheadFix: 0, aheadPer: 0, starts: [], settle: 0, shake: 0 };
+    const broken = (more: Partial<FlowParams>) =>
+      diagrams.map(([, text]) => laidOut(text, { ...lax, ...more }).stats.astray);
+    expect(broken({ strict: [] }).filter((n) => n !== 0).length).toBeGreaterThan(1);
+    expect(broken({}).filter((n) => n !== 0)).toEqual([]);
   }, 60_000);
 
   it('keeps the way it is first written where the steps write it both ways', () => {
@@ -110,7 +121,7 @@ step "Retry" {
   });
 
   it('turns from the end of a row to the start of the next in a folded line', () => {
-    const ids = Array.from({ length: 14 }, (_, i) => `n${i}`);
+    const ids = Array.from({ length: 16 }, (_, i) => `n${i}`);
     const { layout, stats } = laidOut(
       [
         ...ids.map((id) => `node ${id}`),
@@ -199,11 +210,11 @@ step "S" {
   });
 
   it('is most for a line of work to the left or straight up, and little up to the right', () => {
-    expect(cost('a', 'b', -PITCH, 0, RIGHT)).toBe(105);
-    expect(cost('a', 'b', 0, -down, BELOW)).toBe(105);
+    expect(cost('a', 'b', -PITCH, 0, RIGHT)).toBe(205);
+    expect(cost('a', 'b', 0, -down, BELOW)).toBe(205);
     expect(cost('a', 'b', PITCH, -down, BELOW)).toBe(4);
     // a static line pays a fifth of it
-    expect(cost('d', 'e', -PITCH, 0, RIGHT)).toBe(21);
+    expect(cost('d', 'e', -PITCH, 0, RIGHT)).toBe(41);
   });
 
   it('is nothing for a round trip, whichever way it runs', () => {
@@ -238,7 +249,7 @@ describe('a line with a group at an end', () => {
 });
 
 describe('the pictures a diagram is chosen from', () => {
-  const large = diagrams.find(([f]) => f === '05-multi-region.dav')?.[1] as string;
+  const large = diagrams.find(([f]) => f === '04-event-bus.dav')?.[1] as string;
 
   it('include arrangements found without the rule, of which the most promising are drawn', () => {
     const { stats } = laidOut(large, { drawMost: 2, settle: 0 });

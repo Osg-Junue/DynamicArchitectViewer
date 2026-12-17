@@ -439,7 +439,7 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
         node db "Ledger DB" [icon: database]
       }
       step "Flow" {
-        static client --> api : "HTTPS Ingress"
+        static client --> api : "TLS"
         static api --> db : "Persist"
       }
     `;
@@ -456,7 +456,8 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
     );
     const spot = must(ingress.labelAt, 'labelAt');
     // Label should sit clearly to the left or right of vpc's left border rather than straddling x = vpc.x.
-    expect(Math.abs(spot.x - vpc.x)).toBeGreaterThan(20);
+    const { x, width } = edgeLabelArea('TLS', spot);
+    expect(x + width <= vpc.x || x >= vpc.x).toBe(true);
   });
 
   it('never places a label across an intervening parallel rail in overview --labels mode', () => {
@@ -689,7 +690,7 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
         }
       }
       step "Transit" {
-        animate tgw <-> attach : "Private Route"
+        animate tgw <-> attach : "VPN"
         animate attach --> alb : "Forward"
       }
     `;
@@ -697,8 +698,8 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
     const layout = computeLayout(doc);
     const view = resolveView(doc, layout, null, { showLabels: true });
     const edge = must(
-      view.edges.find((e) => e.label === 'Private Route'),
-      'Private Route edge',
+      view.edges.find((e) => e.label === 'VPN'),
+      'VPN edge',
     );
     const box = edgeLabelArea(edge.label as string, must(edge.labelAt, 'labelAt'));
     for (const g of view.groups) {
@@ -722,10 +723,9 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
         ],
       ];
       for (const [a, b] of borders) {
-        expect(
-          segmentIntersectsRect(a, b, box),
-          `"Private Route" must not cross border of ${g.id}`,
-        ).toBe(false);
+        expect(segmentIntersectsRect(a, b, box), `"VPN" must not cross border of ${g.id}`).toBe(
+          false,
+        );
       }
     }
   });

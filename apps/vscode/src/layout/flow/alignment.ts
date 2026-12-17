@@ -6,6 +6,7 @@
  * Each border of a box is a variable, as in `Cons`: `2 * b` its left or top one, `2 * b + 1` its right
  * or bottom one.
  */
+import { GROUP_HEADER } from '../metrics';
 import type { TwinPair } from './alike';
 import { networkSimplex } from './networkSimplex';
 import * as P from './params';
@@ -27,6 +28,12 @@ const PULL = {
   /** A line of the flow, and any other line. */
   flow: 300,
   other: 100,
+  /**
+   * Of that, what a line pulls along its way, between two boxes side by side or one above the other:
+   * first it is straight, and then short. Pulling nearly as hard both ways, two lines of a node to one
+   * side would hold it a step aside of the node above it.
+   */
+  along: 0.25,
   /** The width and the height of a box, and of the whole. */
   box: 20,
   whole: 5,
@@ -43,6 +50,8 @@ const PULL = {
 
 /** How far in from the corners of a group a line to it from outside may end. */
 const CORNER = 20;
+/** How far a group may be stretched past what stands in it, for a line that ends at it to run straight. */
+const STRETCH = 60;
 
 /** Where each box stands. */
 export interface Places {
@@ -233,6 +242,10 @@ interface Pulls {
   head: number[];
   len: number[];
   pull: number[];
+  /** How hard the lines that end at each group pull on it. */
+  onGroup: Float64Array;
+  /** The groups not to be stretched: it costs them as much as it gains those lines (`holdIn`). */
+  held: Uint8Array;
   /** The variables counted, those of the boxes first. */
   count: number;
 }
@@ -307,6 +320,7 @@ class Alignment {
   solve(): Places | undefined {
     if (this.columns && this.circle) return undefined;
     if (!this.settle(this.across, this.down) && this.columns) return undefined;
+    if (this.holdIn()) this.settle(this.across, this.down);
     for (const pair of this.kinship.pairs) this.makeAlike(pair);
     this.drawBorders();
     return this.places;
@@ -316,7 +330,15 @@ class Alignment {
   private pulls(vertical: boolean): Pulls {
     const { eng } = this;
     const { m } = eng;
-    const out: Pulls = { tail: [], head: [], len: [], pull: [], count: 2 * this.n };
+    const out: Pulls = {
+      tail: [],
+      head: [],
+      len: [],
+      pull: [],
+      onGroup: new Float64Array(this.n),
+      held: new Uint8Array(this.n),
+      count: 2 * this.n,
+    };
     const add = (tail: number, head: number, len: number, pull: number): void => {
       out.tail.push(tail);
       out.head.push(head);
@@ -328,8 +350,8 @@ class Alignment {
       const node = g === v ? u : v;
       if (g > 0 && !eng.inside(node, g)) {
         // The node is pulled to between the corners of the group, and not to its near one, by two
-        // variables that nothing holds: so no rule can turn in a circle, nor the group be stretched.
-        // A side that carries nodes is drawn through their stations, further in.
+        // variables that nothing holds, so no rule can turn in a circle. A side that carries nodes is
+        // drawn through their stations, further in.
         const [near, far, middle, inNear, inFar] = vertical
           ? [2, 3, CY, CY + PAD, NH - CY + PAD]
           : [0, 1, NW / 2, PIN_INSET, PIN_INSET];
@@ -339,6 +361,7 @@ class Alignment {
         add(s, 2 * g, middle - CORNER - (eng.hasPin(g, near) ? inNear : 0), pull);
         add(t, 2 * node, 0, pull);
         add(t, 2 * g + 1, middle + CORNER + (eng.hasPin(g, far) ? inFar : 0), 0);
+        out.onGroup[g] = (out.onGroup[g] as number) + pull;
         return;
       }
       const s = out.count++;
@@ -350,7 +373,9 @@ class Alignment {
       // In a folded line of nodes the turn leads back to the start of the next row (the eye
       // jumps there): across, it does not draw that row towards the end of this one.
       if (!vertical && !eng.rowsOfGroups[e.lca] && eng.isTurn(ei)) continue;
-      line(e.u, e.v, pullOf(eng, e));
+      const r = eng.rel(e.cu, e.cv);
+      const along = (r === ABOVE || r === BELOW) === vertical;
+      line(e.u, e.v, along ? PULL.along * pullOf(eng, e) : pullOf(eng, e));
     }
     for (const tp of m.twinPairs) {
       if (!tp.siblings || !eng.has(tp.a) || !eng.has(tp.b)) continue;
@@ -359,6 +384,33 @@ class Alignment {
     }
     for (const [u, v, pull] of this.kinship.copyLines) line(u, v, pull);
     return out;
+  }
+
+  /**
+   * Notes the groups that came out stretched by more than `STRETCH` towards a line that ends at them,
+   * with nothing standing in that room: whether there are any. They are to be moved instead, or the line
+   * is longer.
+   */
+  private holdIn(): boolean {
+    const { eng, list, places } = this;
+    const { m } = eng;
+    let any = false;
+    const look = (pulls: Pulls, near: Float64Array, far: Float64Array, own: number): void => {
+      for (const g of list) {
+        if (!pulls.onGroup[g]) continue;
+        const kids = (m.kids[g] as number[]).filter((k) => eng.has(k));
+        if (kids.length === 0) continue;
+        const inside =
+          Math.max(...kids.map((k) => far[k] as number)) -
+          Math.min(...kids.map((k) => near[k] as number));
+        if ((far[g] as number) - (near[g] as number) - inside <= own + STRETCH) continue;
+        pulls.held[g] = 1;
+        any = true;
+      }
+    };
+    look(this.pullsAcross, places.left, places.right, 2 * PAD);
+    look(this.pullsDown, places.top, places.bottom, 2 * PAD + GROUP_HEADER);
+    return any;
   }
 
   private stacked({ a, b }: TwinPair): boolean {
@@ -400,8 +452,10 @@ class Alignment {
       head.push(anchor[h] as number);
       len.push(l);
       if (c.extent[e]) {
-        const folded = !vertical && this.folded.has(t >> 1);
-        pull.push(folded ? PULL.folded : t === 0 ? PULL.whole : PULL.box);
+        const g = t >> 1;
+        if (!vertical && this.folded.has(g)) pull.push(PULL.folded);
+        else if (g === 0) pull.push(PULL.whole);
+        else pull.push(PULL.box + (pulls.held[g] ? (pulls.onGroup[g] as number) : 0));
       } else pull.push(c.nearBorder[e] ? PULL.near : 0);
     }
     for (let e = 0; e < pulls.tail.length; e++) {

@@ -559,7 +559,7 @@ function nearTriangle(
 
 /**
  * Whether a head ended above a badge at `x` is clear of the other rails: none touches it, as a
- * rail that runs level just above the badge, or one beside it into the same station, 7 away, does.
+ * rail that runs level just above the badge, or one beside it into the same station, nearer than `RAIL_GAP`, does.
  * A rail on its own line, sharing its way into the station, is not in the way, nor one wholly
  * under the badge, which hides it.
  */
@@ -600,7 +600,8 @@ function stopsByPair(animations: ReadonlyArray<{ from: string; to: string; paral
  * that does not hold in some view that shows the badge, judged with the rails and stops that view
  * draws (a rail of another view is not there), the badge moves aside, left or right of every rail
  * into the top of the station, the shorter way that covers no rail, node or zone name and does
- * not cross a zone's border. That is decided once for the whole diagram, so that a badge stands
+ * not cross a zone's border, or, where neither way does, the shorter that covers none of the others:
+ * over a border the badge is still read. That is decided once for the whole diagram, so that a badge stands
  * at one place in every view: with the widest text any view gives it, clear of every rail of the
  * diagram. Where neither way is free, it stays. `current` is the view being resolved, with its
  * nodes and rails, which is not resolved again.
@@ -700,22 +701,22 @@ function planBadges(
       ...zoneNames,
     ];
     const free = (x: number): boolean => {
-      const moved = { ...badge, x };
-      const room = expandRect(moved, 3);
+      const room = expandRect({ ...badge, x }, 3);
       return (
         !stretches.some(([a, b]) => segmentIntersectsRect(a, b, room)) &&
-        !others.some((o) => rectOverlaps(o, room)) &&
-        // Wholly inside or wholly outside each zone.
-        !groups.some(
-          ({ rect: g }) =>
-            rectOverlaps(g, moved) &&
-            (moved.x < g.x ||
-              moved.y < g.y ||
-              moved.x + moved.width > g.x + g.width ||
-              moved.y + moved.height > g.y + g.height),
-        )
+        !others.some((o) => rectOverlaps(o, room))
       );
     };
+    /** Wholly inside or wholly outside each zone. */
+    const offBorders = (x: number): boolean =>
+      !groups.some(
+        ({ rect: g }) =>
+          rectOverlaps(g, { ...badge, x }) &&
+          (x < g.x ||
+            badge.y < g.y ||
+            x + badge.width > g.x + g.width ||
+            badge.y + badge.height > g.y + g.height),
+      );
     const middle = badge.x + badge.width / 2;
     // Past every rail into the top, those without a head too: a badge set just past the heads
     // would cover a rail that runs beside them.
@@ -724,7 +725,9 @@ function planBadges(
     const right = Math.max(...tops) + BADGE_ASIDE_GAP;
     const left = Math.min(...tops) - BADGE_ASIDE_GAP;
     const sides = middle - left < right - middle ? [false, true] : [true, false];
-    const side = sides.find((r) => free(r ? right : left - badge.width));
+    const at = (r: boolean): number => (r ? right : left - badge.width);
+    const open = sides.filter((r) => free(at(r)));
+    const side = open.find((r) => offBorders(at(r))) ?? open[0];
     if (side !== undefined) beside.set(id, { right: side, offset: (side ? right : left) - middle });
   }
   return beside;

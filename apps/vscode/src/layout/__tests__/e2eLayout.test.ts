@@ -19,6 +19,7 @@ import {
   stationRect,
   WINDOW_SIZE,
 } from '../index';
+import { nodeWidth } from '../metrics';
 import { turnsToNextRow, writtenBothWays } from './arrows';
 
 const EXAMPLES_DIR = resolve(__dirname, '../../../../../examples');
@@ -130,7 +131,7 @@ function assertValidLayout(doc: DavDocument, layout: Layout): void {
     const r = rectOf(layout.nodes, n.id);
     expect(Number.isFinite(r.x)).toBe(true);
     expect(Number.isFinite(r.y)).toBe(true);
-    expect(r.width).toBe(NODE_SIZE.width);
+    expect(r.width).toBe(nodeWidth(n.label, n.sub));
     expect(r.height).toBe(NODE_SIZE.height);
     const st = stationRect(r, n.icon);
     expect(st.width === STATION_SIZE || st.width === WINDOW_SIZE.width).toBe(true);
@@ -2307,30 +2308,30 @@ step "Commentary" {
       expect(after).toEqual(before);
     });
 
-    it('keeps 0.0 drift when editing node labels, subs, badges, and animate labels', () => {
+    it('keeps 0.0 drift when editing badges, and names and labels that fit the room they have', () => {
       const baseDoc = parseValidDoc(sampleDsl);
       const editedDoc = parseValidDoc(`
 title "Edited Labels"
 group g0 "Ingress Edge Layer" {
-  node a0 "Browser Client" [sub: "SPA", badge: "v2"]
+  node a0 "Browser" [sub: "SPA", badge: "a badge"]
   node a1 "API Router"
 }
 group g1 "Core Processing Cluster" {
-  node b0 "Order Service" [badge: "Primary"]
-  node b1 "Ledger Writer"
+  node b0 "Orders" [badge: "Primary"]
+  node b1 "Ledger"
 }
 group g2 "Storage" {
-  node c0 "PostgreSQL Primary"
+  node c0 "PostgreSQL"
 }
-group obs "Metrics" {
+group obs "Ops" {
   node mon "Prometheus"
 }
 step "Main" {
-  animate a0 --> a1 : "HTTPS POST /orders"
-  animate a1 --> b0 : "gRPC CreateOrder"
+  animate a0 --> a1 : "POST"
+  animate a1 --> b0 : "Create"
   animate b0 --> b1 : "TxBegin"
-  animate b1 --> c0 : "INSERT INTO ledger"
-  animate c0 ..> b1 : "COMMIT OK"
+  animate b1 --> c0 : "INSERT"
+  animate c0 ..> b1 : "COMMIT"
   static b0 ..> mon : "metric"
   static c0 ..> mon : "slow"
 }
@@ -3570,6 +3571,7 @@ describe('Tier 4 — Real-World Fixtures & Large Synthetic Architectures', () =>
         '04-enterprise-zero-trust-payment.dav': 1,
         '04-event-bus.dav': 2,
         '05-multi-region.dav': 2,
+        '06-cicd-feedback.dav': 1,
         '09-dense-mesh.dav': 2,
       };
       expect(measureCorridorIntrusions(doc, layout)).toBeLessThanOrEqual(

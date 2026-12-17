@@ -1,4 +1,4 @@
-import { type Layout, NODE_SIZE } from '../layout';
+import { type Layout, NODE_TEXT_WIDTH } from '../layout';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../model/text';
 import type { DavDocument } from '../model/types';
 import { calloutCuts } from './calloutMeasure';
@@ -36,7 +36,7 @@ const isCut = (text: string, size: number, width: number, style?: TextStyle): bo
 /** Every text of the document that is drawn cut off. Zone names are checked when `layout` is given. */
 export function textCuts(doc: DavDocument, layout?: Layout): TextCut[] {
   const cuts: TextCut[] = [];
-  const nodeText = NODE_SIZE.width;
+  const nodeText = NODE_TEXT_WIDTH;
   for (const n of doc.nodes) {
     if (textTruncated(n.label, NODE_LABEL_SIZE, nodeText, 2, 'bold')) {
       cuts.push({ kind: 'node-label', node: n.id, text: n.label });

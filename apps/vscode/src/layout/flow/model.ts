@@ -1,8 +1,14 @@
 /** The diagram as the search sees it: boxes, their children, and the lines classified. */
 import { selfLoopNodeIds } from '../../model/connections';
-import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH, textWidth } from '../../model/text';
 import type { DavDocument } from '../../model/types';
-import { SELF_LOOP_ROOM, zoneMinWidth, zoneNeededWidth } from '../metrics';
+import {
+  lineLabelGap,
+  nodeWidth,
+  SELF_LOOP_ROOM,
+  stopsGap,
+  zoneMinWidth,
+  zoneNeededWidth,
+} from '../metrics';
 import { arrangeAlike, type Follower, likePlaces, shareRoom, type TwinPair } from './alike';
 import { type FlowParams, NW } from './params';
 
@@ -46,8 +52,12 @@ export interface Names {
   minW: Float64Array;
   /** How far the name of a group reaches from its left border. */
   titleEnd: Float64Array;
-  /** The gap two neighbouring nodes need for the label of the static line between them. */
+  /** The gap two neighbouring nodes need for the label of the line between them. */
   labelNeed: Map<number, number>;
+  /** The gap they need one above the other, for the numbers of the packets on that line (`stopsGap`). */
+  stopsNeed: Map<number, number>;
+  /** How far the texts of a node reach past its cell, on each side (`nodeWidth`). */
+  over: Float64Array;
 }
 
 export interface Model extends Names {
@@ -426,18 +436,30 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   }
 
   const labelNeed = new Map<number, number>();
-  for (const st of doc.steps) {
-    for (const sl of st.statics) {
-      if (!sl.label) continue;
-      const u = index.get(sl.from);
-      const v = index.get(sl.to);
-      if (u === undefined || v === undefined || u === v) continue;
-      const need = Math.ceil(
-        Math.min(EDGE_LABEL_MAX_WIDTH, textWidth(sl.label, EDGE_LABEL_FONT_SIZE)) + 32 - (NW - 44),
-      );
-      const key = u < v ? u * n + v : v * n + u;
-      if (need > (labelNeed.get(key) ?? 0)) labelNeed.set(key, need);
-    }
+  const stopsNeed = new Map<number, number>();
+  /** Notes that a line asks for this gap between its ends. */
+  const ask = (
+    needs: Map<number, number>,
+    line: { from: string; to: string },
+    gap: number,
+  ): void => {
+    const u = index.get(line.from);
+    const v = index.get(line.to);
+    if (gap === 0 || u === undefined || v === undefined || u === v) return;
+    const key = u < v ? u * n + v : v * n + u;
+    needs.set(key, Math.max(gap, needs.get(key) ?? 0));
+  };
+  for (const { animations, statics } of doc.steps) {
+    for (const line of [...animations, ...statics]) ask(labelNeed, line, lineLabelGap(line.label));
+    const joins = (a: { from: string; to: string }, b: { from: string; to: string }): boolean =>
+      (a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from);
+    for (const line of animations)
+      ask(stopsNeed, line, stopsGap(animations.filter((other) => joins(line, other)).length));
+  }
+  const over = new Float64Array(n);
+  for (const nd of doc.nodes) {
+    const i = index.get(nd.id);
+    if (i !== undefined) over[i] = (nodeWidth(nd.label, nd.sub) - NW) / 2;
   }
   const linked = new Set<number>();
   const boxLinked = new Set<number>();
@@ -584,6 +606,8 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     twinPairs,
     phantom,
     labelNeed,
+    stopsNeed,
+    over,
     mounted,
     linked,
     boxLinked,

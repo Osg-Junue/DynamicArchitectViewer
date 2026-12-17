@@ -51,12 +51,16 @@ describe('the layout remembered for a diagram', () => {
     edited.title = 'Another title';
     for (const g of edited.groups) Object.assign(g, { color: 'red', border: 'dashed' });
     for (const n of edited.nodes) {
-      n.label = `${n.label} with more words than any name had before`;
-      Object.assign(n, { sub: 'A second line of its own', badge: 'NEW', color: 'red' });
+      // another name that takes as much room
+      n.label = [...n.label].reverse().join('').trim();
+      Object.assign(n, { badge: 'NEW', color: 'red' });
     }
     for (const s of edited.steps) {
       s.title = 'Another step';
-      for (const a of s.animations) Object.assign(a, { label: 'A longer label', desc: 'More' });
+      for (const a of s.animations) {
+        Object.assign(a, { desc: 'More' });
+        if (a.label) a.label = [...a.label].reverse().join('').trim();
+      }
     }
     expect(computeLayout(edited)).toBe(first);
     expect(planLayout(edited)).toEqual(first);
@@ -78,7 +82,9 @@ describe('the layout remembered for a diagram', () => {
       drawings = 0;
       const { document } = parse(text);
       for (const g of document.groups) g.label = `${g.label}, a zone with a much longer name`;
-      for (const s of document.steps) for (const l of s.statics) l.label = 'A label it had not';
+      for (const n of document.nodes) n.label = `${n.label} with more words`;
+      for (const s of document.steps)
+        for (const l of [...s.animations, ...s.statics]) l.label = 'A label it had not';
       const ids = new Map(
         [...document.groups, ...document.nodes].map(({ id }, i) => [id, `z${99 - i}`]),
       );

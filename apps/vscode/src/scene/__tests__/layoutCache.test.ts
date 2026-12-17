@@ -86,13 +86,14 @@ describe('what a layout is remembered by', () => {
         firstNode(d).badge = 'NEW';
       }),
       'a node renamed': edited(doc, (d) => {
-        firstNode(d).label += ' with a much longer name than before';
+        firstNode(d).label = 'Renamed';
       }),
       'a second line under a node': edited(doc, (d) => {
-        firstNode(d).sub = 'A longer line than any node had before';
+        firstNode(d).sub = 'A second line';
       }),
       'the label of a packet': edited(doc, (d) => {
-        firstAnimation(d).label = 'Renamed';
+        const a = firstAnimation(d);
+        a.label = [...(a.label ?? '')].reverse().join('');
       }),
       'a step title': edited(doc, (d) => {
         (d.steps[0] as DavDocument['steps'][number]).title = 'Renamed';
@@ -125,7 +126,9 @@ describe('what a layout is remembered by', () => {
       const doc = parse(readFileSync(resolve(dir, file), 'utf8')).document;
       const named = edited(doc, (d) => {
         for (const g of d.groups) g.label += ' of the whole company, for all of its teams';
-        for (const s of d.steps) for (const l of s.statics) if (l.label) l.label += ', every hour';
+        for (const n of d.nodes) n.label += ', every other one';
+        for (const s of d.steps)
+          for (const l of [...s.animations, ...s.statics]) if (l.label) l.label += ', every hour';
       });
       const before = planLayout(doc);
       const after = planLayout(named);

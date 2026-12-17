@@ -17,10 +17,6 @@ const GAP = RAIL_GAP;
  * the straight piece of the trunk between them is as long as their two corners (9 units each).
  */
 const JOIN_CLEAR = 18;
-/** Preferred distance between crowded arrowheads on a 2–3 rail station face. */
-const PORT_ARROW_GAP = 9;
-/** Preferred distance between rails meeting the wider bottom label edge of a node. */
-const BOTTOM_PORT_GAP = 10;
 const PORT_WIDTH = 28;
 const BUNDLE_WIDTH = 30;
 /**
@@ -139,31 +135,6 @@ interface TrunkUnit {
   hi: number;
   ln: number;
   pt: boolean;
-}
-
-function hasCrowdedArrowheads(units: readonly TrunkUnit[]): boolean {
-  const counts = new Map<number, number>();
-  const bump = (id: number) => {
-    const n = (counts.get(id) ?? 0) + 1;
-    counts.set(id, n);
-    return n >= 2;
-  };
-  for (const unit of units) {
-    const seen = new Set<number>();
-    for (const s of unit.st) {
-      const e = s.e;
-      if (!e) continue;
-      if (s.ae && !seen.has(e.to)) {
-        seen.add(e.to);
-        if (bump(e.to)) return true;
-      }
-      if (s.as && e.bothWays && !seen.has(e.from)) {
-        seen.add(e.from);
-        if (bump(e.from)) return true;
-      }
-    }
-  }
-  return false;
 }
 
 function bottomPortSpan(
@@ -706,13 +677,7 @@ function spread(
         : port
           ? Math.min(PORT_WIDTH_AT_MOST, Math.max(PORT_WIDTH, maxTrack * MIN_GAP))
           : Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
-    const preferredGap =
-      bottomSpan !== undefined
-        ? BOTTOM_PORT_GAP
-        : port && !bias && maxTrack <= 2 && hasCrowdedArrowheads(sortedUnits)
-          ? PORT_ARROW_GAP
-          : GAP;
-    let gap = Math.min(preferredGap, room / maxTrack);
+    let gap = Math.min(GAP, room / maxTrack);
     let shift = 0;
     if (!bias) {
       let minOff = -room;

@@ -30,6 +30,9 @@ const CY = P.CY;
 const LEFT = P.LEFT;
 const NH = P.NH;
 const NW = P.NW;
+const BODY = P.BODY;
+/** What of its cell, on each side, a node leaves free for the lines that lead past it. */
+const ASIDE = NW / 2 - BODY;
 const RIGHT = P.RIGHT;
 
 /** The bits of `Model.subtreeEdgeMask` for a line between two nodes, neither of them the box of both. */
@@ -182,8 +185,9 @@ export class Costs extends Packing {
     let total =
       (prm.dead * this.unusedRoom(s)) / (px * py) + prm.area * (w / px + (prm.mu * h) / py);
     if (s === 0) {
-      if (h > 0 && w > 2400 && w / h > prm.wide) total += prm.strip * (w / h - prm.wide);
-      if (w > 0 && h > 1800 && h / w > prm.tall) total += prm.strip * 3 * (h / w - prm.tall);
+      if (h > 0 && w > prm.fitW && w / h > prm.wide) total += prm.strip * (w / h - prm.wide);
+      if (w > 0 && h > 1.2 * prm.fitH && h / w > prm.tall)
+        total += prm.strip * 3 * (h / w - prm.tall);
     }
     // Groups written `like` one another stand one above the other, the first on top. They are set in
     // line afterwards: what stands beside one of them only pushes all aside.
@@ -531,8 +535,8 @@ export class Costs extends Packing {
       const s = this.nodeYLo[u] as number;
       const e = this.nodeYHi[u] as number;
       if (e - s <= 2) return 0;
-      const bxLo = Math.min(ux, vx) - (NW - 40);
-      const bxHi = Math.max(ux, vx) - 40;
+      const bxLo = Math.min(ux, vx) - (NW - ASIDE);
+      const bxHi = Math.max(ux, vx) - ASIDE;
       const byYLeft = this.byYLeft;
       let c = -2;
       for (let i = s; i < e; i++) {
@@ -560,9 +564,9 @@ export class Costs extends Packing {
     const yBandHi = CY - 8;
     const subHu = dy > yBandLo && dy < yBandHi ? 2 : 1;
     const subHv = -dy > yBandLo && -dy < yBandHi ? 2 : 1;
-    const subV = dxAbs < NW / 2 - 40 ? 2 : 1;
-    const bxLo = Math.min(ux, vx) - (NW - 40);
-    const bxHi = Math.max(ux, vx) - 40;
+    const subV = dxAbs < BODY ? 2 : 1;
+    const bxLo = Math.min(ux, vx) - (NW - ASIDE);
+    const bxHi = Math.max(ux, vx) - ASIDE;
     const byLo = Math.min(uy, vy) - (NH - 8);
     const byHi = Math.max(uy, vy) - 8;
     const byYLeft = this.byYLeft;
@@ -636,7 +640,7 @@ export class Costs extends Packing {
     for (let i = a; i < nn; i++) {
       if ((byYTop[i] as number) >= to) break;
       const bx = byYLeft[i] as number;
-      if (hi <= bx + 40 || lo >= bx + (NW - 40)) continue;
+      if (hi <= bx + ASIDE || lo >= bx + (NW - ASIDE)) continue;
       const nd = byYId[i] as number;
       if (nd === u || nd === v) continue;
       c++;
@@ -653,8 +657,8 @@ export class Costs extends Packing {
     const nn = this.nNodes;
     const lo = Math.min(y1, y2);
     const hi = Math.max(y1, y2);
-    const from = x - NW + 40;
-    const to = x - 40;
+    const from = x - NW + ASIDE;
+    const to = x - ASIDE;
     let a = 0;
     let b = nn;
     while (a < b) {

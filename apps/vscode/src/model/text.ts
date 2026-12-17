@@ -2,6 +2,10 @@
 export const EDGE_LABEL_FONT_SIZE = 11.5;
 export const EDGE_LABEL_MAX_WIDTH = 188;
 
+/** Sizes of the text a node carries, shared by the layout (the width of its cell) and the renderer. */
+export const NODE_LABEL_SIZE = 14;
+export const NODE_SUB_SIZE = 11.5;
+
 /** Zone header label metrics, shared by layout header sizing and SVG rendering. */
 export const ZONE_LABEL_FONT_SIZE = 16;
 export const ZONE_LABEL_INSET = 14;
