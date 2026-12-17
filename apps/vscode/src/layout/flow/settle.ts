@@ -11,13 +11,15 @@ import type { Layout } from '../metrics';
 import type { RailsHandedOver } from '../routerHook';
 import type { Engine } from './engine';
 import {
+  type Asked,
+  askedOf,
   asksOf,
   byRules,
   type Counted,
   countedOf,
   type Picture,
   pictureOf,
-  readingCost,
+  readsBetter,
 } from './judge';
 import type { FlowParams } from './params';
 import type { Move } from './search';
@@ -214,12 +216,12 @@ export function settleDrawn(
   draw: (layouts: readonly Layout[]) => RailsHandedOver,
 ): { picture: Picture; judged: Counted[]; settled: Settled; shaken: Settled } {
   let best = settled[0] as Picture;
-  let least = Number.POSITIVE_INFINITY;
+  let least: Asked = { misread: Number.POSITIVE_INFINITY, cost: Number.POSITIVE_INFINITY };
   const judged: Counted[] = [];
   /** The pictures drawn so far, as texts. */
   const seen = new Set<string>();
   const work = new Work([best.eng]);
-  /** Draws these and takes each that is seen to ask less than the best, or only the first that is. */
+  /** Draws these and takes each that is seen to read better than the best, or only the first that is. */
   const choose = (these: readonly Picture[], only: boolean): boolean => {
     const drawings = draw(these.map(({ layout }) => layout));
     let any = false;
@@ -230,11 +232,12 @@ export function settleDrawn(
         work.drawn++;
         seen.add(JSON.stringify(picture.layout));
         const drawn = { ...picture, lines };
-        const taken = readingCost(drawn) < least - SEEN;
+        const asked = askedOf(drawn);
+        const taken = readsBetter(asked, least, SEEN);
         judged.push({ ...countedOf(drawn), taken });
         if (!taken) continue;
         best = picture;
-        least = readingCost(drawn);
+        least = asked;
         any = true;
         if (only) break;
       }
@@ -292,19 +295,19 @@ function* lots(): Generator<number, never> {
  * `SHAKEN` parts are set elsewhere, whatever that costs, and what stands around them is moved one part
  * after another as in `settle`; in the first round the parts shaken stay where they were put, or they
  * would only be put back. What comes of it is drawn, unless it was before (`seen`), and taken where it
- * asks less of its reader than the best so far (`first` asks `cost`). Which parts are shaken was found
+ * reads better than the best so far (`readsBetter`; `first` asks `asked`). Which parts are shaken was found
  * to matter little, and how often to matter much: so they are drawn by lot, until `prm.shake` is used up
  * or nothing came of it `IDLE` times running. The picture stays as it was where the gain is not seen.
  */
 function shake(
   first: Picture,
-  cost: number,
+  asked: Asked,
   prm: FlowParams,
   draw: (layouts: readonly Layout[]) => RailsHandedOver,
   seen: Set<string>,
 ): { picture: Picture; shaken: Settled } {
   let best = first;
-  let least = cost;
+  let least = asked;
   const { eng } = first;
   const lot = lots();
   const work = new Work([eng]);
@@ -346,15 +349,15 @@ function shake(
     drawings.done();
     work.drawn++;
     if (!lines) break;
-    const asks = readingCost({ ...picture, lines });
-    if (asks > least - 1e-6) continue;
+    const next = askedOf({ ...picture, lines });
+    if (!readsBetter(next, least, 1e-6)) continue;
     best = picture;
-    least = asks;
+    least = next;
     idle = -1;
     shakes.taken++;
   }
   return {
-    picture: least < cost - SEEN ? best : first,
+    picture: readsBetter(least, asked, SEEN) ? best : first,
     shaken: { ...shakes, tried: work.tried },
   };
 }

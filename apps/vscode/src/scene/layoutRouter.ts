@@ -4,6 +4,7 @@ import type { DavDocument } from '../model/types';
 import { measureRailsFromEdges, type RoutedEdgeLike } from './crossings';
 import type { Point } from './geometry';
 import { docConnections, RailRouter, seedRoutedAhead } from './rails';
+import { type DrawnRail, unwrittenReadings } from './readings';
 import type { ResolvedNode } from './resolve';
 
 const flowAskedCache = new WeakMap<ReadonlyArray<readonly [string, string]>, Set<string>>();
@@ -82,15 +83,17 @@ export function measureRoutedRails(
   };
 
   const edges: RoutedEdgeLike[] = [];
+  const drawn: DrawnRail[] = [];
   for (const conn of connections) {
     const from = endpointOf(conn.from);
     const to = endpointOf(conn.to);
     if (!from || !to || !from.visible || !to.visible) continue;
-    edges.push({
-      from: conn.from,
-      to: conn.to,
-      path: rails.railOf(from.endpoint, to.endpoint),
-    });
+    const path = rails.railOf(from.endpoint, to.endpoint);
+    edges.push({ from: conn.from, to: conn.to, path });
+    if ('points' in path) {
+      const bothWays = conn.direction === 'bidirectional';
+      drawn.push({ ...conn, bothWays, points: path.points });
+    }
   }
 
   // How far the given lines of the flow lead to the left or upwards along their drawn rails, and at
@@ -139,6 +142,7 @@ export function measureRoutedRails(
   return {
     ...measureRailsFromEdges(edges),
     zonesPassed,
+    misread: unwrittenReadings(drawn).length,
     ...(flow ? { flowAgainst, flowTurns } : {}),
   };
 }

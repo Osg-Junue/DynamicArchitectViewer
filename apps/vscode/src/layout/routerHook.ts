@@ -15,6 +15,8 @@ export interface RailMeasure {
    * drawn rails, in px. Only measured when the evaluator is given those lines.
    */
   flowAgainst?: number;
+  /** How many connections that are not written the rails read as (`scene/readings.ts`). */
+  misread?: number;
   /**
    * At how many nodes the flow asked about turns: no line leads on from the node the way one came
    * in. Only measured when the evaluator is given those lines.

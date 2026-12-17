@@ -264,4 +264,47 @@ step "all" {
 `;
     expect(unwrittenReadings(railsOf(dsl))).toEqual([]);
   });
+
+  it('keeps a third rail off the line where two rails of one node come onto their trunk from both sides', () => {
+    // `n2 -> n5` ran on the line where `n3 -> n6` and another rail to `n6` met from both sides, and
+    // the three read as one line from `n2` to `n6`. The rail is led anew off that line.
+    const dsl = `title "q4242-56 nested"
+
+group outer "OUTER" {
+  group g0 "G0" {
+    node n0 "N0" [icon: cache]
+    node n1 "N1" [icon: gateway]
+    node n2 "N2" [icon: queue]
+    node n3 "N3" [icon: function]
+  }
+  node extra "EXTRA" [icon: storage]
+}
+group g1 "G1" {
+  node n4 "N4" [icon: monitor]
+  node n5 "N5" [icon: container]
+  node n6 "N6" [icon: monitor]
+  node n7 "N7" [icon: search]
+}
+
+step "all" {
+  animate n0 --> n4 : "c0"
+  static n0 <-> n5 : "c1"
+  animate n0 --> n6 : "c2"
+  animate n0 --> n7 : "c3"
+  static n1 ..> n4 : "c4"
+  animate n1 <-> n5 : "c5"
+  static n1 <-> n6 : "c6"
+  static n1 --> n7 : "c7"
+  static n2 --> n4 : "c8"
+  static n2 --> n5 : "c9"
+  static n3 --> n4 : "c10"
+  animate n3 --> n5 : "c11"
+  static n3 --> n6 : "c12"
+  animate n3 --> n7 : "c13"
+  animate extra <.> n3 : "c14"
+  static extra <-> n6 : "c15"
+}
+`;
+    expect(unwrittenReadings(railsOf(dsl))).toEqual([]);
+  });
 });
