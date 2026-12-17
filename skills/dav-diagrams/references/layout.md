@@ -14,7 +14,7 @@ The layout is written from this one sentence. It does not place by rules such as
 
 | In the sentence | What the layout counts |
 | :--- | :--- |
-| Short lines | The length of every line, from end to end; a step down costs a little more than a step across |
+| Short lines | The length of every line, from end to end; a step down costs more than a step across, as it takes more of the screen |
 | A natural flow | Lines written `-->` that lead to the left or straight up: more than short lines are worth. Those that lead up to the right cost a little. A line that closes a loop is not counted |
 | No cluttered complexity | Lines that cross, nodes that stand in the way of a line, boxes where the flow turns between across and down, room left unused, and the size of the whole |
 
@@ -290,7 +290,7 @@ group az_c "Zone C" [border: dashed] {
 
 draws each zone for its own lines:
 
-*Figure: Zone A above, its public subnet above its private subnet; Zone C below and wider, its public and private subnets side by side*
+*Figure: Zone C above, its public and private subnets side by side; Zone A below, its private subnet above its public subnet*
 
 A group or node shared by groups drawn alike (two or more of them have lines with it, and it feeds none of them, such as a bus or shared services) is no stage of the flow. Its `static` connections and responses with them may lead either way, so it can stand between two of those groups.
 
@@ -321,14 +321,14 @@ Payments now comes after Orders as well, so the two stand side by side below the
 
 What the layout reads decides what can move nodes:
 
-- **Nothing moves** for the title, the titles of steps, the name and `sub` of a node, descriptions, `code`, the labels, icons and colors of packets, `parallel`, `badge`, `color`, `border`, `focus` and `state`, nor for a step of only those: the layout does not read them.
-- **Nothing trades places, but room is made** for a longer name of a group, or an `icon` beside it, which can widen the group, and for a longer label of a `static` connection, which can set its two ends further apart. Everything keeps its side of everything else.
+- **Nothing moves** for the title, the titles of steps, descriptions, `code`, the icons and colors of packets, `parallel`, `badge`, `color`, `border`, `focus` and `state`, nor for a step of only those: the layout does not read them.
+- **Nothing trades places, but room is made** for a name or `sub` of a node wider than the place every node has, for a longer name of a group, or an `icon` beside it, which can widen the group, and for a longer label of a connection, which can set its two ends further apart. Everything keeps its side of everything else. While you type, room is added a step at a time, not with every letter.
 - **Nodes can move** for the groups and nodes, how they nest, their `mount`, `like` and the `icon` of a node (the nodes of a copy are paired by icon), and for the connections, which way each points, a two-way `animate` included, and the order they are written in.
 - **Seldom, nodes move** for what changes only the lines drawn to compare pictures: the style of a line, as lines run together only with lines of their own style; a `static` connection made two-way; a node made `visible: false`, whose lines show only in the steps; and a `screen` or `modal` icon, whose symbol is wider.
 
 ## A long line folds into rows
 
-A box whose children stand in a single line too long for a screen (2400 x 1500) is folded into rows, read like the lines of a text: from the end of one row to the start of the next. The layout first lays the diagram out without folding, and folds only where that picture does not fit, the folded one fits better by more than it costs to read, and neither rule of [the comparison](#it-compares-whole-pictures) is broken more often in it.
+A box whose children stand in a single line too long for a screen (2200 x 1375) is folded into rows, read like the lines of a text: from the end of one row to the start of the next. The layout first lays the diagram out without folding, and folds only where that picture does not fit, the folded one fits better by more than it costs to read, and neither rule of [the comparison](#it-compares-whole-pictures) is broken more often in it.
 
 ```dav
 title "From commit to production"
@@ -339,13 +339,16 @@ node unit "Unit tests" [icon: logic]
 node lint "Lint" [icon: search]
 node pack "Package" [icon: container]
 node scan "Scan" [icon: shield]
+node sign "Sign" [icon: key]
 node publish "Publish" [icon: registry]
 node staging "Staging" [icon: server]
+node smoke "Smoke tests" [icon: logic]
 node e2e "E2E tests" [icon: browser]
 node approve "Approve" [icon: user]
 node canary "Canary" [icon: server]
 node prod "Production" [icon: cloud]
 node watch "Monitor" [icon: monitor]
+node report "Report" [icon: file]
 
 step "Release" {
   animate commit --> build : "Push"
@@ -353,13 +356,16 @@ step "Release" {
   animate unit --> lint : "Run"
   animate lint --> pack : "Pass"
   animate pack --> scan : "Image"
-  animate scan --> publish : "Clean"
+  animate scan --> sign : "Clean"
+  animate sign --> publish : "Signed"
   animate publish --> staging : "Deploy"
-  animate staging --> e2e : "Test"
+  animate staging --> smoke : "Test"
+  animate smoke --> e2e : "Pass"
   animate e2e --> approve : "Ask"
   animate approve --> canary : "Go"
   animate canary --> prod : "Promote"
   animate prod --> watch : "Watch"
+  animate watch --> report : "Sum up"
 }
 ```
 
@@ -373,7 +379,7 @@ A line takes the way that costs least among the other lines. Its length counts, 
 
 ### Trunks and shared arrowheads
 
-Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. Here the two lines to Sign-in run on one trunk and end in one arrowhead, and so do the two to Front door:
+Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. Here the two lines to Sign-in run on one trunk and end in one arrowhead:
 
 ```dav
 title "Two clients, two doors"
@@ -403,7 +409,7 @@ step "Sign in" {
 }
 ```
 
-*Figure: Web above Mobile app in the Clients zone, the Edge zone to the right of it; Web leads straight to Front door and Mobile app straight to Sign-in; between the two zones each also turns to the other door, joins the line that runs there already, and shares its arrowhead*
+*Figure: Web and Mobile app side by side in the Clients zone, the Edge zone to the right of it; Mobile app leads straight to Front door, and Web over the top of it; the lines of both to Sign-in leave downward, run together and share one arrowhead*
 
 A line that runs straight from one such end to another belongs to the trunk at each of them. Lines never share a track where that would read as a connection that is not written. Lines that only meet end to end can still read so: two lines into one node that come onto their trunk from both sides make one straight line, and a third line on it reads as joined to the far end. So every drawing is read as it is drawn, and a line that makes such a reading is led again, off that line.
 

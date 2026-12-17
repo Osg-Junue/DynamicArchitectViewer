@@ -613,6 +613,13 @@ const STOP_REACH = 24;
 const FOREIGN_RAIL_CLEARANCE = 2;
 /** Clearance from a crossing rail or span end when sliding a label beside it. */
 const CROSSING_SLIDE_GAP = 6;
+/**
+ * What a label costs over the border of a zone, and where it all but touches it. Its halo keeps it
+ * readable there, so it costs less than to leave its line for the room above the station (8): from
+ * there it is not seen which line it belongs to.
+ */
+const LABEL_OVER_BORDER = 5;
+const LABEL_BY_BORDER = 2;
 /** Penalty when a foreign parallel rail runs between this rail and the label (misattribution). */
 const INTERVENING_RAIL_PENALTY = 220;
 /** Penalty when a foreign parallel rail on the far side is closer to the label than this rail. */
@@ -1180,7 +1187,7 @@ function placeLabels(
       }
       for (const b of groupBorders) {
         if (segmentIntersectsRect(b.a, b.b, foreignBox)) {
-          cost += segmentIntersectsRect(b.a, b.b, box) ? 65 : 15;
+          cost += segmentIntersectsRect(b.a, b.b, box) ? LABEL_OVER_BORDER : LABEL_BY_BORDER;
           if (cost >= bestCost) return;
         }
       }

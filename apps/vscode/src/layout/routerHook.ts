@@ -6,6 +6,8 @@ export interface RailMeasure {
   crossings: number;
   sharedCrossings: number;
   railBends: number;
+  /** Of those, the turns beyond the second of a rail: each is one more to find where it goes on. */
+  railWinds: number;
   /** How often a rail runs through a zone that neither of its ends is in. */
   zonesPassed: number;
   railLen: number;

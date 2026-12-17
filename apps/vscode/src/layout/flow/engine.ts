@@ -154,7 +154,10 @@ export class Engine extends Search {
       const rect = { x: ORIGIN.x + x, y: ORIGIN.y + y, width, height };
       const id = this.names.ids[b] as string;
       if (m.isGroup[b]) groups[id] = rect;
-      else nodes[id] = { ...rect, width: NW, height: NH };
+      else {
+        const over = this.names.over[b] as number;
+        nodes[id] = { ...rect, x: rect.x - over, width: NW + 2 * over, height: NH };
+      }
     }
     return { nodes, groups };
   }

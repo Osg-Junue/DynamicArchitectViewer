@@ -143,16 +143,17 @@ const shapeCost = ({ over, tracks, turned, down, unlike }: Shape): number =>
 /**
  * What a whole picture asks of its reader, in crossings: a line through a zone it has nothing to do
  * with counts as one; a place where a bundle of lines is crossed half; a bend, and a node where the
- * flow turns, a quarter; each unit of length a tenth; and its shape (`shapeCost`). Pictures are
+ * flow turns, a quarter, and a bend beyond the second of a line as much again; each unit of length a tenth; and its shape (`shapeCost`). Pictures are
  * compared so because hardly ever is one of them no worse in every respect.
  */
 export function readingCost(d: Drawn): number {
-  const { crossings, sharedCrossings, railBends, railLen, zonesPassed, flowTurns = 0 } = d.lines;
+  const { crossings, sharedCrossings, zonesPassed, railBends, railWinds, railLen } = d.lines;
+  const { flowTurns = 0 } = d.lines;
   return (
     crossings +
     zonesPassed +
     0.5 * sharedCrossings +
-    0.25 * (railBends + flowTurns) +
+    0.25 * (railBends + railWinds + flowTurns) +
     0.1 * railLen +
     shapeCost(d)
   );
@@ -225,7 +226,7 @@ export function tracksOf(layout: Layout): number {
     return places.filter((at, i) => i === 0 || at - (places[i - 1] as number) > IN_LINE).length;
   };
   const nodes = Object.values(layout.nodes);
-  return count(nodes.map((r) => r.x)) + count(nodes.map((r) => r.y));
+  return count(nodes.map((r) => r.x + r.width / 2)) + count(nodes.map((r) => r.y));
 }
 
 /**

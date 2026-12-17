@@ -541,14 +541,14 @@ step "Three" {
       }
     };
     const dsl = `title "Row"
-${Array.from({ length: 10 }, (_, i) => `node a${i + 1} "N${i + 1}"`).join('\n')}
+${Array.from({ length: 12 }, (_, i) => `node a${i + 1} "N${i + 1}"`).join('\n')}
 step "Chain" {
-${Array.from({ length: 9 }, (_, i) => `  static a${i + 1} --> a${i + 2}`).join('\n')}
+${Array.from({ length: 11 }, (_, i) => `  static a${i + 1} --> a${i + 2}`).join('\n')}
 }
 step "Ends far apart, then close" {
   animate a1 --> a2
   animate a1 --> a2
-  animate a9 --> a10 [parallel: true]
+  animate a11 --> a12 [parallel: true]
   animate a5 --> a6
 }
 `;

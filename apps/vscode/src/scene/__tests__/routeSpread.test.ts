@@ -572,11 +572,11 @@ describe('shared-endpoint same-style trunk bundling', () => {
 });
 
 describe('rails that run side by side', () => {
-  // As `grid`, with one more row 9 below the fourth: rows through stations can stand that near.
+  // As `grid`, with one more row 10 below the fourth: rows through stations can stand that near.
   const nearRows = {
     W,
     xs: Array.from({ length: W }, (_, i) => i * 100),
-    ys: [0, 100, 200, 300, 309, 400, 500, 600, 700, 800],
+    ys: [0, 100, 200, 300, 310, 400, 500, 600, 700, 800],
   } as unknown as Grid;
   // A browser and an app above, a front door and a sign-in below, and each of the two leads to
   // both: the two lines across cross, and run on the two near rows the whole way across.
@@ -604,16 +604,16 @@ describe('rails that run side by side', () => {
 
   it('stay where there is no room between the nodes beside them', () => {
     const between = [...nodes, node(4.5, 2.7), node(4.5, 3.4)];
-    expect(gap(spreadPaths(paths, nearRows, edges('solid'), between))).toBeCloseTo(9, 5);
+    expect(gap(spreadPaths(paths, nearRows, edges('solid'), between))).toBeCloseTo(10, 5);
   });
 
   it('stay where they are drawn unlike, one solid and one dashed', () => {
-    expect(gap(spreadPaths(paths, nearRows, edges('dashed'), nodes))).toBeCloseTo(9, 5);
+    expect(gap(spreadPaths(paths, nearRows, edges('dashed'), nodes))).toBeCloseTo(10, 5);
   });
 
   // The same four nodes nearer together: the two lines across run beside each other along 100
   // only, and their corners meet at both ends, where they turn off onto the lines of the other
-  // two connections. Drawn 9 apart they read as one closed loop.
+  // two connections. Drawn 10 apart they read as one closed loop.
   const nearNodes = [node(1, 1), node(2, 1), node(1, 5), node(2, 5)];
   const nearPaths = new Map([
     ['webDoor', run([1, 1], [1, 6])],
@@ -630,10 +630,10 @@ describe('rails that run side by side', () => {
 
   // The browser and the app in one zone, the front door and the sign-in in another beside it, 32
   // apart as the layout leaves them: the two lines across run down the gap between the zones on
-  // two lines 8 apart, 12 from either border, and each turns off into the zone beyond the other.
+  // two lines 10 apart, 11 from either border, and each turns off into the zone beyond the other.
   const gutter = {
     W,
-    xs: [0, 100, 200, 300, 412, 420, 600, 700, 800, 900],
+    xs: [0, 100, 200, 300, 411, 421, 600, 700, 800, 900],
     ys: Array.from({ length: W }, (_, i) => i * 100),
   } as unknown as Grid;
   const zones = [
@@ -657,9 +657,10 @@ describe('rails that run side by side', () => {
       spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, zones),
     );
     expect(appDoor - webSignIn).toBeCloseTo(40, 5);
-    // each stands 12 or more from either border: in the gap, or inside the zone it moved into
+    // the one in the gap stays where it is, and the one moved into the zone stands 12 or more inside
+    // its border
     for (const x of [webSignIn, appDoor]) {
-      expect(Math.min(Math.abs(x - 400), Math.abs(x - 432))).toBeGreaterThanOrEqual(12 - 1e-9);
+      expect(Math.min(Math.abs(x - 400), Math.abs(x - 432))).toBeGreaterThanOrEqual(11 - 1e-9);
     }
   });
 
@@ -669,7 +670,7 @@ describe('rails that run side by side', () => {
     const { webSignIn, appDoor } = across(
       spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, short),
     );
-    expect(appDoor - webSignIn).toBeCloseTo(8, 5);
+    expect(appDoor - webSignIn).toBeCloseTo(10, 5);
   });
 
   it('stay out of a zone their legs only pass through', () => {
@@ -678,7 +679,7 @@ describe('rails that run side by side', () => {
     const { webSignIn, appDoor } = across(
       spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, narrow as typeof zones),
     );
-    expect(appDoor).toBeCloseTo(420, 5);
+    expect(appDoor).toBeCloseTo(421, 5);
     expect(appDoor - webSignIn).toBeCloseTo(40, 5);
   });
 
@@ -687,19 +688,19 @@ describe('rails that run side by side', () => {
     const { webSignIn, appDoor } = across(
       spreadPaths(zonedPaths, gutter, edges('solid'), zonedNodes, [zones[0]] as typeof zones),
     );
-    expect(webSignIn).toBeCloseTo(412, 5);
+    expect(webSignIn).toBeCloseTo(411, 5);
     expect(appDoor - webSignIn).toBeCloseTo(40, 5);
   });
 
-  // Two lines along one way 8 apart, the upper from the left down to a node below on the right,
-  // the lower from a node above on the right: at the right they turn off 7 apart, one up, one
+  // Two lines along one way 10 apart, the upper from the left down to a node below on the right,
+  // the lower from a node above on the right: at the right they turn off 10 apart, one up, one
   // down. Moved apart, each one's leg there would grow beside the other's.
   const nested = {
     W,
-    xs: [0, 100, 200, 300, 400, 500, 600, 700, 800, 807],
-    ys: [0, 100, 200, 300, 308, 400, 500, 600, 700, 800],
+    xs: [0, 100, 200, 300, 400, 500, 600, 700, 800, 810],
+    ys: [0, 100, 200, 300, 310, 400, 500, 600, 700, 800],
   } as unknown as Grid;
-  const nestedNodes = [node(0, 1), node(8.07, 6), node(8, 1), node(1, 6)];
+  const nestedNodes = [node(0, 1), node(8.1, 6), node(8, 1), node(1, 6)];
   const nestedPaths = new Map([
     ['down', run([0, 1], [0, 3], [9, 3], [9, 7])],
     ['up', run([8, 1], [8, 4], [1, 4], [1, 7])],
@@ -714,8 +715,8 @@ describe('rails that run side by side', () => {
     );
     const down = rails.get('down')?.points[1]?.y as number;
     const up = rails.get('up')?.points[1]?.y as number;
-    // each leg grows by at most 12 of the 20 it may run beside the other: 8 + 2 x 12 apart
-    expect(up - down).toBeCloseTo(32, 5);
+    // each leg grows by at most 10 of the 20 it may run beside the other: 10 + 2 x 10 apart
+    expect(up - down).toBeCloseTo(30, 5);
   });
 
   // A rider app above a driver app, and Route 53 above Cognito in one column on the right, each

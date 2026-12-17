@@ -82,7 +82,8 @@ export function computeFlowLayout(
  * 1. It is arranged from several starts: with the costs as they are (`arrange`), and with each of the
  *    sets in `FlowParams.starts`.
  * 2. From each of these pictures, one part after another is moved while the picture is foretold to
- *    ask less of its reader (`settle`).
+ *    ask less of its reader (`settle`). Where a line then still leads against the arrows in all of
+ *    them, the same is done from the starts in `FlowParams.strict`.
  * 3. The lines of those that promise most are drawn, the one that asks least is taken, and one part
  *    after another moved once more while its drawn lines get better (`settleDrawn`).
  *
@@ -116,6 +117,12 @@ export function arrangeFlow(
     for (const { kind, u, v } of model.edges)
       if (kind === 0) flow.push([model.ids[u] as string, model.ids[v] as string]);
     const told = settle(pictures, prm);
+    if (told.pictures[0]?.stats.astray && prm.strict.length > 0) {
+      const more = settle(distinct(prm.strict.map((start) => lay(p, start))), prm);
+      told.pictures = distinct([...told.pictures, ...more.pictures]).sort((a, b) =>
+        byRules(a.stats, b.stats),
+      );
+    }
     const draw = (layouts: readonly Layout[]): RailsHandedOver => drawInTurn(bare, layouts, flow);
     const drawn = settleDrawn(best, told.pictures, prm, draw);
     noted.settled = {

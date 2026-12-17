@@ -347,8 +347,11 @@ step "Settle" {
     expect(coveredByMounts(doc, layout)).toEqual([]);
     const vpc = must(layout.groups.vpc, 'vpc');
     const vgw = stationRect(must(layout.nodes.vgw, 'vgw'), 'router');
-    // Still on the border of its VPC, the side that faces the data center.
-    expect(Math.abs(vgw.x + vgw.width / 2 - (vpc.x + vpc.width))).toBeLessThanOrEqual(1);
+    // Still on the border of its VPC, the side that faces the data center: the right one, or the bottom.
+    const dc = must(layout.groups.dc, 'dc');
+    const offRight = Math.abs(vgw.x + vgw.width / 2 - (vpc.x + vpc.width));
+    const offBottom = Math.abs(vgw.y + vgw.height / 2 - (vpc.y + vpc.height));
+    expect(dc.y >= vpc.y + vpc.height ? offBottom : offRight).toBeLessThanOrEqual(1);
     expect(computeLayout(doc)).toEqual(layout);
   });
 

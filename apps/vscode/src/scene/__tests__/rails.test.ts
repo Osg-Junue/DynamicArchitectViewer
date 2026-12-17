@@ -150,8 +150,8 @@ describe('finding routes', () => {
     );
     const there = found.get('there')?.points ?? [];
     const back = found.get('back')?.points ?? [];
-    expect(there.map((p) => p.y)).toEqual([96.5, 96.5]);
-    expect(back.map((p) => p.y)).toEqual([103.5, 103.5]);
+    expect(there.map((p) => p.y)).toEqual([95, 95]);
+    expect(back.map((p) => p.y)).toEqual([105, 105]);
     expect(found.get('there')?.shared).toEqual([true]);
   });
 

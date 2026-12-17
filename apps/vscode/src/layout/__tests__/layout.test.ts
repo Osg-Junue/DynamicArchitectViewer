@@ -425,52 +425,52 @@ step "SL" {
   });
 
   it('keeps multi-row 0-group isolated nodes at 0.0 drift without double-counting self-loop room', () => {
-    const base9 = Array.from({ length: 9 }, (_, i) => {
+    const base11 = Array.from({ length: 11 }, (_, i) => {
       const id = `n${String(i + 1).padStart(2, '0')}`;
       return `node ${id} "${id.toUpperCase()}"`;
     }).join('\n');
-    const ext9 = `${base9}
+    const ext11 = `${base11}
 node z_loop "ZL"
 step "SL" {
   animate z_loop --> z_loop
 }`;
-    const { layout: lBase9 } = layoutOf(base9);
-    const { document: docExt9, layout: lExt9 } = layoutOf(ext9);
+    const { layout: lBase11 } = layoutOf(base11);
+    const { document: docExt11, layout: lExt11 } = layoutOf(ext11);
 
-    for (let i = 1; i <= 9; i++) {
+    for (let i = 1; i <= 11; i++) {
       const id = `n${String(i).padStart(2, '0')}`;
-      expect(lExt9.nodes[id]).toEqual(lBase9.nodes[id]);
+      expect(lExt11.nodes[id]).toEqual(lBase11.nodes[id]);
     }
-    expect(lExt9.nodes.n08?.y).toBe(202);
-    expect(lExt9.nodes.z_loop?.y).toBe(232);
+    expect(lExt11.nodes.n10?.y).toBe(202);
+    expect(lExt11.nodes.z_loop?.y).toBe(232);
 
-    const rects9 = docExt9.nodes.map((n) => {
-      const r = lExt9.nodes[n.id] as Rect;
+    const rects11 = docExt11.nodes.map((n) => {
+      const r = lExt11.nodes[n.id] as Rect;
       return n.id === 'z_loop' ? { ...r, y: r.y - 30, height: r.height + 30 } : r;
     });
-    for (let i = 0; i < rects9.length; i++) {
-      for (let j = i + 1; j < rects9.length; j++) {
-        expect(rectOverlaps(rects9[i] as Rect, rects9[j] as Rect)).toBe(false);
+    for (let i = 0; i < rects11.length; i++) {
+      for (let j = i + 1; j < rects11.length; j++) {
+        expect(rectOverlaps(rects11[i] as Rect, rects11[j] as Rect)).toBe(false);
       }
     }
 
-    // Also verify when z_loop itself wraps onto row 2 (14 preceding nodes -> 2 full rows of 7).
-    const base14 = Array.from({ length: 14 }, (_, i) => {
+    // Also verify when z_loop itself wraps onto row 3 (18 preceding nodes -> 2 full rows of 9).
+    const base18 = Array.from({ length: 18 }, (_, i) => {
       const id = `n${String(i + 1).padStart(2, '0')}`;
       return `node ${id} "${id.toUpperCase()}"`;
     }).join('\n');
-    const ext14 = `${base14}
+    const ext18 = `${base18}
 node z_loop "ZL"
 step "SL" {
   animate z_loop --> z_loop
 }`;
-    const { layout: lBase14 } = layoutOf(base14);
-    const { layout: lExt14 } = layoutOf(ext14);
-    for (let i = 1; i <= 14; i++) {
+    const { layout: lBase18 } = layoutOf(base18);
+    const { layout: lExt18 } = layoutOf(ext18);
+    for (let i = 1; i <= 18; i++) {
       const id = `n${String(i).padStart(2, '0')}`;
-      expect(lExt14.nodes[id]).toEqual(lBase14.nodes[id]);
+      expect(lExt18.nodes[id]).toEqual(lBase18.nodes[id]);
     }
-    expect(lExt14.nodes.z_loop?.y).toBe(394);
+    expect(lExt18.nodes.z_loop?.y).toBe(394);
   });
 
   it('keeps pre-existing isolated nodes at 0.0 drift when appending isolated self-loops in <= 1 and >= 2 modes', () => {

@@ -10,7 +10,9 @@ import * as P from './params';
 const CY = P.CY;
 const NW = P.NW;
 
-/** A pitch across: what the length of lines is counted in. */
+/** What the length of lines is counted in, here and on the drawn lines (`RAIL_UNIT`). */
+const UNIT = 212;
+/** A pitch across. */
 const PITCH = NW + 36;
 /** How far from the middle of a node a line runs that leads past it. */
 const ASIDE = 70;
@@ -194,7 +196,9 @@ class Forecast {
       const u = this.u[i] as number;
       const v = this.v[i] as number;
       length += this.length[way] as number;
-      turns += (this.pieces[way] as number) - 1;
+      const turned = (this.pieces[way] as number) - 1;
+      // a turn beyond the second counts twice, as on the drawn lines (`RailMeasure.railWinds`)
+      turns += turned + Math.max(0, turned - 2);
       meets += this.met[way] as number;
       if (this.flow[i]) {
         leadsOn[u] = (leadsOn[u] as number) | (this.leaves[way] as number);
@@ -222,7 +226,7 @@ class Forecast {
       leadsOn[b] = 0;
     }
     return (
-      (w.length * length) / PITCH +
+      (w.length * length) / UNIT +
       w.turn * turns +
       w.met * meets +
       w.crossed * crossed +
@@ -239,7 +243,7 @@ class Forecast {
       if (m.isGroup[b]) continue;
       const r = layout.nodes[m.ids[b] as string];
       if (!r) continue;
-      left[b] = r.x;
+      left[b] = r.x + (r.width - NW) / 2;
       top[b] = r.y;
       down[n] = b;
       across[n++] = b;
@@ -340,7 +344,7 @@ class Forecast {
     }
     this.pieces[way] = n;
     this.length[way] = length;
-    this.cost[way] = (CHOOSE.length * length) / PITCH + CHOOSE.turn * (n - 1);
+    this.cost[way] = (CHOOSE.length * length) / UNIT + CHOOSE.turn * (n - 1);
     this.met[way] = -1;
     this.wx1[way] = x1;
     this.wy1[way] = y1;
@@ -374,7 +378,7 @@ class Forecast {
     } else if (kind === 1 && dy > 4 && dx > 4) {
       // Where there is room between the ends, there is also a way just past either of them.
       overX((ax + bx) / 2);
-      if (dx > 260) {
+      if (dx > PITCH + 48) {
         const past = Math.sign(bx - ax) * ASIDE;
         overX(ax + past);
         overX(bx - past);
@@ -421,7 +425,7 @@ class Forecast {
       this.laid[i] = this.inOrder[this.kindAt[KINDS * i] as number] as number;
     }
     const { cost, inOrder, kindAt, kindSize } = this;
-    const simple = (CHOOSE.length * (this.span[i] as number)) / PITCH;
+    const simple = (CHOOSE.length * (this.span[i] as number)) / UNIT;
     let best = this.laid[i] as number;
     let least = this.costOf(i, best, Number.POSITIVE_INFINITY);
     for (let kind = 0; kind < KINDS; kind++) {

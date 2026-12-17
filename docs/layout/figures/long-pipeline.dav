@@ -7,13 +7,16 @@ node unit "Unit tests" [icon: logic]
 node lint "Lint" [icon: search]
 node pack "Package" [icon: container]
 node scan "Scan" [icon: shield]
+node sign "Sign" [icon: key]
 node publish "Publish" [icon: registry]
 node staging "Staging" [icon: server]
+node smoke "Smoke tests" [icon: logic]
 node e2e "E2E tests" [icon: browser]
 node approve "Approve" [icon: user]
 node canary "Canary" [icon: server]
 node prod "Production" [icon: cloud]
 node watch "Monitor" [icon: monitor]
+node report "Report" [icon: file]
 
 step "Release" {
   animate commit --> build : "Push"
@@ -21,11 +24,14 @@ step "Release" {
   animate unit --> lint : "Run"
   animate lint --> pack : "Pass"
   animate pack --> scan : "Image"
-  animate scan --> publish : "Clean"
+  animate scan --> sign : "Clean"
+  animate sign --> publish : "Signed"
   animate publish --> staging : "Deploy"
-  animate staging --> e2e : "Test"
+  animate staging --> smoke : "Test"
+  animate smoke --> e2e : "Pass"
   animate e2e --> approve : "Ask"
   animate approve --> canary : "Go"
   animate canary --> prod : "Promote"
   animate prod --> watch : "Watch"
+  animate watch --> report : "Sum up"
 }

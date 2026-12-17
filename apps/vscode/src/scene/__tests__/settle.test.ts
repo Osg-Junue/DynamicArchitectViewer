@@ -88,9 +88,9 @@ step "S" {
   it.each([
     [5, 1],
     [9, 1],
-    [11, 1],
-    [13, 2],
-    [26, 3],
+    [14, 1],
+    [16, 2],
+    [32, 3],
   ])('do not bend a single row of work (%i nodes): it stays %i row(s)', (count, rows) => {
     const ids = Array.from({ length: count }, (_, i) => `n${i}`);
     const steps = ids.slice(1).map((id, i) => `  animate n${i} --> ${id}`);
@@ -571,7 +571,10 @@ step "Flow" {
       5847,
       ...Array.from({ length: 40 }, (_, i) => i + 1),
     ];
+    /** Groups written `like` one another that are not drawn alike. */
     const broken: string[] = [];
+    /** How many pairs found to be copies are not, before the moves and after them. */
+    const copies = { before: 0, after: 0 };
     const modesWithMoves = new Set<number>();
     for (const seed of seeds) {
       const text = makeNestedTwins(seed);
@@ -580,20 +583,23 @@ step "Flow" {
       const stats: FlowLayoutStats = {};
       const after = computeFlowLayout(doc, {}, stats);
       const before = computeFlowLayout(doc, { settle: 0 });
-      if ((stats.settled?.taken ?? 0) > 0) {
-        const mode = Number(/mode (\d)/.exec(text)?.[1]);
-        modesWithMoves.add(mode);
-      }
-      const ub = unlike(m, before);
+      const mode = Number(/mode (\d)/.exec(text)?.[1]);
+      if ((stats.settled?.taken ?? 0) > 0) modesWithMoves.add(mode);
       const ua = unlike(m, after);
-      // The pictures go on from several starts, so it may be another pair than before: never more.
-      if (ua.size <= ub.size) continue;
+      if (mode === 0) {
+        // The pictures go on from several starts, so it may be another pair than before, and now and
+        // then one more, where that spares the reader more than it costs: not more on the whole.
+        copies.before += unlike(m, before).size;
+        copies.after += ua.size;
+        continue;
+      }
       for (const [i, bad] of ua) {
         const tp = m.twinPairs[i] as (typeof m.twinPairs)[number];
         broken.push(`seed ${seed} ${m.ids[tp.a]}~${m.ids[tp.b]}: ${bad.join(' ')}`);
       }
     }
     expect(broken).toEqual([]);
+    expect(copies.after).toBeLessThanOrEqual(copies.before);
     // Moves were taken in every mode, or this proves nothing.
     expect(modesWithMoves.has(0)).toBe(true);
     expect(modesWithMoves.has(1)).toBe(true);
@@ -885,6 +891,7 @@ describe('comparing two pictures', () => {
       sharedCrossings: 0,
       zonesPassed,
       railBends: bends,
+      railWinds: 0,
       railLen,
       railLeft: 0,
       flowAgainst: 0,

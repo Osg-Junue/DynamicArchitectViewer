@@ -1,4 +1,8 @@
 import {
+  EDGE_LABEL_FONT_SIZE,
+  EDGE_LABEL_MAX_WIDTH,
+  NODE_LABEL_SIZE,
+  NODE_SUB_SIZE,
   textWidth,
   ZONE_HEADER_MAX_EXPAND,
   ZONE_ICON_OFFSET,
@@ -22,8 +26,14 @@ export interface Layout {
   groups: Record<string, Rect>;
 }
 
-/** Each node occupies a station with its badge above and its labels below. */
-export const NODE_SIZE = { width: 176, height: 118 } as const;
+/**
+ * The cell of a node: its station, with its badge above and its texts below. One width for all, so that
+ * the columns of one row stand over those of the next and lines run straight; only texts that do not
+ * fit widen it (`nodeWidth`).
+ */
+export const NODE_SIZE = { width: 112, height: 118 } as const;
+/** The widest the texts of a node are drawn: a longer name is wrapped, and then cut. */
+export const NODE_TEXT_WIDTH = 176;
 /** Vertical center of every station, so rails between stations in a row run straight. */
 export const STATION_CENTER = 50;
 export const STATION_SIZE = 44;
@@ -35,6 +45,34 @@ export const ORIGIN = { x: 40, y: 40 };
 export const EMPTY_GROUP_CONTENT = { width: 160, height: 40 };
 /** Space above a node for its self-loop and that loop's label. */
 export const SELF_LOOP_ROOM = 30;
+/** What a text asks for grows by so much at a time: so typing moves the nodes now and then, not at every key. */
+const TEXT_STEP = 16;
+
+/** The width of a node's cell with these texts. */
+export function nodeWidth(label: string, sub?: string): number {
+  const text = Math.max(
+    textWidth(label, NODE_LABEL_SIZE, 'bold'),
+    sub ? textWidth(sub, NODE_SUB_SIZE) : 0,
+  );
+  const steps = Math.ceil((text - NODE_SIZE.width) / TEXT_STEP);
+  return Math.min(NODE_TEXT_WIDTH, NODE_SIZE.width + TEXT_STEP * Math.max(0, steps));
+}
+
+/** The gap two nodes side by side need between their cells for this label on the line between them. */
+export function lineLabelGap(label: string | undefined): number {
+  if (!label) return 0;
+  const text = Math.min(EDGE_LABEL_MAX_WIDTH, textWidth(label, EDGE_LABEL_FONT_SIZE));
+  const gap = text + LINE_LABEL_ROOM - (NODE_SIZE.width - STATION_SIZE);
+  return Math.max(0, Math.ceil(gap / TEXT_STEP)) * TEXT_STEP;
+}
+/**
+ * The gap two nodes one above the other need for the numbers of the packets a step sends along the line
+ * between them: 24 for each, and 8 for the two arrowheads beyond the room below a station's badge.
+ */
+export const stopsGap = (packets: number): number => (packets > 1 ? 24 * packets + 8 : 0);
+
+/** What a line shows of itself beside its label, its arrowheads included. */
+const LINE_LABEL_ROOM = 28;
 
 /** Width required for a group's header label (and optional icon) to fit cleanly on one line. */
 export function zoneNeededWidth(label: string, hasIcon = false): number {

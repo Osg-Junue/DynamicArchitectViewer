@@ -23,6 +23,10 @@ const PIN_CORNER = P.PIN_CORNER;
 const PIN_INSET = P.PIN_INSET;
 const RIGHT = P.RIGHT;
 
+/** What is left between the texts of two nodes side by side, and between those of a node and its zone's border. */
+const TEXT_GAP = 24;
+const TEXT_INSET = 8;
+
 /**
  * Rules between the variables of the boxes: variable `2 * b` is the left or top border of box b,
  * `2 * b + 1` its right or bottom one. Rule e asks that `head[e]` stands at least `len[e]` further on
@@ -188,21 +192,26 @@ export class Rules extends Arrangement {
     return up;
   }
 
+  /** How far the texts of box k reach past its cell on each side, in the final coordinates; 0 for a group. */
+  private textsPast(k: number): number {
+    return this.withLabels ? (this.names.over[k] as number) : 0;
+  }
+
   gapX(g: number, a: number, b: number): number {
     const m = this.m;
     if (m.isGroup[a] || m.isGroup[b]) {
       return m.boxLinked.has(a < b ? a * m.n + b : b * m.n + a)
         ? this.prm.gapLinked
-        : this.prm.gapBox;
+        : Math.max(this.prm.gapBox, this.textsPast(a) + this.textsPast(b) + TEXT_GAP);
     }
     const base = this.layered[g]
       ? this.orient[g] !== 1
         ? this.prm.gapFlowX
         : this.prm.gapPeerX
       : this.prm.gapFlowX;
-    if (this.names.labelNeed.size === 0 || !this.withLabels) return base;
-    const need = this.names.labelNeed.get(a < b ? a * m.n + b : b * m.n + a);
-    return need !== undefined && need > base ? need : base;
+    if (!this.withLabels) return base;
+    const texts = this.textsPast(a) + this.textsPast(b) + TEXT_GAP;
+    return Math.max(base, texts, this.names.labelNeed.get(a < b ? a * m.n + b : b * m.n + a) ?? 0);
   }
 
   gapY(g: number, a: number, b: number): number {
@@ -212,14 +221,14 @@ export class Rules extends Arrangement {
         ? this.prm.gapLinked
         : this.prm.gapBox;
     }
-    if (this.layered[g]) {
-      // rows of a folded box stand apart like the stages of a flow that runs down
-      return this.orient[g] === 1 || this.bandOf[a] !== this.bandOf[b]
-        ? this.prm.gapFlowY
-        : this.prm.gapPeerY;
-    }
-    // Two nodes one above the other keep the pitch of a row unless a line runs between them.
-    return m.linked.has(a < b ? a * m.n + b : b * m.n + a) ? this.prm.gapFlowY : this.prm.gapPeerY;
+    const pair = a < b ? a * m.n + b : b * m.n + a;
+    // Rows of a folded box stand apart like the stages of a flow that runs down. Else two nodes one
+    // above the other keep the pitch of a row unless a line runs between them.
+    const apart = this.layered[g]
+      ? this.orient[g] === 1 || this.bandOf[a] !== this.bandOf[b]
+      : m.linked.has(pair);
+    const base = apart ? this.prm.gapFlowY : this.prm.gapPeerY;
+    return this.withLabels ? Math.max(base, this.names.stopsNeed.get(pair) ?? 0) : base;
   }
 
   /**
@@ -348,9 +357,10 @@ export class Rules extends Arrangement {
       }
       add(2 * g, 2 * g + 1, minW > 0 ? minW + inL + inR : 0, 0, 1);
       for (const k of ks) {
-        add(2 * g, 2 * k, pad, 1);
+        const inset = g === 0 ? this.textsPast(k) : Math.max(pad, this.textsPast(k) + TEXT_INSET);
+        add(2 * g, 2 * k, inset, 1);
         if (m.isGroup[k]) add(2 * k + 1, 2 * g + 1, pad);
-        else add(2 * k, 2 * g + 1, NW + pad);
+        else add(2 * k, 2 * g + 1, NW + inset);
         const side = this.pinSide[k] as number;
         if (this.withLabels && side >= 2) {
           // A node on the top or bottom side keeps clear of the corners, and of the group's name.

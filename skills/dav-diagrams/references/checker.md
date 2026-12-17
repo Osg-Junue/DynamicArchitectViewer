@@ -60,7 +60,7 @@ docs/shop.dav: layout: crossings by the zones the two connections join, "A" for 
 
 | In the line | Meaning |
 | :--- | :--- |
-| `2251 x 1620 (1.4 : 1)` | The size of the whole diagram and its proportion. One node takes 176 x 118 |
+| `2251 x 1620 (1.4 : 1)` | The size of the whole diagram and its proportion. One node takes 112 x 118, and more across for a longer name |
 | `8 columns x 19 rows of nodes` | How many different places the nodes take across and down. A node with `visible: false` keeps its place and is counted |
 | `85 crossings` | Pairs of connections that cross, counted on straight lines between the nodes. The drawn lines go round nodes, so it is a guide |
 | `zones, as columns x rows of nodes` | Given for a diagram with zones. Each zone lines up its own columns; `--map` numbers columns across the whole diagram, so the numbers of two zones can interleave, or meet where one stands above the other |
