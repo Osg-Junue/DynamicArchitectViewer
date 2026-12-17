@@ -189,16 +189,21 @@ const BOOL_COMPLETIONS: readonly DslCompletionItem[] = [
 ];
 
 /**
- * Code that ends right after an arrow, and code that holds one or starts a connection. Marked pure, so
- * that a bundle that takes only other things from here, as the checker's script does, leaves it out.
+ * Whether the code ends right after an arrow, with at most a word begun after it. The arrows are read
+ * as text: a pattern built of their signs holds `-->`, which a scanner takes for a filter of HTML
+ * comments that misses `--!>`.
  */
-const ARROW = /* @__PURE__ */ (() => {
-  const any = ARROW_TOKENS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  return {
-    before: new RegExp(`(?:${any})\\s*\\w*$`),
-    inStatement: new RegExp(`${any}|^\\s*(?:animate|static)\\b`),
-  };
-})();
+function endsAfterArrow(code: string): boolean {
+  let end = code.length;
+  while (end > 0 && /\w/.test(code[end - 1] as string)) end--;
+  while (end > 0 && /\s/.test(code[end - 1] as string)) end--;
+  const rest = code.slice(0, end);
+  return ARROW_TOKENS.some((arrow) => rest.endsWith(arrow));
+}
+
+/** Whether the code holds an arrow or starts a connection. */
+const inConnection = (code: string): boolean =>
+  ARROW_TOKENS.some((arrow) => code.includes(arrow)) || /^\s*(?:animate|static)\b/.test(code);
 
 /** The statements of the syntax tree that hold an attribute block, by what owns its attributes. */
 const ATTRIBUTE_OWNER: Readonly<Record<string, AttrOwner>> = {
@@ -547,10 +552,10 @@ export function computeCompletions(
   }
   if (/^\s*state\s+\w*$/.test(code)) return { from, to: pos, items: ids() };
   if (/^\s*state\b/.test(code)) return null;
-  if (ARROW.before.test(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {
+  if (endsAfterArrow(code) || /^\s*(?:animate|static)\s+\w*$/.test(code)) {
     return { from, to: pos, items: ids() };
   }
-  if (ARROW.inStatement.test(code)) return null;
+  if (inConnection(code)) return null;
 
   if (wordLength === 0 && !explicit) return null;
 
