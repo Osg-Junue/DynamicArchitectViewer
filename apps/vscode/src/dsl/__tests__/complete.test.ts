@@ -70,6 +70,17 @@ describe('computeCompletions', () => {
     expect(labelsAt(`${dsl}step "s" {\n  state `)).toEqual(['api', 'db', 'vpc']);
   });
 
+  it('offers the elements after every arrow, with or without a space and a word begun', () => {
+    for (const arrow of ['-->', '..>', '<->', '<.>', '<--', '<..']) {
+      for (const after of [' ', '', ' d', 'd']) {
+        const at = `${dsl}step "s" {\n  animate api ${arrow}${after}`;
+        expect(labelsAt(at), JSON.stringify(arrow + after)).toEqual(['api', 'db', 'vpc']);
+      }
+      // After the second element, or a word and a space more, the connection needs no id.
+      expect(labelsAt(`${dsl}step "s" {\n  animate api ${arrow} db `), arrow).toBeUndefined();
+    }
+  });
+
   it('offers an id of focus after the keyword and after a comma only', () => {
     expect(labelsAt(`${dsl}step "s" {\n  focus api, `)).toEqual(['api', 'db', 'vpc']);
     expect(labelsAt(`${dsl}step "s" {\n  focus api,d`)).toEqual(['api', 'db', 'vpc']);
