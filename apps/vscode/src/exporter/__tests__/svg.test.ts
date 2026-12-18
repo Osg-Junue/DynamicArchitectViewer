@@ -24,8 +24,8 @@ import {
   visibleWorld,
   wholeDiagramFrame,
 } from '../../scene';
+import { badgeArea, edgeLabelArea } from '../../scene/areas';
 import { railBox, railLength } from '../../scene/geometry';
-import { badgeArea, edgeLabelArea } from '../../scene/rails';
 import { exportSvg, paceForCamera, planCamera, schedule } from '../svg';
 import { escapeHtml, toXml } from '../xml';
 

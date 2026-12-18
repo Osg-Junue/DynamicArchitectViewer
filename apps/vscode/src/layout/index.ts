@@ -37,7 +37,7 @@ function trialParams(): Partial<FlowParams> {
  * the same shape places every node and group of this one.
  *
  * Group `color` and `border` are omitted because layout never reads them (only rendering in
- * `scene/build.ts` does). Keep this list in lockstep with every field layout reads: PR #100
+ * `scene/drawZones.ts` does). Keep this list in lockstep with every field layout reads: PR #100
  * showed that omitting a layout-visible attribute causes stale layouts to be reused across edits.
  */
 function shapeKey(doc: DavDocument): string {

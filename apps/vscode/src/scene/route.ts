@@ -49,27 +49,18 @@ export interface RouteEdge {
   bothWays?: boolean;
   /** Visual rail style used for same-style trunk bundling; omit to keep all rails separate. */
   style?: 'solid' | 'dashed';
-  /**
-   * Optional per-endpoint hub-bundling role override (`'none'` suppresses bundling at an endpoint
-   * whose arrowhead presence varies across individual steps, preventing step-view misreads).
-   */
-  bundleFrom?: HubRole;
-  bundleTo?: HubRole;
 }
 
 /**
  * How a rail may share a trunk at one of its ends: with the rails that end there under one arrowhead
  * (`in`), with those that leave from there (`out`), or with none. A two-way rail joins none: it has
  * an arrowhead at its far end too, so two of them on one trunk, or one with a rail into the same end,
- * would read as joined from one far end to the other.
+ * would read as joined from one far end to the other. So does an end whose arrowhead comes and goes
+ * from step to step: that end's rail is drawn two-way.
  */
-export function edgeHubRole(
-  edge: Pick<RouteEdge, 'bothWays' | 'bundleFrom' | 'bundleTo'>,
-  isTo: boolean,
-): HubRole {
-  const set = isTo ? edge.bundleTo : edge.bundleFrom;
-  if (edge.bothWays) return set ?? 'none';
-  return set ?? (isTo ? 'in' : 'out');
+export function edgeHubRole(edge: Pick<RouteEdge, 'bothWays'>, isTo: boolean): HubRole {
+  if (edge.bothWays) return 'none';
+  return isTo ? 'in' : 'out';
 }
 
 export interface RoutedRail {

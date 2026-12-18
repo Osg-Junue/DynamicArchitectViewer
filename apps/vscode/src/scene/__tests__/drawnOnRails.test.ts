@@ -5,9 +5,6 @@ import { parse } from '../../dsl';
 import { computeLayout, type Layout, type Rect, rectOverlaps } from '../../layout';
 import { unorderedPairKey } from '../../model/connections';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import { type Point, pointAt, type Rail, segmentIntersectsRect } from '../geometry';
-import { ICON_SHAPES } from '../icons';
-import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
 import {
   edgeLabelArea,
   edgeLabelInk,
@@ -15,7 +12,10 @@ import {
   nodeInk,
   zoneNameArea,
   zoneNameInk,
-} from '../rails';
+} from '../areas';
+import { type Point, pointAt, type Rail, segmentIntersectsRect } from '../geometry';
+import { ICON_SHAPES } from '../icons';
+import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
 import { findAll, LARGE_DIAGRAMS, readExample, readGallery } from './helpers';
 
 const STOP_RADIUS = 11;

@@ -429,8 +429,6 @@ function buildTrunkUnits(
         !!eb &&
         ea.style === eb.style &&
         sa.td === sb.td &&
-        !ea.bothWays &&
-        !eb.bothWays &&
         hasDrawn(ea.from, eb.to, ea.style) &&
         hasDrawn(eb.from, ea.to, ea.style) &&
         noArrowCollision(sa, sb)
@@ -486,13 +484,7 @@ function buildTrunkUnits(
             }
             const both = [...a, ...b];
             const hd = (group[i] as Stretch).td;
-            if (
-              !both.every(
-                (idx) => (group[idx] as Stretch).td === hd && !(group[idx] as Stretch).e?.bothWays,
-              )
-            ) {
-              continue;
-            }
+            if (!both.every((idx) => (group[idx] as Stretch).td === hd)) continue;
             if (splitBetween(i, j, new Set(both))) continue;
             const at = ui >= 0 ? ui : uj;
             if (ui >= 0 && uj >= 0) comps[uj] = [];

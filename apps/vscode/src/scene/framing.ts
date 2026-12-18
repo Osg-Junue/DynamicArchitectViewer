@@ -1,8 +1,8 @@
 import { type Layout, type Rect, rectContains } from '../layout';
+import { badgeArea, edgeLabelArea } from './areas';
 import { boundsOf } from './bounds';
 import { calloutRect, computePacketCalloutBox } from './callout';
 import { clamp, railBox } from './geometry';
-import { badgeArea, edgeLabelArea } from './rails';
 import type { Packet, ResolvedView } from './resolve';
 
 /**
