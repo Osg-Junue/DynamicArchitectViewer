@@ -607,6 +607,13 @@ describe('rails that run side by side', () => {
     expect(gap(spreadPaths(paths, nearRows, edges('solid'), between))).toBeCloseTo(10, 5);
   });
 
+  it('stay out of a node one of them already runs over, where there was no room to keep it out', () => {
+    // a node whose station the lower rail runs over the top of: moved down, it would cross it
+    const over = [...nodes, node(4.5, 3.27)];
+    const rails = spreadPaths(paths, nearRows, edges('solid'), over);
+    expect(rails.get('webSignIn')?.points[1]?.y).toBeCloseTo(310, 5);
+  });
+
   it('stay where they are drawn unlike, one solid and one dashed', () => {
     expect(gap(spreadPaths(paths, nearRows, edges('dashed'), nodes))).toBeCloseTo(10, 5);
   });
