@@ -72,36 +72,10 @@ const layoutOf = (dsl: string) => {
 
 describe('crossing reduction', () => {
   const EXAMPLES = resolve(__dirname, '../../../../../examples');
-  /** Upper bounds, so that a change to the layout cannot add crossings to a sample unnoticed. */
-  const CROSSING_BUDGET: Record<string, number> = {
-    'infra-ha-failover': 0,
-    'screen-flow-checkout': 0,
-    'event-driven-async': 1,
-    'enterprise-zero-trust-10anim': 0,
-    'sequence-payment-retry': 0,
-    'lan-office-network': 0,
-    'dynamic-architect-viewer': 0,
-    '01-infra-ha-failover.dav': 0,
-    '02-screen-flow-checkout.dav': 0,
-    '03-event-driven-async.dav': 1,
-    '04-enterprise-zero-trust-payment.dav': 0,
-    '05-sequence-payment-retry.dav': 0,
-    '06-lan-office-network.dav': 0,
-    '07-dynamic-architect-viewer.dav': 0,
-  };
   const diagrams = [
     ...SAMPLE_TEMPLATES.map((s) => [s.id, s.dsl] as const),
     ...readdirSync(EXAMPLES).map((f) => [f, readFileSync(resolve(EXAMPLES, f), 'utf8')] as const),
   ];
-
-  it('has a budget for every diagram', () => {
-    expect(diagrams.map(([id]) => id).sort()).toEqual(Object.keys(CROSSING_BUDGET).sort());
-  });
-
-  it.each(diagrams)('%s: stays within its crossing budget', (id, dsl) => {
-    const { document, layout } = layoutOf(dsl);
-    expect(countCrossings(document, layout)).toBeLessThanOrEqual(CROSSING_BUDGET[id] as number);
-  });
 
   it.each(diagrams)('%s: is deterministic', (_, dsl) => {
     const { document } = parse(dsl);
