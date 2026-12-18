@@ -1,0 +1,147 @@
+title "Global Autonomous Robotics (AMR) & Supply Chain Lakehouse"
+
+node ops_users "Ops Engineers" [icon: users, sub: "Control Center"]
+node partner_erp "Partner ERP" [icon: external, sub: "SAP / EDI"]
+
+group warehouse_dc "Fulfillment Center" [color: orange] {
+  node amr_fleet "AMR Robots" [icon: bot, sub: "Fleet Control"]
+  node plc_sensors "Conveyor PLCs" [icon: device, sub: "OPC-UA"]
+  node edge_gw "Greengrass Edge" [icon: hub, sub: "Local Compute"]
+  node dx_router "Edge Router" [icon: router, sub: "Direct Connect"]
+}
+
+group aws_cloud "AWS Cloud (ap-northeast-1)" [color: blue] {
+  group edge_sec "Edge & Security" [border: dashed, color: gray] {
+    node route53 "Route 53" [icon: dns, sub: "Global DNS"]
+    node cloudfront "CloudFront" [icon: cdn, sub: "Web CDN"]
+    node waf "AWS WAF" [icon: firewall, sub: "Web ACL"]
+    node cognito "Cognito" [icon: auth, sub: "SSO / MFA"]
+    node kms "AWS KMS" [icon: key, sub: "CMK Encryption"]
+    node cloudtrail "CloudTrail" [icon: audit, sub: "Audit Logs"]
+    node cloudwatch "CloudWatch" [icon: monitor, sub: "Alarms & Logs"]
+  }
+
+  group streaming "Ingestion & Events" [border: dashed, color: orange] {
+    node iot_core "IoT Core" [icon: router, sub: "Fleet MQTT"]
+    node kinesis "Kinesis Stream" [icon: stream, sub: "Robot Telemetry"]
+    node firehose "Data Firehose" [icon: stream, sub: "Lake Delivery"]
+    node eventbridge "EventBridge" [icon: event, sub: "WMS Event Bus"]
+    node sqs_orders "Order Queue" [icon: queue, sub: "SQS FIFO"]
+    node sns_ops "Ops Alerts" [icon: mail, sub: "Pager / Slack"]
+  }
+
+  group vpc "Core Robotics VPC" [color: purple] {
+    node igw "Internet GW" [icon: router, sub: "IGW", mount: border]
+    node vgw "DX Gateway" [icon: router, sub: "Direct Connect", mount: border]
+
+    group az_a "Availability Zone A" [border: dashed] {
+      group pub_a "Public Subnet A" [color: green] {
+        node alb "Ingress ALB" [icon: lb, sub: "Multi-AZ ALB"]
+        node nat_a "NAT GW A" [icon: nat, sub: "Egress AZ-A"]
+      }
+
+      group app_a "App Subnet A" [color: teal] {
+        node eks_wms_a "WMS API A" [icon: container, sub: "EKS Pod"]
+        node eks_fleet_a "Fleet Ctrl A" [icon: container, sub: "EKS Pod"]
+        node lambda_pick "Pick Optimizer" [icon: function, sub: "AWS Lambda"]
+      }
+
+      group data_a "Data Subnet A" [color: teal] {
+        node aurora_pri "WMS DB Primary" [icon: database, sub: "Aurora Writer"]
+        node redis_pri "Fleet Cache A" [icon: cache, sub: "Redis Primary"]
+      }
+    }
+
+    group az_b "Availability Zone B" [border: dashed] {
+      group pub_b "Public Subnet B" [color: green] {
+        node nat_b "NAT GW B" [icon: nat, sub: "Egress AZ-B"]
+      }
+
+      group app_b "App Subnet B" [color: teal] {
+        node eks_wms_b "WMS API B" [icon: container, sub: "EKS Pod"]
+        node eks_fleet_b "Fleet Ctrl B" [icon: container, sub: "EKS Pod"]
+      }
+
+      group data_b "Data Subnet B" [color: teal] {
+        node aurora_rep "WMS DB Replica" [icon: database, sub: "Aurora Reader"]
+        node redis_rep "Fleet Cache B" [icon: cache, sub: "Redis Replica"]
+      }
+    }
+  }
+
+  group lakehouse "Analytics & ML Lakehouse" [border: dashed, color: teal] {
+    node s3_raw "S3 Data Lake" [icon: storage, sub: "Parquet Raw"]
+    node glue_etl "AWS Glue ETL" [icon: logic, sub: "Spark Jobs"]
+    node redshift "Supply DWH" [icon: warehouse, sub: "Redshift"]
+    node sagemaker "Demand Forecast" [icon: ai, sub: "SageMaker ML"]
+    node quicksight "Ops BI" [icon: monitor, sub: "QuickSight"]
+  }
+}
+
+step "Submit fulfillment wave via Multi-AZ WMS" {
+  desc "Operations engineers authenticate and submit a picking wave through CloudFront and WAF into active EKS pods across both AZs."
+  static aurora_pri ..> aurora_rep : "Storage Sync"
+  static aurora_pri ..> kms : "Encrypt Data"
+  static eks_wms_a ..> cloudwatch : "App Telemetry"
+  static waf ..> cloudtrail : "Security Audit"
+  animate ops_users ..> route53 : "DNS Query" [desc: "Control center resolves the global WMS hostname"]
+  animate ops_users --> cognito : "SSO Login" [parallel: true, icon: key, desc: "Engineers obtain an MFA-verified JWT"]
+  animate ops_users --> cloudfront : "HTTPS UI" [desc: "Wave release command is sent to the CDN edge"]
+  animate cloudfront --> waf : "Inspect HTTP" [desc: "AWS WAF filters SQLi and rate-limits API requests"]
+  animate waf --> igw : "Allowed HTTPS" [desc: "Clean requests enter the Core Robotics VPC"]
+  animate igw --> alb : "Ingress Route" [desc: "Internet Gateway forwards traffic to the Multi-AZ ALB"]
+  animate alb --> eks_wms_a : "Active API" [desc: "Primary wave write is routed to WMS API in AZ-A"]
+  animate alb --> eks_wms_b : "Active API B" [parallel: true, desc: "Concurrent read traffic is load-balanced to AZ-B"]
+  animate eks_wms_a <-> aurora_pri : "Write Orders" [desc: "Wave orders commit to Aurora Writer"] {
+    code json "Wave Command" ```
+      {
+        "waveId": "WAV-2026-041",
+        "orders": 420,
+        "priority": "EXPRESS"
+      }
+    ```
+  }
+  animate eks_wms_b <-> aurora_pri : "Write Orders B" [parallel: true, desc: "Secondary pod writes status updates to the writer"]
+  animate eks_wms_b --> aurora_rep : "Read Queries" [desc: "Reporting queries offload to the AZ-B read replica"]
+  animate eks_wms_a --> nat_a : "ERP Egress" [desc: "WMS syncs order confirmations to the external ERP"]
+  animate nat_a --> partner_erp : "EDI Sync" [desc: "NAT Gateway A sends EDI 945 notices to Partner ERP"]
+  static eks_wms_b ..> nat_b : "Backup Egress"
+}
+
+step "Dispatch AMR fleet and sync warehouse edge" {
+  desc "Pick tasks flow through SQS FIFO and Pick Optimizer to EKS Fleet Controllers, syncing live robot positions over Direct Connect."
+  static redis_pri ..> redis_rep : "Cache Sync"
+  static vgw ..> eks_fleet_b : "Failover Sync"
+  animate eks_wms_a --> sqs_orders : "Publish Pick" [desc: "Individual pick tasks enter the FIFO order queue"]
+  animate sqs_orders --> lambda_pick : "Consume Pick" [desc: "Pick Optimizer calculates shortest aisle paths"]
+  animate lambda_pick --> eks_fleet_a : "Assign AMR" [desc: "Optimal AMR unit assignments are sent to Fleet Ctrl A"]
+  animate eks_fleet_a <-> redis_pri : "Robot State" [desc: "Live battery and coordinate state is updated in Redis"]
+  animate eks_fleet_b <-> redis_rep : "Read State" [parallel: true, desc: "Standby controller mirrors fleet state from AZ-B cache"]
+  animate amr_fleet <-> edge_gw : "ROS2 Telemetry" [desc: "AMR robots exchange navigation goals with Greengrass Edge"]
+  animate plc_sensors --> edge_gw : "Conveyor State" [parallel: true, desc: "Conveyor PLCs push sorter occupancy over OPC-UA"]
+  animate edge_gw --> dx_router : "Private Link" [desc: "Low-latency fleet control routes through the site router"]
+  animate dx_router --> vgw : "Direct Connect" [desc: "Traffic crosses dedicated AWS Direct Connect"]
+  animate vgw --> eks_fleet_a : "Fleet Sync" [desc: "DX Gateway delivers real-time commands to Fleet Ctrl A"]
+}
+
+step "Ingest telemetry and raise fault alerts" {
+  desc "Warehouse telemetry streams through IoT Core and Kinesis for real-time anomaly detection and automated fault paging."
+  state sns_ops [badge: "FAULT ALERT", color: red]
+  animate edge_gw --> iot_core : "MQTT Telemetry" [desc: "Greengrass streams robot diagnostics over MQTT"]
+  animate iot_core --> kinesis : "Ingest Stream" [desc: "IoT Core pushes high-throughput telemetry into Kinesis"]
+  animate kinesis --> firehose : "Batch Buffer" [desc: "Data Firehose buffers and compresses telemetry records"]
+  animate kinesis --> lambda_pick : "Anomaly Trigger" [parallel: true, desc: "Conveyor jam metric triggers Pick Optimizer re-plan"]
+  animate firehose --> s3_raw : "Write Parquet" [desc: "Partitioned Parquet files land in the S3 Data Lake"]
+  animate lambda_pick ..> eventbridge : "Pick Event" [color: orange, desc: "Blocked aisle emits a ConveyorFault event"]
+  animate eventbridge ..> sns_ops : "Fault Alert" [color: red, desc: "EventBridge routes critical faults to the Ops SNS topic"]
+  animate sns_ops ..> ops_users : "Ops Notify" [icon: mail, color: red, desc: "Engineers are paged with the exact stalled zone"]
+}
+
+step "Run Lakehouse ETL and ML demand forecasting" {
+  desc "Raw telemetry feeds Glue ETL and Redshift BI dashboards while SageMaker updates demand forecasts for the WMS."
+  animate s3_raw --> glue_etl : "Catalog ETL" [desc: "AWS Glue Spark jobs cleanse and aggregate daily pick logs"]
+  animate glue_etl --> redshift : "Load DWH" [desc: "Curated supply-chain facts load into Amazon Redshift"]
+  animate redshift --> quicksight : "BI Dashboards" [desc: "Operations leaders track throughput KPIs in QuickSight"]
+  animate s3_raw --> sagemaker : "Train Model" [parallel: true, desc: "SageMaker trains SKU demand models on lakehouse data"]
+  animate eks_wms_a <.> sagemaker : "Forecast API" [icon: ai, desc: "WMS queries hourly demand predictions to pre-position inventory"]
+}

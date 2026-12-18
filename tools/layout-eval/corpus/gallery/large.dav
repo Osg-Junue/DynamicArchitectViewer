@@ -1,0 +1,201 @@
+title "Enterprise Multi-Account Hybrid Cloud Platform (AWS)"
+
+node end_users "Web / Mobile Users" [icon: users, sub: "External Clients"]
+
+group on_prem_dc "Corporate Data Center (On-Premises)" [color: gray] {
+  node corp_staff "Internal Staff" [icon: user, sub: "Corporate Ops"]
+  node legacy_erp "Legacy ERP Core" [icon: server, sub: "On-Premises ERP"]
+  node customer_gw "Customer Gateway" [icon: router, sub: "BGP / DX Edge", mount: border]
+}
+
+group aws_cloud "AWS Cloud" [color: gray] {
+  node cognito "Amazon Cognito" [icon: auth, sub: "OIDC / JWT"]
+  node route53 "Route 53" [icon: dns, sub: "Hosted Zone"]
+  node web_acl "AWS WAF" [icon: shield, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "Global CDN"]
+  node s3_frontend "S3 (Web SPA)" [icon: storage, sub: "SPA Hosting"]
+
+  group tokyo_region "AWS Region (ap-northeast-1)" [color: teal, border: dashed] {
+    group network_account "Network Hub Account" [color: pink] {
+      group inspection_vpc "Ingress VPC" [color: purple] {
+        node ingress_igw "IGW" [icon: router, sub: "Internet Gateway", mount: border]
+        node inspection_tgw_attach "TGW Attachment" [icon: router, sub: "Ingress VPC", mount: border]
+
+        group ingress_public_subnet "Ingress Subnet (10.0.1.0/24)" [color: green] {
+          node edge_alb "Edge ALB" [icon: lb, sub: "Application LB"]
+        }
+
+        group firewall_private_subnet "Firewall Subnet (10.0.2.0/24)" [color: teal] {
+          node network_firewall "Network Firewall" [icon: firewall, sub: "L3-L7 Inspection"]
+        }
+      }
+
+      node direct_connect "Direct Connect" [icon: router, sub: "Dedicated Link"]
+      node transit_gateway "Transit Gateway" [icon: hub, sub: "Hub & Spoke"]
+    }
+
+    group workload_account "Production Workload Account" [color: pink] {
+      group workload_vpc "Workload VPC (10.10.0.0/16)" [color: purple] {
+        node workload_tgw_attach "TGW Attachment" [icon: router, sub: "Workload VPC", mount: border]
+        node workload_vpce "VPC Endpoints" [icon: hub, sub: "PrivateLink", mount: border]
+        node internal_alb "Internal ALB" [icon: lb, sub: "Application LB"]
+
+        group workload_az_a "Availability Zone a" [border: dashed] {
+          group app_subnet_a "App Subnet A (10.10.11.0/24)" [color: teal] {
+            node order_svc_a "Order Svc (AZ-a)" [icon: container, sub: "ECS Fargate"]
+            node payment_svc_a "Payment Svc (AZ-a)" [icon: container, sub: "ECS Fargate"]
+          }
+
+          group db_subnet_a "Data Subnet A (10.10.21.0/24)" [color: blue] {
+            node redis_primary "ElastiCache Primary" [icon: cache, sub: "Redis"]
+            node aurora_primary "Aurora PG Primary" [icon: database, sub: "Aurora PostgreSQL"]
+          }
+        }
+
+        group workload_az_c "Availability Zone c" [border: dashed] {
+          group app_subnet_c "App Subnet C (10.10.12.0/24)" [color: teal] {
+            node order_svc_c "Order Svc (AZ-c)" [icon: container, sub: "ECS Fargate"]
+            node payment_svc_c "Payment Svc (AZ-c)" [icon: container, sub: "ECS Fargate"]
+          }
+
+          group db_subnet_c "Data Subnet C (10.10.22.0/24)" [color: blue] {
+            node redis_replica "ElastiCache Replica" [icon: cache, sub: "Redis"]
+            node aurora_reader "Aurora PG Reader" [icon: database, sub: "Aurora PostgreSQL"]
+          }
+        }
+      }
+
+      group event_driven_group "Event-Driven & Async Processing" [border: dashed] {
+        node eventbridge "EventBridge" [icon: event, sub: "Domain Events"]
+        node order_queue "SQS (Order Queue)" [icon: queue, sub: "Amazon SQS"]
+        node step_functions "Step Functions" [icon: logic, sub: "Saga Orchestrator"]
+        node notify_sns "Amazon SNS" [icon: mail, sub: "Notifications"]
+        node fulfill_lambda "Lambda (Fulfill)" [icon: function, sub: "Fulfillment"]
+        node order_events_db "DynamoDB (Events)" [icon: database, sub: "Saga State & CDC"]
+      }
+    }
+
+    group security_ops_account "Security & Operations Account" [color: red] {
+      group observability_group "Observability & Audit" [border: dashed] {
+        node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Metrics"]
+        node cloudtrail "CloudTrail" [icon: audit, sub: "Audit Events"]
+        node audit_bucket "S3 Audit Archive" [icon: storage, sub: "Long-Term Logs"]
+      }
+
+      group security_group "Security & Key Management" [border: dashed] {
+        node secrets_manager "Secrets Manager" [icon: vault, sub: "DB & API Secrets"]
+        node kms "AWS KMS" [icon: key, sub: "CMK Encryption"]
+        node guardduty "GuardDuty" [icon: shield, sub: "Threat Detection"]
+      }
+    }
+
+    group analytics_account "Data & Analytics Account" [color: orange] {
+      group streaming_lake_group "Streaming & Data Lake" [border: dashed] {
+        node kinesis_stream "Kinesis Streams" [icon: stream, sub: "CDC Ingestion"]
+        node firehose "Data Firehose" [icon: stream, sub: "Parquet Delivery"]
+        node data_lake_s3 "S3 Data Lake" [icon: storage, sub: "Raw & Curated"]
+      }
+
+      group bi_analytics_group "ETL, Warehouse & BI" [border: dashed] {
+        node glue_etl "AWS Glue" [icon: logic, sub: "ETL & Catalog"]
+        node redshift "Amazon Redshift" [icon: warehouse, sub: "Data Warehouse"]
+        node quicksight "QuickSight" [icon: screen, sub: "BI Dashboard"]
+      }
+    }
+  }
+}
+
+step "Edge authentication and static SPA delivery" {
+  desc "External web and mobile users resolve DNS, authenticate via Cognito, and fetch the static SPA through WAF and CloudFront."
+  static end_users ..> route53 : "DNS" [color: gray]
+  animate end_users ..> cognito : "Auth / OIDC" [icon: key, color: purple, desc: "Issues OIDC tokens for external web and mobile clients"]
+  animate end_users --> web_acl : "HTTPS" [icon: browser, desc: "Filters inbound client traffic at AWS WAF"]
+  animate web_acl --> cloudfront : "Forward" [desc: "Passes inspected requests to CloudFront edge"]
+  animate cloudfront --> s3_frontend : "OAC" [icon: file, desc: "Loads SPA static assets privately from S3"]
+}
+
+step "Centralized ingress inspection and transit routing" {
+  desc "Dynamic API traffic enters the Network Hub Ingress VPC for L3-L7 firewall inspection before traversing Transit Gateway to Workload VPC."
+  animate cloudfront --> ingress_igw : "Dynamic API" [desc: "Forwards dynamic API calls into the Ingress VPC"]
+  animate ingress_igw --> edge_alb : "Ingress" [desc: "Routes public edge traffic to Edge ALB"]
+  animate edge_alb --> network_firewall : "Inspect" [desc: "AWS Network Firewall inspects L3-L7 traffic inline"]
+  animate network_firewall --> inspection_tgw_attach : "Forward" [desc: "Sends approved traffic to the Transit Gateway attachment"]
+  animate inspection_tgw_attach --> transit_gateway : "Transit" [desc: "Enters the hub Transit Gateway routing domain"]
+  animate transit_gateway --> workload_tgw_attach : "Private Route" [color: purple, desc: "Routes privately across accounts into Workload VPC"]
+  animate workload_tgw_attach --> internal_alb : "Route to ALB" [desc: "Delivers inspected requests to Internal ALB"]
+}
+
+step "On-premises hybrid ERP connectivity" {
+  desc "Internal staff operate the legacy ERP core, which connects privately to AWS workloads via Customer Gateway, Direct Connect, and Transit Gateway."
+  animate corp_staff --> legacy_erp : "Ops" [desc: "Internal operators trigger ERP order and inventory sync"]
+  animate legacy_erp --> customer_gw : "ERP Sync" [desc: "Sends corporate traffic to the on-premises border router"]
+  animate customer_gw <-> direct_connect : "DX / BGP" [color: purple, desc: "Dedicated Direct Connect circuit with BGP peering"]
+  animate direct_connect <-> transit_gateway : "DX Gateway" [color: purple, desc: "Bridges Direct Connect into the regional Transit Gateway"]
+  animate transit_gateway <-> workload_tgw_attach : "Private Route" [color: purple, desc: "Reaches Workload VPC over private hub-and-spoke routing"]
+}
+
+step "Multi-AZ microservices order and payment flow" {
+  desc "Internal ALB balances requests across AZ-a and AZ-c microservices; AZ-a handles primary writes while AZ-c serves reads from replicas."
+  state aurora_primary [badge: "PRIMARY", color: green]
+  animate internal_alb --> order_svc_a : "HTTP" [desc: "Routes write requests to Order Service in AZ-a"] {
+    code http "Create Order" ```
+      POST /v1/orders HTTP/1.1
+      Content-Type: application/json
+
+      { "orderId": "ord_9201", "amount": 48000 }
+    ```
+  }
+  animate internal_alb --> order_svc_c : "HTTP" [parallel: true, desc: "Routes read traffic to Order Service in AZ-c"]
+  animate order_svc_a --> payment_svc_a : "gRPC" [desc: "Order Service invokes Payment Service in AZ-a over gRPC"]
+  animate order_svc_c --> payment_svc_c : "gRPC" [parallel: true, desc: "Order Service invokes Payment Service in AZ-c over gRPC"]
+  animate order_svc_a <-> redis_primary : "Cache" [desc: "Reads and updates hot order cache in Redis Primary"]
+  animate order_svc_a <-> aurora_primary : "R/W" [parallel: true, desc: "Commits transactional order state to Aurora Primary"] {
+    code sql "Insert Order" ```
+      INSERT INTO orders (order_id, amount, state)
+      VALUES ('ord_9201', 48000, 'AUTHORIZED');
+    ```
+  }
+  animate order_svc_c --> redis_replica : "Cache Read" [parallel: true, desc: "Serves cached lookups from Redis Replica in AZ-c"]
+  animate payment_svc_c --> aurora_reader : "Read" [parallel: true, desc: "Queries payment history from Aurora PG Reader"]
+  static redis_primary ..> redis_replica : "Async Repl." [color: blue]
+  static aurora_primary ..> aurora_reader : "Sync Repl." [color: blue]
+}
+
+step "Event-driven Saga orchestration" {
+  desc "Payment Service emits domain events over VPC Endpoints to EventBridge, driving SQS, Step Functions, fulfillment Lambda, DynamoDB, and SNS."
+  state step_functions [badge: "SAGA OK", color: green]
+  animate payment_svc_c --> workload_vpce : "PrivateLink" [color: teal, desc: "Calls AWS managed event APIs privately via VPC Endpoints"]
+  animate workload_vpce --> eventbridge : "Order Events" [icon: event, color: teal, desc: "Publishes OrderPaid domain event to EventBridge"] {
+    code json "OrderPaid Event" ```
+      {
+        "detail-type": "OrderPaid",
+        "detail": { "orderId": "ord_9201", "amount": 48000 }
+      }
+    ```
+  }
+  animate eventbridge --> order_queue : "Route" [desc: "EventBridge rule buffers matching events in SQS"]
+  animate order_queue --> step_functions : "Trigger" [desc: "Starts the Saga state machine from queued order messages"]
+  animate step_functions --> fulfill_lambda : "Execute" [desc: "Runs fulfillment business logic in AWS Lambda"]
+  animate step_functions ..> notify_sns : "Notify" [icon: mail, color: purple, parallel: true, desc: "Publishes customer and ops alerts to Amazon SNS"]
+  animate fulfill_lambda <-> order_events_db : "State" [desc: "Persists Saga state transitions in DynamoDB"]
+}
+
+step "Real-time CDC streaming and BI analytics" {
+  desc "DynamoDB CDC feeds Kinesis and Firehose to land Parquet files in S3 Data Lake, then Glue ETL loads Redshift for QuickSight BI."
+  animate order_events_db --> kinesis_stream : "CDC Stream" [icon: stream, color: orange, desc: "Streams DynamoDB item changes into Kinesis Data Streams"]
+  animate kinesis_stream --> firehose : "Ingest" [color: orange, desc: "Data Firehose buffers and transforms stream records"]
+  animate firehose --> data_lake_s3 : "Parquet" [icon: file, color: orange, desc: "Writes partitioned Parquet datasets into S3 Data Lake"]
+  animate data_lake_s3 --> glue_etl : "ETL" [color: orange, desc: "AWS Glue cleanses, transforms, and catalogs lake tables"]
+  animate glue_etl --> redshift : "Load" [color: orange, desc: "Loads curated fact tables into Amazon Redshift DWH"]
+  animate redshift --> quicksight : "BI" [color: orange, desc: "QuickSight visualizes executive and sales BI dashboards"]
+}
+
+step "Security, observability, and audit governance" {
+  desc "Workload services send logs and fetch secrets privately via VPC Endpoints while CloudTrail, KMS, and GuardDuty enforce audit and security controls."
+  state guardduty [badge: "MONITORING", color: green]
+  static workload_vpce --> cloudwatch : "Logs / Metrics" [color: teal]
+  static workload_vpce --> secrets_manager : "DB Creds" [color: teal]
+  static cloudtrail ..> audit_bucket : "Archive" [color: red]
+  static cloudtrail ..> guardduty : "Analyze" [color: red]
+  static kms ..> secrets_manager : "Encrypt" [color: red]
+}

@@ -1,0 +1,83 @@
+title "Smart Factory Predictive Maintenance Pipeline"
+
+group factory_floor "Factory Floor" [color: gray] {
+  node plc_sensors "Line Sensors" [icon: device, sub: "PLC / OPC-UA"]
+  node greengrass "Edge Gateway" [icon: router, sub: "IoT Greengrass"]
+}
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  group ingestion "Ingestion & Stream" [color: blue] {
+    node iot_core "IoT Core" [icon: hub, sub: "MQTT Broker"]
+    node kinesis "Telemetry Stream" [icon: stream, sub: "Kinesis Streams"]
+    node stream_fn "Stream Processor" [icon: function, sub: "AWS Lambda"]
+  }
+
+  group storage_etl "Storage & Lakehouse" [color: teal] {
+    node timestream "Telemetry DB" [icon: database, sub: "Timestream"]
+    node s3_lake "Data Lake" [icon: storage, sub: "Amazon S3"]
+    node glue_etl "ETL Catalog" [icon: logic, sub: "AWS Glue"]
+  }
+
+  group ml_ops "ML & Operations" [color: purple] {
+    node grafana "Plant Dashboard" [icon: screen, sub: "Managed Grafana"]
+    node eventbridge "Event Bus" [icon: event, sub: "EventBridge"]
+    node sns_alert "Alert Topic" [icon: mail, sub: "Amazon SNS"]
+    node sagemaker "Anomaly Model" [icon: ai, sub: "SageMaker"]
+    node cloudwatch "Observability" [icon: monitor, sub: "CloudWatch"]
+  }
+}
+
+node operator "Plant Operator" [icon: user, sub: "Control Room"]
+node maint_team "Maint. Team" [icon: users, sub: "Field Crew"]
+
+step "Real-time telemetry ingestion" {
+  desc "Factory PLCs publish sensor streams through Greengrass and IoT Core into Kinesis, splitting into hot-path processing and cold-path archival."
+  static stream_fn ..> cloudwatch : "Logs & Alarms"
+  animate plc_sensors --> greengrass : "OPC-UA" [desc: "Collects spindle torque, vibration, and thermal telemetry from PLC"]
+  animate greengrass <-> iot_core : "MQTT/TLS" [desc: "Streams telemetry batches up and receives device shadow syncs"]
+  animate iot_core --> kinesis : "IoT Rule" [desc: "Routes high-throughput telemetry frames into Kinesis shards"]
+  animate kinesis --> stream_fn : "Hot Path" [desc: "Triggers Lambda consumer in 1-second micro-batches"]
+  animate kinesis --> s3_lake : "Archive" [parallel: true, desc: "Persists raw Parquet telemetry files into the S3 Data Lake"]
+  animate stream_fn --> timestream : "Time Series" [desc: "Writes normalized machine metrics for real-time visualization"]
+}
+
+step "Predictive failure detection & throttle" {
+  desc "The stream processor scores bearing wear with SageMaker; a high failure probability emits an event that pages maintenance and throttles the line."
+  state sagemaker [badge: "RISK 0.94", color: red]
+  state greengrass [badge: "THROTTLED", color: orange]
+  static stream_fn ..> cloudwatch : "Logs & Alarms"
+  animate stream_fn <-> sagemaker : "Invoke Inference" [icon: ai, color: orange, desc: "Calls the real-time ML endpoint to predict remaining useful life"] {
+    code json "Inference Response" ```
+      {
+        "assetId": "press-07",
+        "failureProb": 0.94,
+        "etaHours": 3.5
+      }
+    ```
+  }
+  animate stream_fn --> eventbridge : "Failure Risk" [color: red, desc: "Publishes high-risk maintenance event onto the central bus"]
+  animate eventbridge --> sns_alert : "Dispatch Alert" [color: red, desc: "Matches critical severity rule to page the field crew"]
+  animate eventbridge --> iot_core : "Throttle Cmd" [color: orange, parallel: true, desc: "Issues MQTT shadow update to cap press-07 speed at 60%"]
+  animate sns_alert --> maint_team : "Pager / SMS" [icon: mail, color: red, desc: "Dispatches bearing replacement work order to maintenance team"]
+  animate iot_core --> greengrass : "Throttle Cmd" [color: orange]
+}
+
+step "Operator dashboard inspection" {
+  desc "Control room operators inspect live machine health and anomaly timelines on Managed Grafana backed by Timestream."
+  animate operator --> grafana : "HTTPS" [desc: "Opens the plant-wide line health and bearing trend dashboard"]
+  animate grafana --> timestream : "Query Metrics" [desc: "Fetches 24-hour vibration and temperature aggregates for press-07"] {
+    code sql "Timestream Query" ```
+      SELECT bin(time, 5m) AS window, max(vibration)
+      FROM factory.telemetry
+      WHERE asset_id = 'press-07'
+      GROUP BY bin(time, 5m);
+    ```
+  }
+}
+
+step "Scheduled model retraining" {
+  desc "Nightly Glue ETL jobs curate historical S3 telemetry and trigger offline SageMaker model retraining."
+  state glue_etl [badge: "ETL RUN", color: teal]
+  animate s3_lake --> glue_etl : "Catalog & Prep" [desc: "Transforms raw sensor logs and joins confirmed maintenance tickets"]
+  animate glue_etl ..> sagemaker : "Retrain Model" [icon: ai, color: purple, desc: "Feeds labeled training dataset to produce an updated model version"]
+}

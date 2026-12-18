@@ -1,0 +1,27 @@
+group small_in "In" {
+  node entry "Entry"
+}
+group huge_mid "HUGE_MID" {
+  node huge_mid_n0 "Worker0"
+  node huge_mid_n1 "Worker1"
+  node huge_mid_n2 "Worker2"
+  node huge_mid_n3 "Worker3"
+  node huge_mid_n4 "Worker4"
+  node huge_mid_n5 "Worker5"
+  node huge_mid_n6 "Worker6"
+  node huge_mid_n7 "Worker7"
+}
+group small_out "Out" {
+  node sink "Sink"
+}
+step "Flow" {
+  animate entry --> huge_mid_n0
+  animate huge_mid_n0 --> huge_mid_n1
+  animate huge_mid_n1 --> huge_mid_n2
+  animate huge_mid_n2 --> huge_mid_n3
+  animate huge_mid_n3 --> huge_mid_n4
+  animate huge_mid_n4 --> huge_mid_n5
+  animate huge_mid_n5 --> huge_mid_n6
+  animate huge_mid_n6 --> huge_mid_n7
+  animate huge_mid_n7 --> sink
+}

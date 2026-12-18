@@ -1,0 +1,15 @@
+node client "Client"
+group api "API" {
+  node gw "GW"
+  node svc "SVC"
+}
+group db "DB" {
+  node pg "PG"
+}
+node webhook "ExtWebhook"
+step "Traffic" {
+  animate client --> gw
+  animate gw --> svc
+  animate svc --> pg
+  animate svc --> webhook
+}

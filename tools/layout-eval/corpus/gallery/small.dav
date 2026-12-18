@@ -1,0 +1,72 @@
+title "Serverless Web & REST API Portal (AWS)"
+
+node end_users "End Users" [icon: users, sub: "Browser / SPA"]
+
+group aws_cloud "AWS Cloud" [color: gray] {
+  node route53 "Route 53" [icon: dns, sub: "Hosted Zone"]
+  node web_acl "AWS WAF" [icon: shield, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "Global CDN"]
+
+  group tokyo_region "AWS Region (ap-northeast-1)" [color: teal, border: dashed] {
+    node static_bucket "S3 Bucket (SPA)" [icon: storage, sub: "Static Assets"]
+    node api_gateway "API Gateway" [icon: api, sub: "REST API"]
+    node app_lambda "Lambda Function" [icon: function, sub: "API Handler"]
+    node app_table "DynamoDB" [icon: database, sub: "App Table"]
+    node cognito "Amazon Cognito" [icon: auth, sub: "User Pool"]
+    node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Metrics"]
+  }
+}
+
+step "Load SPA static assets" {
+  desc "End users resolve the domain via Route 53 and download the SPA bundle through WAF and CloudFront from S3 via OAC."
+  animate end_users ..> route53 : "DNS Lookup" [color: gray, desc: "Resolves portal domain to the CloudFront distribution"]
+  animate end_users --> web_acl : "HTTPS" [icon: browser, desc: "Browser requests the web portal over TLS"]
+  animate web_acl --> cloudfront : "Forward" [desc: "Clean traffic passes WAF rules to CloudFront edge"]
+  animate cloudfront --> static_bucket : "OAC" [icon: file, desc: "Fetches static SPA assets privately with Origin Access Control"] {
+    code http "Origin Request" ```
+      GET /index.html HTTP/1.1
+      Host: spa-assets.s3.ap-northeast-1.amazonaws.com
+      x-amz-content-sha256: UNSIGNED-PAYLOAD
+    ```
+  }
+}
+
+step "Authenticate user with Cognito" {
+  desc "The user signs in against the Amazon Cognito User Pool to obtain a signed JWT for API calls."
+  state cognito [badge: "JWT ISSUED", color: purple]
+  animate end_users ..> cognito : "Auth / JWT" [icon: key, color: purple, desc: "Authenticates credentials and returns an OIDC JWT token"] {
+    code json "Token Response" ```
+      {
+        "token_type": "Bearer",
+        "expires_in": 3600,
+        "id_token": "eyJhbGciOiJSUzI1NiIs..."
+      }
+    ```
+  }
+}
+
+step "Execute authenticated REST API" {
+  desc "Dynamic /api/* requests pass through WAF and CloudFront to API Gateway, which validates the JWT before invoking Lambda and updating DynamoDB."
+  state app_lambda [badge: "200 OK", color: green]
+  animate end_users --> web_acl : "HTTPS" [icon: browser, desc: "SPA submits a reservation request with Bearer token"]
+  animate web_acl --> cloudfront : "Forward" [desc: "WAF inspects the payload and forwards to CloudFront"]
+  animate cloudfront --> api_gateway : "/api/*" [desc: "Dynamic API path routes to the regional REST API Gateway"] {
+    code http "API Request" ```
+      POST /api/reservations HTTP/1.1
+      Authorization: Bearer eyJhbGciOiJSUzI1NiIs...
+
+      { "slot": "2026-11-21T10:00Z", "guests": 2 }
+    ```
+  }
+  animate api_gateway ..> cognito : "Verify JWT" [icon: key, color: purple, desc: "Cognito Authorizer verifies token signature and claims"]
+  animate api_gateway --> app_lambda : "Invoke" [desc: "API Gateway synchronously invokes the Lambda handler"]
+  animate app_lambda <-> app_table : "CRUD" [desc: "Reads and writes reservation items in DynamoDB"] {
+    code json "PutItem" ```
+      {
+        "TableName": "portal-reservations",
+        "Item": { "id": "res_402", "status": "CONFIRMED" }
+      }
+    ```
+  }
+  static app_lambda ..> cloudwatch : "Logs / Metrics" [color: teal]
+}

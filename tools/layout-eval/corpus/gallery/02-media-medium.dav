@@ -1,0 +1,88 @@
+title "Low-Latency Live Streaming & Realtime Chat"
+
+node broadcaster "Broadcaster OBS" [icon: server, sub: "RTMP Encoder"]
+node viewer "Viewer App" [icon: users, sub: "Web / Mobile Player"]
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  node route53 "Route 53" [icon: dns, sub: "Amazon Route 53"]
+  node waf "AWS WAF" [icon: firewall, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "Amazon CloudFront"]
+
+  group region "Region (ap-northeast-1)" [color: teal, border: dashed] {
+    group media_pipeline "Media Pipeline" [color: orange, border: dashed] {
+      node medialive "MediaLive" [icon: stream, sub: "Elemental MediaLive"]
+      node mediapackage "MediaPackage" [icon: logic, sub: "Elemental MediaPackage"]
+      node archive_s3 "VOD Archive S3" [icon: storage, sub: "Amazon S3"]
+    }
+
+    group live_vpc "Live App VPC" [color: purple] {
+      node igw "Internet GW" [icon: router, sub: "VPC IGW", mount: border]
+
+      group pub_sub "Public Subnet" [color: green] {
+        node alb "Application LB" [icon: lb, sub: "AWS ALB"]
+      }
+
+      group az_a "Availability Zone A" [color: teal, border: dashed] {
+        node ecs_a "ECS Chat A" [icon: container, sub: "ECS Fargate"]
+        node redis "ElastiCache Redis" [icon: cache, sub: "Redis Pub/Sub"]
+      }
+
+      group az_b "Availability Zone B" [color: teal, border: dashed] {
+        node ecs_b "ECS Chat B" [icon: container, sub: "ECS Fargate"]
+        node aurora "Aurora PostgreSQL" [icon: database, sub: "Amazon Aurora"]
+      }
+    }
+
+    group telemetry "Telemetry & Ops" [color: gray, border: dashed] {
+      node cognito "Cognito" [icon: auth, sub: "Amazon Cognito"]
+      node kinesis "Kinesis Streams" [icon: stream, sub: "Kinesis Data Streams"]
+      node analytics_s3 "QoE Metrics S3" [icon: storage, sub: "Amazon S3"]
+      node cloudwatch "CloudWatch" [icon: monitor, sub: "Amazon CloudWatch"]
+    }
+  }
+}
+
+step "Ingest live stream and package LL-HLS" {
+  desc "The broadcaster pushes an RTMP feed to MediaLive, which encodes ABR streams to MediaPackage and archives VOD."
+  state medialive [badge: "LIVE", color: green]
+  animate broadcaster --> medialive : "RTMP Push" [icon: stream, desc: "Streams 1080p60 H.264 feed from OBS studio"]
+  animate medialive --> mediapackage : "ABR HLS" [desc: "Transcodes adaptive bitrates for low-latency delivery"]
+  animate mediapackage --> archive_s3 : "VOD Archive" [desc: "Persists broadcast segments for post-live replay"]
+  static medialive ..> cloudwatch : "Stream Health"
+}
+
+step "Viewer resolves DNS, authenticates, and plays video" {
+  desc "Viewers resolve the domain, sign in with Cognito, pass WAF, and fetch low-latency HLS via CloudFront."
+  animate viewer --> route53 : "DNS" [desc: "Resolves live.example.tv to nearest edge POP"]
+  animate viewer <-> cognito : "JWT Auth" [icon: key, parallel: true, desc: "Exchanges credentials for a viewer session JWT"]
+  animate viewer --> waf : "HTTPS" [desc: "Inspects playback and WebSocket upgrade requests"]
+  animate waf --> cloudfront : "Allowed Traffic" [desc: "Forwards clean requests to the CloudFront distribution"]
+  animate cloudfront --> mediapackage : "LL-HLS" [desc: "Pulls chunked low-latency video segments"]
+}
+
+step "Realtime live chat fan-out" {
+  desc "WebSocket chat traffic routes through ALB to ECS tasks across AZs, broadcasting via Redis and persisting to Aurora."
+  animate cloudfront --> igw : "WSS /chat" [icon: chat, desc: "Routes viewer WebSocket connection into Live App VPC"]
+  animate igw --> alb : "Forward WSS" [desc: "Terminates TLS and balances sticky WebSocket sessions"]
+  animate alb --> ecs_a : "WS Session A" [desc: "Delivers chat message from sender in AZ-A"]
+  animate alb --> ecs_b : "WS Session B" [parallel: true, desc: "Maintains connected chat listeners in AZ-B"]
+  animate ecs_a <-> redis : "Pub/Sub" [desc: "Publishes chat event to the channel topic"] {
+    code json "Chat Message" ```
+      { "roomId": "live_42", "user": "kenji", "text": "Great stream!" }
+    ```
+  }
+  animate redis --> ecs_b : "Pub/Sub" [desc: "Receives fan-out event for AZ-B subscribers"]
+  animate ecs_a --> aurora : "Persist" [desc: "Stores chat message for moderation and replay"]
+  static ecs_b ..> aurora : "Read History"
+  static ecs_a ..> cloudwatch : "App Metrics"
+}
+
+step "Collect viewer QoE telemetry" {
+  desc "Players emit playback quality beacons to Kinesis for S3 analytics storage."
+  animate viewer ..> kinesis : "QoE Beacons" [desc: "Reports rebuffer ratio and startup latency every 30s"] {
+    code json "QoE Event" ```
+      { "streamId": "live_42", "rebufferMs": 0, "bitrateKbps": 4500 }
+    ```
+  }
+  animate kinesis --> analytics_s3 : "Parquet" [desc: "Writes aggregated telemetry files to the metrics bucket"]
+}

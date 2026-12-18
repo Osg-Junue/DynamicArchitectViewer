@@ -74,6 +74,8 @@ Update the usage texts in `src/cli/`, both READMEs and `skills/dav-cli/SKILL.md`
 
 Read the [exact rules and invariants](docs/layout/rules.md) first. The figures of [How diagrams are laid out](docs/layout/README.md) are held to what the layout draws: when a change draws one of them differently, `npm test` fails until it is exported again, with the command on the first line of its `.dav` file, and the text beside it still says what the figure shows.
 
+Then compare the pictures with `develop` and look at every one that changed: `npm run eval:layout -- compare develop .`. How a layout change is evaluated is in [Evaluating a layout change](docs/maintainers/layout-evaluation.md).
+
 ## Pull requests
 
 - Open pull requests against `develop`, the default branch. `main` takes only releases and urgent fixes; see [Branches](docs/maintainers/releasing.md#branches).

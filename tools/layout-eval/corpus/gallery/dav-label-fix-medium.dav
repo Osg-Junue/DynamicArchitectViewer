@@ -1,0 +1,87 @@
+title "Online Bookstore"
+
+group clients "Clients" {
+  node web "Web SPA" [icon: browser]
+  node mobile "Mobile app" [icon: mobile]
+}
+
+group edge "Edge" {
+  node cdn "CDN" [icon: cdn]
+  node gw "API gateway" [icon: gateway]
+}
+
+group services "Kubernetes cluster" {
+  node auth "Auth service" [icon: auth]
+  node catalog "Catalog service" [icon: server]
+  node search "Search service" [icon: search]
+  node cart "Cart service" [icon: server]
+  node order "Order service" [icon: server]
+  node payment "Payment service" [icon: payment]
+  node notify "Notification service" [icon: alert]
+}
+
+group data "Data layer" {
+  node userdb "Users DB" [icon: database, sub: "PostgreSQL", color: blue]
+  node catdb "Catalog DB" [icon: database, sub: "PostgreSQL", color: blue]
+  node es "Elasticsearch" [icon: search, color: blue]
+  node redis "Redis" [icon: cache, sub: "sessions + carts", color: blue]
+  node orderdb "Orders DB" [icon: database, sub: "PostgreSQL", color: blue]
+  node bus "Kafka" [icon: queue, sub: "order events", color: blue]
+  node s3 "Object storage" [icon: storage, sub: "cover images", color: blue]
+}
+
+group external "External services" {
+  node stripe "Stripe" [icon: payment, color: orange]
+  node sendgrid "SendGrid" [icon: mail, color: orange]
+}
+
+step "Load static assets" {
+  desc "The web SPA loads its static files from the CDN, which fetches cover images from object storage on a miss."
+  animate web --> cdn : "static assets" [desc: "Static files are served from the edge"]
+  animate cdn --> s3 : "origin fetch" [desc: "On a cache miss the CDN fetches from object storage"]
+}
+
+step "Sign in" {
+  desc "Both clients call the REST API through the gateway; /auth goes to the auth service, which keeps users in PostgreSQL and sessions in Redis."
+  animate web --> gw : "REST /api" [desc: "The web SPA calls the API through the gateway"]
+  animate mobile --> gw : "REST /api" [desc: "The mobile app uses the same API", parallel: true]
+  animate gw --> auth : "/auth" [desc: "The gateway routes /auth to the auth service"]
+  animate auth --> userdb [desc: "User accounts are read from the Users DB"]
+  animate auth --> redis : "sessions" [desc: "The session is stored in Redis"]
+}
+
+step "Browse and search books" {
+  desc "/books goes to the catalog service, which also keeps the search index up to date; /search queries Elasticsearch."
+  animate gw --> catalog : "/books" [desc: "The gateway routes /books to the catalog service"]
+  animate catalog --> catdb [desc: "Book data is read from the Catalog DB"]
+  animate catalog --> es : "index updates" [desc: "Catalog changes are written to the search index"]
+  animate gw --> search : "/search" [desc: "The gateway routes /search to the search service"]
+  animate search --> es : "query" [desc: "The search service queries Elasticsearch"]
+}
+
+step "Fill the cart" {
+  desc "/cart goes to the cart service, which keeps carts in Redis."
+  animate gw --> cart : "/cart" [desc: "The gateway routes /cart to the cart service"]
+  animate cart --> redis [desc: "The cart is stored in Redis"]
+}
+
+step "Place the order and pay" {
+  desc "The order service reads the cart, stores the order and asks the payment service to charge through Stripe, which takes the payment."
+  animate gw --> order : "/orders" [desc: "The gateway routes /orders to the order service"]
+  animate order --> cart : "read cart" [desc: "The order is built from the current cart"]
+  animate order --> orderdb [desc: "The order is stored in the Orders DB"]
+  animate order --> payment : "charge" [desc: "The order service asks for the payment"]
+  animate payment --> stripe : "PaymentIntent API" [desc: "The payment service creates a PaymentIntent at Stripe"]
+}
+
+step "Stripe confirms by webhook" {
+  desc "Stripe calls back the payment service with the result of the PaymentIntent."
+  animate payment <.. stripe : "webhook" [desc: "Stripe reports the payment result asynchronously"]
+}
+
+step "Notify the customer" {
+  desc "The placed order is published to Kafka; the notification service consumes it and sends an email through SendGrid."
+  animate order --> bus : "OrderPlaced" [desc: "The order service publishes the event"]
+  animate bus --> notify : "consume" [desc: "The notification service consumes order events"]
+  animate notify --> sendgrid : "email" [desc: "The confirmation email is sent through SendGrid"]
+}

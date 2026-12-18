@@ -1,0 +1,78 @@
+title "Fuzz 1002"
+group g0 "Auth 0" [border: dashed, color: purple] {
+  group g1 "Mail 1" [border: dashed] {
+    node n1 "Queue 1" [icon: server, visible: false]
+    node n2 "DB 2" [icon: sheet, color: gray]
+    node n9 "Edge Router 9" [icon: bot]
+    node n10 "在庫サービス 10" [icon: dns, mount: border]
+  }
+  group g2 "在庫サービス 2" {
+    node n6 "DB 6" [icon: server]
+    node n7 "Auth 7" [icon: function, color: teal]
+    node n11 "Auth 11" [icon: printer, visible: false]
+    node n14 "Order Service 14" [icon: schedule]
+    node n15 "Mail 15" [icon: api]
+    node n18 "Analytics Pipeline Long Name Here 18" [icon: chat]
+    node n19 "Payment Gateway 19" [icon: search, mount: border]
+  }
+  node n0 "在庫サービス 0" [icon: vault, sub: "Queue"]
+  node n4 "Mail 4" [icon: vault, badge: "B4"]
+  node n8 "Analytics Pipeline Long Name Here 8" [icon: cdn, sub: "API"]
+  node n21 "在庫サービス 21" [icon: container, badge: "B21"]
+  node n23 "Mail 23" [icon: users]
+}
+group g3 "在庫サービス 3" {
+  group g4 "Worker 4" [border: dashed, color: blue] {
+    node n5 "Queue 5" [icon: device]
+    node n12 "Mail 12" [icon: runtime]
+    node n17 "Cache 17" [icon: bot]
+    node n20 "Edge Router 20" [icon: logic]
+    node n22 "API 22" [icon: lb, sub: "Payment Gateway"]
+  }
+  node n13 "Cache 13" [icon: sheet]
+}
+node n3 "Payment Gateway 3" [icon: vault]
+node n16 "Edge Router 16" [icon: wifi]
+step "Step 1" {
+  state g1 [color: pink]
+  animate n0 <-> n6
+  animate n21 ..> n22 : "Analytics Pipeline Long Name Here"
+  animate n13 --> n16 : "Queue" [color: teal]
+  animate n22 <-> n10 [parallel: true]
+}
+step "Step 2" {
+  desc "Step 2 description"
+  state n18 [badge: "S1"]
+  animate n15 --> n12 : "API"
+  animate n14 --> n11 [color: blue, desc: "Packet 1"]
+  static n21 ..> n12
+  animate n16 <-> n6 : "Payment Gateway" [icon: vault]
+}
+step "Step 3" {
+  animate n12 <.> n18 : "Worker"
+  animate n18 <.> n11 : "API"
+  animate n21 <.> n19 : "Cache"
+  animate n21 <.> n12 : "Worker" [desc: "Packet 3"]
+}
+step "Step 4" {
+  desc "Step 4 description"
+  state n5 [visible: true]
+  animate n17 ..> n12 : "DB" [color: gray, icon: vault]
+  animate n7 <-> n3
+  animate n13 ..> n13 : "Payment Gateway"
+  static n21 <-> n18
+}
+step "Step 5" {
+  state n7 [visible: false]
+  static n3 <.> n13
+  animate n15 <-> n8 [parallel: true, icon: search]
+  static n11 --> n11 : "Mail"
+  static g2 <.> n6 : "Worker" [color: red]
+}
+step "Step 6" {
+  state n8 [visible: true]
+  animate n14 ..> n7
+  animate n21 ..> n22
+  animate n18 <-> n9 : "Queue" [parallel: true]
+  animate n21 --> n23 : "Payment Gateway" [parallel: true]
+}

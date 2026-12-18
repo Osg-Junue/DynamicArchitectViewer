@@ -1,0 +1,15 @@
+group vpc "VPC" {
+  node m1 "Gateway 1" [mount: border]
+  node m2 "Gateway 2" [mount: border]
+  node m3 "Gateway 3" [mount: border]
+  node m4 "Gateway 4" [mount: border]
+  node app "App"
+}
+node x "Internet"
+step "s" {
+  animate x --> m1
+  animate x --> m2
+  animate x --> m3
+  animate x --> m4
+  animate m1 --> app
+}

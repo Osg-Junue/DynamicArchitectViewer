@@ -1,0 +1,27 @@
+group dev "Dev" {
+  node ide "IDE"
+  node git "Git"
+}
+group ci "CI" {
+  node build "Build"
+}
+group prod "Prod" {
+  node deploy "Deploy"
+  node k8s "K8s"
+  node rollback "Rollback"
+}
+group obs "Obs" {
+  node metrics "Metrics"
+  node alert "Alert"
+}
+step "build & release" {
+  static k8s --> metrics : "scrape"
+  animate ide --> git : "push"
+  animate git --> build : "webhook"
+  animate build --> deploy : "release"
+  animate deploy --> k8s : "rollout"
+  animate metrics --> rollback : "slo breach"
+  animate rollback --> deploy : "revert"
+  animate metrics --> alert : "notify"
+  animate alert --> ide : "page"
+}
