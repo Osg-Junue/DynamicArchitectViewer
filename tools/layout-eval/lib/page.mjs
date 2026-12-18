@@ -26,6 +26,7 @@ const T = {
     nodes: 'ノード',
     counts: (c, b) => `交差 ${c[0]} → ${c[1]}　曲がり ${b[0]} → ${b[1]}`,
     disputed: '判定が分かれた絵',
+    sides: (l) => `（伏せた絵では 左 = ${l}、右 = ${l === 'A' ? 'B' : 'A'}）`,
     method:
       '数は描かれた絵から数えたもの（束は 1 本）。判定は絵を見て決めたもので、決めるのは持ち主の目。ブラインドの判定役は、どちらが新しい版か知らずに左右で答えている。',
     cols: [
@@ -66,6 +67,7 @@ const T = {
     nodes: 'nodes',
     counts: (c, b) => `crossings ${c[0]} → ${c[1]}, bends ${b[0]} → ${b[1]}`,
     disputed: 'Pictures the judges disagree on',
+    sides: (l) => ` (in the blind pair, left = ${l}, right = ${l === 'A' ? 'B' : 'A'})`,
     method:
       'Counts are read from the drawn pictures (a trunk is one line). Verdicts come from looking at the pictures; the owner decides. A blind judge answered left or right without knowing which version is new.',
     cols: [
@@ -126,7 +128,7 @@ export function writePage({
       .filter((j) => j !== primary && verdicts[j].verdicts[n])
       .map(
         (j) =>
-          `<li>${esc(j)}${verdicts[j].blind ? ' (blind)' : ''}: ${esc(t.better[verdicts[j].verdicts[n].better])} — ${esc(verdicts[j].verdicts[n].reason)}</li>`,
+          `<li>${esc(j)}${verdicts[j].blind ? ' (blind)' : ''}: ${esc(t.better[verdicts[j].verdicts[n].better])} — ${esc(verdicts[j].verdicts[n].reason)}${verdicts[j].verdicts[n].left ? esc(t.sides(verdicts[j].verdicts[n].left)) : ''}</li>`,
       )
       .join('');
     const f = encodeURIComponent(n);

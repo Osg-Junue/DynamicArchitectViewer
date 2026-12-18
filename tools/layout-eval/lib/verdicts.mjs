@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 
 const VALID = new Set(['A', 'B', 'even']);
 
-/** { [judge]: { blind, verdicts: { [name]: { better: 'A'|'B'|'even', reason, confidence } } } } */
+/** { [judge]: { blind, verdicts: { [name]: { better: 'A'|'B'|'even', reason, confidence, left?: 'A'|'B' } } } } */
 export function load(dir) {
   const vdir = resolve(dir, 'verdicts');
   if (!existsSync(vdir)) return {};
@@ -25,13 +25,19 @@ export function load(dir) {
     const verdicts = {};
     for (const [name, v] of Object.entries(j.verdicts ?? {})) {
       let better = v.better;
+      // the version that stood left in the blind pair, for reading a reason that says left or right
+      const left = j.blind ? blindMap[name] : undefined;
       if (j.blind && (better === 'left' || better === 'right')) {
-        const left = blindMap[name];
         if (!left) throw new Error(`${f}: ${name} has no blind pair`);
         better = (better === 'left') === (left === 'A') ? 'A' : 'B';
       }
       if (!VALID.has(better)) throw new Error(`${f}: ${name}: "better" is ${v.better}`);
-      verdicts[name] = { better, reason: v.reason ?? '', confidence: v.confidence };
+      verdicts[name] = {
+        better,
+        reason: v.reason ?? '',
+        confidence: v.confidence,
+        ...(left ? { left } : {}),
+      };
     }
     // a judge may write several files (one per batch of pictures): they are taken together
     const seen = out[judge] ?? { blind: !!j.blind, verdicts: {} };
