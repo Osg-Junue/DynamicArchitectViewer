@@ -10080,29 +10080,31 @@ var ou = 300, su = 2 * kl, cu = 40, lu = 20, uu = Al, du = 24, fu = 20, pu = 10,
 ]];
 function bu(e, t, n, r) {
 	let i = [];
-	for (let e of t) e.groupBorder || (i.push([
-		e.area,
+	for (let [e, n] of t.entries()) n.groupBorder || (i.push([
+		n.area,
 		hu,
-		!1
-	]), e.labelArea && i.push([
-		e.labelArea,
+		"solid",
+		e
+	]), n.labelArea && i.push([
+		n.labelArea,
 		hu,
-		!1
+		"solid",
+		e
 	]));
 	for (let e of r) i.push([
 		e,
 		_u,
-		!1
+		"solid"
 	]);
 	for (let e of n) i.push([
 		e.rect,
 		gu,
-		!0
+		"zone"
 	]);
 	i.push([
 		Ol(i.map((e) => e[0]), vu, 0),
 		0,
-		!1
+		"box"
 	]);
 	let a = (e) => e.fx + e.st[0].o, o = (e) => [Math.min(...e.st.map((e) => e.lo + (e.a0?.o ?? 0))), Math.max(...e.st.map((e) => e.hi + (e.a1?.o ?? 0)))], s = (e) => e.st.some((e) => e.pt), c = (e) => e.st.flatMap((e) => [...e.e && e.as ? [e.e.from] : [], ...e.e && e.ae ? [e.e.to] : []]), l = (e) => e.st[0].e?.style, u = (e, t) => e.st.some((e) => e.a0 !== void 0 && Math.abs(e.lo + e.a0.o - t) <= .5 || e.a1 !== void 0 && Math.abs(e.hi + e.a1.o - t) <= .5), d = (e, t, n) => {
 		if (n >= ou) return !0;
@@ -10144,12 +10146,17 @@ function bu(e, t, n, r) {
 					y = Math.min(y, g(e) + pu);
 				}
 			}
-			let x = [];
-			for (let [e, t, r] of i) {
-				let i = n ? e.y : e.x, a = i + (n ? e.height : e.width);
-				if (a < f - t || i > m + t) continue;
-				let o = g(n ? e.x : e.y), s = g(n ? e.x + e.width : e.y + e.height), c = Math.min(o, s), l = c < 0 ? Math.max(o, s) : c;
-				r && c >= 0 && i <= f - t && a >= m + t && v(e, c + t) && (x.push(c), l = Math.max(o, s)), l >= 0 && (y = Math.min(y, l - t));
+			let x = [], S = c(l);
+			for (let [e, t, r, a] of i) {
+				let i = r === "zone", o = n ? e.y : e.x, s = o + (n ? e.height : e.width);
+				if (s < f - t || o > m + t) continue;
+				let c = g(n ? e.x : e.y), l = g(n ? e.x + e.width : e.y + e.height), u = Math.min(c, l);
+				if (r === "solid" && u < 0 && Math.max(c, l) > 0 && Math.min(s, m) - Math.max(o, f) > .5 && !S.includes(a)) {
+					y = Math.min(y, 0);
+					continue;
+				}
+				let d = u < 0 ? Math.max(c, l) : u;
+				i && u >= 0 && o <= f - t && s >= m + t && v(e, u + t) && (x.push(u), d = Math.max(c, l)), d >= 0 && (y = Math.min(y, d - t));
 			}
 			for (let e of l.st) for (let r of [e.a0, e.a1]) {
 				if (!r?.pt || !e.e) continue;
@@ -10199,14 +10206,14 @@ function bu(e, t, n, r) {
 					}
 				}
 			}
-			let S = [[
+			let C = [[
 				0,
 				Math.max(0, y),
 				0
 			]];
 			for (let e of x) {
 				let t = e - gu, n = e + gu;
-				S = S.flatMap(([e, r, i]) => {
+				C = C.flatMap(([e, r, i]) => {
 					let a = [];
 					return e <= t && a.push([
 						e,
@@ -10219,7 +10226,7 @@ function bu(e, t, n, r) {
 					]), a;
 				});
 			}
-			return S[0]?.[0] === 0 ? S : [...yu, ...S];
+			return C[0]?.[0] === 0 ? C : [...yu, ...C];
 		}, h = [];
 		r.forEach((e, t) => {
 			for (let n = t + 1; n < r.length; n++) {
@@ -10433,7 +10440,8 @@ function ju(e, t, n, r, i = [], a = []) {
 }
 // src/scene/route.ts
 function Mu(e, t) {
-	return t ? e.bundleTo ?? "in" : e.bundleFrom ?? (e.bothWays ? "in" : "out");
+	let n = t ? e.bundleTo : e.bundleFrom;
+	return e.bothWays ? n ?? "none" : n ?? (t ? "in" : "out");
 }
 var Nu = 3, Pu = 4;
 function Fu(e, t) {
