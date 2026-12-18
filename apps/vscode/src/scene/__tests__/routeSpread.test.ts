@@ -571,6 +571,46 @@ describe('shared-endpoint same-style trunk bundling', () => {
   });
 });
 
+describe('rails on a track too narrow for the room kept round nodes', () => {
+  // Four lines from four sources to four targets run along the row at y 300, past a node just above
+  // it and one just below. The room the grid keeps round the two leaves no lanes for four; their
+  // stations, 20 apart, still do.
+  const block = (cy: number, top: number, bottom: number): RouteNode => ({
+    station: { x: 428, y: cy - 22, width: 44, height: 44 },
+    area: { x: 416, y: top, width: 68, height: bottom - top },
+    badge: { x: 428, y: cy - 50, width: 44, height: 20 },
+  });
+  const nodes = [
+    node(1, 1),
+    node(2, 1),
+    node(1, 5),
+    node(2, 5),
+    node(8, 1),
+    node(7, 1),
+    node(8, 5),
+    node(7, 5),
+    block(268, 228, 298),
+    block(332, 302, 372),
+  ];
+  const paths = new Map([
+    ['a', run([1, 1], [1, 3], [8, 3], [8, 1])],
+    ['b', run([2, 1], [2, 3], [7, 3], [7, 1])],
+    ['c', run([1, 5], [1, 3], [8, 3], [8, 5])],
+    ['d', run([2, 5], [2, 3], [7, 3], [7, 5])],
+  ]);
+  const edges = [edge('a', 0, 4), edge('b', 1, 5), edge('c', 2, 6), edge('d', 3, 7)];
+
+  it('keep their lanes off the stations beside the track', () => {
+    const rails = spreadPaths(paths, grid, edges, nodes);
+    for (const id of ['a', 'b', 'c', 'd']) {
+      // the corner where the line turns onto the track, at the height it runs along it
+      const y = rails.get(id)?.points[1]?.y as number;
+      expect(y, id).toBeGreaterThan(290);
+      expect(y, id).toBeLessThan(310);
+    }
+  });
+});
+
 describe('rails that run side by side', () => {
   // As `grid`, with one more row 10 below the fourth: rows through stations can stand that near.
   const nearRows = {

@@ -1002,8 +1002,8 @@ describe('planCamera', () => {
   });
 
   it('runs one-way lines into a node (A-->H) on one shared trunk, and a two-way line (B<->H) on none, with exact arrowheads', () => {
-    // Five sources stand one above the other with `h` level with the middle one: the lines of the
-    // two above it run together into its top, those of the two below into its bottom.
+    // Five sources, two-way lines from the first and the last, one-way ones from the three between:
+    // two of the one-way lines come into `h` from one side and run together.
     const dsl = [
       'group src "Sources" {',
       '  node a "A"',
@@ -1020,9 +1020,9 @@ describe('planCamera', () => {
       'step "Traffic" {',
       '  animate a <-> h',
       '  animate b --> h',
-      '  animate c <-> h',
+      '  animate c --> h',
       '  animate d --> h',
-      '  animate e --> h',
+      '  animate e <-> h',
       '  static x --> y',
       '}',
     ].join('\n');
@@ -1031,9 +1031,9 @@ describe('planCamera', () => {
     const trunks = trunkGroups.map((g) =>
       (g['data-ids'] ?? '').replace(/&gt;/g, '>').split(',').sort().join(),
     );
-    // The two one-way lines below run together; the two-way line from `a` joins no trunk, as its
-    // arrowhead at `a` would make `b` read as joined to `a`.
-    expect(trunks.sort()).toEqual(['d->h,e->h']);
+    // Two one-way lines run together; a two-way line joins no trunk, as its arrowhead at its far
+    // end would make the other line read as joined to it.
+    expect(trunks.sort()).toEqual(['b->h,c->h']);
     // Unmerged, the three one-way lines into `h` (1 each), the two two-way ones (2 each) and
     // `x->y` (1) have 8 arrowheads; the trunk saves the one its two lines share at `h`.
     const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');

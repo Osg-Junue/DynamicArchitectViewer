@@ -1180,8 +1180,10 @@ step "3. Private Storage" {
     const assets = must(layout.nodes.assets, 'assets');
     const secrets = must(layout.nodes.secrets, 'secrets');
 
-    // Early external-entry `idp` is not stranded past `vpc`: it stands before its right edge.
-    expect(idp.x).toBeLessThan(vpc.x + vpc.width);
+    // Early external-entry `idp` is not stranded below: it stands in the row the work enters by,
+    // with `users`, so the line to it from them runs along that row and does not climb.
+    const users = must(layout.nodes.users, 'users');
+    expect(Math.abs(idp.y - users.y)).toBeLessThanOrEqual(1);
     // Internal downstream sinks (`assets` fed by `cdn` + `vpce`, `secrets` fed by `vpce`) stay
     // right of `vpc`, or below it.
     for (const sink of [assets, secrets])
