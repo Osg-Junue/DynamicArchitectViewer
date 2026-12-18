@@ -98,11 +98,17 @@ function stationBox(svg, from) {
 }
 
 /**
- * About how wide a run of text is, in em: CJK and full-width characters one em, the rest half an em.
- * Narrow on purpose (Latin text averages a little over 0.5 em), so that a line beside a name is not taken
- * for one over it.
+ * About how wide a run of text is, in em: CJK and full-width characters 0.85 (the fonts the pictures
+ * fall back to draw them so narrow), capitals and digits 0.6, small letters 0.48, spaces and punctuation
+ * 0.3. Narrow on purpose, so that a line beside a name is not taken for one over it.
  */
-const ems = (text) => [...text].reduce((w, ch) => w + (ch.codePointAt(0) >= 0x2e80 ? 1 : 0.5), 0);
+const ems = (text) =>
+  [...text].reduce((w, ch) => {
+    if (ch.codePointAt(0) >= 0x2e80) return w + 0.85;
+    if (/[A-Z0-9]/.test(ch)) return w + 0.6;
+    if (/[a-z]/.test(ch)) return w + 0.48;
+    return w + 0.3;
+  }, 0);
 
 /** The boxes of a node's name and sub line, from their text (an estimate: SVG carries no measured width). */
 function nameBoxes(body) {
