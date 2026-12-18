@@ -1,7 +1,8 @@
 // Judgments of pictures, kept beside a comparison in verdicts/<judge>.json:
 //   { "judge": "claude", "blind": false,
 //     "verdicts": { "<diagram>": { "better": "A" | "B" | "even", "reason": "...", "confidence": "high" | "low" } } }
-// A blind judge saw the pairs of sheets/blind and names "left" or "right"; blind.json there says which
+// Files that name the same judge (one per batch of pictures) are taken together. A blind judge saw
+// the pairs of blind/ and names "left" or "right"; blind.json there says which
 // version stood left, and `load` turns its verdicts into A and B.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -32,7 +33,10 @@ export function load(dir) {
       if (!VALID.has(better)) throw new Error(`${f}: ${name}: "better" is ${v.better}`);
       verdicts[name] = { better, reason: v.reason ?? '', confidence: v.confidence };
     }
-    out[judge] = { blind: !!j.blind, verdicts };
+    // a judge may write several files (one per batch of pictures): they are taken together
+    const seen = out[judge] ?? { blind: !!j.blind, verdicts: {} };
+    Object.assign(seen.verdicts, verdicts);
+    out[judge] = seen;
   }
   return out;
 }

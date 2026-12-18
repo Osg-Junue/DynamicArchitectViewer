@@ -104,4 +104,6 @@ recorded by the tool and weighed by looking at the pictures.
 ```
 
 `better` is `A`, `B` or `even` (`left`, `right` or `even` for a blind judge, turned into A and B by
-`blind/blind.json`). Write a reason for each: what is seen, not a count.
+`blind/blind.json`). Write a reason for each: what is seen, not a count. A judge may write its verdicts
+in several files, one for each batch of pictures (`verdicts/picture-judge-1.json`, ...), with the same
+`judge`: they are taken together.
