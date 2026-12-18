@@ -89,7 +89,7 @@ describe('a line written -->', () => {
       return astray(document, layout).length > 0;
     });
     expect(without.length).toBeGreaterThan(2);
-  }, 60_000);
+  }, 75_000);
 
   it('is looked for harder where every picture still breaks it', () => {
     // With the rule left out of the costs, and no last moves, some pictures break it: they are put

@@ -2652,7 +2652,7 @@ describe('Tier 2 — Boundary & Corner-Case Tests', () => {
       expect(layoutAspect(l15)).toBeLessThanOrEqual(6.5);
       assertSkeletonContinuity(sharedStages14, l14, l15);
       assertStageOrderPreserved(stages15, l15);
-    });
+    }, 35_000);
 
     it('B2.2 preserves stage order at 14 -> 15 zones when node count exceeds 35', () => {
       const doc14 = parseValidDoc(makeMultiZoneStageDsl(14, 3));

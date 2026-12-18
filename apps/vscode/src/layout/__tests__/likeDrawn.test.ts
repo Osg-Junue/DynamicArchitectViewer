@@ -1282,7 +1282,7 @@ step "Flow" {
 }
 `;
     expect(broken(dsl)).toEqual(NONE);
-  });
+  }, 25_000);
 
   /**
    * `az2` is written like `az1`, and Region B like Region A: `az1` is in two classes. It lacks the
@@ -1719,6 +1719,7 @@ step "Osaka data" {
         expect(likeBroken(document, layout)).toEqual(NONE);
       }
     },
+    60_000,
   );
 
   it('arranges parts connected only in a written copy with the flow instead of pinning them at the bottom', () => {

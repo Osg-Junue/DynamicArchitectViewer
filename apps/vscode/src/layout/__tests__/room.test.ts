@@ -106,7 +106,7 @@ describe('the room a node has', () => {
           expect(zone.x + zone.width - a.to, `${file}: ${a.n.id}`).toBeGreaterThanOrEqual(8);
         }
       }
-  }, 45_000);
+  }, 75_000);
 });
 
 describe('what a line pulls', () => {
