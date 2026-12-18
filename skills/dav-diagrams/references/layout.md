@@ -379,7 +379,7 @@ A line takes the way that costs least among the other lines. Its length counts, 
 
 ### Trunks and shared arrowheads
 
-Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. Here the two lines to Sign-in run on one trunk and end in one arrowhead:
+Lines of one style that share an end, and either all have an arrowhead there in every step or none has, may run together on one trunk from that end, with one arrowhead where they end in one: the deliveries to Stock and Points leave the topic [above](https://github.com/Osg-Junue/DynamicArchitectViewer/blob/main/docs/layout/figures/fan-out.svg) on one. A line with an arrowhead at both ends (`<->`) runs on none: two such lines on one trunk, or one with a line into the same end, would read as joined from one far end to the other. Here the two lines to Sign-in run on one trunk and end in one arrowhead:
 
 ```dav
 title "Two clients, two doors"

@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Rect } from '../../layout';
 import { stationRect } from '../../layout/metrics';
+import { badgeArea, nodeBody, zoneNameArea } from '../areas';
 import { type CalloutSurroundings, placePhaseCallouts } from '../calloutPlace';
 import { resolveView } from '../index';
-import { badgeArea, nodeBody, zoneNameArea } from '../rails';
 
 vi.mock('../calloutPlace', async (original) => {
   const actual = await original<typeof import('../calloutPlace')>();

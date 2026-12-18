@@ -24,8 +24,8 @@ import {
   visibleWorld,
   wholeDiagramFrame,
 } from '../../scene';
+import { badgeArea, edgeLabelArea } from '../../scene/areas';
 import { railBox, railLength } from '../../scene/geometry';
-import { badgeArea, edgeLabelArea } from '../../scene/rails';
 import { exportSvg, paceForCamera, planCamera, schedule } from '../svg';
 import { escapeHtml, toXml } from '../xml';
 
@@ -1001,7 +1001,7 @@ describe('planCamera', () => {
     expect([...flowStrokes].some((s) => s && s !== 'var(--dav-edge)')).toBe(true);
   });
 
-  it('deduplicates mixed incoming one-way (A-->H) and bidirectional (B<->H) onto one shared trunk with exact arrowheads', () => {
+  it('runs one-way lines into a node (A-->H) on one shared trunk, and a two-way line (B<->H) on none, with exact arrowheads', () => {
     // Five sources stand one above the other with `h` level with the middle one: the lines of the
     // two above it run together into its top, those of the two below into its bottom.
     const dsl = [
@@ -1031,17 +1031,17 @@ describe('planCamera', () => {
     const trunks = trunkGroups.map((g) =>
       (g['data-ids'] ?? '').replace(/&gt;/g, '>').split(',').sort().join(),
     );
-    // The two-way line from `a` merges with the one-way line beside it into one shared trunk.
-    expect(trunks.sort()).toEqual(['a->h,b->h', 'd->h,e->h']);
+    // The two one-way lines below run together; the two-way line from `a` joins no trunk, as its
+    // arrowhead at `a` would make `b` read as joined to `a`.
+    expect(trunks.sort()).toEqual(['d->h,e->h']);
     // Unmerged, the three one-way lines into `h` (1 each), the two two-way ones (2 each) and
-    // `x->y` (1) would have 8 arrowheads; each trunk saves the one its two lines share at `h`, and
-    // that of `a` keeps the reverse arrowhead at its source.
+    // `x->y` (1) have 8 arrowheads; the trunk saves the one its two lines share at `h`.
     const rails = attrs(still, 'path').filter((a) => a.class === 'dav-rail');
     const markerCount = rails.reduce(
       (n, r) => n + (r['marker-end'] ? 1 : 0) + (r['marker-start'] ? 1 : 0),
       0,
     );
-    expect(markerCount).toBe(8 - 2);
+    expect(markerCount).toBe(8 - 1);
   });
 
   it('inserts clean pass-under path gaps at orthogonal rail crossings while keeping active flow overlays continuous', () => {

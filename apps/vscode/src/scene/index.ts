@@ -1,14 +1,7 @@
 import './registerLayoutEvaluator';
 
 export { BUBBLE_HEADROOM, boundsOf } from './bounds';
-export {
-  activeLabelFill,
-  buildDefs,
-  buildPacket,
-  buildScene,
-  dimClass,
-  sceneBounds,
-} from './build';
+export { activeLabelFill, buildDefs, buildPacket, buildScene, sceneBounds } from './build';
 export {
   calloutOutline,
   calloutRect,
@@ -17,6 +10,7 @@ export {
   type PacketCalloutBox,
   type PacketCalloutCodeBox,
 } from './callout';
+export { dimClass } from './drawZones';
 export {
   type AutomaticCamera,
   automaticPoses,

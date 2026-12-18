@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout, type Rect, rectContains, rectOverlaps } from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
+import { edgeLabelArea } from '../areas';
 import { CALLOUT_GAP, measureCalloutsWith } from '../callout';
 import {
   buildBlockedMask,
@@ -27,7 +28,6 @@ import {
   wholeDiagramFrame,
 } from '../index';
 import { boundsOfPoints } from '../railSamples';
-import { edgeLabelArea } from '../rails';
 import {
   buildPacket,
   closedAreas,

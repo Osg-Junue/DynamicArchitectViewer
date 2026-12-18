@@ -429,8 +429,6 @@ function buildTrunkUnits(
         !!eb &&
         ea.style === eb.style &&
         sa.td === sb.td &&
-        !ea.bothWays &&
-        !eb.bothWays &&
         hasDrawn(ea.from, eb.to, ea.style) &&
         hasDrawn(eb.from, ea.to, ea.style) &&
         noArrowCollision(sa, sb)
@@ -486,13 +484,7 @@ function buildTrunkUnits(
             }
             const both = [...a, ...b];
             const hd = (group[i] as Stretch).td;
-            if (
-              !both.every(
-                (idx) => (group[idx] as Stretch).td === hd && !(group[idx] as Stretch).e?.bothWays,
-              )
-            ) {
-              continue;
-            }
+            if (!both.every((idx) => (group[idx] as Stretch).td === hd)) continue;
             if (splitBetween(i, j, new Set(both))) continue;
             const at = ui >= 0 ? ui : uj;
             if (ui >= 0 && uj >= 0) comps[uj] = [];
@@ -1014,13 +1006,15 @@ const STAY: Moves = [[0, 0, 0]];
  * one beside it as long, or meeting it so); no leg shorter than its corners, or its arrowhead; no
  * leg lengthened to run beside another rail drawn alike as a double line, along more than
  * `LEG_BESIDE_AT_MOST`, where the line it lies on did not before; and no crossing
- * with another rail made or undone. A rail that meets a node on the line stays. A zone's border is
- * no wall to a rail one of whose legs enters that zone anyway, towards an end of its connection
- * the zone holds, where the zone holds the rail's whole run: the rail may move into the zone,
- * crossing the border on its other leg instead, and keeps as clear of the border on either side
- * as of any other. The layout leaves too little between two zones side by side for two rails
- * `WIDE_GAP` apart, and each of the two lines that cross there leads into one of the zones. A
- * rail moves into a zone only where staying out of it would leave the two nearer together.
+ * with another rail made or undone. A rail that meets a node on the line stays, and so does one
+ * that stands in a node, its name or a wall, where `spread` had too little room to keep it out.
+ * A zone's border is no wall to a rail one of whose legs enters that zone anyway, towards an end
+ * of its connection the zone holds, where the zone holds the rail's whole run: the rail may move
+ * into the zone, crossing the border on its other leg instead, and keeps as clear of the border
+ * on either side as of any other. The layout leaves too little between two zones side by side for
+ * two rails `WIDE_GAP` apart, and each of the two lines that cross there leads into one of the
+ * zones. A rail moves into a zone only where staying out of it would leave the two nearer
+ * together.
  *
  * Two rails that both meet nodes on their line and run beside each other staggered, one leaving
  * the run they share at each end while the other goes on into its node, are moved apart too,
@@ -1037,15 +1031,15 @@ function widen(
   groups: readonly RouteGroup[],
   walls: readonly Rect[],
 ): void {
-  // what a rail keeps clear of, how far, and whether it is a zone: of a zone, the borders
-  const blocks: Array<[Rect, number, boolean]> = [];
-  for (const n of nodes) {
+  // what a rail keeps clear of, how far, and what it is: of a zone, the borders; of a node, which
+  const blocks: Array<[Rect, number, 'solid' | 'zone' | 'box', number?]> = [];
+  for (const [k, n] of nodes.entries()) {
     if (n.groupBorder) continue;
-    blocks.push([n.area, NODE_CLEAR, false]);
-    if (n.labelArea) blocks.push([n.labelArea, NODE_CLEAR, false]);
+    blocks.push([n.area, NODE_CLEAR, 'solid', k]);
+    if (n.labelArea) blocks.push([n.labelArea, NODE_CLEAR, 'solid', k]);
   }
-  for (const w of walls) blocks.push([w, WALL_CLEAR, false]);
-  for (const g of groups) blocks.push([g.rect, ZONE_CLEAR, true]);
+  for (const w of walls) blocks.push([w, WALL_CLEAR, 'solid']);
+  for (const g of groups) blocks.push([g.rect, ZONE_CLEAR, 'zone']);
   // and the drawing's box, from inside
   blocks.push([
     boundsOf(
@@ -1054,7 +1048,7 @@ function widen(
       0,
     ),
     0,
-    false,
+    'box',
   ]);
   const at = (item: SepItem) => item.fx + (item.st[0] as Stretch).o;
   const span = (item: SepItem): [number, number] => [
@@ -1177,7 +1171,9 @@ function widen(
       }
       // the borders of zones ahead it may move into, how far ahead
       const crossed: number[] = [];
-      for (const [r, clear, zone] of blocks) {
+      const own = endsOf(item);
+      for (const [r, clear, kind, k] of blocks) {
+        const zone = kind === 'zone';
         const a0 = up ? r.y : r.x;
         const a1 = a0 + (up ? r.height : r.width);
         if (a1 < l0 - clear || a0 > l1 + clear) continue;
@@ -1185,6 +1181,19 @@ function widen(
         const p0 = ahead(up ? r.x : r.y);
         const p1 = ahead(up ? r.x + r.width : r.y + r.height);
         const nearSide = Math.min(p0, p1);
+        // a node, its name or a wall the rail already runs over, where `spread` had too little
+        // room between them to keep it out: it moves no further in, nor out (a node it meets on
+        // its line holds the rail's end, which slides along its station)
+        if (
+          kind === 'solid' &&
+          nearSide < 0 &&
+          Math.max(p0, p1) > 0 &&
+          Math.min(a1, l1) - Math.max(a0, l0) > 0.5 &&
+          !own.includes(k as number)
+        ) {
+          most = Math.min(most, 0);
+          continue;
+        }
         let side = nearSide < 0 ? Math.max(p0, p1) : nearSide;
         // a zone ahead that holds the whole run and that a leg of the rail enters anyway, towards
         // an end the zone holds: moved into it, the rail crosses its border on its other leg
