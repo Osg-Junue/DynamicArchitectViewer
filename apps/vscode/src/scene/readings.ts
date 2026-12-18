@@ -15,6 +15,11 @@ export interface DrawnRail {
 const EPS = 0.05;
 /** Rails that lie on one line for no more than this are not taken for one rail. */
 const BESIDE = 1;
+/**
+ * A rail into a node and one out of it that lie on one line this near each other, or nearer, are one
+ * line to the eye (rails beside each other are set 10 apart, `routeSpread.ts`; a station is 44 wide).
+ */
+const PASSING = 24;
 
 interface Piece {
   /** `h` level, `v` upright. */
@@ -167,6 +172,45 @@ export function readingsOf(rails: readonly DrawnRail[]): Reading[] {
             a,
             b,
           );
+        }
+      }
+    }
+  }
+  found.push(...passing(rails, written));
+  return found;
+}
+
+/**
+ * A rail into a node and one out of it, of one style, that lie on one line beside the node a gap of a
+ * few units apart (`PASSING`): to the eye one line that passes the node, the short ways each turns off
+ * to it no more than ticks. Followed the way they run, it leads from where the first comes from to
+ * where the second goes, which has to be written.
+ */
+function passing(rails: readonly DrawnRail[], written: ReadonlySet<string>): Reading[] {
+  const into = new Map<string, DrawnRail[]>();
+  for (const r of rails) {
+    const list = into.get(r.to) ?? [];
+    list.push(r);
+    into.set(r.to, list);
+  }
+  const found: Reading[] = [];
+  for (const later of rails) {
+    for (const first of into.get(later.from) ?? []) {
+      if (first === later || first.style !== later.style || first.from === later.to) continue;
+      if (written.has(`${first.style}|${first.from}>${later.to}`)) continue;
+      for (const a of piecesOf(first)) {
+        for (const b of piecesOf(later)) {
+          if (a.axis !== b.axis || Math.abs(a.at - b.at) > EPS || a.sign !== b.sign) continue;
+          // the first runs up to the gap, and the second on from it, the same way
+          const gap = a.sign === 1 ? b.lo - a.hi : a.lo - b.hi;
+          if (gap < -EPS || gap > PASSING) continue;
+          const key = `${a.axis}${a.at.toFixed(1)}`;
+          found.push({
+            says: `${first.from} --> ${later.to} is not written: ${first.id} and ${later.id} pass ${later.from} on line ${key}`,
+            first,
+            later,
+            line: { axis: a.axis, at: a.at },
+          });
         }
       }
     }

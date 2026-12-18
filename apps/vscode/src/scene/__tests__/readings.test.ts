@@ -197,6 +197,56 @@ describe('what a drawing says beyond what is written', () => {
     expect(unwrittenReadings(fork)).toEqual([]);
   });
 
+  it('is a connection past a node where a rail into it and one out of it lie on one line a gap apart', () => {
+    // teller -> hub comes along y 120 and turns up into hub; hub -> deposit turns down from hub and
+    // goes on along y 120, 10 further: one line to the eye that passes hub
+    const into = rail('teller', 'hub', [
+      [0, 100],
+      [0, 120],
+      [300, 120],
+      [300, 100],
+    ]);
+    const out = rail('hub', 'deposit', [
+      [310, 100],
+      [310, 120],
+      [800, 120],
+      [800, 140],
+    ]);
+    expect(unwrittenReadings([into, out])).toEqual([
+      'teller --> deposit is not written: teller->hub and hub->deposit pass hub on line h120.0',
+    ]);
+    // written, it says nothing more
+    const written = rail('teller', 'deposit', [
+      [0, 100],
+      [0, 400],
+      [800, 400],
+    ]);
+    expect(unwrittenReadings([into, out, written])).toEqual([]);
+    // the second running back the other way is no one line
+    const back = rail('hub', 'branch', [
+      [290, 100],
+      [290, 120],
+      [-200, 120],
+    ]);
+    expect(unwrittenReadings([into, back]).filter((r) => r.includes('pass'))).toEqual([]);
+  });
+
+  it('is nothing where a rail into a node and one out of it lie on one line through the node', () => {
+    // a chain drawn through the station of b: the gap is the station, which the eye sees
+    expect(
+      unwrittenReadings([
+        rail('a', 'b', [
+          [0, 0],
+          [200, 0],
+        ]),
+        rail('b', 'c', [
+          [244, 0],
+          [500, 0],
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
   it('is two styles on one line where a solid and a dashed rail lie on top of each other', () => {
     expect(
       unwrittenReadings([
