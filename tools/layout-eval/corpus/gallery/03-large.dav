@@ -1,0 +1,192 @@
+title "Enterprise Multi-Account Financial & Commerce Platform"
+
+node end_users "Customers & Partners" [icon: users]
+
+group corporate_dc "On-Premises Corporate Data Center" [color: gray] {
+  node on_prem_erp "Core ERP / Mainframe" [icon: server]
+  node on_prem_ad "Corporate Active Directory" [icon: auth]
+  node customer_gateway "Customer Gateway" [icon: router, sub: "(BGP / DX Router)"]
+}
+
+group aws_cloud "AWS Cloud — Enterprise Multi-Account Platform" [color: gray] {
+  group edge_group "Global Edge & DDoS Protection" [color: blue] {
+    node route53 "Route 53" [icon: dns, sub: "Global DNS"]
+    node shield "AWS Shield" [icon: shield, sub: "Advanced"]
+    node waf "AWS WAF" [icon: firewall, sub: "Web ACL"]
+    node cloudfront "CloudFront" [icon: cdn, sub: "Global CDN"]
+  }
+
+  group hybrid_group "Hybrid Connectivity" [color: purple] {
+    node direct_connect "AWS Direct Connect" [icon: router, sub: "(Primary 10Gbps)"]
+    node site_to_site_vpn "Site-to-Site VPN" [icon: key, sub: "(Backup IPSec)"]
+  }
+
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    group network_hub_account "Network Hub Account" [color: pink] {
+      group inspection_vpc "Ingress & Inspection VPC (10.0.0.0/16)" [color: purple] {
+        node edge_igw "Internet Gateway" [icon: router, mount: border]
+
+        group ingress_public_subnet "Ingress Public Subnet (10.0.1.0/24)" [color: green] {
+          node ingress_alb "External ALB" [icon: lb]
+          node egress_nat_gw "Central NAT GW" [icon: nat]
+        }
+
+        group firewall_subnet "Inspection Subnet (10.0.10.0/24)" [color: blue] {
+          node network_firewall "AWS Network Firewall" [icon: firewall]
+        }
+      }
+
+      node transit_gateway "AWS Transit Gateway" [icon: hub, sub: "(Central Routing Hub)"]
+    }
+
+    group workload_account "Core Workloads Account — Microservices & Event-Driven" [color: pink] {
+      group workload_vpc "Workload VPC (10.10.0.0/16)" [color: purple] {
+        node workload_tgw_attach "TGW Attachment" [icon: hub, mount: border]
+        node internal_nlb "Internal NLB" [icon: lb]
+
+        group workload_az_a "AZ-a (ap-northeast-1a)" [color: teal, border: dashed] {
+          group app_subnet_a "App Subnet AZ-a (10.10.11.0/24)" [color: blue] {
+            node eks_order_svc "Order & Catalog Service" [icon: container, sub: "EKS"]
+            node eks_payment_svc "Payment Service" [icon: container, sub: "EKS"]
+          }
+
+          group data_subnet_a "Data Subnet AZ-a (10.10.21.0/24)" [color: blue] {
+            node aurora_primary "Aurora PostgreSQL" [icon: database, sub: "Primary"]
+            node redis_primary "ElastiCache Redis" [icon: cache, sub: "Primary"]
+          }
+        }
+
+        group workload_az_c "AZ-c (ap-northeast-1c)" [color: teal, border: dashed] {
+          group app_subnet_c "App Subnet AZ-c (10.10.12.0/24)" [color: blue] {
+            node open_search "OpenSearch" [icon: search, sub: "Catalog Search"]
+            node ecs_inventory_svc "Inventory Service" [icon: container, sub: "ECS Fargate"]
+          }
+
+          group data_subnet_c "Data Subnet AZ-c (10.10.22.0/24)" [color: blue] {
+            node aurora_replica "Aurora PostgreSQL" [icon: database, sub: "Read Replica"]
+            node redis_replica "ElastiCache Redis" [icon: cache, sub: "Replica"]
+          }
+        }
+      }
+
+      group event_serverless_group "Partner API & Event-Driven Tier" [color: orange] {
+        node api_gateway "API Gateway" [icon: api, sub: "Partner API"]
+        node cognito "Amazon Cognito" [icon: auth, sub: "Identity Pool"]
+        node step_functions "Step Functions" [icon: logic, sub: "Order Saga"]
+        node sns_alerts "SNS Topic" [icon: mail, sub: "Notifications"]
+        node sqs_orders "SQS Queue" [icon: queue, sub: "Fulfillment"]
+        node lambda_fulfill "AWS Lambda" [icon: function, sub: "Fulfillment"]
+        node dynamodb "DynamoDB" [icon: database, sub: "Cart & State"]
+        node event_bridge "EventBridge" [icon: event, sub: "Domain Bus"]
+      }
+    }
+
+    group security_obs_account "Security, Governance & Observability Account" [color: pink] {
+      group security_group "Security, Identity & Secrets" [color: red] {
+        node iam_identity_center "IAM Identity Center (SSO)" [icon: auth]
+        node secrets_manager "Secrets Manager" [icon: vault]
+        node guard_duty "Amazon GuardDuty" [icon: shield]
+        node security_hub "AWS Security Hub" [icon: monitor]
+        node kms "AWS KMS" [icon: key, sub: "Key Mgmt"]
+      }
+
+      group observability_group "Central Observability & Audit" [color: gray] {
+        node cloudwatch "CloudWatch" [icon: monitor, sub: "Central Ops"]
+        node xray "AWS X-Ray" [icon: search, sub: "Tracing"]
+        node cloudtrail "CloudTrail" [icon: audit, sub: "Org Trail"]
+        node s3_audit_logs "S3 Audit Archive" [icon: storage]
+      }
+    }
+
+    group data_analytics_account "Data & Analytics Account — Streaming Lakehouse" [color: pink] {
+      group data_vpc "Analytics VPC (10.20.0.0/16)" [color: purple] {
+        node data_tgw_attach "TGW Attachment" [icon: hub, mount: border]
+
+        group analytics_subnet "Analytics Subnet (10.20.10.0/24)" [color: blue] {
+          node glue_etl "AWS Glue" [icon: logic, sub: "ETL & Catalog"]
+          node redshift "Amazon Redshift" [icon: warehouse, sub: "Data Warehouse"]
+        }
+      }
+
+      group lakehouse_group "Streaming Ingestion, Lake & BI" [color: blue] {
+        node kinesis_streams "Kinesis Data Streams" [icon: stream]
+        node data_firehose "Amazon Data Firehose" [icon: stream]
+        node s3_data_lake "S3 Data Lake" [icon: storage, sub: "(Raw/Curated)"]
+        node athena "Amazon Athena" [icon: search, sub: "SQL Query"]
+        node quicksight "QuickSight" [icon: sheet, sub: "BI Dashboards"]
+      }
+    }
+  }
+}
+
+step "Web ingress, inspection & core microservices" {
+  desc "External web traffic passes through Shield, WAF, CloudFront, central Network Firewall inspection, and Transit Gateway to Multi-AZ EKS and ECS microservices."
+  static end_users ..> route53 : "DNS" [color: gray]
+  animate end_users --> shield : "Web HTTPS" [desc: "Edge ingress web traffic"]
+  animate shield --> waf : "DDoS Mitigated" [desc: "DDoS-mitigated traffic to WAF"]
+  animate waf --> cloudfront : "Filtered" [desc: "Filtered traffic forwarded to global CDN"]
+  animate cloudfront --> edge_igw : "Origin HTTPS" [desc: "Origin requests to Inspection VPC"]
+  animate edge_igw --> ingress_alb [desc: "Inspection VPC ingress"]
+  animate ingress_alb --> network_firewall : "Inspect" [desc: "Central firewall inspection"]
+  static network_firewall ..> egress_nat_gw : "Egress" [color: teal]
+  animate network_firewall --> transit_gateway [desc: "Hub interconnect"]
+  animate transit_gateway --> workload_tgw_attach : "Spoke Route" [color: purple, desc: "Hub to Core Workloads VPC"]
+  animate workload_tgw_attach --> internal_nlb [desc: "Workload VPC entry"]
+  animate internal_nlb --> eks_order_svc [desc: "Microservice routing to Order & Catalog"]
+  animate internal_nlb --> ecs_inventory_svc [parallel: true, desc: "Microservice routing to Inventory"]
+  animate eks_order_svc --> eks_payment_svc : "gRPC" [desc: "Service-to-service payment call"]
+  animate eks_order_svc --> open_search : "Search" [parallel: true, desc: "Catalog full-text search"]
+  animate eks_order_svc <-> redis_primary : "Cache" [parallel: true, desc: "Low-latency cache lookup"]
+  animate eks_payment_svc <-> aurora_primary : "SQL R/W" [desc: "Transactional persistence"]
+  animate ecs_inventory_svc --> aurora_replica : "Read" [parallel: true, desc: "Read replica offload"]
+  static aurora_primary ..> aurora_replica : "Sync Repl" [color: blue]
+  static redis_primary ..> redis_replica : "Repl" [color: blue]
+}
+
+step "Hybrid connectivity (On-Premises <-> AWS Hub)" {
+  desc "Corporate ERP and Active Directory connect through the Customer Gateway over Direct Connect (primary) with Site-to-Site VPN failover to Transit Gateway."
+  animate on_prem_erp <-> customer_gateway [desc: "Core ERP hybrid interconnect"]
+  animate on_prem_ad <-> customer_gateway [parallel: true, desc: "Corporate AD hybrid interconnect"]
+  animate customer_gateway <-> direct_connect : "BGP / Private VIF" [color: purple, desc: "Primary 10Gbps Direct Connect link"]
+  animate direct_connect <-> transit_gateway [color: purple, desc: "Hybrid routing to Transit Gateway"]
+  static customer_gateway <.> site_to_site_vpn : "IPSec Failover" [color: purple]
+  static site_to_site_vpn <.> transit_gateway [color: purple]
+}
+
+step "Partner API & event-driven fulfillment" {
+  desc "Partners invoke API Gateway authenticated by Cognito to launch Step Functions sagas, while domain events route through EventBridge and SQS to Lambda and DynamoDB."
+  animate end_users --> api_gateway : "Partner REST API (HTTPS)" [desc: "Partner API ingress"]
+  animate api_gateway ..> cognito : "JWT" [color: pink, desc: "Partner token validation"]
+  animate api_gateway --> step_functions : "Start Saga" [desc: "Workflow orchestration"]
+  animate step_functions --> sns_alerts : "Notify" [desc: "Customer and ops notifications"]
+  animate step_functions --> sqs_orders : "Dispatch" [parallel: true, desc: "Saga task dispatch"]
+  animate eks_order_svc --> event_bridge : "Domain Events" [desc: "Microservice event emission"]
+  animate event_bridge --> sqs_orders : "Route" [desc: "Event bus routing to fulfillment queue"]
+  animate sqs_orders --> lambda_fulfill : "Trigger" [desc: "Queue-driven fulfillment"]
+  animate lambda_fulfill <-> dynamodb : "Update" [desc: "Cart and fulfillment state"]
+}
+
+step "Streaming ingestion & lakehouse analytics" {
+  desc "EventBridge streams events via Kinesis and Firehose into the S3 Data Lake, while Glue ETL loads Redshift and feeds Athena and QuickSight BI."
+  animate event_bridge --> kinesis_streams : "Stream Events" [color: blue, desc: "Cross-account event streaming"]
+  animate kinesis_streams --> data_firehose [color: blue, desc: "Managed stream delivery"]
+  animate data_firehose --> s3_data_lake : "Parquet" [color: blue, desc: "Partitioned lake ingestion"]
+  animate transit_gateway --> data_tgw_attach : "ETL / CDC Route" [color: purple, desc: "Hub to Analytics VPC"]
+  animate data_tgw_attach --> glue_etl [desc: "Private VPC data extraction"]
+  animate glue_etl <-> s3_data_lake : "Catalog / ETL" [desc: "Lakehouse transform and catalog"]
+  animate glue_etl --> redshift : "Load DW" [parallel: true, desc: "Warehouse curated load"]
+  animate athena <-> s3_data_lake : "Query" [desc: "Serverless SQL analytics"]
+  animate athena --> quicksight [desc: "Ad-hoc BI feed"]
+  animate redshift --> quicksight : "BI Dataset" [parallel: true, desc: "Enterprise BI dashboards"]
+}
+
+step "Cross-cutting security, identity & observability" {
+  desc "Central Security and Observability account federates on-prem SSO, aggregates GuardDuty findings and CloudTrail audit logs, and connects Secrets, KMS, CloudWatch, and X-Ray."
+  static on_prem_ad ..> iam_identity_center : "SAML / SCIM SSO" [color: pink]
+  static guard_duty ..> security_hub : "Findings" [color: red]
+  static cloudtrail ..> s3_audit_logs : "Audit Logs" [color: gray]
+  static workload_vpc ..> cloudwatch : "Metrics / Logs" [color: gray]
+  static workload_vpc ..> xray : "Traces" [color: gray]
+  static secrets_manager ..> workload_vpc : "DB Secrets" [color: pink]
+  static kms ..> data_vpc : "CMK Encrypt" [color: pink]
+}

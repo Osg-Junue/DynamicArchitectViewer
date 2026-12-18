@@ -1,0 +1,16 @@
+group g0 "Source" {
+  node a "A"
+}
+group g1 "Mid" {
+  node b "B"
+}
+group g2 "Sink" {
+  node c "C"
+}
+step "Forward" {
+  animate a --> b
+  animate b --> c
+}
+step "Loopback" {
+  animate c <-> a : "sync"
+}

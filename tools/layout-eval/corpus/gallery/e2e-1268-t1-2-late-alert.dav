@@ -1,0 +1,26 @@
+group g0 "Ingress" {
+  node u0 "GW"
+}
+group g1 "Service" {
+  node u1 "API"
+}
+group g2 "Store" {
+  node u2 "DB"
+}
+group sec "Security" {
+  node siem "SIEM"
+  node pager "Pager"
+}
+step "Normal" {
+  static u0 ..> siem : "log"
+  static u1 ..> siem : "audit"
+  static u2 ..> siem : "slow"
+  animate u0 --> u1 : "call"
+  animate u1 --> u2 : "sql"
+}
+step "Audit" {
+  animate siem --> pager : "rule"
+}
+step "Late Alert" {
+  animate pager ..> u0 : "block"
+}

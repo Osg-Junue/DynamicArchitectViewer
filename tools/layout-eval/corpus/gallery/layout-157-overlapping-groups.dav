@@ -1,0 +1,15 @@
+group app {
+  group frontend {
+    node login
+    node catalog
+  }
+  group backend {
+    node auth
+    node shop
+  }
+}
+step "S" {
+  static login --> catalog
+  static login --> auth
+  static catalog --> shop
+}

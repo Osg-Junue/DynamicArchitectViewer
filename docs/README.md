@@ -28,6 +28,7 @@ The preview also has an interactive guide. Open it with the documentation button
 **Working on the code**
 
 - [Contributing](../CONTRIBUTING.md): setup, commands and common changes
+- [Evaluating a layout change](maintainers/layout-evaluation.md): drawing the gallery with two versions, and judging the pictures
 - [Releasing](maintainers/releasing.md): publishing to the Marketplace, Open VSX and npm
 
 `media/` holds the animations and images that the READMEs and these pages show.

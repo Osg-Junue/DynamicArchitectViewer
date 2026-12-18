@@ -1,0 +1,146 @@
+title "Regional Healthcare Exchange, DICOM AI Diagnostics & Multi-Region DR"
+
+node patient_web "Patient Portal" [icon: browser, sub: "Web / Mobile"]
+node referring_md "Referring MD" [icon: user, sub: "External Clinic"]
+
+group hospital_site "Hospital Site" [color: orange] {
+  node ct_scanner "CT/MRI Scanner" [icon: device, sub: "DICOM Modality"]
+  node pacs_ws "PACS Viewer" [icon: desktop, sub: "Radiology WS"]
+  node site_router "Site VPN GW" [icon: router, sub: "Direct Connect"]
+}
+
+group primary_region "AWS Primary (ap-northeast-1)" [color: blue] {
+  group edge_id "Edge & Identity" [border: dashed, color: gray] {
+    node route53 "Route 53" [icon: dns, sub: "Failover DNS"]
+    node cloudfront "CloudFront" [icon: cdn, sub: "Portal CDN"]
+    node waf "AWS WAF" [icon: firewall, sub: "Zero-Trust ACL"]
+    node cognito "Cognito SSO" [icon: auth, sub: "OIDC / MFA"]
+  }
+
+  group sec_comp "Security & Compliance" [border: dashed, color: red] {
+    node kms "AWS KMS" [icon: key, sub: "PHI CMK"]
+    node secrets "Secrets Mgr" [icon: vault, sub: "Credentials"]
+    node cloudwatch "CloudWatch" [icon: monitor, sub: "SIEM & Alarms"]
+    node cloudtrail "CloudTrail" [icon: audit, sub: "HIPAA Audit"]
+    node guardduty "GuardDuty" [icon: shield, sub: "Threat Detect"]
+    node sec_hub "Security Hub" [icon: shield, sub: "CSPM Posture"]
+  }
+
+  group vpc "Clinical Core VPC" [color: purple] {
+    node igw "Internet GW" [icon: router, sub: "IGW", mount: border]
+    node tgw "Transit GW" [icon: hub, sub: "Hospital TGW", mount: border]
+    node alb "Clinical ALB" [icon: lb, sub: "mTLS ALB"]
+    node vpce "VPC Endpoint" [icon: shield, sub: "S3/KMS Link"]
+
+    group az_a "Availability Zone A" [border: dashed] {
+      group app_a "App Subnet A" [color: teal] {
+        node eks_fhir_a "FHIR API A" [icon: container, sub: "EKS Clinical"]
+        node eks_dicom_a "DICOM Ingest A" [icon: container, sub: "EKS PACS"]
+      }
+
+      group data_a "Data Subnet A" [color: teal] {
+        node aurora_pri "EHR DB Writer" [icon: database, sub: "Aurora Global"]
+        node redis_pri "Session Cache A" [icon: cache, sub: "Redis Primary"]
+      }
+    }
+
+    group az_b like az_a "Availability Zone B" [border: dashed] {
+      group app_b "App Subnet B" [color: teal] {
+        node eks_fhir_b "FHIR API B" [icon: container, sub: "EKS Clinical"]
+        node eks_dicom_b "DICOM Ingest B" [icon: container, sub: "EKS PACS"]
+      }
+
+      group data_b "Data Subnet B" [color: teal] {
+        node aurora_sby "EHR DB Standby" [icon: database, sub: "Aurora AZ-B"]
+        node redis_rep "Session Cache B" [icon: cache, sub: "Redis Replica"]
+      }
+    }
+  }
+
+  group ai_pipeline "Medical Imaging AI Pipeline" [border: dashed, color: teal] {
+    node s3_dicom "DICOM Vault" [icon: storage, sub: "S3 Encrypted"]
+    node eventbridge "Study Events" [icon: event, sub: "EventBridge"]
+    node sqs_ai "AI Job Queue" [icon: queue, sub: "Amazon SQS"]
+    node step_fn "Diagnostic Flow" [icon: logic, sub: "Step Functions"]
+    node sagemaker "Tumor AI Model" [icon: ai, sub: "SageMaker GPU"]
+    node lambda_rpt "Report Writer" [icon: function, sub: "HL7/FHIR Fn"]
+    node dynamodb "Study Index" [icon: database, sub: "DynamoDB"]
+    node sns_crit "Critical Alert" [icon: mail, sub: "Radiology Alert"]
+  }
+}
+
+group dr_region "AWS DR Region (ap-northeast-3)" [border: dashed, color: orange] {
+  node s3_dr "S3 DR Vault" [icon: storage, sub: "CRR Replica"]
+  node aurora_dr "Aurora Global DR" [icon: database, sub: "Secondary DB"]
+  node backup_dr "DR Backup Vault" [icon: vault, sub: "Cross-Region"]
+}
+
+step "Ingest CT/MRI DICOM study from hospital" {
+  desc "Hospital imaging modalities transmit encrypted DICOM studies over Direct Connect and Transit Gateway into S3 via PrivateLink."
+  static s3_dicom ..> kms : "Encrypt PHI"
+  static aurora_pri ..> kms : "TDE Encrypt"
+  animate ct_scanner --> site_router : "DICOM C-STORE" [icon: file, desc: "CT scanner pushes a 512-slice chest study to the site gateway"]
+  animate pacs_ws --> site_router : "View Studies" [parallel: true, desc: "Radiologist PACS workstation polls recent imaging studies"]
+  animate site_router --> tgw : "DX / IPsec" [icon: shield, desc: "Dedicated Direct Connect link carries DICOM traffic privately"]
+  animate tgw --> alb : "Private Route" [desc: "Transit Gateway routes hospital traffic to the Clinical ALB"]
+  animate alb --> eks_dicom_a : "DICOM Upload" [desc: "Primary study slices stream to DICOM Ingest pod in AZ-A"]
+  animate alb --> eks_dicom_b : "DICOM Upload B" [parallel: true, desc: "Secondary upload channel balances to AZ-B pod"]
+  animate eks_dicom_a --> vpce : "Store DICOM" [desc: "AZ-A ingest validates DICOM headers and sends to VPC Endpoint"]
+  animate eks_dicom_b --> vpce : "Store DICOM B" [parallel: true, desc: "AZ-B ingest writes parallel study chunks through PrivateLink"]
+  animate vpce --> s3_dicom : "PrivateLink S3" [desc: "Encrypted DICOM objects land in the primary S3 vault"]
+}
+
+step "Run automated AI tumor detection and critical alert" {
+  desc "S3 arrival triggers an asynchronous Step Functions and SageMaker pipeline that attaches structured findings and pages radiology on critical results."
+  state sns_crit [badge: "CRITICAL", color: red]
+  animate s3_dicom --> eventbridge : "ObjectCreated" [desc: "S3 emits an EventBridge notification when a full study arrives"]
+  animate eventbridge --> sqs_ai : "Queue Study" [desc: "EventBridge buffers inference work in the AI Job Queue"]
+  animate sqs_ai --> step_fn : "Start Workflow" [desc: "Step Functions orchestrates pre-processing and GPU scoring"]
+  animate step_fn <-> sagemaker : "Run AI Infer" [icon: ai, desc: "SageMaker GPU endpoint segments nodules and scores malignancy"] {
+    code json "Inference Result" ```
+      {
+        "studyUid": "1.2.840.113619.2.55",
+        "finding": "PulmonaryNodule",
+        "confidence": 0.94,
+        "critical": true
+      }
+    ```
+  }
+  animate step_fn --> lambda_rpt : "Build Report" [desc: "Workflow passes structured findings to the HL7/FHIR writer"]
+  animate lambda_rpt --> dynamodb : "Save Findings" [desc: "Study metadata and AI bounding boxes index in DynamoDB"]
+  animate lambda_rpt --> aurora_pri : "Attach to EHR" [parallel: true, desc: "Structured diagnostic report commits to the patient EHR"]
+  animate lambda_rpt ..> sns_crit : "Critical Flag" [color: red, desc: "High-risk finding triggers an immediate radiology escalation"]
+  animate sns_crit ..> pacs_ws : "Urgent Alert" [icon: mail, color: red, desc: "Radiologist PACS workstation pops a critical-finding alert"]
+}
+
+step "Access FHIR records from external portals" {
+  desc "Patients and referring physicians authenticate via Cognito and query Active-Active FHIR APIs backed by Aurora and Redis."
+  static aurora_pri ..> aurora_sby : "Sync Replicate"
+  static redis_pri ..> redis_rep : "Cache Sync"
+  static eks_fhir_a ..> secrets : "Fetch Secret"
+  static eks_fhir_a ..> cloudwatch : "App Metrics"
+  animate patient_web ..> route53 : "DNS Lookup" [desc: "Patient browser resolves the failover portal endpoint"]
+  animate referring_md --> cognito : "SSO Login" [parallel: true, icon: key, desc: "Referring physician signs in with OIDC and MFA"]
+  animate patient_web --> cloudfront : "Portal HTTPS" [desc: "Patient requests visit summaries through CloudFront"]
+  animate referring_md --> cloudfront : "FHIR Viewer" [parallel: true, desc: "External clinician opens shared imaging report"]
+  animate cloudfront --> waf : "Inspect WAF" [desc: "Zero-trust WAF rules inspect every FHIR API call"]
+  animate waf --> igw : "Allowed TLS" [desc: "Clean HTTPS traffic enters the Clinical Core VPC"]
+  animate igw --> alb : "Public TLS" [desc: "Internet Gateway delivers traffic to the Clinical ALB"]
+  animate alb --> eks_fhir_a : "FHIR API" [desc: "ALB routes primary FHIR sessions to AZ-A pods"]
+  animate alb --> eks_fhir_b : "FHIR API B" [parallel: true, desc: "ALB balances concurrent FHIR requests to AZ-B pods"]
+  animate eks_fhir_a <-> aurora_pri : "EHR Read/Write" [desc: "FHIR API A reads and updates patient clinical records"]
+  animate eks_fhir_b <-> aurora_pri : "EHR Write B" [parallel: true, desc: "FHIR API B writes referral notes to Aurora Writer"]
+  animate eks_fhir_a <-> redis_pri : "Session Cache" [desc: "AZ-A pod validates session tokens in Redis Primary"]
+  animate eks_fhir_b <-> redis_rep : "Read Session" [parallel: true, desc: "AZ-B pod reads replicated tokens from Redis Replica"]
+}
+
+step "Continuous compliance audit and Cross-Region DR" {
+  desc "Security telemetry feeds GuardDuty and Security Hub while DICOM studies and Aurora data replicate asynchronously to Osaka DR."
+  static waf ..> cloudtrail : "Audit Events"
+  static cloudtrail ..> guardduty : "Threat Scan"
+  static guardduty ..> sec_hub : "Findings"
+  animate s3_dicom ..> s3_dr : "Cross-Reg CRR" [color: teal, desc: "S3 Cross-Region Replication copies DICOM vaults to Osaka"]
+  animate aurora_pri ..> aurora_dr : "Global Async" [parallel: true, color: teal, desc: "Aurora Global Database replicates EHR storage sub-second"]
+  animate aurora_dr ..> backup_dr : "DR Snapshot" [color: orange, desc: "Automated immutable snapshots archive in the DR Backup Vault"]
+  animate s3_dr ..> backup_dr : "Vault Copy" [parallel: true, color: orange, desc: "S3 DR copies lock into the cross-region compliance vault"]
+}

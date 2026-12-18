@@ -1,0 +1,341 @@
+title "Hop Rides — ride-hailing on Google Cloud"
+
+// Phones outside every zone
+node rider_app "Rider App" [icon: mobile, sub: "iOS / Android"]
+node driver_app "Driver App" [icon: mobile, sub: "iOS / Android"]
+
+group gcp "Google Cloud (asia-northeast1)" [icon: cloud, color: blue] {
+  group edge "Edge & identity" [icon: shield, color: teal] {
+    node cloud_lb "Cloud Load Balancing" [icon: lb, sub: "HTTPS LB + Cloud Armor"]
+    node api_gateway "API Gateway" [icon: gateway, sub: "Apigee X"]
+    node identity "Identity Platform" [icon: auth, sub: "Phone OTP, ID tokens"]
+  }
+  group gke "Core services (GKE Autopilot)" [icon: container, color: purple] {
+    node user_svc "User Service" [icon: container, sub: "Go · profiles"]
+    node pricing_svc "Pricing Service" [icon: container, sub: "Go · fares, surge"]
+    node trip_svc "Trip Service" [icon: container, sub: "Go · trip lifecycle"]
+    node matching_svc "Matching Service" [icon: container, sub: "Go · driver dispatch"]
+    node location_svc "Location Service" [icon: container, sub: "Go · gRPC ingest"]
+  }
+  group data "Operational data" [icon: database, color: green] {
+    node user_db "User DB" [icon: database, sub: "Cloud SQL PostgreSQL"]
+    node user_db_replica "User DB Replica" [icon: database, sub: "Cloud SQL read replica"]
+    node trip_db "Trip DB" [icon: database, sub: "Cloud Spanner"]
+    node location_cache "Location Cache" [icon: cache, sub: "Memorystore Redis (GEO)"]
+  }
+  group events "Async events (Pub/Sub)" [icon: queue, color: pink] {
+    node trip_topic "trip-events" [icon: queue, sub: "Pub/Sub topic"]
+    node location_topic "driver-locations" [icon: queue, sub: "Pub/Sub topic"]
+  }
+  group workers "Event workers (Cloud Run)" [icon: function, color: yellow] {
+    node payment_svc "Payment Service" [icon: function, sub: "Cloud Run"]
+    node notify_svc "Notification Service" [icon: function, sub: "Cloud Run"]
+  }
+  group analytics "Analytics" [icon: warehouse] {
+    node dataflow "Stream Pipeline" [icon: pipeline, sub: "Dataflow (Beam)"]
+    node bigquery "Data Warehouse" [icon: warehouse, sub: "BigQuery"]
+    node looker "Ops Dashboards" [icon: screen, sub: "Looker Studio"]
+  }
+  group ops "Operations" [icon: monitor, color: gray] {
+    node monitoring "Cloud Monitoring" [icon: monitor, sub: "Metrics, alerts"]
+    node logging "Cloud Logging" [icon: audit, sub: "Logs"]
+    node secret_manager "Secret Manager" [icon: vault, sub: "PSP API key"]
+  }
+}
+
+group external "External services" [icon: external, color: orange] {
+  node maps_api "Google Maps Platform" [icon: api, sub: "Routes API"]
+  node psp "Payment Provider" [icon: payment, sub: "Stripe"]
+  node fcm "Push Gateway" [icon: external, sub: "Firebase Cloud Messaging"]
+  node sms "SMS Gateway" [icon: chat, sub: "Twilio"]
+}
+
+// ---------- S1: Sign in and fare estimate ----------
+
+step "Rider signs in" {
+  desc "The rider app proves the phone number with a one-time code and gets an ID token that every later API call carries."
+  animate rider_app <-> identity : "Phone OTP sign-in" [icon: key, desc: "Identity Platform checks the SMS code and returns a one-hour ID token for rider rdr_5521"] {
+    code json "Response" ```
+      {
+        "localId": "rdr_5521",
+        "idToken": "<ID token, 1 h>",
+        "refreshToken": "<refresh token>"
+      }
+    ```
+  }
+}
+
+step "Load the rider profile" {
+  desc "On launch the app reads the profile through the load balancer and the API gateway, which checks the token before routing."
+  animate rider_app --> cloud_lb : "GET /v1/users/me" [desc: "The app sends the ID token as a bearer token over HTTPS"]
+  animate cloud_lb --> api_gateway : "Forward (WAF passed)" [desc: "Cloud Armor rules found nothing to block, so the request reaches Apigee"]
+  animate api_gateway <-> identity : "Verify ID token" [icon: key, desc: "The gateway checks signature, expiry and audience; a bad token stops here with 401"]
+  animate api_gateway --> user_svc : "GET /users/rdr_5521" [desc: "The verified user ID travels on in a header, so services never parse tokens"]
+  animate user_svc <-> user_db : "SELECT profile" [desc: "Name, rating and saved places come from the Cloud SQL primary"] {
+    code sql ```
+      SELECT name, rating, home_place, work_place
+      FROM riders
+      WHERE id = 'rdr_5521';
+    ```
+  }
+}
+
+step "Ask for a fare estimate" {
+  desc "The rider picks a destination; the estimate request takes the same path and is routed to the Pricing Service."
+  animate rider_app --> cloud_lb : "POST /v1/fares/estimate" [desc: "Pickup and drop-off coordinates go to the public API"] {
+    code http "Request" ```
+      POST /v1/fares/estimate
+      Authorization: Bearer <ID token>
+
+      { "pickup": [35.6581, 139.7017],
+        "dropoff": [35.6812, 139.7671] }
+    ```
+  }
+  animate cloud_lb --> api_gateway : "Forward (WAF passed)" [desc: "The load balancer terminates TLS and forwards the request to Apigee"]
+  animate api_gateway <-> identity : "Verify ID token" [icon: key, desc: "Every call is checked again; tokens are not trusted between requests"]
+  animate api_gateway --> pricing_svc : "POST /fares/estimate" [desc: "The gateway routes estimates to the Pricing Service"]
+}
+
+step "Price the route" {
+  desc "Pricing asks Maps for distance and time, and counts free drivers near the pickup to set the surge; the app then shows the quote."
+  state pricing_svc [badge: "x1.2 surge", color: orange]
+  state rider_app [badge: "¥1,840 quote", color: green]
+  animate pricing_svc <-> maps_api : "computeRoutes" [desc: "Routes API returns distance and duration with live traffic for the base fare"] {
+    code json "Response" ```
+      { "routes": [{
+          "distanceMeters": 8400,
+          "duration": "1380s" }] }
+    ```
+  }
+  animate pricing_svc <-> location_cache : "Count free drivers near pickup" [desc: "Only 3 free drivers within 2 km, so the surge multiplier goes up to 1.2"] {
+    code redis ```
+      GEOSEARCH drivers:free
+        FROMLONLAT 139.7017 35.6581
+        BYRADIUS 2 km COUNT 50
+    ```
+  }
+}
+
+// ---------- S2: Driver goes online ----------
+
+step "Driver signs in" {
+  desc "The driver app signs in the same way as the rider app and gets its own ID token."
+  animate driver_app <-> identity : "Phone OTP sign-in" [icon: key, desc: "Identity Platform returns an ID token whose claims mark drv_204 as a driver"]
+}
+
+step "Open the location stream" {
+  desc "The driver goes online and opens a long-lived gRPC stream; the gateway checks the token once and routes it to the Location Service."
+  state driver_app [badge: "ONLINE", color: green]
+  animate driver_app --> cloud_lb : "gRPC StreamLocations" [desc: "One HTTP/2 stream carries a GPS ping every 4 seconds"]
+  animate cloud_lb --> api_gateway : "Forward (WAF passed)" [desc: "The load balancer keeps the stream open to the gateway"]
+  animate api_gateway <-> identity : "Verify ID token" [icon: key, desc: "The token is checked when the stream opens"]
+  animate api_gateway --> location_svc : "Open /locations stream" [desc: "The gateway pins the stream to one Location Service pod"]
+}
+
+step "Store and publish each ping" {
+  desc "Each ping moves the driver in the Redis GEO index, which matching reads, and is published for analytics at the same time."
+  state location_cache [badge: "1,284 online"]
+  animate location_svc --> location_cache : "GEOADD drv_204" [desc: "The latest position replaces the old one, so matching always sees fresh locations"] {
+    code redis ```
+      GEOADD drivers:free 139.7021 35.6590 drv_204
+    ```
+  }
+  animate location_svc ..> location_topic : "LocationPing" [parallel: true, desc: "The same ping is published without waiting, for the analytics pipeline"] {
+    code json "Message" ```
+      { "driverId": "drv_204",
+        "lat": 35.6590, "lng": 139.7021,
+        "ts": "2026-11-21T08:14:05Z" }
+    ```
+  }
+}
+
+// ---------- S3: Ride request and matching ----------
+
+step "Request a ride" {
+  desc "The rider books with the quote from the estimate; the request reaches the Trip Service through the edge."
+  state rider_app [badge: "SEARCHING"]
+  animate rider_app --> cloud_lb : "POST /v1/trips" [desc: "The booking refers to quote q_7Hk2 so the shown price is kept"] {
+    code http "Request" ```
+      POST /v1/trips
+      Idempotency-Key: 4c1e-77d0
+
+      { "quoteId": "q_7Hk2", "payment": "card_default" }
+    ```
+  }
+  animate cloud_lb --> api_gateway : "Forward (WAF passed)" [desc: "Cloud Armor rate limits protect the booking endpoint"]
+  animate api_gateway <-> identity : "Verify ID token" [icon: key, desc: "The gateway confirms the caller is rider rdr_5521"]
+  animate api_gateway --> trip_svc : "POST /trips" [desc: "The Trip Service owns the trip from here on"]
+}
+
+step "Lock the fare and pick a driver" {
+  desc "The Trip Service locks the quoted fare, then asks Matching for the free driver with the shortest real ETA."
+  state matching_svc [badge: "drv_204 · 4 min", color: green]
+  animate trip_svc <-> pricing_svc : "Lock quote q_7Hk2" [desc: "The quote is frozen for this trip, so a surge change now does not change the price"]
+  animate trip_svc --> matching_svc : "FindDriver trp_3105" [desc: "Trip trp_3105 needs a driver near the pickup"]
+  animate matching_svc <-> location_cache : "GEOSEARCH within 3 km" [desc: "Six free drivers are within 3 km of the pickup"] {
+    code redis ```
+      GEOSEARCH drivers:free
+        FROMLONLAT 139.7017 35.6581
+        BYRADIUS 3 km ASC COUNT 6
+    ```
+  }
+  animate matching_svc <-> maps_api : "ETA matrix, 6 drivers" [desc: "Straight-line distance misleads in a city, so road ETAs decide; drv_204 wins at 4 min"]
+}
+
+step "Save the offer and publish it" {
+  desc "The offer is stored before anyone is told, then announced as an event so other services react on their own."
+  state trip_db [badge: "OFFERED"]
+  animate trip_svc --> trip_db : "INSERT trip (OFFERED)" [desc: "Spanner keeps the trip state strongly consistent across zones"] {
+    code sql ```
+      INSERT INTO trips (id, rider_id, driver_id,
+                         quote_id, status)
+      VALUES ('trp_3105', 'rdr_5521', 'drv_204',
+              'q_7Hk2', 'OFFERED');
+    ```
+  }
+  animate trip_svc ..> trip_topic : "TripOffered" [desc: "One event serves notifications and analytics; the Trip Service does not call them"] {
+    code json "Event" ```
+      { "type": "TripOffered", "tripId": "trp_3105",
+        "driverId": "drv_204", "expiresIn": 15 }
+    ```
+  }
+}
+
+step "Push the offer to the driver" {
+  desc "The Notification Service picks up the event, looks up the driver's device token on the read replica, and pushes the offer."
+  state driver_app [badge: "OFFER 15 s", color: orange]
+  static user_db ..> user_db_replica : "Async replication"
+  animate trip_topic ..> notify_svc : "TripOffered" [desc: "A push subscription delivers the event to Cloud Run and retries on failure"]
+  animate notify_svc <-> user_db_replica : "SELECT device token" [desc: "Reads go to the replica so notification bursts never load the primary"] {
+    code sql ```
+      SELECT fcm_token FROM devices
+      WHERE user_id = 'drv_204';
+    ```
+  }
+  animate notify_svc --> fcm : "Send push" [desc: "FCM delivers to Android directly and to iOS through APNs"]
+  animate fcm ..> driver_app : "New trip offer" [desc: "The driver has 15 seconds to accept before the next driver is offered"]
+}
+
+// ---------- S4: Driver accepts; rider notified ----------
+
+step "Driver accepts the offer" {
+  desc "The driver taps Accept; the trip moves to ACCEPTED and the change is published."
+  state trip_db [badge: "ACCEPTED", color: green]
+  animate driver_app --> cloud_lb : "POST /v1/trips/trp_3105/accept" [desc: "The driver answers within the 15-second window"]
+  animate cloud_lb --> api_gateway : "Forward (WAF passed)" [desc: "The request is forwarded to the gateway"]
+  animate api_gateway --> trip_svc : "POST /trips/trp_3105/accept" [desc: "The gateway checks the token with signing keys it has cached, then routes the accept"]
+  animate trip_svc --> trip_db : "UPDATE status = ACCEPTED" [desc: "The update only applies while the trip is still OFFERED, so a late accept fails"] {
+    code sql ```
+      UPDATE trips SET status = 'ACCEPTED'
+      WHERE id = 'trp_3105' AND status = 'OFFERED';
+    ```
+  }
+  animate trip_svc ..> trip_topic : "TripAccepted" [desc: "The rider is told through the event, not by the Trip Service"]
+}
+
+step "Push the news to the rider" {
+  desc "The same notification path now targets the rider's phone."
+  static user_db ..> user_db_replica : "Async replication"
+  animate trip_topic ..> notify_svc : "TripAccepted" [desc: "The subscription delivers the event to the Notification Service"]
+  animate notify_svc <-> user_db_replica : "Device token of rdr_5521" [desc: "The rider's FCM token is read from the replica"]
+  animate notify_svc --> fcm : "Send push" [desc: "The message carries driver name, car and ETA"] {
+    code json "FCM message" ```
+      { "token": "<rider device token>",
+        "notification": {
+          "title": "Kenji is on the way",
+          "body": "White Prius, 4 min" } }
+    ```
+  }
+  animate fcm ..> rider_app : "Driver on the way" [desc: "The rider sees the driver and the car on the map"]
+}
+
+step "Send an SMS as well" {
+  desc "Push can be delayed or muted, so the rider also gets a short SMS."
+  state rider_app [badge: "MATCHED", color: green]
+  animate notify_svc --> sms : "Send SMS" [desc: "Twilio sends the text to the rider's phone number"]
+  animate sms ..> rider_app : "SMS: driver arriving in 4 min" [desc: "The text arrives even when app notifications are off"]
+}
+
+// ---------- S5: Trip completes; card is charged ----------
+
+step "Driver ends the trip" {
+  desc "At drop-off the driver ends the trip; the final fare is stored and TripCompleted is published."
+  state trip_db [badge: "COMPLETED"]
+  animate driver_app --> cloud_lb : "POST /v1/trips/trp_3105/complete" [desc: "The driver app reports the drop-off point and time"]
+  animate cloud_lb --> api_gateway : "Forward (WAF passed)" [desc: "The request is forwarded to the gateway"]
+  animate api_gateway --> trip_svc : "POST /trips/trp_3105/complete" [desc: "The gateway routes the call to the Trip Service"]
+  animate trip_svc --> trip_db : "UPDATE status = COMPLETED" [desc: "The locked fare of ¥1,840 becomes the final fare"]
+  animate trip_svc ..> trip_topic : "TripCompleted" [desc: "Payment and analytics both react to this one event"] {
+    code json "Event" ```
+      { "type": "TripCompleted", "tripId": "trp_3105",
+        "riderId": "rdr_5521", "fare": 1840,
+        "currency": "JPY" }
+    ```
+  }
+}
+
+step "Charge the card" {
+  desc "The Payment Service takes the event, reads its PSP key, charges the card once and records the payment."
+  state trip_db [badge: "PAID", color: green]
+  animate trip_topic ..> payment_svc : "TripCompleted" [desc: "A push subscription delivers the event; redelivery is safe because the charge is idempotent"]
+  animate payment_svc <.> secret_manager : "Access PSP API key" [icon: key, desc: "The key is read at start-up and cached, never stored in the image"]
+  animate payment_svc <-> psp : "Charge ¥1,840" [icon: payment, desc: "The trip ID is the idempotency key, so a retried event cannot charge twice"] {
+    code json "Response" ```
+      { "id": "pi_3Qx9", "amount": 1840,
+        "currency": "jpy", "status": "succeeded" }
+    ```
+  }
+  animate payment_svc --> trip_db : "INSERT payment" [desc: "The payment is recorded next to the trip"] {
+    code sql ```
+      INSERT INTO payments (id, trip_id, amount, psp_ref)
+      VALUES ('pay_88f1', 'trp_3105', 1840, 'pi_3Qx9');
+    ```
+  }
+}
+
+step "Send the receipt" {
+  desc "PaymentCaptured goes back to Pub/Sub, and the Notification Service sends the rider a receipt."
+  state rider_app [badge: "PAID ¥1,840", color: green]
+  animate payment_svc ..> trip_topic : "PaymentCaptured" [desc: "The payment result is published as its own event"]
+  animate trip_topic ..> notify_svc : "PaymentCaptured" [desc: "The Notification Service turns the event into a receipt"]
+  animate notify_svc --> fcm : "Send receipt push" [desc: "The push links to the receipt in the app"]
+  animate fcm ..> rider_app : "Receipt ¥1,840" [desc: "The rider sees the charge and can rate the driver"]
+}
+
+// ---------- S6: Analytics and telemetry ----------
+
+step "Stream events into BigQuery" {
+  desc "A Dataflow job reads both topics and writes rows into BigQuery within seconds."
+  animate trip_topic ..> dataflow : "trip-events subscription" [desc: "Every trip event is also read by the pipeline"]
+  animate location_topic ..> dataflow : "driver-locations subscription" [parallel: true, desc: "GPS pings are reduced to one row per driver per minute"]
+  animate dataflow ..> bigquery : "Streaming insert" [desc: "Rows land in partitioned tables for the dashboards"] {
+    code json "Row" ```
+      { "trip_id": "trp_3105", "event": "TripCompleted",
+        "fare": 1840, "zone": "shibuya",
+        "ts": "2026-11-21T08:41:12Z" }
+    ```
+  }
+}
+
+step "Read the dashboards" {
+  desc "Operations watches demand and supply per zone on Looker Studio dashboards that query BigQuery."
+  animate looker <-> bigquery : "Trips per hour by zone" [desc: "The dashboard query scans only today's partition"] {
+    code sql ```
+      SELECT zone, TIMESTAMP_TRUNC(ts, HOUR) AS hour,
+             COUNT(*) AS trips
+      FROM rides.trip_events
+      WHERE DATE(ts) = CURRENT_DATE()
+        AND event = 'TripCompleted'
+      GROUP BY zone, hour;
+    ```
+  }
+}
+
+step "Ship logs and metrics" {
+  desc "Every runtime sends logs to Cloud Logging, and GKE sends metrics and traces to Cloud Monitoring, which alerts on latency."
+  state monitoring [badge: "p95 180 ms", color: green]
+  static edge ..> logging : "Access logs"
+  static gke ..> logging : "Container logs"
+  static workers ..> logging : "Service logs"
+  static gke ..> monitoring : "Metrics & traces"
+}

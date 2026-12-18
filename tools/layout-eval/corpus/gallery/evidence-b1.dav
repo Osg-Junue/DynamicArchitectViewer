@@ -1,0 +1,23 @@
+group vpc "Payment VPC" {
+  group app_sub "Private App Subnet" {
+    node engine "Payment Engine"
+    node risk "Risk Orchestrator"
+  }
+  group data_sub "Isolated Data Subnet" {
+    node db "Aurora Primary" [icon: database]
+    node replica "Aurora Replica" [icon: database]
+  }
+  node vgw "Virtual Private GW" [icon: router, mount: border]
+}
+group dc "Corporate Data Center" {
+  node cgw "Customer GW" [icon: router]
+  node core "Core Banking"
+}
+step "Settle" {
+  animate engine --> risk : "Score"
+  animate risk --> db : "Write"
+  static db ..> replica : "Replicate"
+  animate engine --> vgw : "Private Route"
+  animate vgw --> cgw : "Direct Connect"
+  animate cgw --> core : "Post Ledger"
+}

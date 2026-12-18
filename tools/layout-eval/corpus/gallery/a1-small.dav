@@ -1,0 +1,33 @@
+title "Smart Factory IoT Telemetry Pipeline"
+
+node sensors "Factory IoT Sensors" [icon: device]
+node ops_engineer "Ops Engineer" [icon: users]
+
+group aws_cloud "AWS Cloud" [color: gray] {
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    node iot_core "AWS IoT Core" [icon: wifi, sub: "MQTT Broker"]
+    node kinesis "Kinesis Data Streams" [icon: stream]
+    node lambda_proc "AWS Lambda" [icon: function, sub: "Telemetry Processor"]
+    node dynamodb "DynamoDB" [icon: database, sub: "Device State"]
+    node s3_archive "S3 Bucket" [icon: storage, sub: "Raw Telemetry"]
+    node sns_alert "SNS Topic" [icon: mail, sub: "Anomaly Alerts"]
+    node cloudwatch "CloudWatch" [icon: monitor, sub: "Metrics & Logs"]
+  }
+}
+
+step "Real-time telemetry ingestion and storage" {
+  desc "Factory IoT sensors stream MQTT data via IoT Core and Kinesis to Lambda, which updates DynamoDB state and archives raw telemetry to S3."
+  animate sensors --> iot_core : "MQTT / TLS" [desc: "Device telemetry publish"]
+  animate iot_core --> kinesis : "IoT Rule" [desc: "Route telemetry into stream"]
+  animate kinesis --> lambda_proc : "Batch Poll" [desc: "Event source batch trigger"]
+  animate lambda_proc --> dynamodb : "Update State" [desc: "Hot device state upsert"]
+  animate lambda_proc --> s3_archive : "Archive JSON" [parallel: true, desc: "Raw telemetry archive"]
+  static lambda_proc ..> cloudwatch : "Logs & Metrics" [color: gray]
+  static iot_core ..> cloudwatch : "Broker Metrics" [color: gray]
+}
+
+step "Anomaly threshold notification" {
+  desc "When telemetry exceeds a threshold, Lambda publishes an anomaly alert to SNS for the operations engineer."
+  animate lambda_proc --> sns_alert : "Threshold Alert" [color: orange, desc: "Publish anomaly event"]
+  animate sns_alert --> ops_engineer : "Notify" [color: orange, desc: "Alert operations engineer"]
+}

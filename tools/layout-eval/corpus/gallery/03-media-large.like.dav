@@ -1,0 +1,134 @@
+title "Global Multi-Region OTT, SSAI & Personalization"
+
+node studio "Broadcast Studio" [icon: server, sub: "SRT Contribution"]
+node viewers "Global Viewers" [icon: users, sub: "Web / TV / Mobile"]
+node ad_server "External Ad Server" [icon: external, sub: "VAST Decisioning"]
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  group global_edge "Global Edge" [color: purple, border: dashed] {
+    node route53 "Route 53" [icon: dns, sub: "Latency Routing"]
+    node shield "Shield Advanced" [icon: shield, sub: "DDoS Protection"]
+    node waf "AWS WAF" [icon: firewall, sub: "Edge Rules"]
+    node cloudfront "CloudFront CDN" [icon: cdn, sub: "Global POPs"]
+  }
+
+  group primary_region "Primary Region (ap-northeast-1)" [color: teal, border: dashed] {
+    group media_svc "Media & DRM Services" [color: orange, border: dashed] {
+      node mediaconnect "MediaConnect" [icon: stream, sub: "SRT Ingest"]
+      node medialive "MediaLive" [icon: stream, sub: "ABR Transcoder"]
+      node mediapackage "MediaPackage" [icon: logic, sub: "JIT Packager"]
+      node kms "AWS KMS DRM" [icon: key, sub: "SPEKE Key Mgmt"]
+      node mediatailor "MediaTailor SSAI" [icon: logic, sub: "Ad Insertion"]
+      node origin_s3 "Media Origin S3" [icon: storage, sub: "VOD / Live Origin"]
+    }
+
+    group app_vpc "OTT Core VPC" [color: purple] {
+      node igw "Internet GW" [icon: router, sub: "VPC IGW", mount: border]
+      node vpce "VPC Endpoint" [icon: router, sub: "PrivateLink", mount: border]
+      node alb "Application LB" [icon: lb, sub: "Ingress ALB"]
+
+      group az_a "AZ-a" [color: teal, border: dashed] {
+        node eks_play_a "EKS Playback A" [icon: container, sub: "Playback API"]
+        node eks_drm_a "EKS DRM Auth A" [icon: auth, sub: "Entitlement"]
+        node redis_pri "Redis Primary" [icon: cache, sub: "ElastiCache"]
+        node aurora_w "Aurora Writer" [icon: database, sub: "Aurora Global"]
+      }
+
+      group az_b like az_a "AZ-b" [color: teal, border: dashed] {
+        node eks_play_b "EKS Playback B" [icon: container, sub: "Playback API"]
+        node eks_drm_b "EKS DRM Auth B" [icon: auth, sub: "Entitlement"]
+        node redis_rep "Redis Replica" [icon: cache, sub: "ElastiCache"]
+        node aurora_r "Aurora Reader" [icon: database, sub: "Aurora Global"]
+      }
+    }
+
+    group data_ml "Data & ML Personalization" [color: blue, border: dashed] {
+      node msk "Amazon MSK" [icon: stream, sub: "Managed Kafka"]
+      node flink "Managed Flink" [icon: logic, sub: "Stream Aggregator"]
+      node opensearch "OpenSearch" [icon: search, sub: "Catalog Search"]
+      node personalize "Personalize" [icon: ai, sub: "Recommendations"]
+      node lake_s3 "Analytics Lake S3" [icon: storage, sub: "Data Lake"]
+    }
+
+    group sec_ops "Identity & Observability" [color: gray, border: dashed] {
+      node cognito "Cognito" [icon: auth, sub: "OIDC Identity"]
+      node secrets "Secrets Manager" [icon: vault, sub: "DB & DRM Secrets"]
+      node cloudwatch "CloudWatch" [icon: monitor, sub: "Metrics & Alarms"]
+      node cloudtrail "CloudTrail" [icon: audit, sub: "Audit Logs"]
+    }
+  }
+
+  group dr_region "DR Region (us-west-2)" [color: teal, border: dashed] {
+    node dr_mediapkg "MediaPackage DR" [icon: logic, sub: "Standby Origin"]
+    node dr_s3 "Replicated S3" [icon: storage, sub: "CRR Backup"]
+    node dr_aurora "Aurora Global DR" [icon: database, sub: "Secondary Cluster"]
+  }
+}
+
+step "Live contribution, DRM packaging, and SSAI ad stitch" {
+  desc "Broadcast feeds enter via MediaConnect, get encrypted with KMS keys, and stitch personalized ads via MediaTailor."
+  animate studio --> mediaconnect : "SRT" [icon: stream, desc: "Reliable encrypted broadcast contribution stream"]
+  animate mediaconnect --> medialive : "Ingest Feed" [desc: "Feeds redundant live encoding pipelines"]
+  animate medialive --> mediapackage : "ABR Outputs" [desc: "Packages HLS and DASH manifests on the fly"]
+  animate mediapackage <-> kms : "DRM" [icon: key, desc: "Fetches SPEKE content encryption keys"]
+  animate mediapackage --> origin_s3 : "Archive" [parallel: true, desc: "Stores packaged VOD assets in origin bucket"]
+  animate mediapackage --> mediatailor : "Base Manifest" [desc: "Supplies clean manifest with SCTE-35 ad markers"]
+  animate mediatailor <-> ad_server : "VAST Ads" [desc: "Requests targeted ad creative URLs per viewer"]
+}
+
+step "Global viewer entry and personalized playback" {
+  desc "Viewers authenticate with Cognito, pass Shield and WAF, and stream SSAI video and API data through CloudFront."
+  animate viewers --> route53 : "DNS Lookup" [desc: "Directs viewer to lowest-latency CloudFront edge"]
+  animate viewers <-> cognito : "OIDC Auth" [icon: key, parallel: true, desc: "Issues signed ID and access tokens"]
+  animate viewers --> shield : "HTTPS" [desc: "Absorbs L3/L4 DDoS traffic at the AWS edge"]
+  animate shield --> waf : "Inspect L7" [desc: "Filters bots and credential-stuffing requests"]
+  animate waf --> cloudfront : "Edge Cache" [desc: "Terminates TLS and serves cached manifests"]
+  animate cloudfront --> mediatailor : "SSAI" [desc: "Fetches personalized ad-stitched stream manifest"]
+  animate cloudfront --> origin_s3 : "VOD Assets" [parallel: true, desc: "Serves static VOD segments and thumbnails"]
+  animate cloudfront --> igw : "API" [desc: "Proxies playback session and catalog API calls"]
+  animate igw --> alb : "Ingress" [desc: "Distributes API traffic across availability zones"]
+}
+
+step "Multi-AZ playback entitlement and session state" {
+  desc "EKS playback and DRM pods verify licenses privately via VPC Endpoint while syncing Redis and Aurora across AZs."
+  animate alb --> eks_play_a : "Session API A" [desc: "Handles playback start in AZ-a"]
+  animate alb --> eks_play_b : "Session API B" [parallel: true, desc: "Serves read-heavy catalog queries in AZ-b"]
+  animate eks_play_a --> eks_drm_a : "Check License" [desc: "Validates viewer subscription and geo-rights"]
+  animate eks_play_b --> eks_drm_b : "Check License" [parallel: true, desc: "Validates entitlement locally in AZ-b"]
+  animate eks_drm_a --> vpce : "Private Call" [desc: "Routes KMS and Secrets calls without internet"]
+  animate vpce <-> kms : "Sign License" [icon: key, desc: "Signs Widevine/FairPlay license response"]
+  animate vpce <-> secrets : "Fetch Cert" [parallel: true, desc: "Retrieves DRM signing certificates"]
+  animate eks_play_a <-> redis_pri : "Session Cache" [desc: "Reads and updates concurrent stream limits"]
+  animate eks_play_b <-> redis_rep : "Read Cache" [parallel: true, desc: "Reads low-latency session state in AZ-b"]
+  animate eks_play_a --> aurora_w : "Write Bookmark" [desc: "Persists resume position and watch history"] {
+    code json "Playback Session" ```
+      { "userId": "u_772", "titleId": "ep_12", "posSec": 1840 }
+    ```
+  }
+  static redis_pri ..> redis_rep : "Cache Sync"
+  static eks_play_b ..> aurora_r : "Read Catalog"
+  static aurora_w ..> aurora_r : "AZ Replication"
+}
+
+step "Real-time telemetry, search, and ML recommendations" {
+  desc "Playback events stream through MSK and Flink into the data lake and Personalize for live home-screen ranking."
+  animate eks_play_a --> msk : "Watch Event" [icon: event, desc: "Publishes play, pause, and completion events"]
+  animate eks_play_b --> msk : "Watch Event" [parallel: true, desc: "Streams telemetry from AZ-b pods"]
+  animate msk --> flink : "Consume" [desc: "Computes rolling trending scores and session windows"]
+  animate flink --> lake_s3 : "Store Events" [desc: "Archives partitioned Parquet data for BI"]
+  animate flink --> personalize : "PutEvents" [parallel: true, desc: "Updates real-time user interaction embeddings"]
+  animate eks_play_a <-> personalize : "GetRecs" [desc: "Fetches ranked next-to-watch titles"]
+  animate eks_play_a <-> opensearch : "Search" [parallel: true, desc: "Executes full-text catalog search"]
+  static aurora_w ..> opensearch : "Index Sync"
+}
+
+step "Cross-region DR replication and audit" {
+  desc "Critical media assets, live feeds, and Aurora Global Database replicate continuously to us-west-2 while audit trails log key usage."
+  state dr_s3 [badge: "STANDBY", color: teal]
+  state dr_aurora [badge: "RPO < 1s", color: teal]
+  static origin_s3 ..> dr_s3 : "S3 CRR"
+  static aurora_w ..> dr_aurora : "Global DB"
+  static medialive ..> dr_mediapkg : "Backup Feed"
+  static eks_play_a ..> cloudwatch : "App Telemetry"
+  static kms ..> cloudtrail : "Key Audit"
+}

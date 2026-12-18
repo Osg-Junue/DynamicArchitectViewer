@@ -1,0 +1,79 @@
+title "04 イベント駆動: バスに集中する構成"
+
+// More than ten edges meet one node (broker), which also has a loop.
+
+group producers "発行側" [color: teal] {
+  node p_order "注文API" [icon: api, sub: "REST"]
+  node p_pay "決済API" [icon: payment, sub: "REST"]
+  node p_user "会員API" [icon: user, sub: "REST"]
+  node p_stock "在庫バッチ" [icon: schedule, sub: "毎時"]
+  node p_click "行動ログ" [icon: browser, sub: "SDK"]
+}
+
+group bus "イベント基盤" [color: purple] {
+  node broker "ブローカー" [icon: queue, sub: "Kafka"]
+  node schema "スキーマ管理" [icon: file, sub: "Schema Registry"]
+  node dlq "DLQ" [icon: queue, sub: "失敗イベント"]
+  node replay "再送ツール" [icon: terminal, sub: "CLI"]
+}
+
+group consumers "購読側" [color: blue] {
+  node c_ship "出荷" [icon: container, sub: "Worker"]
+  node c_mail "メール" [icon: mail, sub: "Worker"]
+  node c_point "ポイント" [icon: container, sub: "Worker"]
+  node c_fraud "不正検知" [icon: ai, sub: "Flink"]
+  node c_search "検索更新" [icon: search, sub: "Indexer"]
+  node c_dwh "分析連携" [icon: logic, sub: "Connector"]
+}
+
+group stores "データストア" [color: green] {
+  node s_ship "出荷DB" [icon: database, sub: "PostgreSQL"]
+  node s_point "ポイントDB" [icon: database, sub: "DynamoDB"]
+  node s_index "検索インデックス" [icon: search, sub: "OpenSearch"]
+  node s_dwh "DWH" [icon: database, sub: "Snowflake"]
+}
+
+group ops "運用" [color: orange] {
+  node o_lag "ラグ監視" [icon: monitor, sub: "Burrow"]
+  node o_alert "アラート" [icon: chat, sub: "PagerDuty"]
+  node o_oncall "当番" [icon: user, sub: "SRE"]
+}
+
+step "イベント発行とスキーマ管理" {
+  static p_order ..> schema : "スキーマ登録"
+  static p_pay ..> schema : "スキーマ登録"
+  static broker <.> schema : "互換性検査"
+  static broker --> broker : "コンパクション"
+  animate p_order --> broker : "OrderCreated"
+  animate p_pay --> broker : "PaymentCaptured" [parallel: true]
+  animate p_user --> broker : "UserRegistered" [parallel: true]
+  animate p_stock --> broker : "StockChanged" [parallel: true]
+  animate p_click --> broker : "PageViewed" [parallel: true]
+}
+
+step "コンシューマー配信とストア更新" {
+  animate broker --> c_ship : "orders"
+  animate broker --> c_mail : "orders, users" [parallel: true]
+  animate broker --> c_point : "payments" [parallel: true]
+  animate broker --> c_fraud : "payments" [parallel: true]
+  animate broker --> c_search : "stock" [parallel: true]
+  animate broker --> c_dwh : "全トピック" [parallel: true]
+  animate c_ship --> s_ship : "SQL"
+  animate c_point --> s_point : "PutItem" [parallel: true]
+  animate c_search --> s_index : "Bulk" [parallel: true]
+  animate c_dwh --> s_dwh : "Snowpipe" [parallel: true]
+  animate c_fraud --> broker : "FraudDetected"
+}
+
+step "失敗イベントの退避・監視と再送" {
+  static broker --> o_lag : "オフセット"
+  static o_lag --> o_alert : "遅延"
+  animate c_ship --> dlq : "失敗"
+  animate c_mail --> dlq : "失敗" [parallel: true]
+  animate c_point --> dlq : "失敗" [parallel: true]
+  animate dlq --> o_alert : "滞留"
+  animate o_alert --> o_oncall : "呼び出し"
+  animate o_oncall --> replay : "実行"
+  animate dlq --> replay : "取り出し"
+  animate replay --> broker : "再投入"
+}

@@ -1,0 +1,169 @@
+title "Ride-Hailing Platform on AWS"
+
+group clients "Clients" {
+  node riderApp "Rider app" [icon: mobile, color: gray]
+  node driverApp "Driver app" [icon: mobile, color: gray]
+  node opsConsole "Ops console" [icon: desktop, color: gray]
+}
+
+group aws "AWS" [icon: cloud] {
+  group global "Global edge" {
+    node r53 "Route 53" [icon: dns]
+    node cf "CloudFront" [icon: cdn]
+    node waf "AWS WAF" [icon: firewall]
+    node cognito "Cognito" [icon: auth, sub: "user pools"]
+  }
+
+  group use1 "Region us-east-1 (primary)" [icon: region] {
+    group vpc "VPC 10.0.0.0/16" [icon: network] {
+      group pub "Public subnets" {
+        node alb "Application" [icon: lb, sub: "Load Balancer"]
+        node wsgw "WebSocket" [icon: gateway, sub: "gateway"]
+        node nat "NAT gateway" [icon: nat]
+      }
+
+      group eks "Private app subnets: EKS cluster" {
+        group riderDom "Rider domain" {
+          node riderApi "Rider API" [icon: api]
+          node tripSvc "Trip service" [icon: server]
+          node pricing "Pricing service" [icon: logic]
+        }
+        group driverDom "Driver domain" {
+          node driverApi "Driver API" [icon: api]
+          node locIngest "Location ingest" [icon: stream]
+          node dispatch "Dispatch / matching" [icon: workflow]
+        }
+        group payDom "Payments domain" {
+          node paySvc "Payment service" [icon: payment]
+          node payout "Payout service" [icon: payment]
+        }
+        group platDom "Platform" {
+          node notify "Notification service" [icon: alert]
+          node eta "ETA service" [icon: logic]
+          node fraud "Fraud scoring" [icon: shield]
+          node admin "Admin service" [icon: server]
+        }
+      }
+
+      group dataSub "Private data subnets" {
+        node tripDb "Aurora PostgreSQL" [icon: database, sub: "trips", color: blue]
+        node payDb "Aurora PostgreSQL" [icon: database, sub: "payments", color: blue]
+        node geo "ElastiCache Redis" [icon: cache, sub: "geo index", color: blue]
+        node msk "MSK Kafka" [icon: queue, sub: "trip events", color: blue]
+      }
+    }
+
+    group regional "Regional managed services" {
+      node driverState "DynamoDB" [icon: nosql, sub: "driver state", color: blue]
+      node firehose "Kinesis Firehose" [icon: stream, color: blue]
+      node lake "S3 data lake" [icon: storage, color: blue]
+      node payoutQ "SQS payout queue" [icon: queue, color: blue]
+      node secrets "Secrets Manager" [icon: vault]
+      node cw "CloudWatch" [icon: monitor]
+    }
+
+    group analytics "Analytics" {
+      node glue "Glue crawler / ETL" [icon: pipeline]
+      node athena "Athena" [icon: search]
+      node qs "QuickSight" [icon: sheet]
+    }
+  }
+
+  group usw2 "Region us-west-2 (DR)" [icon: region] {
+    node tripReplica "Aurora replica" [icon: database, sub: "trips", color: blue]
+    node lakeReplica "S3 replica" [icon: storage, color: blue]
+  }
+}
+
+group ext "Third-party services" {
+  node maps "Google Maps" [icon: external, sub: "Routes API", color: orange]
+  node stripe "Stripe" [icon: payment, color: orange]
+  node twilio "Twilio SMS" [icon: chat, color: orange]
+  node push "APNs / FCM" [icon: alert, color: orange]
+}
+
+step "Resolve DNS and sign in" {
+  desc "Rider and driver apps resolve the API names through Route 53 and sign in with Cognito user pools."
+  animate riderApp --> r53 : "DNS" [desc: "The rider app resolves the API host name"]
+  animate driverApp --> r53 : "DNS" [desc: "The driver app resolves the API host name", parallel: true]
+  animate riderApp --> cognito : "sign in" [desc: "The rider gets tokens from the Cognito user pool"]
+  animate driverApp --> cognito : "sign in" [desc: "The driver gets tokens from the Cognito user pool", parallel: true]
+}
+
+step "Request a ride" {
+  desc "The ride request enters through CloudFront, WAF and the load balancer; the Rider API checks the JWT and hands the request to the trip service."
+  animate riderApp --> cf : "HTTPS" [desc: "The rider app calls the API through CloudFront"]
+  animate cf --> waf [desc: "CloudFront passes the request through AWS WAF"]
+  animate waf --> alb [desc: "Allowed requests reach the Application Load Balancer"]
+  animate alb --> riderApi : "/rider" [desc: "The load balancer routes /rider to the Rider API"]
+  animate riderApi --> cognito : "verify JWT" [desc: "The rider's token is verified against Cognito"]
+  animate riderApi --> tripSvc : "request ride" [desc: "The Rider API asks the trip service for a ride"]
+}
+
+step "Quote, check and record the trip" {
+  desc "The trip service gets a price and an ETA, checks fraud risk, stores the trip and publishes trip events to MSK."
+  animate tripSvc --> pricing : "quote" [desc: "The trip service asks for a price"]
+  animate pricing --> eta : "ETA + distance" [desc: "Pricing depends on the expected time and distance"]
+  animate eta --> maps : "routes" [desc: "The ETA service gets routes from Google Maps"]
+  animate tripSvc --> fraud : "risk check" [desc: "The request is scored for fraud"]
+  animate tripSvc --> tripDb : "read / write trip" [desc: "The trip is stored in Aurora"]
+  animate tripSvc --> msk : "TripRequested, TripCompleted" [desc: "Trip events go to the MSK topic"]
+}
+
+step "Track driver locations" {
+  desc "Drivers stream their location over WebSocket; location ingest keeps the geo index current and sends raw pings to Firehose, and the Driver API keeps the driver's online state."
+  animate driverApp --> wsgw : "WSS location every 4s" [desc: "The driver app streams its position"]
+  animate wsgw --> locIngest [desc: "The WebSocket gateway forwards each ping to location ingest"]
+  animate locIngest --> geo : "GEOADD" [desc: "The driver's position is written to the Redis geo index"]
+  animate locIngest --> firehose : "raw pings" [desc: "Every raw ping is also sent to Kinesis Firehose", parallel: true]
+  animate alb --> driverApi : "/driver" [desc: "The load balancer routes /driver to the Driver API"]
+  animate driverApi --> driverState : "online / offline" [desc: "The driver's online state is kept in DynamoDB"]
+}
+
+step "Match a driver" {
+  desc "Dispatch consumes TripRequested, finds nearby available drivers, offers the ride and publishes DriverAssigned."
+  animate msk --> dispatch : "TripRequested" [desc: "Dispatch reacts to a new trip"]
+  animate dispatch --> geo : "GEOSEARCH nearby" [desc: "Drivers near the pickup are found in the geo index"]
+  animate dispatch --> driverState : "availability" [desc: "Only available drivers are kept"]
+  animate dispatch --> notify : "offer ride" [desc: "The chosen driver is offered the ride"]
+  animate notify --> push : "push" [desc: "The offer is sent as a push notification"]
+  animate notify --> twilio : "SMS fallback" [desc: "SMS is used when push does not reach the driver"]
+  animate dispatch --> msk : "DriverAssigned" [desc: "The assignment is published as an event"]
+}
+
+step "Charge the rider and pay out" {
+  desc "TripCompleted makes the payment service charge the rider through Stripe; payouts to drivers go through an SQS queue in weekly batches."
+  animate msk --> paySvc : "TripCompleted" [desc: "The payment service reacts to a finished trip"]
+  animate paySvc --> stripe : "charge rider" [desc: "The rider is charged through Stripe"]
+  animate paySvc --> payDb [desc: "The payment is stored in Aurora"]
+  animate paySvc --> payoutQ : "weekly batch" [desc: "Driver payouts are queued in weekly batches"]
+  animate payoutQ --> payout [desc: "The payout service takes batches from the queue"]
+  animate payout --> stripe : "transfer to driver" [desc: "Money is transferred to the driver through Stripe"]
+  animate alb <.. stripe : "webhooks" [desc: "Stripe reports results back through the load balancer"]
+}
+
+step "Archive and analyze" {
+  desc "Trip events and raw pings land in the S3 data lake, which Glue catalogs for Athena and QuickSight."
+  animate msk --> firehose : "event archive" [desc: "Trip events are archived through Firehose"]
+  animate firehose --> lake [desc: "Firehose writes the records to the S3 data lake"]
+  animate lake --> glue [desc: "Glue crawls the data lake"]
+  animate glue --> athena : "catalog" [desc: "The Glue catalog makes the data queryable in Athena"]
+  animate athena --> qs [desc: "QuickSight builds dashboards on Athena queries"]
+}
+
+step "Operate the platform" {
+  desc "The ops console reaches the admin service through the same CloudFront entry and the /admin route."
+  animate opsConsole --> cf : "HTTPS" [desc: "The ops console calls the API through CloudFront"]
+  animate cf --> waf
+  animate waf --> alb
+  animate alb --> admin : "/admin" [desc: "The load balancer routes /admin to the admin service"]
+}
+
+step "Cross-cutting links and disaster recovery" {
+  desc "Every workload in the EKS cluster uses the NAT gateway, Secrets Manager and CloudWatch; trips and the data lake are replicated to us-west-2."
+  static eks ..> nat : "egress"
+  static eks ..> secrets : "DB credentials"
+  static eks ..> cw : "logs + metrics"
+  static tripDb ..> tripReplica : "cross-region replication"
+  static lake ..> lakeReplica : "CRR"
+}
