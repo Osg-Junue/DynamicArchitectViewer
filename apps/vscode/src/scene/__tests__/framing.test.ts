@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout, rectContains } from '../../layout';
+import { badgeArea, edgeLabelArea } from '../areas';
 import { railBox } from '../geometry';
 import {
   automaticPoses,
@@ -15,7 +16,6 @@ import {
   visibleWorld,
   wholeDiagramFrame,
 } from '../index';
-import { badgeArea, edgeLabelArea } from '../rails';
 import { readExample } from './helpers';
 
 const CANVAS = { width: 960, height: 540 };

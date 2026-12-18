@@ -18,6 +18,7 @@ import {
   packetNumber,
 } from '../model/types';
 import { ancestorIds, parentMap, zoneOfGroups, zoneOfNodes } from '../model/zones';
+import { badgeArea, type EdgeLabelSpot, edgeLabelArea, nodeBody, zoneNameArea } from './areas';
 import { placePhaseCallouts } from './calloutPlace';
 import {
   clamp,
@@ -29,19 +30,9 @@ import {
   segmentIntersectsRect,
 } from './geometry';
 import { THEME_COLOR } from './paint';
-import {
-  badgeArea,
-  docConnections,
-  type EdgeLabelSpot,
-  edgeLabelArea,
-  nodeBody,
-  type RailEndpoint,
-  RailRouter,
-  stopPlacements,
-  stopSurroundings,
-  zoneNameArea,
-} from './rails';
+import { docConnections, type RailEndpoint, RailRouter } from './rails';
 import { type Override, stepState } from './stepState';
+import { stopPlacements, stopSurroundings } from './stops';
 import { PHASE_MS, pacePhases } from './timing';
 
 export const DEFAULT_FLOW_COLOR = THEME_COLOR.accent;

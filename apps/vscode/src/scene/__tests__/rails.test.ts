@@ -6,6 +6,7 @@ import { computeLayout, type Rect, rectOverlaps } from '../../layout';
 import { selfLoopNodeIds } from '../../model/connections';
 import { EDGE_LABEL_FONT_SIZE, EDGE_LABEL_MAX_WIDTH } from '../../model/text';
 import { SAMPLE_TEMPLATES } from '../../samples';
+import { badgeArea, edgeLabelArea, nodeBody, stationArea } from '../areas';
 import {
   expandRect,
   type Point,
@@ -19,7 +20,6 @@ import {
   svgPath,
 } from '../geometry';
 import { fitText, type ResolvedView, resolveView, textWidth } from '../index';
-import { badgeArea, edgeLabelArea, nodeBody, stationArea } from '../rails';
 import { type RouteEdge, type RouteNode, routeEdges } from '../route';
 import { buildGrid, cornersClash, crossesAt, occupy, passage, RAIL_WIDTH } from '../routeGrid';
 import { RouteSearch } from '../routeSearch';

@@ -9,8 +9,8 @@ import { ZONE_ICON_OFFSET, ZONE_LABEL_INSET } from '../../model/text';
 import { type DavDocument, ICON_NAMES } from '../../model/types';
 import { ancestorIds, parentMap } from '../../model/zones';
 import { resolveView } from '../../scene';
+import { badgeArea, zoneNameArea } from '../../scene/areas';
 import { ICON_SHAPES } from '../../scene/icons';
-import { badgeArea, zoneNameArea } from '../../scene/rails';
 import { collectUsedIcons } from '../icons';
 import { exportSvg } from '../svg';
 

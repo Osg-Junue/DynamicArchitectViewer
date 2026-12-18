@@ -5,7 +5,8 @@ import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectOverlaps, stationRect } from '../../layout';
 import { ICON_NAMES } from '../../model/types';
 import { SAMPLE_TEMPLATES } from '../../samples';
-import { mergeStraightIntervals } from '../build';
+import { nodeBody, zoneNameArea } from '../areas';
+import { mergeStraightIntervals } from '../drawRails';
 import { type Bezier, pointAt, type Rail, type Route, railEnds } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import {
@@ -26,7 +27,6 @@ import {
   type VElement,
   wrapText,
 } from '../index';
-import { nodeBody, zoneNameArea } from '../rails';
 import { BADGE_MAX_WIDTH, BADGE_SIZE } from '../text';
 import { collectAttrs, collectText, findAll, overlap } from './helpers';
 

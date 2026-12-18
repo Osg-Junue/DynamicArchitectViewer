@@ -6,9 +6,9 @@ import { turnsToNextRow, writtenBothWays } from '../../layout/__tests__/arrows';
 import { flowLines } from '../../layout/flow2d';
 import { enclosingRect } from '../../layout/metrics';
 import { zoneOfGroups, zoneOfNodes } from '../../model/zones';
+import { edgeLabelArea } from '../areas';
 import { expandRect, type Point, segmentIntersectsRect } from '../geometry';
 import { calloutRect, computePacketCalloutBox, type ResolvedView, resolveView } from '../index';
-import { edgeLabelArea } from '../rails';
 
 export interface Quality {
   /**

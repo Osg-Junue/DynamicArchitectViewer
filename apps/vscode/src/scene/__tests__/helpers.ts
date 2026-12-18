@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type Rect, rectOverlaps } from '../../layout';
 import type { CodeBlock } from '../../model/types';
+import { badgeArea, nodeBody, zoneNameArea } from '../areas';
 import { ICON_SHAPES } from '../icons';
 import {
   buildPacket as buildPacketWith,
@@ -14,7 +15,6 @@ import {
   type VElement,
   type VNode,
 } from '../index';
-import { badgeArea, nodeBody, zoneNameArea } from '../rails';
 
 const REPO_ROOT = resolve(__dirname, '../../../../..');
 export const readExample = (file: string): string =>
