@@ -51,8 +51,7 @@ The type checker catches a missing step 2 or 3, and tests catch steps 4 and 5. C
 
 **Add a sample**
 
-1. Add the file to `examples/`, then import it with `?raw` and list it in `SAMPLE_TEMPLATES` in `src/samples/index.ts`. A test fails when a file in `examples/` is not listed. Then add it to `docs/guide/examples.md`, with the SVG that `node svg.mjs` in `promo/pv` exports for it.
-2. Add its limit to `CROSSING_BUDGET` in `src/layout/__tests__/layout.test.ts`, once for each.
+Add the file to `examples/`, then import it with `?raw` and list it in `SAMPLE_TEMPLATES` in `src/samples/index.ts`. A test fails when a file in `examples/` is not listed. Then add it to `docs/guide/examples.md`, with the SVG that `node svg.mjs` in `promo/pv` exports for it. The tests hold its picture to none of the defects (`src/scene/__tests__/quality.test.ts`).
 
 **Add an attribute**
 

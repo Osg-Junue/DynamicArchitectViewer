@@ -265,7 +265,7 @@ The page mounts the preview of `editor/` unchanged and stands in for the extensi
 | `src/__tests__/palette.test.ts` | Text and rails stand out on every palette color, in both themes |
 | `src/skill/__tests__/` | Each `SKILL.md` matches the language and its script, and the behavior of `dav-check` and `dav-outline` |
 | `src/dsl/__tests__/` | Parsing, every diagnostic, the formatter, and property tests with fast-check |
-| `src/layout/__tests__/` | Layout invariants and a crossing budget for each sample |
+| `src/layout/__tests__/` | Layout invariants |
 | `src/scene/__tests__/` | Step state, rails, callouts and rendering |
 | `src/samples/__tests__/` | Sample templates match `examples/` |
 | `src/model/__tests__/` | The text width estimate, code indentation and other shared helpers |

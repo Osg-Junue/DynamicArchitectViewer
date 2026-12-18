@@ -1,12 +1,14 @@
-// How easy a diagram is to read across its overview and steps, in numbers that a change to the
-// layout, to the routing or to the placing of labels and callouts can be held to.
+// How easy a diagram is to read across its overview and steps, in numbers. The tests hold every
+// picture to none of its defects (`overlappingStations`, `railsOverStations`, `railsOverNames`,
+// covered labels, colliding callouts); the other numbers describe a picture, and how it reads is
+// judged by looking at it (docs/maintainers/layout-evaluation.md).
 import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectOverlaps, stationRect } from '../../layout';
 import { turnsToNextRow, writtenBothWays } from '../../layout/__tests__/arrows';
 import { flowLines } from '../../layout/flow2d';
 import { enclosingRect } from '../../layout/metrics';
 import { zoneOfGroups, zoneOfNodes } from '../../model/zones';
-import { edgeLabelArea } from '../areas';
+import { edgeLabelArea, nodeInk } from '../areas';
 import { expandRect, type Point, segmentIntersectsRect } from '../geometry';
 import { calloutRect, computePacketCalloutBox, type ResolvedView, resolveView } from '../index';
 
@@ -49,12 +51,21 @@ export interface Quality {
   coveredLabels: number;
   /** Width to height of everything drawn. */
   aspect: number;
+  /** Pairs of stations that overlap. */
+  overlappingStations: number;
+  /** Rails that run over the station of a node that is not one of their ends. */
+  railsOverStations: number;
+  /**
+   * Rails that run over the name or the `sub` of a node, its own ends' included: a rail meets a
+   * station, never the text below it.
+   */
+  railsOverNames: number;
 }
 
 type Stretch = readonly [Point, Point];
 type Role = ReturnType<typeof flowLines>[number]['kind'];
 
-interface RailEntry {
+export interface RailEntry {
   edge: ResolvedView['edges'][number];
   stretches: Stretch[];
   role: Role;
@@ -202,6 +213,43 @@ function countJogs(rails: readonly RailEntry[], ownerOf: (id: string) => string)
 }
 
 /** Measures the overview and step playback quality of a diagram as the preview draws it. */
+/** What no correct overview has: stations that overlap, and rails over stations or names. */
+export function countDefects(
+  view: ResolvedView,
+  rails: readonly RailEntry[],
+): Pick<Quality, 'overlappingStations' | 'railsOverStations' | 'railsOverNames'> {
+  const inner = (r: Rect, d: number): Rect => expandRect(r, -d);
+  const ink = view.nodes.map((n) => {
+    const [station, ...names] = nodeInk(n);
+    return { id: n.id, station: station as Rect, names: names.filter((r) => r.height > 4) };
+  });
+  let overlappingStations = 0;
+  for (let i = 0; i < ink.length; i++) {
+    for (let j = i + 1; j < ink.length; j++) {
+      if (
+        rectOverlaps(
+          inner((ink[i] as (typeof ink)[number]).station, 1),
+          (ink[j] as (typeof ink)[number]).station,
+        )
+      )
+        overlappingStations++;
+    }
+  }
+  let railsOverStations = 0;
+  let railsOverNames = 0;
+  const over = (rail: RailEntry, r: Rect) =>
+    rail.stretches.some(([a, b]) => segmentIntersectsRect(a, b, inner(r, 2)));
+  for (const rail of rails) {
+    const { from, to } = rail.edge;
+    if (from === to) continue;
+    for (const n of ink) {
+      if (n.id !== from && n.id !== to && over(rail, n.station)) railsOverStations++;
+      if (n.names.some((r) => over(rail, r))) railsOverNames++;
+    }
+  }
+  return { overlappingStations, railsOverStations, railsOverNames };
+}
+
 export function qualityOf(dsl: string): Quality {
   const doc = parse(dsl).document;
   const layout = computeLayout(doc);
@@ -275,5 +323,6 @@ export function qualityOf(dsl: string): Quality {
     forward: share(between),
     coveredLabels,
     aspect: height === 0 ? 1 : round(width / height),
+    ...countDefects(view, rails),
   };
 }
