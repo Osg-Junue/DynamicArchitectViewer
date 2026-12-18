@@ -126,7 +126,13 @@ function nameBoxes(body) {
           y: +(attr(` ${t[1]}`, 'y') ?? attr(tag, 'y')),
           s: t[2],
         }))
-      : [{ x: +attr(tag, 'x'), y: +attr(tag, 'y'), s: m[2].replace(/<[^>]*>/g, '') }];
+      : [
+          {
+            x: +attr(tag, 'x'),
+            y: +attr(tag, 'y'),
+            s: m[2].replace(/<[^>]*>/g, '').replace(/[<>]/g, ''),
+          },
+        ];
     for (const p of parts) {
       const w = ems(unesc(p.s)) * fs;
       const x0 = anchor === 'middle' ? p.x - w / 2 : anchor === 'end' ? p.x - w : p.x;
