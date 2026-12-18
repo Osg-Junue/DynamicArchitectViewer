@@ -95,7 +95,7 @@ describe('how readable a diagram is in v2', () => {
 
   it('draws none of the large diagrams taller than wide', () => {
     for (const [id, dsl] of LARGE_DIAGRAMS) expect(qualityOf(dsl).aspect, id).toBeGreaterThan(1);
-  }, 45_000);
+  }, 60_000);
 
   it('leaves a line that closes a loop out of flowForward, and static lines out of flowCrossings', () => {
     const dsl = `

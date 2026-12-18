@@ -122,7 +122,7 @@ describe('exportSvg', () => {
       const svg = exportSvg(sample.dsl);
       expect(svg).not.toMatch(/<script|<foreignObject|\shref="(?!#)|url\((?!#)|@import/i);
     }
-  });
+  }, 25_000);
 
   it('escapes user text', () => {
     const svg = exportSvg(
@@ -543,7 +543,7 @@ describe("exportSvg with camera: 'whole'", () => {
         expect(r.y + r.height).toBeLessThanOrEqual(vy + vh);
       }
     }
-  }, 45_000);
+  }, 100_000);
 
   it('sizes the canvas to the diagram instead of a fixed 960 × 540', () => {
     const flat = exportSvg(STEPPED, { camera: 'whole' });

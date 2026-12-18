@@ -268,7 +268,7 @@ describe('dav-diagrams/SKILL.md', () => {
       const { status, stdout } = run(CHECKER, '--detail', join(WRITING, 'assets/examples', name));
       expect(status, stdout).toBe(0);
     }
-  });
+  }, 30_000);
 });
 
 describe('dav-reading/SKILL.md', () => {

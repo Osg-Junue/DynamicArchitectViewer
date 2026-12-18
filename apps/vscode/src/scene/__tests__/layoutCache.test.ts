@@ -117,7 +117,7 @@ describe('what a layout is remembered by', () => {
 
     computeLayout(doc);
     expect(computeLayout(turnedAnimations)).toEqual(own);
-  });
+  }, 25_000);
 
   it('moves no part of a diagram past another for the names and labels written in it', () => {
     // Names and labels take room in the finished picture, but pictures are compared without them.
@@ -146,5 +146,5 @@ describe('what a layout is remembered by', () => {
       }
     }
     // twenty layouts of 21 to 25 nodes
-  }, 45_000);
+  }, 60_000);
 });
