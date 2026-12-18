@@ -1,0 +1,110 @@
+title "Multi-AZ E-Commerce Web Application (AWS)"
+
+node end_users "End Users" [icon: users, sub: "B2C Customers"]
+
+group aws_cloud "AWS Cloud (ap-northeast-1)" [color: gray] {
+  node cognito "Amazon Cognito" [icon: auth, sub: "OIDC / JWT"]
+  node route53 "Route 53" [icon: dns, sub: "Hosted Zone"]
+  node web_acl "AWS WAF" [icon: shield, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "Global CDN"]
+
+  group prod_vpc "Production VPC (10.0.0.0/16)" [color: purple] {
+    node igw "Internet Gateway" [icon: router, sub: "VPC Edge", mount: border]
+    node vpc_endpoint "VPC Endpoints" [icon: hub, sub: "Gateway / Interface", mount: border]
+    node alb "Application LB" [icon: lb, sub: "AWS ALB"]
+
+    group az_a "Availability Zone a (ap-northeast-1a)" [border: dashed] {
+      group public_subnet_a "Public Subnet A (10.0.1.0/24)" [color: green] {
+        node nat_gw_a "NAT Gateway A" [icon: nat, sub: "AZ-a Outbound"]
+      }
+      group app_subnet_a "App Subnet A (10.0.11.0/24)" [color: teal] {
+        node ecs_task_a "ECS Fargate (AZ-a)" [icon: container, sub: "App Service"]
+      }
+      group data_subnet_a "Data Subnet A (10.0.21.0/24)" [color: blue] {
+        node redis_primary "ElastiCache Primary" [icon: cache, sub: "Redis"]
+        node aurora_primary "Aurora Primary" [icon: database, sub: "Aurora MySQL Writer"]
+      }
+    }
+
+    group az_c "Availability Zone c (ap-northeast-1c)" [border: dashed] {
+      group public_subnet_c "Public Subnet C (10.0.2.0/24)" [color: green] {
+        node nat_gw_c "NAT Gateway C" [icon: nat, sub: "AZ-c Outbound"]
+      }
+      group app_subnet_c "App Subnet C (10.0.12.0/24)" [color: teal] {
+        node ecs_task_c "ECS Fargate (AZ-c)" [icon: container, sub: "App Service"]
+      }
+      group data_subnet_c "Data Subnet C (10.0.22.0/24)" [color: blue] {
+        node redis_replica "ElastiCache Replica" [icon: cache, sub: "Redis Read Replica"]
+        node aurora_replica "Aurora Reader" [icon: database, sub: "Aurora MySQL Reader"]
+      }
+    }
+  }
+
+  node static_bucket "S3 (Static & Media)" [icon: storage, sub: "Origin Bucket"]
+  node ecr "Amazon ECR" [icon: registry, sub: "Container Images"]
+  node secrets_manager "Secrets Manager" [icon: vault, sub: "DB Credentials"]
+  node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Metrics"]
+}
+
+step "Edge auth, DNS, and static media delivery" {
+  desc "Customers resolve DNS, authenticate with Cognito, and fetch storefront assets from S3 through WAF and CloudFront."
+  animate end_users ..> route53 : "DNS" [color: gray]
+  animate end_users ..> cognito : "Auth / OIDC" [icon: key, color: purple, desc: "Customer signs in and receives an OIDC JWT token"]
+  animate end_users --> web_acl : "HTTPS" [icon: browser, desc: "Storefront requests enter through AWS WAF"]
+  animate web_acl --> cloudfront : "Forward" [desc: "Validated requests reach CloudFront edge locations"]
+  animate cloudfront --> static_bucket : "Static (OAC)" [icon: file, desc: "Serves product images and static bundles privately from S3"]
+}
+
+step "Dynamic write flow via ALB and AZ-a primary tier" {
+  desc "Dynamic checkout requests traverse IGW and ALB, verify JWTs with Cognito, and commit to Redis Primary and Aurora Writer while replicating to AZ-c."
+  state aurora_primary [badge: "WRITER", color: green]
+  animate cloudfront --> igw : "Dynamic" [desc: "Forwards uncached API and checkout traffic to the VPC"]
+  animate igw --> alb : "Ingress" [desc: "Internet Gateway routes inbound TLS traffic to the ALB"]
+  animate alb ..> cognito : "Verify JWT" [icon: key, color: purple, desc: "ALB validates the OIDC session token against Cognito"]
+  animate alb --> ecs_task_a : "HTTP" [desc: "Forwards write request to ECS Fargate tasks in AZ-a"] {
+    code http "Checkout Request" ```
+      POST /checkout/orders HTTP/1.1
+      Authorization: Bearer eyJhbGciOiJSUzI1NiIs...
+
+      { "cartId": "cart_901", "totalJpy": 12800 }
+    ```
+  }
+  animate ecs_task_a <-> redis_primary : "Cache" [desc: "Reads and updates shopping session state in Redis Primary"]
+  animate ecs_task_a <-> aurora_primary : "Read/Write" [desc: "Commits transactional order record to Aurora Primary"] {
+    code sql "Order Commit" ```
+      INSERT INTO orders (id, cart_id, total_jpy, status)
+      VALUES ('ord_771', 'cart_901', 12800, 'PAID');
+    ```
+  }
+  static redis_primary ..> redis_replica : "Async Repl." [color: blue]
+  static aurora_primary ..> aurora_replica : "Sync Repl." [color: blue]
+}
+
+step "Multi-AZ read scaling in AZ-c" {
+  desc "Read-heavy catalog browsing is balanced to ECS Fargate in AZ-c, querying the local Redis replica and Aurora Reader."
+  state aurora_replica [badge: "READER", color: blue]
+  animate alb --> ecs_task_c : "HTTP" [desc: "Balances catalog read requests to AZ-c Fargate tasks"]
+  animate ecs_task_c --> redis_replica : "Cache Read" [desc: "Reads cached product listings from the local Redis replica"]
+  animate ecs_task_c --> aurora_replica : "Read" [parallel: true, desc: "Runs read-only catalog queries against Aurora Reader"] {
+    code sql "Catalog Query" ```
+      SELECT sku, name, stock_qty
+      FROM products
+      WHERE category = 'electronics' AND active = 1;
+    ```
+  }
+  static redis_primary ..> redis_replica : "Async Repl." [color: blue]
+  static aurora_primary ..> aurora_replica : "Sync Repl." [color: blue]
+}
+
+step "Private AWS service access and NAT egress" {
+  desc "Fargate tasks reach S3, ECR, Secrets Manager, and CloudWatch privately via VPC Endpoints, while internet egress flows through each AZ's NAT Gateway."
+  animate ecs_task_c --> vpc_endpoint : "Private AWS API" [color: teal, desc: "Routes managed AWS service traffic privately inside AWS"]
+  animate vpc_endpoint --> static_bucket : "S3 Media" [color: teal, desc: "Accesses S3 media bucket via Gateway VPC Endpoint"]
+  animate vpc_endpoint --> ecr : "Pull Image" [color: teal, parallel: true, desc: "Pulls container images through ECR Interface Endpoint"]
+  animate vpc_endpoint --> secrets_manager : "DB Creds" [icon: key, color: teal, parallel: true, desc: "Retrieves rotated Aurora credentials from Secrets Manager"]
+  static vpc_endpoint --> cloudwatch : "Logs" [color: teal]
+  static ecs_task_a ..> nat_gw_a : "Egress" [color: gray]
+  static ecs_task_c ..> nat_gw_c : "Egress" [color: gray]
+  static nat_gw_a ..> igw : "NAT Outbound" [color: gray]
+  static nat_gw_c ..> igw : "NAT Outbound" [color: gray]
+}

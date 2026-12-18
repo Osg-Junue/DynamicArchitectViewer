@@ -1,0 +1,486 @@
+title "みどり市 行政手続きオンライン化基盤（ハイブリッド）"
+
+// 住民と、インターネット側の機関・事業者
+group z_resident "住民" [icon: users, color: blue] {
+  node resident "住民" [icon: user, sub: "郵便・メールを受け取る"]
+  node browser "Web ブラウザ" [icon: browser, sub: "PC・スマホ"]
+  node app "スマホアプリ" [icon: mobile, sub: "iOS / Android"]
+  node mynacard "マイナンバーカード" [icon: key, sub: "JPKI 電子証明書"]
+}
+
+group z_jpki "公的個人認証サービス（J-LIS）" [icon: external, color: yellow] {
+  node jpki_verify "署名検証 API" [icon: auth, sub: "証明書の有効性確認"]
+  node jlis_ca "J-LIS 認証局" [icon: key, sub: "失効情報（OCSP）"]
+}
+
+group z_psp "決済代行事業者" [icon: external, color: yellow] {
+  node psp_page "決済画面" [icon: screen, sub: "PSP ホスト型・3-D セキュア"]
+  node psp_api "決済 API" [icon: payment, sub: "カード・コード決済"]
+}
+
+node push "プッシュ配信" [icon: external, sub: "APNs / FCM"]
+
+// AWS: 共通基盤・業務・ログと監査の 3 アカウント
+group z_aws "AWS 東京リージョン" [icon: cloud, color: orange] {
+  group z_acct_net "共通基盤アカウント" [icon: account, border: dashed] {
+    node dxgw "Direct Connect GW" [icon: gateway, sub: "閉域接続の終端"]
+    node tgw "Transit Gateway" [icon: hub, sub: "アカウント間ルーティング"]
+    node nfw "Network Firewall" [icon: firewall, sub: "閉域通信の検査"]
+  }
+
+  group z_acct_app "業務アカウント（行政手続き）" [icon: account, border: dashed] {
+    group z_app_edge "公開エッジ・認証" [border: dashed] {
+      node waf "AWS WAF" [icon: firewall, sub: "攻撃・Bot の遮断"]
+      node cf "CloudFront" [icon: cdn, sub: "ポータル配信"]
+      node s3_web "ポータル画面" [icon: storage, sub: "S3 静的ホスティング"]
+      node apigw "API Gateway" [icon: api, sub: "住民向け REST API"]
+      node auth_fn "JPKI 認証連携" [icon: function, sub: "Lambda"]
+      node cognito "住民 ID 基盤" [icon: auth, sub: "Cognito ユーザープール"]
+    }
+
+    group z_app_vpc "業務 VPC" [icon: network, color: green] {
+      group z_sub_pub "住民向けアプリサブネット" [border: dashed] {
+        node alb_api "住民向け ALB" [icon: lb, sub: "VPC リンク経由"]
+        node svc_apply "申請受付" [icon: container, sub: "ECS Fargate"]
+        node svc_pay "電子決済" [icon: container, sub: "ECS Fargate"]
+      }
+      group z_sub_db "データサブネット" [border: dashed] {
+        node aurora "申請 DB" [icon: database, sub: "Aurora PostgreSQL"]
+      }
+      group z_sub_staff like z_sub_pub "庁内向けアプリサブネット" [border: dashed] {
+        node alb_closed "庁内向け ALB" [icon: lb, sub: "閉域からのみ受付"]
+        node svc_review "審査画面" [icon: container, sub: "ECS Fargate"]
+        node svc_link "基幹連携" [icon: container, sub: "ECS Fargate"]
+        node svc_form "帳票生成" [icon: container, sub: "ECS バッチ（PDF・印刷データ）"]
+      }
+    }
+
+    group z_app_flow "イベント・ワークフロー・通知" [border: dashed] {
+      node eb "申請イベントバス" [icon: event, sub: "EventBridge"]
+      node sfn "審査ワークフロー" [icon: workflow, sub: "Step Functions"]
+      node sqs_link "基幹連携キュー" [icon: queue, sub: "SQS FIFO"]
+      node notify_fn "通知振り分け" [icon: function, sub: "Lambda"]
+      node ses "メール送信" [icon: mail, sub: "Amazon SES"]
+      node sns "プッシュ送信" [icon: chat, sub: "SNS モバイルプッシュ"]
+    }
+
+    node s3_doc "添付書類" [icon: storage, sub: "S3（KMS 暗号化）"]
+    node malware "マルウェア検査" [icon: shield, sub: "GuardDuty マルウェア保護"]
+    node s3_form "帳票データ" [icon: storage, sub: "S3"]
+    node transfer "帳票受け渡し" [icon: server, sub: "Transfer Family（SFTP）"]
+    node cw "CloudWatch" [icon: monitor, sub: "ログ・メトリクス・アラーム"]
+    node backup "AWS Backup" [icon: storage, sub: "日次バックアップ"]
+  }
+
+  group z_acct_log "ログ・監査アカウント" [icon: account, border: dashed] {
+    node trail "CloudTrail" [icon: audit, sub: "組織の証跡"]
+    node s3_log "ログアーカイブ" [icon: storage, sub: "S3 Object Lock"]
+    node sechub "Security Hub" [icon: shield, sub: "検知結果の集約"]
+    node vault "バックアップ保管庫" [icon: vault, sub: "論理エアギャップ"]
+  }
+}
+
+// 通信事業者の閉域網。庁舎と委託先を収容し、Direct Connect で AWS につながる
+group z_closed "閉域網（通信事業者）" [icon: network, color: purple] {
+  node dx "Direct Connect" [icon: network, sub: "専用線・2 回線"]
+  node ipvpn "閉域 IP-VPN" [icon: router, sub: "庁舎・委託先を収容"]
+}
+
+// 庁舎（オンプレミス）。インターネットからは入れない
+group z_onprem "庁舎（オンプレミス）" [icon: building, color: gray] {
+  group z_op_dmz "連携セグメント" [border: dashed] {
+    node op_fw "庁舎ファイアウォール" [icon: firewall, sub: "閉域網との境界"]
+    node link_srv "連携サーバ" [icon: server, sub: "無害化・ファイル中継"]
+  }
+  group z_op_lgwan "LGWAN 接続系" [border: dashed] {
+    node staff_pc "職員端末（審査）" [icon: desktop, sub: "LGWAN 接続系 PC"]
+    node adfs "統合認証" [icon: auth, sub: "Active Directory / AD FS"]
+  }
+  group z_op_mynum "マイナンバー利用事務系" [border: dashed] {
+    node eai "庁内連携基盤" [icon: hub, sub: "EAI"]
+    node juki "住民記録" [icon: server, sub: "住民基本台帳"]
+    node tax "税務" [icon: server, sub: "住民税・固定資産税"]
+    node welfare "福祉" [icon: server, sub: "児童手当・介護"]
+    node kikan_db "基幹 DB" [icon: database, sub: "Oracle Database"]
+    node staff_kikan "職員端末（基幹）" [icon: desktop, sub: "番号系 PC"]
+  }
+  group z_op_ops "運用管理セグメント" [border: dashed] {
+    node zabbix "統合監視" [icon: monitor, sub: "Zabbix"]
+    node op_log "ログ管理" [icon: audit, sub: "操作・アクセスログ"]
+    node op_backup "バックアップサーバ" [icon: storage, sub: "基幹 DB の日次取得"]
+    node ops "運用担当" [icon: users, sub: "情報政策課・運用委託"]
+  }
+}
+
+group z_bpo "印刷・郵送委託事業者" [icon: external, color: yellow] {
+  node bpo_recv "データ受領" [icon: server, sub: "SFTP で取得"]
+  node bpo_print "印刷・封入封緘" [icon: printer, sub: "通知書・納付書"]
+  node bpo_post "郵便差出" [icon: mail, sub: "日本郵便"]
+}
+
+// ---------------------------------------------------------------- S1 マイナンバーカードでログインする
+step "カードで署名してログインを求める" {
+  desc "住民がスマホアプリでマイナンバーカードを読み取り、署名付きのログイン要求を送る。要求は WAF と CloudFront を通って API Gateway に届く。"
+  animate app <-> mynacard : "電子署名（NFC）" [icon: key, desc: "暗証番号を入れると、カードがチャレンジに署名し、署名用電子証明書と一緒に返す"]
+  animate app --> waf : "POST /api/auth/jpki" [icon: key, desc: "署名と証明書をまとめて送る。WAF は攻撃や Bot の通信をここで落とす"] {
+    code json "ログイン要求" ```
+      {
+        "challenge": "c-7f3a91",
+        "signature": "MEUCIQ...",
+        "certificate": "MIIF...（署名用）"
+      }
+    ```
+  }
+  animate waf --> cf : "検査を通過" [desc: "ルールに当たらなかった要求だけが CloudFront に進む"]
+  animate cf --> apigw : "/api を転送" [desc: "画面ファイル以外の /api への要求を API Gateway に渡す"]
+  animate apigw --> auth_fn : "JPKI ログイン" [desc: "トークンなしで呼べる唯一の経路として、JPKI 認証連携の Lambda を起動する"]
+}
+
+step "署名を検証してトークンを発行する" {
+  desc "JPKI 認証連携が署名検証 API に証明書と署名を確かめてもらう。失効していなければ、住民 ID 基盤がその住民のトークンを発行する。"
+  animate auth_fn --> jpki_verify : "署名検証" [icon: key, desc: "証明書の有効期限と、署名がこのチャレンジに対するものかを確かめる"]
+  animate jpki_verify <-> jlis_ca : "失効確認（OCSP）" [desc: "J-LIS の認証局に、証明書が失効していないかを問い合わせる"]
+  animate auth_fn <-- jpki_verify : "検証結果: 有効" [color: green, desc: "有効と確かめた証明書から、みどり市の住民 ID を引き当てる"] {
+    code json ```
+      { "result": "valid", "residentId": "R-0081234" }
+    ```
+  }
+  animate auth_fn --> cognito : "トークン発行" [icon: key, desc: "本人確認済みとして、住民 ID 基盤が ID トークンとアクセストークンを発行する"]
+  state cognito [badge: "認証済み", color: green]
+}
+
+// ---------------------------------------------------------------- S2 申請と添付書類を受け付ける
+step "申請画面を開く" {
+  desc "住民がブラウザで児童手当の申請画面を開く。画面ファイルは CloudFront が S3 から配る。"
+  animate browser --> waf : "GET /apply/jidou-teate" [desc: "ポータルの申請ページを開く"]
+  animate waf --> cf : "検査を通過" [desc: "ふつうの閲覧は WAF をそのまま通る"]
+  animate cf <-> s3_web : "画面ファイル" [icon: file, desc: "キャッシュになければ、S3 から HTML と JavaScript を取って返す"]
+}
+
+step "申請を送る" {
+  desc "入力した申請が API Gateway に届く。トークンを確かめてから、住民向け ALB を通って申請受付サービスに渡る。"
+  animate browser --> waf : "POST /api/applications" [icon: file, desc: "申請内容と添付書類の一覧を、ログインで得たトークン付きで送る"] {
+    code http "申請" ```
+      POST /api/applications
+      Authorization: Bearer eyJhbGciOi...
+
+      { "procedure": "jidou-teate",
+        "children": 2,
+        "attachments": ["kouza.pdf"] }
+    ```
+  }
+  animate waf --> cf : "検査を通過" [desc: "フォームの中身も WAF のルールで検査する"]
+  animate cf --> apigw : "/api を転送" [desc: "API への要求として API Gateway に渡す"]
+  animate apigw <-> cognito : "トークン検証" [icon: key, desc: "トークンの署名と有効期限を確かめ、住民 ID を取り出す"]
+  animate apigw --> alb_api : "VPC リンク" [desc: "VPC の外からは、この VPC リンクだけが業務 VPC に入れる"]
+  animate alb_api --> svc_apply : "申請 API" [desc: "申請受付サービスのタスクに振り分ける"]
+}
+
+step "申請と添付書類を保存する" {
+  desc "申請受付サービスが申請を受付中として申請 DB に記録し、添付書類を S3 に保存する。"
+  state aurora [badge: "受付中"]
+  animate svc_apply --> aurora : "申請を登録" [desc: "申請番号を採番し、受付中として記録する"] {
+    code sql ```
+      INSERT INTO applications
+        (id, resident_id, procedure, status)
+      VALUES ('APL-2026-004512', 'R-0081234',
+              'jidou-teate', 'RECEIVED');
+    ```
+  }
+  animate svc_apply --> s3_doc : "添付書類を保存" [icon: file, desc: "口座確認の書類を、申請番号のフォルダに KMS で暗号化して置く"]
+}
+
+step "添付を検査してワークフローを始める" {
+  desc "保存された添付書類はマルウェア検査に回る。問題がなければ、申請受付イベントで審査ワークフローが始まる。"
+  state sfn [badge: "審査待ち"]
+  animate s3_doc ..> malware : "保存時に検査" [icon: file, desc: "S3 への保存をきっかけに、GuardDuty がファイルを検査する"]
+  animate malware ..> eb : "検査結果: 問題なし" [color: green, desc: "検査結果はイベントとしてイベントバスに流れる"]
+  animate svc_apply ..> eb : "申請受付イベント" [icon: event, desc: "申請番号と手続きの種類を載せたイベントを発行する"] {
+    code json ```
+      { "detail-type": "ApplicationReceived",
+        "detail": {
+          "applicationId": "APL-2026-004512",
+          "procedure": "jidou-teate" } }
+    ```
+  }
+  animate eb ..> sfn : "ワークフロー起動" [desc: "ルールに合ったイベントが、手続きごとの審査ワークフローを起動する"]
+}
+
+// ---------------------------------------------------------------- S3 手数料を電子決済する
+step "手数料の支払いを始める" {
+  desc "住民票の写しの郵送請求で、手数料 300 円の支払いを始める。電子決済サービスが決済代行に取引を登録する。"
+  animate browser --> waf : "POST /api/payments" [icon: payment, desc: "請求番号と金額を指定して支払いを始める"]
+  animate waf --> cf : "検査を通過" [desc: "支払いの要求も WAF のルールで検査する"]
+  animate cf --> apigw : "/api を転送" [desc: "API への要求として API Gateway に渡す"]
+  animate apigw --> alb_api : "VPC リンク" [desc: "トークンを確かめたあと、VPC リンクで業務 VPC に入る"]
+  animate alb_api --> svc_pay : "決済 API" [desc: "電子決済サービスのタスクに振り分ける"]
+  animate svc_pay <-> psp_api : "取引登録" [icon: payment, desc: "金額と戻り先を登録し、決済画面の URL を受け取る"] {
+    code json "応答" ```
+      { "transactionId": "PAY-2026-118804",
+        "amount": 300,
+        "redirectUrl": "https://pay.example/t/9f2c" }
+    ```
+  }
+}
+
+step "決済代行の画面で支払う" {
+  desc "ブラウザは決済代行がホストする画面に移り、住民はそこでカード情報を入れる。カード番号はみどり市のシステムを通らない。"
+  state psp_api [badge: "決済済み", color: green]
+  animate browser --> psp_page : "決済画面へ遷移" [desc: "受け取った URL に移る。3-D セキュアの本人認証もこの画面で行う"]
+  animate psp_page --> psp_api : "与信・売上確定" [icon: payment, desc: "カード会社の与信が通ると、300 円の売上を確定する"]
+}
+
+step "決済結果を受けて手続きを進める" {
+  desc "決済代行が Webhook で結果を知らせる。電子決済サービスは決済状態を記録し、イベントでワークフローを再開させる。"
+  animate apigw <.. psp_api : "決済結果 Webhook" [icon: payment, desc: "署名付きの通知で、どの取引が確定したかを知らせる"] {
+    code json ```
+      { "event": "payment.captured",
+        "transactionId": "PAY-2026-118804",
+        "amount": 300 }
+    ```
+  }
+  animate apigw --> alb_api : "VPC リンク" [desc: "Webhook も VPC リンクを通って業務 VPC に入る"]
+  animate alb_api --> svc_pay : "決済 API" [desc: "電子決済サービスが Webhook の署名を確かめる"]
+  animate svc_pay --> aurora : "決済状態を更新" [desc: "取引を支払い済みにする"] {
+    code sql ```
+      UPDATE payments SET status = 'PAID'
+      WHERE id = 'PAY-2026-118804';
+    ```
+  }
+  animate svc_pay ..> eb : "決済完了イベント" [icon: event, desc: "支払いを待っているワークフローに知らせる"]
+  animate eb ..> sfn : "ワークフロー再開" [desc: "手数料の支払い待ちで止まっていた手続きが先に進む"]
+}
+
+// ---------------------------------------------------------------- S4 基幹系に照会し、職員が審査する
+step "照会依頼をキューに入れる" {
+  desc "審査ワークフローが、住民記録と課税情報の照会依頼を基幹連携キューに入れる。AWS から庁舎へは接続しない。"
+  state sfn [badge: "照会中"]
+  state sqs_link [badge: "1 件"]
+  animate sfn ..> sqs_link : "基幹連携依頼（照会）" [icon: file, desc: "世帯と所得を照会する依頼を、申請ごとに順序を保って積む"] {
+    code json ```
+      { "applicationId": "APL-2026-004512",
+        "action": "inquiry",
+        "targets": ["juki", "tax"] }
+    ```
+  }
+}
+
+step "連携サーバが閉域網経由で取りに行く" {
+  desc "庁舎の連携サーバが、閉域網と Direct Connect を通って庁内向け ALB に依頼を取りに行く。通信は庁舎側から始まる。"
+  animate link_srv --> op_fw : "GET /link/requests" [desc: "数分おきに、届いている依頼がないかを問い合わせる"]
+  animate op_fw --> ipvpn : "庁舎拠点の回線" [desc: "庁舎ファイアウォールが、許可した宛先への通信だけを閉域網に出す"]
+  animate ipvpn --> dx : "AWS 接続" [desc: "通信事業者の閉域網から Direct Connect に渡る"]
+  animate dx --> dxgw : "専用線（BGP）" [desc: "2 回線の専用線で共通基盤アカウントに入る"]
+  animate dxgw --> tgw : "経路" [desc: "Transit Gateway が業務アカウントへの経路を選ぶ"]
+  animate tgw --> nfw : "通信検査" [desc: "業務 VPC に入る前に、Network Firewall が通信を検査する"]
+  animate nfw --> alb_closed : "許可した通信" [desc: "庁舎からの決まった通信だけが庁内向け ALB に届く"]
+  animate alb_closed --> svc_link : "連携 API" [desc: "基幹連携サービスのタスクに振り分ける"]
+  animate sqs_link ..> svc_link : "連携データ" [icon: file, desc: "基幹連携サービスがキューから依頼を取り出し、応答として返す"]
+}
+
+step "基幹系で照会する" {
+  desc "連携サーバは受け取った依頼を無害化してから庁内連携基盤に渡す。庁内連携基盤が住民記録と税務に照会する。"
+  animate link_srv ..> eai : "無害化したファイル" [icon: file, desc: "マクロや埋め込みを取り除いたファイルだけを番号系に渡す"]
+  animate eai --> juki : "住民記録の照会" [desc: "申請者の世帯と、児童の住所を確かめる"]
+  animate juki <-> kikan_db : "SQL" [desc: "住民基本台帳のテーブルから世帯を引く"] {
+    code sql ```
+      SELECT setai_no, zokugara, birth_date
+      FROM juki_setai
+      WHERE resident_id = 'R-0081234';
+    ```
+  }
+  animate eai --> tax : "課税情報の照会" [desc: "所得制限の判定に使う前年の所得を確かめる"]
+  animate tax <-> kikan_db : "SQL" [desc: "住民税の課税台帳から所得を引く"]
+  animate link_srv <.. eai : "照会結果ファイル" [icon: file, desc: "照会結果をファイルにまとめて連携サーバに戻す"]
+}
+
+step "照会結果を AWS に戻す" {
+  desc "連携サーバが照会結果を同じ閉域網の経路で送る。基幹連携サービスは結果を申請 DB に反映し、ワークフローの待ちを解く。"
+  state sfn [badge: "審査待ち"]
+  animate link_srv --> op_fw : "POST /link/results" [icon: file, desc: "照会結果も庁舎側から送る"] {
+    code json ```
+      { "applicationId": "APL-2026-004512",
+        "setai": 4, "children": 2,
+        "income": 4120000 }
+    ```
+  }
+  animate op_fw --> ipvpn : "庁舎拠点の回線" [desc: "行きと同じ閉域網の経路を通る"]
+  animate ipvpn --> dx : "AWS 接続" [desc: "Direct Connect に渡る"]
+  animate dx --> dxgw : "専用線（BGP）" [desc: "共通基盤アカウントに入る"]
+  animate dxgw --> tgw : "経路" [desc: "業務アカウントへの経路を選ぶ"]
+  animate tgw --> nfw : "通信検査" [desc: "送ってよい形式のデータかを検査する"]
+  animate nfw --> alb_closed : "許可した通信" [desc: "庁内向け ALB に届く"]
+  animate alb_closed --> svc_link : "連携 API" [desc: "基幹連携サービスが結果を受け取る"]
+  animate svc_link --> aurora : "連携結果を反映" [desc: "照会結果を申請に結び付けて保存する"]
+  animate sfn <-- svc_link : "照会・登録の完了" [color: green, desc: "タスクトークンを返して、照会を待っていたワークフローを進める"]
+}
+
+step "職員が審査画面を開く" {
+  desc "審査担当の職員は LGWAN 接続系の端末から統合認証でログインし、閉域網経由で審査画面を開く。"
+  static adfs ..> svc_review : "SAML 信頼（署名証明書）"
+  animate staff_pc <-> adfs : "SSO ログイン" [icon: key, desc: "端末へのログオンのまま、審査画面用の SAML アサーションを受け取る"]
+  animate staff_pc --> op_fw : "審査画面（HTTPS）" [desc: "アサーションを付けて審査画面を開く"]
+  animate op_fw --> ipvpn : "庁舎拠点の回線" [desc: "職員の通信も連携と同じ閉域網を通る"]
+  animate ipvpn --> dx : "AWS 接続" [desc: "Direct Connect に渡る"]
+  animate dx --> dxgw : "専用線（BGP）" [desc: "共通基盤アカウントに入る"]
+  animate dxgw --> tgw : "経路" [desc: "業務アカウントへの経路を選ぶ"]
+  animate tgw --> nfw : "通信検査" [desc: "庁舎の職員端末からの通信だけを通す"]
+  animate nfw --> alb_closed : "許可した通信" [desc: "庁内向け ALB に届く"]
+  animate alb_closed --> svc_review : "審査 API" [desc: "アサーションを確かめ、審査担当の権限で画面を返す"]
+}
+
+step "添付書類を見て決裁する" {
+  desc "職員は照会結果と添付書類を確かめて認定を決める。決裁はタスクの完了としてワークフローに返る。"
+  state aurora [badge: "認定", color: green]
+  animate svc_review <-> s3_doc : "添付書類の閲覧" [icon: file, desc: "期限 5 分の署名付き URL で、口座確認の書類を表示する"]
+  animate svc_review --> aurora : "審査記録" [desc: "審査結果と決裁者を記録する"] {
+    code sql ```
+      UPDATE applications
+      SET status = 'APPROVED', approver = 'kodomo-03'
+      WHERE id = 'APL-2026-004512';
+    ```
+  }
+  animate sfn <-- svc_review : "審査結果（タスク完了）" [color: green, desc: "認定の決定を返すと、ワークフローは登録と通知に進む"]
+}
+
+// ---------------------------------------------------------------- S5 決定を基幹系に登録し、通知と帳票を届ける
+step "登録依頼を取りに行く" {
+  desc "ワークフローが福祉システムへの登録依頼をキューに入れ、連携サーバが照会のときと同じ経路で取りに行く。"
+  state sqs_link [badge: "1 件"]
+  animate sfn ..> sqs_link : "基幹連携依頼（登録）" [icon: file, desc: "児童手当の受給者として登録する依頼を積む"] {
+    code json ```
+      { "applicationId": "APL-2026-004512",
+        "action": "register",
+        "target": "welfare", "startMonth": "2026-12" }
+    ```
+  }
+  animate link_srv --> op_fw : "GET /link/requests" [desc: "連携サーバの定期的な問い合わせ"]
+  animate op_fw --> ipvpn : "庁舎拠点の回線" [desc: "閉域網に出る"]
+  animate ipvpn --> dx : "AWS 接続" [desc: "Direct Connect に渡る"]
+  animate dx --> dxgw : "専用線（BGP）" [desc: "共通基盤アカウントに入る"]
+  animate dxgw --> tgw : "経路" [desc: "業務アカウントへの経路を選ぶ"]
+  animate tgw --> nfw : "通信検査" [desc: "通信を検査する"]
+  animate nfw --> alb_closed : "許可した通信" [desc: "庁内向け ALB に届く"]
+  animate alb_closed --> svc_link : "連携 API" [desc: "基幹連携サービスが受ける"]
+  animate sqs_link ..> svc_link : "連携データ" [icon: file, desc: "登録依頼をキューから取り出して返す"]
+}
+
+step "福祉システムに登録して確定する" {
+  desc "庁内連携基盤が受給者を福祉システムに登録し、福祉担当の職員が番号系の端末で受給決定を確定する。"
+  state welfare [badge: "受給決定", color: green]
+  static staff_kikan --> juki : "住民記録の確認"
+  animate link_srv ..> eai : "無害化したファイル" [icon: file, desc: "無害化した登録依頼を番号系に渡す"]
+  animate eai --> welfare : "受給者の登録" [desc: "支給を始める月と振込口座を登録する"]
+  animate welfare --> kikan_db : "SQL" [desc: "受給者台帳に書き込む"] {
+    code sql ```
+      INSERT INTO jidou_teate_jukyu
+        (resident_id, start_month, status)
+      VALUES ('R-0081234', '2026-12', 'PENDING');
+    ```
+  }
+  animate staff_kikan --> welfare : "受給決定の確定" [color: green, desc: "職員が住民記録と照らし合わせてから、受給決定を確定する"]
+}
+
+step "登録完了を報告する" {
+  desc "連携サーバが登録完了を AWS に送り、ワークフローは通知と帳票作成に進む。"
+  animate link_srv <.. eai : "登録結果ファイル" [icon: file, desc: "受給者番号を付けた登録結果を連携サーバに戻す"]
+  animate link_srv --> op_fw : "POST /link/results" [desc: "登録の完了を庁舎側から送る"]
+  animate op_fw --> ipvpn : "庁舎拠点の回線" [desc: "閉域網に出る"]
+  animate ipvpn --> dx : "AWS 接続" [desc: "Direct Connect に渡る"]
+  animate dx --> dxgw : "専用線（BGP）" [desc: "共通基盤アカウントに入る"]
+  animate dxgw --> tgw : "経路" [desc: "業務アカウントへの経路を選ぶ"]
+  animate tgw --> nfw : "通信検査" [desc: "通信を検査する"]
+  animate nfw --> alb_closed : "許可した通信" [desc: "庁内向け ALB に届く"]
+  animate alb_closed --> svc_link : "連携 API" [desc: "基幹連携サービスが受ける"]
+  animate sfn <-- svc_link : "照会・登録の完了" [color: green, desc: "登録を待っていたワークフローが通知と帳票に進む"]
+}
+
+step "住民に通知する" {
+  desc "ワークフローが通知振り分けを呼び、住民にメールとプッシュ通知で認定を知らせる。"
+  animate sfn ..> notify_fn : "通知依頼" [icon: event, desc: "認定の決定と、住民が選んだ通知方法を渡す"] {
+    code json ```
+      { "applicationId": "APL-2026-004512",
+        "template": "kodomo-nintei",
+        "channels": ["mail", "push"] }
+    ```
+  }
+  animate notify_fn --> ses : "メール送信" [icon: mail, desc: "登録されたアドレスに認定のお知らせを送る"]
+  animate ses ..> resident : "通知メール" [icon: mail, desc: "本文には個人情報を書かず、ポータルで確かめるよう案内する"]
+  animate notify_fn --> sns : "プッシュ送信" [desc: "スマホアプリの端末トークンあてに送る"]
+  animate sns ..> push : "プッシュ配信" [desc: "Apple と Google の配信基盤に渡す"]
+  animate push ..> app : "プッシュ通知" [icon: chat, desc: "アプリに「申請が認定されました」と表示する"]
+}
+
+step "認定通知書を作る" {
+  desc "ワークフローが帳票生成を起動する。帳票生成は申請 DB から宛名と決定内容を読み、印刷データを S3 に出す。"
+  animate sfn ..> svc_form : "帳票作成依頼" [icon: event, desc: "その日の認定分をまとめて作るバッチを起動する"]
+  animate svc_form <-> aurora : "宛名・決定内容" [desc: "送付先の住所と、認定した内容を読む"]
+  animate svc_form --> s3_form : "印刷データ出力" [icon: file, desc: "PDF と、委託先の印刷機向けのデータを出す"] {
+    code text "出力" ```
+      s3://midori-forms/2026-11-21/
+        nintei_0001-0128.pdf
+        print_index.csv
+    ```
+  }
+}
+
+step "委託先が印刷データを取得する" {
+  desc "委託先は自社の拠点から閉域網に入り、Transfer Family の SFTP で印刷データを取りに来る。"
+  animate bpo_recv --> ipvpn : "委託先拠点の回線" [desc: "委託先も同じ通信事業者の閉域網に収容されている"]
+  animate ipvpn --> dx : "AWS 接続" [desc: "Direct Connect に渡る"]
+  animate dx --> dxgw : "専用線（BGP）" [desc: "共通基盤アカウントに入る"]
+  animate dxgw --> tgw : "経路" [desc: "業務アカウントへの経路を選ぶ"]
+  animate tgw --> nfw : "通信検査" [desc: "委託先からは SFTP だけを通す"]
+  animate nfw --> transfer : "SFTP（許可先のみ）" [desc: "委託先の送信元アドレスと鍵だけを受け付ける"]
+  animate transfer <-> s3_form : "ファイル読み出し" [icon: file, desc: "その日の印刷データを渡す"] {
+    code text "SFTP" ```
+      sftp> get /2026-11-21/print_index.csv
+      sftp> get /2026-11-21/nintei_*.pdf
+    ```
+  }
+}
+
+step "印刷して郵送する" {
+  desc "委託先が認定通知書を印刷・封入封緘し、日本郵便で住民に届ける。"
+  state resident [badge: "通知書受領", color: green]
+  animate bpo_recv ..> bpo_print : "印刷データ" [icon: file, desc: "印刷の前に、件数と宛名の数が合うかを確かめる"]
+  animate bpo_print ..> bpo_post : "封入済み郵便物" [icon: mail, desc: "宛名と通知書が合っているかを機械で照合してから差し出す"]
+  animate bpo_post ..> resident : "郵送（通知書・納付書）" [icon: mail, desc: "数日のうちに住民の手元に届く"]
+}
+
+// ---------------------------------------------------------------- S6 夜間バックアップと監査・監視
+step "夜間にバックアップを取る" {
+  desc "毎晩、Multi-AZ の申請 DB と添付書類を AWS Backup で取り、ログ・監査アカウントの保管庫に複製する。庁舎の基幹 DB も別に取る。"
+  animate aurora ..> backup : "日次スナップショット" [desc: "業務への影響が小さい深夜にスナップショットを取る"]
+  animate s3_doc ..> backup : "日次バックアップ" [parallel: true, desc: "添付書類のバケットも同じ計画で取る"]
+  animate backup ..> vault : "別アカウントへ複製" [icon: key, desc: "業務アカウントが乗っ取られても消せない保管庫に写す"]
+  animate kikan_db ..> op_backup : "日次バックアップ" [parallel: true, desc: "基幹 DB は庁舎のバックアップサーバが取る"]
+}
+
+step "操作ログと証跡を集める" {
+  desc "各アカウントの API 操作は CloudTrail が記録し、ほかのログと一緒に改ざんできないログアーカイブに集める。庁舎の操作ログはログ管理サーバに集める。"
+  static z_acct_app ..> trail : "API 操作記録"
+  static z_acct_net ..> trail : "API 操作記録"
+  static z_app_vpc ..> cw : "ログ・メトリクス"
+  static z_op_mynum ..> op_log : "操作ログ"
+  static z_op_lgwan ..> op_log : "端末操作ログ"
+  animate trail ..> s3_log : "証跡を保存" [icon: file, desc: "Object Lock で、決めた期間は誰も消せない"]
+  animate cw ..> s3_log : "ログを集約" [desc: "アプリのログを日ごとにまとめて送る"]
+  animate nfw ..> s3_log : "検査ログ" [desc: "閉域網からの通信の許可と拒否を残す"]
+}
+
+step "異常を運用担当に知らせる" {
+  desc "GuardDuty の検知は Security Hub に集まり、CloudWatch のアラームと一緒に庁舎の統合監視に届く。統合監視は基幹系も見ていて、運用担当に知らせる。"
+  state cw [badge: "ALARM", color: red]
+  static z_acct_app ..> sechub : "脅威検知（GuardDuty）"
+  static zabbix ..> z_op_mynum : "死活・性能監視"
+  animate sechub ..> zabbix : "セキュリティ検知の通知" [color: red, desc: "重要度が高い検知だけを統合監視に送る"]
+  animate cw ..> zabbix : "アラーム通知" [color: red, desc: "申請 API のエラー率がしきい値を超えた"] {
+    code json ```
+      { "AlarmName": "apply-api-5xx-rate",
+        "NewStateValue": "ALARM",
+        "Threshold": 0.02 }
+    ```
+  }
+  animate zabbix ..> ops : "障害通知" [icon: alert, color: red, desc: "当番の運用担当に電話とメールで知らせる"]
+}

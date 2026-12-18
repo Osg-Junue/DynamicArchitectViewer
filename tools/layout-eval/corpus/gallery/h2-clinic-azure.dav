@@ -1,0 +1,367 @@
+title "クリニックチェーンの予約と電子カルテ（Azure）"
+
+// 構成は spec.md と同じ。ID も spec.md と同じ。接続の ID（c01 など）は各 animate / static の前のコメントに書く。
+
+group patients "患者" [color: pink] {
+  node patient_app "患者アプリ" [icon: mobile, sub: "スマホ（iOS / Android）"]
+  node patient_web "予約サイト" [icon: browser, sub: "PC・スマホのブラウザ"]
+}
+
+group clinic "各院（院内 LAN）" [color: orange, icon: building] {
+  node reception_pc "受付端末" [icon: desktop, sub: "Windows 11 / Edge"]
+  node doctor_pc "医師端末" [icon: desktop, sub: "Windows 11 / カルテ画面"]
+  node clinic_vpn "VPN ルータ" [icon: router, sub: "拠点間 IPsec", mount: border]
+  group clinic_lab "検査機器 LAN" [border: dashed] {
+    node lab_analyzer "血液検査装置" [icon: device, sub: "検体分析（HL7 v2）"]
+    node xray "X 線撮影装置" [icon: device, sub: "DICOM モダリティ"]
+    node bridge_server "連携サーバ" [icon: server, sub: "HL7・DICOM の変換"]
+  }
+}
+
+group azure "Azure" [color: blue, icon: cloud] {
+  node front_door "Front Door" [icon: cdn, sub: "WAF / CDN"]
+  node entra_external "患者認証" [icon: auth, sub: "Entra External ID"]
+  node entra_id "職員認証" [icon: auth, sub: "Microsoft Entra ID"]
+  node acs_sms "SMS 送信" [icon: chat, sub: "Communication Services"]
+  node acs_email "メール送信" [icon: mail, sub: "ACS Email"]
+  group vnet "仮想ネットワーク（東日本）" [icon: network] {
+    node vpn_gw "VPN Gateway" [icon: gateway, sub: "拠点間 VPN の終端", mount: border]
+    node apim "API Management" [icon: api, sub: "内部モード / JWT 検証"]
+    group snet_app "アプリ サブネット" [border: dashed] {
+      node reservation_api "予約 API" [icon: runtime, sub: "App Service（.NET 8）"]
+      node emr_api "カルテ API" [icon: runtime, sub: "App Service（.NET 8）"]
+      node notify_worker "通知ワーカー" [icon: function, sub: "Azure Functions"]
+    }
+    group snet_data "データ サブネット" [border: dashed] {
+      node reservation_db "予約 DB" [icon: database, sub: "Azure SQL Database"]
+      node emr_db "カルテ DB" [icon: database, sub: "Azure SQL（ゾーン冗長）"]
+      node blob "画像ストレージ" [icon: storage, sub: "Blob Storage"]
+      node service_bus "メッセージキュー" [icon: queue, sub: "Service Bus"]
+    }
+  }
+  group az_ops "運用" [color: gray] {
+    node monitor "監視" [icon: monitor, sub: "Monitor / Log Analytics"]
+    node key_vault "鍵管理" [icon: vault, sub: "Key Vault"]
+    node backup "バックアップ" [icon: storage, sub: "Backup vault（GRS）"]
+  }
+}
+
+group external "外部サービス" [color: purple] {
+  node payment "決済代行" [icon: payment, sub: "Stripe"]
+}
+
+// ---------------------------------------------------------------- S1 Web で予約する
+
+step "Web でログインして予約を送る" {
+  desc "患者が予約サイトで患者認証にログインし、選んだ空き枠の予約を送る。要求は Front Door と API Management を通って予約 API に届く。"
+  // c02
+  animate patient_web --> entra_external : "ログイン（OIDC）" [icon: key, desc: "メールアドレスとパスワードでログインし、予約 API を呼ぶためのアクセス トークンを受け取る"]
+  // c04
+  animate patient_web --> front_door : "POST /reservations" [icon: file, desc: "選んだ枠を、アクセス トークンを付けて送る"] {
+    code http "要求" ```
+      POST /api/v1/reservations
+      Authorization: Bearer <アクセス トークン>
+
+      { "clinicId": "setagaya",
+        "department": "内科",
+        "slot": "2026-11-25T10:30+09:00" }
+    ```
+  }
+  // c05
+  animate front_door --> apim : "転送（Private Link）" [desc: "WAF の検査を通った要求だけを、インターネットを通らない経路で API Management に渡す"]
+  // c06
+  animate apim --> reservation_api : "POST /reservations" [desc: "API Management がトークンの署名と期限を確かめてから予約 API に回す"]
+}
+
+step "予約を保存してイベントを出す" {
+  desc "予約 API は枠が空いていることを確かめて予約を保存し、予約確定のイベントをキューに入れる。通知はキューの先で、応答とは別に進む。"
+  state reservation_db [badge: "rsv_2041 確定", color: green]
+  // c08
+  animate reservation_api --> reservation_db : "INSERT reservations" [desc: "同じ枠の二重予約は一意制約で防ぐ"] {
+    code sql ```
+      INSERT INTO reservations
+        (id, patient_id, clinic_id, slot, status)
+      VALUES ('rsv_2041', 'pt_88012', 'setagaya',
+              '2026-11-25 10:30', 'CONFIRMED');
+    ```
+  }
+  // c26
+  animate reservation_api ..> service_bus : "ReservationConfirmed" [icon: event, desc: "患者への通知は、このイベントを受けた側が後で送る。予約 API はすぐに 201 を返せる"] {
+    code json ```
+      { "type": "ReservationConfirmed",
+        "reservationId": "rsv_2041",
+        "patientId": "pt_88012",
+        "slot": "2026-11-25T10:30+09:00" }
+    ```
+  }
+}
+
+step "確認メールが届く" {
+  desc "通知ワーカーがイベントを受け取り、メール送信サービスで患者に予約確認メールを送る。"
+  // c27
+  animate service_bus ..> notify_worker : "ReservationConfirmed" [icon: event, desc: "通知ワーカーがキューからイベントを受け取る。失敗したら Service Bus が再配信する"]
+  // c22
+  animate notify_worker --> acs_email : "POST /emails:send" [icon: mail, desc: "宛先と本文を Communication Services に渡す"] {
+    code json "本文" ```
+      { "to": "pt_88012 の登録アドレス",
+        "subject": "ご予約を承りました",
+        "body": "11/25（水）10:30 世田谷院 内科" }
+    ```
+  }
+  // c31
+  animate acs_email ..> patient_app : "予約確認メール" [icon: mail, desc: "患者のスマホに、予約の日時と院が届く"]
+}
+
+// ---------------------------------------------------------------- S2 予約金をアプリで払う
+
+step "アプリで予約金の支払いを始める" {
+  desc "自費の健診を予約した患者が、アプリから予約金を払う。予約 API は Stripe に支払いを作らせ、アプリに支払い用の鍵を返す。"
+  // c01
+  animate patient_app --> entra_external : "ログイン（OIDC）" [icon: key, desc: "アプリが患者認証からアクセス トークンを受け取る"]
+  // c03
+  animate patient_app --> front_door : "POST /payments" [icon: payment, desc: "健診の予約 rsv_2050 の予約金 5,500 円を払う、と送る"]
+  // c05
+  animate front_door --> apim : "転送（Private Link）" [desc: "WAF を通った要求を API Management に渡す"]
+  // c06
+  animate apim --> reservation_api : "POST /payments" [desc: "トークンを確かめて予約 API に回す"]
+  // c11
+  animate reservation_api --> payment : "PaymentIntent を作成" [icon: payment, desc: "金額と予約番号を渡す。返ってくる client_secret をアプリに返す"] {
+    code http "要求" ```
+      POST /v1/payment_intents
+      Idempotency-Key: rsv_2050-deposit
+
+      amount=5500&currency=jpy
+      &metadata[reservationId]=rsv_2050
+    ```
+  }
+}
+
+step "カード番号は Stripe に直接入る" {
+  desc "アプリは Stripe の SDK でカード払いを確定する。カード番号は Azure の基盤を通らないので、基盤はカード情報を持たない。"
+  state payment [badge: "succeeded", color: green]
+  // c12
+  animate patient_app --> payment : "カードで支払いを確定" [icon: payment, desc: "Stripe SDK がカード情報を Stripe に直接送る。3D セキュアの確認も Stripe が扱う"]
+}
+
+step "Webhook で支払い済みにする" {
+  desc "Stripe が支払いの完了を Webhook で知らせる。予約 API は署名を確かめてから予約を支払い済みにする。"
+  state reservation_db [badge: "rsv_2050 支払済", color: green]
+  // c29
+  animate front_door <.. payment : "payment_intent.succeeded" [icon: event, desc: "Stripe が Front Door の公開エンドポイントに Webhook を送る"] {
+    code json "Webhook" ```
+      { "type": "payment_intent.succeeded",
+        "data": { "object": {
+          "id": "pi_1001",
+          "amount": 5500,
+          "metadata": { "reservationId": "rsv_2050" }
+        } } }
+    ```
+  }
+  // c05
+  animate front_door --> apim : "POST /webhooks/stripe" [desc: "Webhook も同じ経路で API Management に入る"]
+  // c06
+  animate apim --> reservation_api : "POST /webhooks/stripe" [desc: "予約 API が Stripe-Signature ヘッダーの署名を検証する。偽の通知はここで捨てる"]
+  // c08
+  animate reservation_api --> reservation_db : "UPDATE reservations" [desc: "予約 rsv_2050 を支払い済みにする"] {
+    code sql ```
+      UPDATE reservations
+      SET deposit_status = 'PAID'
+      WHERE id = 'rsv_2050';
+    ```
+  }
+}
+
+// ---------------------------------------------------------------- S3 来院受付と診察
+
+step "受付で来院を記録する" {
+  desc "受付が職員認証でサインインし、来院した患者を受け付ける。院内からの要求は拠点間 VPN を通って API Management に入る。"
+  // c13
+  animate reception_pc --> entra_id : "サインイン" [icon: key, desc: "職員アカウントと MFA でサインインする"]
+  // c15
+  animate reception_pc --> clinic_vpn : "POST /checkins" [desc: "予約 rsv_2041 の患者が来院したことを送る"]
+  // c18
+  animate clinic_vpn --> vpn_gw : "IPsec トンネル" [desc: "院内から Azure へは、この閉じた経路だけを使う"]
+  // c19
+  animate vpn_gw --> apim : "POST /checkins" [desc: "VNet の中で、内部モードの API Management に届く"]
+  // c06
+  animate apim --> reservation_api : "POST /checkins" [desc: "受付の権限を持つトークンか確かめてから回す"] {
+    code http "要求" ```
+      POST /api/v1/reservations/rsv_2041/checkins
+      Authorization: Bearer <職員のトークン>
+
+      { "arrivedAt": "2026-11-25T10:21+09:00" }
+    ```
+  }
+  // c08
+  animate reservation_api --> reservation_db : "UPDATE reservations" [desc: "予約 rsv_2041 を来院済みにする"]
+}
+
+step "来院イベントで診察待ちを作る" {
+  desc "予約 API が来院イベントを出し、カルテ API がそれを受けてカルテに診察待ちを作る。受付はカルテ側を待たずに次の患者に移れる。"
+  state reservation_db [badge: "来院済み"]
+  state emr_db [badge: "診察待ち"]
+  // c26
+  animate reservation_api ..> service_bus : "PatientArrived" [icon: event, desc: "来院の事実だけをイベントにして送る"] {
+    code json ```
+      { "type": "PatientArrived",
+        "reservationId": "rsv_2041",
+        "patientId": "pt_88012",
+        "clinicId": "setagaya" }
+    ```
+  }
+  // c28
+  animate service_bus ..> emr_api : "PatientArrived" [icon: event, desc: "カルテ API がキューからイベントを受け取る"]
+  // c09
+  animate emr_api --> emr_db : "INSERT encounters" [desc: "今日の受診 enc_7781 を診察待ちで作る"] {
+    code sql ```
+      INSERT INTO encounters
+        (id, patient_id, reservation_id, status)
+      VALUES ('enc_7781', 'pt_88012', 'rsv_2041',
+              'WAITING');
+    ```
+  }
+}
+
+step "医師がカルテを開いて書く" {
+  desc "医師が職員認証でサインインし、診察待ちの患者のカルテに所見と検査オーダーを書く。"
+  state emr_db [badge: "診察中"]
+  // c14
+  animate doctor_pc --> entra_id : "サインイン" [icon: key, desc: "医師のアカウントと MFA でサインインする"]
+  // c16
+  animate doctor_pc --> clinic_vpn : "PUT /encounters/enc_7781" [desc: "所見と血液検査のオーダーを保存する"]
+  // c18
+  animate clinic_vpn --> vpn_gw : "IPsec トンネル" [desc: "院内からの要求は VPN を通る"]
+  // c19
+  animate vpn_gw --> apim : "PUT /encounters/enc_7781" [desc: "VNet の中で API Management に届く"]
+  // c07
+  animate apim --> emr_api : "PUT /encounters/enc_7781" [desc: "医師の権限を持つトークンか確かめてから回す"] {
+    code json "本文" ```
+      { "findings": "咳 3 日。発熱なし",
+        "labOrders": [
+          { "id": "ord_5531", "test": "CBC" } ],
+        "imaging": [ "胸部 X 線" ] }
+    ```
+  }
+  // c09
+  animate emr_api --> emr_db : "UPDATE encounters" [desc: "カルテは版付きで保存し、前の版も残す"]
+}
+
+// ---------------------------------------------------------------- S4 検査結果と画像の取り込み
+
+step "連携サーバが検査オーダーを取る" {
+  desc "連携サーバは 1 分ごとに、カルテ API から新しい検査オーダーを取りに行く。院内からの要求なので VPN を通る。"
+  // c17
+  animate bridge_server --> clinic_vpn : "GET /lab-orders?status=new" [desc: "まだ機器に渡していないオーダーを聞く"]
+  // c18
+  animate clinic_vpn --> vpn_gw : "IPsec トンネル" [desc: "院内からの要求は VPN を通る"]
+  // c19
+  animate vpn_gw --> apim : "GET /lab-orders" [desc: "VNet の中で API Management に届く"]
+  // c07
+  animate apim --> emr_api : "GET /lab-orders" [desc: "連携サーバ用の権限で読めるのはオーダーだけ"]
+  // c09
+  animate emr_api --> emr_db : "SELECT lab_orders" [desc: "新しいオーダー ord_5531 が見つかる"] {
+    code sql ```
+      SELECT id, patient_id, test
+      FROM lab_orders
+      WHERE clinic_id = 'setagaya'
+        AND status = 'NEW';
+    ```
+  }
+}
+
+step "検査機器に渡して結果を受け取る" {
+  desc "連携サーバがオーダーを HL7 にして血液検査装置に渡し、結果を受け取る。X 線撮影装置は撮った画像を DICOM で送ってくる。"
+  state lab_analyzer [badge: "測定済み", color: green]
+  // c23
+  animate bridge_server ..> lab_analyzer : "ORM^O01（検査オーダー）" [icon: file, desc: "オーダーを機器が読める HL7 v2 に変えて渡す"] {
+    code hl7 ```
+      MSH|^~\&|BRIDGE|SETAGAYA|ANALYZER|LAB|...
+      PID|1||pt_88012
+      ORC|NW|ord_5531
+      OBR|1|ord_5531||CBC^血算
+    ```
+  }
+  // c24
+  animate bridge_server <.. lab_analyzer : "ORU^R01（検査結果）" [icon: file, desc: "測った値が HL7 v2 で返ってくる"] {
+    code hl7 ```
+      OBR|1|ord_5531||CBC^血算
+      OBX|1|NM|WBC||6.1|10^3/uL|3.3-8.6|N
+      OBX|2|NM|HGB||14.2|g/dL|13.7-16.8|N
+    ```
+  }
+  // c25
+  animate xray ..> bridge_server : "DICOM C-STORE" [icon: file, parallel: true, desc: "胸部 X 線の画像が連携サーバに送られる"]
+}
+
+step "結果と画像をカルテに送る" {
+  desc "連携サーバが結果を FHIR の Observation にして、画像と一緒にカルテ API に送る。結果はカルテ DB に、画像は画像ストレージに入る。"
+  state emr_db [badge: "結果あり", color: green]
+  // c17
+  animate bridge_server --> clinic_vpn : "POST /observations" [desc: "検査結果と画像をまとめてカルテ API に送る"]
+  // c18
+  animate clinic_vpn --> vpn_gw : "IPsec トンネル" [desc: "院内からの要求は VPN を通る"]
+  // c19
+  animate vpn_gw --> apim : "POST /observations" [desc: "VNet の中で API Management に届く"]
+  // c07
+  animate apim --> emr_api : "POST /observations" [icon: file, desc: "結果は FHIR の Observation で受け取る"] {
+    code json "FHIR" ```
+      { "resourceType": "Observation",
+        "basedOn": [{ "reference": "ServiceRequest/ord_5531" }],
+        "subject": { "reference": "Patient/pt_88012" },
+        "code": { "text": "WBC" },
+        "valueQuantity": { "value": 6.1, "unit": "10^3/uL" } }
+    ```
+  }
+  // c09
+  animate emr_api --> emr_db : "INSERT observations" [desc: "結果を受診 enc_7781 のカルテに付ける"]
+  // c10
+  animate emr_api --> blob : "PUT 画像（DICOM）" [icon: file, parallel: true, desc: "画像は Blob に置き、カルテには場所だけを書く"]
+}
+
+// ---------------------------------------------------------------- S5 前日リマインド
+
+step "前日 18 時にリマインドを送る" {
+  desc "通知ワーカーが毎日 18 時に起動し、翌日の予約を予約 API から取って、患者ごとに SMS を送る。"
+  state notify_worker [badge: "毎日 18:00"]
+  // c20
+  animate notify_worker --> reservation_api : "GET /reservations?date=11-25" [desc: "翌日の予約の一覧を予約 API に聞く。DB には直接触らない"]
+  // c08
+  animate reservation_api --> reservation_db : "SELECT 翌日の予約" [desc: "確定済みで来院前の予約だけを返す"] {
+    code sql ```
+      SELECT id, patient_id, clinic_id, slot
+      FROM reservations
+      WHERE slot >= '2026-11-25' AND slot < '2026-11-26'
+        AND status = 'CONFIRMED';
+    ```
+  }
+  // c21
+  animate notify_worker --> acs_sms : "POST /sms" [icon: chat, desc: "患者ごとに本文を作って Communication Services に渡す"] {
+    code json "本文" ```
+      { "to": "pt_88012 の登録番号",
+        "message": "明日 11/25 10:30 世田谷院 内科のご予約です" }
+    ```
+  }
+  // c30
+  animate acs_sms ..> patient_app : "リマインド SMS" [icon: chat, desc: "患者のスマホに SMS が届く"]
+}
+
+// ---------------------------------------------------------------- S6 運用（鍵・監視・バックアップ）
+
+step "秘密は Key Vault、ログは Monitor へ" {
+  desc "アプリ サブネットのアプリは、マネージド ID で Key Vault から接続文字列や証明書を読む。VNet の中の診断ログとメトリクスは Azure Monitor に集まる。"
+  // c36
+  static snet_app ..> key_vault : "シークレット取得"
+  // c35
+  static vnet ..> monitor : "診断ログ・メトリクス"
+}
+
+step "毎晩の自動バックアップ" {
+  desc "毎晩 2 時に、予約 DB・カルテ DB・画像を Backup vault に写す。カルテは 5 年以上残す必要があるので長期保持にする。"
+  state backup [badge: "毎晩 2:00"]
+  // c32
+  animate reservation_db ..> backup : "自動バックアップ" [icon: database, desc: "予約 DB を 35 日分残す"]
+  // c33
+  animate emr_db ..> backup : "長期保持バックアップ" [icon: database, parallel: true, desc: "カルテ DB を 10 年保持する"]
+  // c34
+  animate blob ..> backup : "BLOB バックアップ" [icon: file, parallel: true, desc: "画像を別リージョンにも残す（GRS）"]
+}

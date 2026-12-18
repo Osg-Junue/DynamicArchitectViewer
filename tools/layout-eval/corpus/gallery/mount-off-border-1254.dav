@@ -1,0 +1,98 @@
+title "Fuzz 1254"
+group g0 "Order Service 0" {
+  group g1 "Edge Router 1" [border: dashed] {
+    group g3 "Payment Gateway 3" {
+      group g10 "Auth 10" [border: dashed] {
+        node n16 "Cache 16" [icon: cache, sub: "API"]
+        node n29 "Queue 29" [icon: file, sub: "Analytics Pipeline Long Name Here"]
+        node n30 "Auth 30" [icon: vault]
+      }
+      group g13 "API 13" {
+        node n28 "DB 28" [icon: dns, sub: "Edge Router"]
+        node n31 "Payment Gateway 31" [icon: lb]
+      }
+    }
+    node n27 "Queue 27" [icon: stream, sub: "Edge Router", badge: "B27"]
+  }
+  group g11 "Mail 11" [border: dashed] {
+    node n10 "Order Service 10" [icon: search, visible: false]
+    node n17 "Edge Router 17" [icon: users, color: teal, badge: "B17"]
+  }
+  node n1 "Auth 1" [icon: logic]
+  node n7 "Worker 7" [icon: screen, sub: "Auth"]
+  node n22 "Queue 22" [icon: external]
+}
+group g2 "Queue 2" [color: pink] {
+}
+group g4 "Queue 4" {
+  node n15 "Edge Router 15" [icon: sheet]
+  node n21 "API 21" [icon: desktop, mount: border]
+  node n23 "Mail 23" [icon: payment, mount: border]
+}
+group g5 "在庫サービス 5" [border: dashed] {
+  group g7 "Payment Gateway 7" {
+    group g12 "API 12" [color: purple] {
+      node n8 "Worker 8" [icon: screen]
+      node n32 "DB 32" [icon: file]
+    }
+    node n2 "Order Service 2" [icon: browser]
+    node n6 "Worker 6" [icon: search]
+    node n14 "在庫サービス 14" [icon: payment, sub: "在庫サービス"]
+  }
+  node n20 "Order Service 20" [icon: container, color: orange]
+}
+group g6 "Worker 6" {
+  node n4 "Auth 4" [icon: ai]
+  node n11 "Payment Gateway 11" [icon: lb]
+}
+group g8 "Edge Router 8" [border: dashed] {
+  node n0 "Payment Gateway 0" [icon: shield, badge: "B0"]
+  node n13 "Cache 13" [icon: bot, sub: "Auth"]
+  node n19 "Analytics Pipeline Long Name Here 19" [icon: terminal, badge: "B19"]
+  node n24 "Cache 24" [icon: desktop]
+  node n25 "Analytics Pipeline Long Name Here 25" [icon: mail]
+}
+group g9 "Cache 9" [color: green] {
+  node n3 "Payment Gateway 3" [icon: webhook, visible: false]
+  node n9 "Payment Gateway 9" [icon: audit]
+  node n26 "Edge Router 26" [icon: device, sub: "DB"]
+}
+node n5 "Cache 5" [icon: browser]
+node n12 "Worker 12" [icon: warehouse]
+node n18 "API 18" [icon: webhook]
+step "Step 1" {
+  animate n10 --> n16
+  animate n17 <.> n8 : "Queue"
+  animate n1 --> n1
+  static n4 <-> n7 : "DB"
+  animate n10 ..> n26 : "Mail"
+  animate n22 ..> n14
+}
+step "Step 2" {
+  desc "Step 2 description"
+  state n20 [visible: false]
+  animate n15 <.> n7 [color: green]
+  static n7 <.> n9 : "DB"
+  animate n23 <-> n22 [parallel: true]
+  animate n18 <-> n26
+  animate n4 ..> n29 : "Worker" [desc: "Packet 4"]
+  static n21 --> n32 : "Edge Router"
+}
+step "Step 3" {
+  desc "Step 3 description"
+  static n22 --> n22
+  animate n29 ..> n17 : "Worker" [color: pink]
+  animate n30 --> n30 : "Edge Router"
+  animate n4 <-> n29
+  animate n9 --> n10
+  animate n18 --> n23 [desc: "Packet 5"]
+}
+step "Step 4" {
+  state n27 [visible: true]
+  static n29 ..> n5 : "Edge Router"
+  static n0 <-> n14 : "Cache"
+  static n28 <-> n22
+  animate n7 ..> n23
+  animate n31 --> n31 : "Auth" [parallel: true, icon: search]
+  animate n24 <.> n0 : "API"
+}

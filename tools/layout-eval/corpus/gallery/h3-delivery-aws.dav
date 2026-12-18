@@ -1,0 +1,233 @@
+title "宅配の配送追跡（ハヤテ便・AWS）"
+
+node driver_app "ドライバーアプリ" [icon: mobile, sub: "Android 業務端末"]
+node customer "顧客" [icon: user, sub: "ブラウザ・スマホ"]
+node operator "運行管理者" [icon: user, sub: "本社・営業所"]
+
+group onprem "物流センター（オンプレ）" [icon: building, color: yellow] {
+  node sorter "仕分け機制御" [icon: device, sub: "自動仕分けライン"]
+  node wms "倉庫管理" [icon: warehouse, sub: "WMS"]
+  node link_gw "連携サーバー" [icon: server, sub: "オンプレ連携"]
+}
+
+group aws "AWS 東京リージョン" [icon: cloud, color: orange] {
+  group edge "公開エッジ" [color: purple] {
+    node cloudfront "CDN" [icon: cdn, sub: "CloudFront"]
+    node s3_web "追跡ページ" [icon: storage, sub: "S3 静的サイト"]
+    node apigw "追跡 API 入口" [icon: gateway, sub: "API Gateway"]
+    node cognito "認証" [icon: auth, sub: "Cognito"]
+  }
+  group ingest "位置の取り込み" [color: teal] {
+    node iot_core "端末接続" [icon: hub, sub: "IoT Core（MQTT）"]
+    node kinesis "位置ストリーム" [icon: stream, sub: "Kinesis Data Streams"]
+    node loc_proc "位置処理" [icon: function, sub: "Lambda"]
+  }
+  group vpc "VPC" [icon: network, color: green] {
+    group app_sub "アプリ サブネット" [border: dashed] {
+      node tracking_api "追跡 API" [icon: api, sub: "ECS Fargate"]
+      node route_svc "ルート計算" [icon: logic, sub: "ECS Fargate"]
+      node admin_web "管理画面" [icon: container, sub: "ECS Fargate＋ALB"]
+      node wh_link "倉庫連携" [icon: container, sub: "ECS Fargate"]
+    }
+    group data_sub "データ サブネット" [border: dashed] {
+      node tracking_db "追跡 DB" [icon: database, sub: "Aurora PostgreSQL"]
+      node tracking_db_ro "追跡 DB リーダー" [icon: database, sub: "Aurora レプリカ"]
+      node loc_cache "最新位置キャッシュ" [icon: cache, sub: "ElastiCache Redis"]
+    }
+  }
+  group notify "通知" [color: pink] {
+    node eventbridge "配送イベント" [icon: event, sub: "EventBridge"]
+    node notify_fn "通知処理" [icon: function, sub: "Lambda"]
+    node ses "メール送信" [icon: mail, sub: "Amazon SES"]
+    node sns_push "プッシュ送信" [icon: chat, sub: "SNS モバイルプッシュ"]
+  }
+  node cloudwatch "監視" [icon: monitor, sub: "CloudWatch"]
+  node alert "障害通知" [icon: alert, sub: "SNS → Slack"]
+}
+
+group external "外部サービス" [color: gray] {
+  node map_api "地図 API" [icon: external, sub: "Google Routes API"]
+  node push_svc "プッシュ配信" [icon: external, sub: "APNs / FCM"]
+}
+
+// シナリオ 1: 荷物の取り込みとルート計算
+step "仕分け結果を AWS へ送る" {
+  desc "早朝、仕分けの済んだ荷物の実績が倉庫管理に集まり、連携サーバーが VPN 越しに当日の荷物を AWS の倉庫連携へ送ります。"
+  animate sorter --> wms : "仕分け実績（コース 17）" [desc: "仕分け機が荷物ごとに、積み込む配送コースとシュートを記録します"]
+  animate wms ..> link_gw : "積載データ（コース 17・38 個）" [icon: file, desc: "WMS がコースごとの積載一覧をファイルで出力します"]
+  animate link_gw --> wh_link : "荷物データ（Site-to-Site VPN）" [icon: file, desc: "インターネットを通らず、VPN でアプリ サブネットへ届けます"] {
+    code json "POST /shipments" ```
+      {
+        "course": "17",
+        "date": "2026-11-21",
+        "items": [
+          { "pkg": "pkg_8812", "zip": "164-0001" }
+        ],
+        "count": 38
+      }
+    ```
+  }
+}
+
+step "荷物を登録してルートを作る" {
+  desc "倉庫連携が荷物を追跡 DB に登録し、ルート計算に依頼します。ルート計算は地図 API で配達順を最適化して保存します。"
+  animate wh_link --> tracking_db : "荷物を登録（38 件）" [desc: "荷物は追跡番号付きで「持ち出し前」として登録されます"] {
+    code sql ```
+      INSERT INTO shipments
+        (pkg_id, tracking_no, course, status)
+      VALUES
+        ('pkg_8812', '4410-2231-8812', '17', 'LOADED');
+    ```
+  }
+  animate wh_link ..> route_svc : "ルート計算を依頼（コース 17）" [desc: "登録が済んだコースから順に、非同期で計算を頼みます"]
+  animate route_svc <-> map_api : "ルート最適化（38 か所）" [desc: "道路と時間指定を考えた配達順と到着予定を受け取ります"]
+  animate route_svc --> tracking_db : "ルートを保存（rt_0315）" [desc: "配達順と到着予定時刻が荷物ごとに入ります"]
+  state tracking_db [badge: "38 件 登録", color: green]
+}
+
+// シナリオ 2: 位置の送信と接近通知
+step "ドライバーが位置を送る" {
+  desc "ドライバーアプリはログインして当日のルートを受け取り、走行中は 10 秒ごとに位置を MQTT で送ります。"
+  animate driver_app <-> cognito : "ログイン（drv_17）" [icon: key, desc: "ID トークンを受け取り、以後の API 呼び出しに付けます"]
+  animate driver_app ..> iot_core : "位置（MQTT・10 秒ごと）" [desc: "電波が切れた間の位置は端末にためて、つながったら送ります"] {
+    code json "drivers/drv_17/location" ```
+      {
+        "lat": 35.6938, "lng": 139.7034,
+        "ts": "2026-11-21T10:42:10+09:00",
+        "course": "17"
+      }
+    ```
+  }
+  animate iot_core ..> kinesis : "IoT ルールで転送" [desc: "IoT ルールがトピックの位置をそのままストリームへ流します"]
+  animate kinesis ..> loc_proc : "バッチで取得（100 件）" [desc: "位置処理がシャードごとに 100 件ずつまとめて読みます"]
+}
+
+step "位置を保存して接近を見つける" {
+  desc "位置処理は最新位置と履歴を書き、届け先まであと 3 件になった荷物に接近イベントを出します。"
+  animate loc_proc --> loc_cache : "最新位置を更新" [desc: "追跡ページはこの値を読むので、DB に負荷をかけません"] {
+    code redis ```
+      HSET loc:drv_17 lat 35.6938 lng 139.7034
+      EXPIRE loc:drv_17 600
+    ```
+  }
+  animate loc_proc --> tracking_db : "位置履歴を保存" [parallel: true, desc: "あとで配達の経路を確かめられるよう、履歴を残します"]
+  animate loc_proc ..> eventbridge : "接近イベント（あと 3 件）" [desc: "到着予定が 15 分以内になった荷物について出します"] {
+    code json "DeliveryApproaching" ```
+      {
+        "pkg": "pkg_8812",
+        "eta": "2026-11-21T11:05+09:00",
+        "stopsBefore": 3
+      }
+    ```
+  }
+}
+
+step "顧客にプッシュで知らせる" {
+  desc "通知ルールに合った接近イベントから、顧客のスマホにまもなく届くことをプッシュで知らせます。"
+  animate eventbridge ..> notify_fn : "通知ルールに一致" [desc: "プッシュを許可した顧客の荷物だけが通知処理へ届きます"]
+  animate notify_fn --> sns_push : "プッシュ送信" [desc: "顧客の端末トークンあてに文面を渡します"]
+  animate sns_push ..> push_svc : "APNs / FCM" [desc: "OS ごとの配信サービスへ転送します"]
+  animate push_svc ..> customer : "まもなくお届け（11:05 ごろ）" [icon: mobile, desc: "顧客は在宅かどうかを確かめられます"]
+}
+
+// シナリオ 3: 顧客が追跡ページを見る
+step "追跡ページを開く" {
+  desc "顧客が追跡番号でページを開くと、CDN が画面を返し、データは API へ取りに行きます。"
+  animate customer --> cloudfront : "GET /track/4410-2231-8812" [desc: "メールやプッシュのリンクから追跡ページを開きます"]
+  animate cloudfront <-> s3_web : "静的ファイル（index.html）" [desc: "画面はキャッシュから返り、オリジンへはまれにしか行きません"]
+  animate cloudfront --> apigw : "/api/track/4410-2231-8812" [desc: "API の呼び出しだけは CDN を通って API Gateway へ渡します"]
+}
+
+step "配送状態と現在位置を返す" {
+  desc "追跡 API は現在位置をキャッシュから、配送状態を追跡 DB から読み、まとめて返します。"
+  animate apigw --> tracking_api : "VPC リンク" [desc: "追跡番号の形と呼び出し回数を確かめてから VPC の中へ渡します"]
+  animate tracking_api <-> loc_cache : "現在位置を取得" [desc: "ドライバーの位置は 10 秒以内に更新された値です"]
+  animate tracking_api <-> tracking_db : "配送状態を読む" [desc: "荷物の状態と到着予定を返します"] {
+    code sql ```
+      SELECT status, eta, driver_id
+      FROM shipments
+      WHERE tracking_no = '4410-2231-8812';
+    ```
+  }
+  state tracking_db [badge: "OUT_FOR_DELIVERY"]
+}
+
+// シナリオ 4: 配達完了の登録と通知
+step "配達完了を送る" {
+  desc "ドライバーが受け取りの署名と写真を付けて配達完了を送ると、追跡 API が状態を更新して完了イベントを出します。"
+  animate driver_app --> apigw : "POST /deliveries/pkg_8812/complete" [icon: file, desc: "置き配の写真か受領の署名を一緒に送ります"] {
+    code json ```
+      {
+        "result": "DELIVERED",
+        "at": "2026-11-21T11:07+09:00",
+        "proof": "photo_5531.jpg"
+      }
+    ```
+  }
+  animate apigw <-> cognito : "JWT 検証" [icon: key, desc: "ドライバーのトークンが有効で、担当コースの荷物かを確かめます"]
+  animate apigw --> tracking_api : "VPC リンク" [desc: "検証を通った要求だけが追跡 API に届きます"]
+  animate tracking_api --> tracking_db : "配送状態を更新" [desc: "同じ荷物の完了を二度受けても一度しか書きません"] {
+    code sql ```
+      UPDATE shipments SET status = 'DELIVERED'
+      WHERE pkg_id = 'pkg_8812'
+        AND status <> 'DELIVERED';
+    ```
+  }
+  animate tracking_api ..> eventbridge : "配達完了イベント" [desc: "通知と夜の集計は、このイベントからそれぞれ動きます"]
+  state tracking_db [badge: "DELIVERED", color: green]
+}
+
+step "顧客にメールで知らせる" {
+  desc "配達完了イベントが通知ルールに合い、顧客に完了のメールが届きます。"
+  animate eventbridge ..> notify_fn : "通知ルール（完了）" [desc: "メール通知を選んだ顧客の荷物だけが対象です"]
+  animate notify_fn --> ses : "メール送信" [icon: mail, desc: "完了時刻と置き配の写真へのリンクを本文に入れます"]
+  animate ses ..> customer : "配達完了メール" [icon: mail, desc: "顧客は受け取りを確かめ、写真も見られます"]
+  state tracking_db [badge: "DELIVERED", color: green]
+}
+
+step "夜に配達実績を倉庫へ返す" {
+  desc "一日の終わりに、倉庫連携が配達実績をまとめて連携サーバーへ返し、倉庫は持ち戻りの荷物を知ります。"
+  animate link_gw <.. wh_link : "配達実績（日次）" [icon: file, desc: "持ち戻りの荷物は翌朝の仕分けに戻されます"] {
+    code csv "results_2026-11-21.csv" ```
+      pkg_id,course,status,at
+      pkg_8812,17,DELIVERED,11:07
+      pkg_8840,17,RETURNED,18:30
+    ```
+  }
+}
+
+// シナリオ 5: 管理者のルート再計算
+step "管理者が配送状況を見る" {
+  desc "運行管理者は管理画面にログインし、リーダーから遅れているコースを探します。重い検索は書き込み側の DB にかけません。"
+  animate operator --> admin_web : "管理画面（社内 IP 限定）" [desc: "社内ネットワークからだけ開けます"]
+  animate admin_web <-> cognito : "管理者認証" [icon: key, desc: "管理者グループに属する人だけが入れます"]
+  static tracking_db ..> tracking_db_ro : "レプリケーション"
+  animate admin_web <-> tracking_db_ro : "配送状況の検索" [desc: "コース 22 で 40 分の遅れが見つかります"] {
+    code sql ```
+      SELECT course, count(*) AS left_items,
+             max(eta - planned_eta) AS delay
+      FROM shipments
+      WHERE status = 'OUT_FOR_DELIVERY'
+      GROUP BY course ORDER BY delay DESC;
+    ```
+  }
+  state tracking_db_ro [badge: "コース 22 遅延", color: orange]
+}
+
+step "ルートを組み直す" {
+  desc "管理者が遅れたコースの荷物を近くのコースへ移し、ルート計算が配達順を作り直します。"
+  animate admin_web --> route_svc : "ルート再計算（22 → 17）" [desc: "コース 22 の 6 個をコース 17 へ移す指示です"]
+  animate route_svc <-> map_api : "ルート最適化（44 か所）" [desc: "移した荷物を含めて到着予定を引き直します"]
+  animate route_svc --> tracking_db : "ルートを保存（rt_0316）" [desc: "ドライバーアプリは次の同期で新しいルートを受け取ります"]
+  state tracking_db [badge: "rt_0316", color: green]
+}
+
+// シナリオ 6: 障害の検知と通知
+step "取り込みの遅れを知らせる" {
+  desc "位置の取り込みと VPC のメトリクスを監視が見ていて、ストリームの遅れがしきい値を超えると運行管理者に知らせます。"
+  static ingest ..> cloudwatch : "メトリクス・ログ"
+  static vpc ..> cloudwatch : "メトリクス・ログ"
+  state kinesis [badge: "遅延 95 秒", color: red]
+  animate cloudwatch ..> alert : "アラーム（IteratorAge）" [color: red, desc: "読み取りの遅れが 60 秒を 3 回続けて超えました"]
+  animate alert ..> operator : "障害通知（Slack）" [color: red, desc: "運行管理者は追跡ページの位置が古いことを顧客窓口へ伝えます"]
+}

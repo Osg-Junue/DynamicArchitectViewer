@@ -1,0 +1,17 @@
+group onprem "Factory" {
+  node plc "PLC"
+  node cgw "Customer GW" [icon: router, mount: border]
+}
+group cloud "AWS Cloud" {
+  group vpc "Production VPC" {
+    node vgw "VPN GW" [icon: router, mount: border]
+    group sub_a "Private Subnet A" {
+      node app "App"
+    }
+  }
+}
+step "Connect" {
+  animate plc --> cgw : "OPC UA"
+  animate cgw --> vgw : "IPsec"
+  animate vgw --> app : "Forward"
+}

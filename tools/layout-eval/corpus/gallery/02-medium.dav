@@ -1,0 +1,87 @@
+title "Multi-AZ Production E-Commerce Web Service"
+
+node users "Shoppers" [icon: users, sub: "(Web / Mobile)"]
+
+group aws_cloud "AWS Cloud" [color: gray] {
+  node route53 "Route 53" [icon: dns, sub: "DNS"]
+  node waf "AWS WAF" [icon: firewall, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "CDN"]
+
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    group vpc "Production VPC (10.0.0.0/16)" [color: purple] {
+      node igw "Internet Gateway" [icon: router, mount: border]
+      node alb "Application Load Balancer" [icon: lb]
+
+      group az1 "Availability Zone A (ap-northeast-1a)" [color: teal, border: dashed] {
+        group public_subnet_1 "Public Subnet A (10.0.1.0/24)" [color: green] {
+          node nat_gw_1 "NAT Gateway A" [icon: nat]
+        }
+        group app_subnet_1 "App Subnet A (10.0.11.0/24)" [color: blue] {
+          node ecs_service_1 "ECS Fargate" [icon: container, sub: "App Tasks (AZ-a)"]
+        }
+        group data_subnet_1 "Data Subnet A (10.0.21.0/24)" [color: blue] {
+          node aurora_primary "Aurora PostgreSQL" [icon: database, sub: "Primary"]
+          node redis_primary "ElastiCache Redis" [icon: cache, sub: "Primary"]
+        }
+      }
+
+      group az2 "Availability Zone C (ap-northeast-1c)" [color: teal, border: dashed] {
+        group public_subnet_2 "Public Subnet C (10.0.2.0/24)" [color: green] {
+          node nat_gw_2 "NAT Gateway C" [icon: nat]
+        }
+        group app_subnet_2 "App Subnet C (10.0.12.0/24)" [color: blue] {
+          node ecs_service_2 "ECS Fargate" [icon: container, sub: "App Tasks (AZ-c)"]
+        }
+        group data_subnet_2 "Data Subnet C (10.0.22.0/24)" [color: blue] {
+          node aurora_replica "Aurora PostgreSQL" [icon: database, sub: "Read Replica"]
+          node redis_replica "ElastiCache Redis" [icon: cache, sub: "Replica"]
+        }
+      }
+
+      node vpc_endpoint "VPC Endpoint" [icon: hub, sub: "(S3 / ECR)", mount: border]
+    }
+
+    group regional_services "Regional Managed Services" [color: gray] {
+      node s3_assets "S3 Bucket" [icon: storage, sub: "Product Media"]
+      node ecr "Amazon ECR" [icon: registry, sub: "Container Registry"]
+      node sqs_orders "SQS Queue" [icon: queue, sub: "Order Events"]
+      node lambda_worker "AWS Lambda" [icon: function, sub: "Order Worker"]
+      node secrets_manager "Secrets Manager" [icon: vault, sub: "DB Credentials"]
+      node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Metrics"]
+    }
+  }
+}
+
+step "Edge ingress & Multi-AZ web requests" {
+  desc "Shoppers connect through Route 53, WAF, and CloudFront to S3 media or dynamic ECS Fargate services backed by Multi-AZ Aurora and Redis."
+  animate users ..> route53 : "DNS" [color: gray]
+  animate users --> waf : "HTTPS" [desc: "Inbound web/mobile traffic"]
+  animate waf --> cloudfront : "Filter" [desc: "L7 rule filtering before CDN"]
+  animate cloudfront --> s3_assets : "Static / Media (OAC)" [desc: "Product media & static assets"]
+  animate cloudfront --> igw : "Dynamic API / SSR" [parallel: true, desc: "Dynamic origin requests into VPC"]
+  animate igw --> alb [desc: "Public ingress to ALB"]
+  animate alb --> ecs_service_1 : "HTTP" [desc: "Load-balanced traffic to AZ-a tasks"]
+  animate alb --> ecs_service_2 : "HTTP" [parallel: true, desc: "Load-balanced traffic to AZ-c tasks"]
+  animate ecs_service_1 <-> aurora_primary : "Read/Write" [desc: "Transactional DB reads & writes"]
+  animate ecs_service_1 <-> redis_primary : "Cache" [parallel: true, desc: "Session & catalog cache R/W"]
+  animate ecs_service_2 --> aurora_replica : "Read" [parallel: true, desc: "Read-only SQL offload"]
+  animate ecs_service_2 --> redis_replica : "Cache" [parallel: true, desc: "Read-only cache lookup"]
+  static aurora_primary ..> aurora_replica : "Sync Replication" [color: blue]
+  static redis_primary ..> redis_replica : "Replication" [color: blue]
+}
+
+step "Private endpoints, async orders, egress & observability" {
+  desc "ECS tasks access S3 and ECR via VPC Endpoint, enqueue orders to SQS for Lambda, fetch secrets, egress via NAT Gateways, and emit CloudWatch telemetry."
+  animate ecs_service_2 --> vpc_endpoint [desc: "Private AWS service traffic"]
+  animate vpc_endpoint --> s3_assets : "Upload" [desc: "Private media upload to S3"]
+  animate vpc_endpoint --> ecr : "Pull Image" [parallel: true, desc: "Private container image pull"]
+  animate ecs_service_2 --> sqs_orders : "Enqueue" [desc: "Asynchronous order event publish"]
+  animate sqs_orders --> lambda_worker : "Trigger" [desc: "Event source mapping invocation"]
+  static ecs_service_2 ..> secrets_manager : "Fetch Secrets" [color: pink]
+  static ecs_service_1 ..> nat_gw_1 : "Egress" [color: teal]
+  static nat_gw_1 ..> igw [color: teal]
+  static ecs_service_2 ..> nat_gw_2 : "Egress" [color: teal]
+  static nat_gw_2 ..> igw [color: teal]
+  static lambda_worker ..> cloudwatch : "Logs" [color: gray]
+  static vpc ..> cloudwatch : "VPC & ECS Logs/Metrics" [color: gray]
+}

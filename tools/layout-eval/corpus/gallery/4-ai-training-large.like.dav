@@ -1,0 +1,140 @@
+title "Multi-Account Telemetry & MLOps Platform"
+
+group edge_fleet "Factory & Vehicle Edge Fleet" [color: gray] {
+  node edge_sensors "Telemetry Sensors" [icon: device]
+  node greengrass "IoT Greengrass" [icon: runtime, sub: "Edge Runtime"]
+}
+
+node data_scientists "ML Engineers & Data Scientists" [icon: users]
+node app_clients "Fleet Ops & Applications" [icon: users]
+
+group aws_cloud "AWS Cloud — Multi-Account Telemetry & MLOps Platform" [color: gray] {
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    group ingestion_account "Ingestion & Streaming Account" [color: pink] {
+      node iot_core "AWS IoT Core" [icon: wifi]
+      node kinesis_streams "Kinesis Data Streams" [icon: stream]
+      node firehose "Amazon Data Firehose" [icon: stream]
+      node s3_raw_lake "S3 Raw & Curated Lake" [icon: storage]
+      node glue_catalog "AWS Glue" [icon: logic, sub: "Feature ETL"]
+      node transit_gateway "AWS Transit Gateway" [icon: hub]
+    }
+
+    group training_account "ML Training & Feature Platform Account" [color: pink] {
+      group training_vpc "ML Training VPC (10.20.0.0/16)" [color: purple] {
+        node train_tgw_attach "TGW Attachment" [icon: hub, mount: border]
+
+        group train_az_a "AZ-a (ap-northeast-1a)" [color: teal, border: dashed] {
+          group compute_sub_a "Training Subnet A (10.20.11.0/24)" [color: blue] {
+            node sm_train_a "SageMaker" [icon: ai, sub: "GPU Training A"]
+          }
+          group feature_sub_a "Feature Subnet A (10.20.21.0/24)" [color: blue] {
+            node aurora_feat_pri "Aurora pgvector" [icon: database, sub: "Primary"]
+            node redis_feat_pri "Online Feature Cache" [icon: cache, sub: "Primary"]
+          }
+        }
+
+        group train_az_c like train_az_a "AZ-c (ap-northeast-1c)" [color: teal, border: dashed] {
+          group compute_sub_c "Training Subnet C (10.20.12.0/24)" [color: blue] {
+            node sm_train_c "SageMaker" [icon: ai, sub: "Eval & Tuning C"]
+          }
+          group feature_sub_c "Feature Subnet C (10.20.22.0/24)" [color: blue] {
+            node aurora_feat_rep "Aurora pgvector" [icon: database, sub: "Replica"]
+            node redis_feat_rep "Online Feature Cache" [icon: cache, sub: "Replica"]
+          }
+        }
+
+        node train_vpce "VPC Endpoint" [icon: hub, sub: "(ECR / S3)", mount: border]
+      }
+
+      group mlops_orch "MLOps Pipeline & Artifact Registry" [color: orange] {
+        node eb_ml "EventBridge" [icon: event, sub: "Retrain Trigger"]
+        node sfn_ml "Step Functions" [icon: logic, sub: "ML Pipeline"]
+        node ecr_models "Amazon ECR" [icon: registry, sub: "ML Containers"]
+        node s3_models "S3 Model Registry" [icon: storage]
+      }
+    }
+
+    group inference_account like training_account "Online Inference & Serving Account" [color: pink] {
+      node waf "AWS WAF" [icon: firewall]
+      node api_gw "API Gateway" [icon: api, sub: "Inference API"]
+      node bedrock_gw "Amazon Bedrock" [icon: ai, sub: "GenAI Copilot"]
+
+      group inference_vpc "Inference VPC (10.30.0.0/16)" [color: purple] {
+        node infer_igw "Internet Gateway" [icon: router, mount: border]
+        node infer_alb "Inference ALB" [icon: lb]
+
+        group infer_az_a "AZ-a" [color: teal, border: dashed] {
+          group infer_sub_a "Serving Subnet A" [color: blue] {
+            node endpoint_a "SageMaker" [icon: ai, sub: "Endpoint A"]
+          }
+        }
+
+        group infer_az_c"AZ-c" [color: teal, border: dashed] {
+          group infer_sub_c "Serving Subnet C" [color: blue] {
+            node endpoint_c "SageMaker" [icon: ai, sub: "Endpoint C"]
+          }
+        }
+      }
+    }
+
+    group governance_account "Security, Drift & Audit Account" [color: pink] {
+      node guard_duty "GuardDuty" [icon: shield]
+      node kms "AWS KMS" [icon: key, sub: "CMK"]
+      node secrets "Secrets Manager" [icon: vault]
+      node cloudwatch "CloudWatch" [icon: monitor, sub: "Model Drift"]
+      node cloudtrail "CloudTrail" [icon: audit, sub: "Org Audit"]
+    }
+  }
+}
+
+step "Edge telemetry ingestion and feature ETL" {
+  desc "Sensors publish through IoT Greengrass, IoT Core, Kinesis, and Firehose into the S3 lake, where Glue prepares training features."
+  animate edge_sensors --> greengrass : "Local Stream" [desc: "Edge sensor collection"]
+  animate greengrass --> iot_core : "MQTT/TLS" [desc: "Upstream edge ingest"]
+  animate iot_core --> kinesis_streams [desc: "Stream ingest"]
+  animate kinesis_streams --> firehose [desc: "Managed stream delivery"]
+  animate firehose --> s3_raw_lake : "Parquet" [desc: "Curated raw lake write"]
+  animate glue_catalog <-> s3_raw_lake : "ETL" [desc: "Feature engineering"]
+  animate glue_catalog --> transit_gateway [desc: "Cross-account private transit"]
+}
+
+step "Distributed ML training and artifact publishing" {
+  desc "ML engineers trigger Step Functions pipelines to train and evaluate SageMaker models using Multi-AZ pgvector features and publish artifacts via VPC Endpoint."
+  animate data_scientists --> sfn_ml : "Start Run" [desc: "Trigger training pipeline"]
+  animate transit_gateway <-> train_tgw_attach : "Feature Sync" [color: purple, desc: "Hub to Training VPC"]
+  animate train_tgw_attach --> aurora_feat_pri [desc: "Load feature store"]
+  animate sfn_ml --> sm_train_a : "Train" [desc: "Launch GPU training job"]
+  animate sfn_ml --> sm_train_c : "Eval" [parallel: true, desc: "Launch evaluation job"]
+  animate sm_train_a <-> aurora_feat_pri [desc: "Read/write embeddings"]
+  animate sm_train_a --> redis_feat_pri [parallel: true, desc: "Hydrate online features"]
+  animate sm_train_c --> aurora_feat_rep [parallel: true, desc: "Read replica evaluation"]
+  static aurora_feat_pri ..> aurora_feat_rep : "Sync Repl" [color: blue]
+  static redis_feat_pri ..> redis_feat_rep : "Repl" [color: blue]
+  animate sm_train_c --> train_vpce [desc: "Private artifact push"]
+  animate train_vpce --> ecr_models : "Push Image" [desc: "Store ML container image"]
+  animate train_vpce --> s3_models : "Publish Model" [parallel: true, desc: "Register model weights"]
+}
+
+step "Online inference serving and drift-triggered retraining" {
+  desc "Fleet apps call Inference API and Bedrock Copilot while SageMaker endpoints serve deployed models and CloudWatch drift alerts loop back to EventBridge."
+  animate app_clients --> waf : "HTTPS" [desc: "Client inference traffic"]
+  animate waf --> api_gw [desc: "Filtered API traffic"]
+  animate api_gw --> infer_igw [desc: "Route to Inference VPC"]
+  animate api_gw <-> bedrock_gw : "Copilot" [parallel: true, desc: "GenAI assistant calls"]
+  animate infer_igw --> infer_alb [desc: "Ingress to ALB"]
+  animate infer_alb --> endpoint_a [desc: "Serve AZ-a"]
+  animate infer_alb --> endpoint_c [parallel: true, desc: "Serve AZ-c"]
+  static s3_models ..> endpoint_a : "Deploy Model" [color: gray]
+  animate cloudwatch ..> eb_ml : "Drift Retrain" [color: orange]
+  animate eb_ml --> sfn_ml [color: orange, desc: "Automated drift retrain"]
+}
+
+step "Cross-account security, encryption and audit" {
+  desc "Governance account monitors VPC drift metrics, enforces KMS encryption and Secrets Manager credentials, and records CloudTrail audit logs."
+  static training_vpc ..> cloudwatch : "Training Metrics" [color: gray]
+  static inference_vpc ..> cloudwatch : "Drift & Latency" [color: gray]
+  static inference_vpc ..> cloudtrail : "Audit" [color: gray]
+  static kms ..> training_vpc : "CMK Encrypt" [color: pink]
+  static secrets ..> inference_vpc : "Secrets" [color: pink]
+  static guard_duty ..> inference_vpc : "Threat Detect" [color: red]
+}

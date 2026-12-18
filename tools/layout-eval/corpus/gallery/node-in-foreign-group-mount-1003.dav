@@ -1,0 +1,50 @@
+title "Fuzz 1003"
+group g0 "API 0" {
+  group g1 "Payment Gateway 1" [border: dashed] {
+    group g2 "Order Service 2" {
+      node n2 "Worker 2" [icon: schedule]
+    }
+    group g4 "Analytics Pipeline Long Name Here 4" [color: gray] {
+      node n3 "Queue 3" [icon: mail, badge: "B3"]
+      node n5 "Mail 5" [icon: cdn]
+      node n10 "Analytics Pipeline Long Name Here 10" [icon: api]
+      node n13 "Mail 13" [icon: stream]
+    }
+    node n0 "Payment Gateway 0" [icon: nat]
+    node n1 "在庫サービス 1" [icon: dns, color: orange]
+  }
+  group g6 "Auth 6" [color: yellow] {
+    node n6 "Order Service 6" [icon: webhook, color: gray, sub: "Payment Gateway"]
+  }
+  node n7 "Order Service 7" [icon: desktop]
+  node n11 "Queue 11" [icon: nat, color: orange]
+  node n12 "在庫サービス 12" [icon: monitor]
+}
+group g3 "在庫サービス 3" {
+}
+group g5 "在庫サービス 5" {
+  node n8 "Queue 8" [icon: storage, mount: border]
+}
+group g7 "Worker 7" [border: dashed] {
+  node n4 "Worker 4" [icon: browser]
+  node n9 "Order Service 9" [icon: warehouse]
+}
+step "Step 1" {
+  desc "Step 1 description"
+  static n7 --> n4
+  animate n13 <-> n0 : "Mail" [color: gray, icon: container]
+}
+step "Step 2" {
+  desc "Step 2 description"
+  static n1 <-> n3 : "DB"
+  animate n10 <-> n13 : "API" [desc: "Packet 1"]
+}
+step "Step 3" {
+  state n1 [visible: false]
+  static n11 <-> n5 : "Auth"
+  static n6 --> n3 : "DB"
+}
+step "Step 4" {
+  animate n7 <.> n9 [color: gray]
+  animate n11 <.> n9 : "Queue" [desc: "Packet 1"]
+}
