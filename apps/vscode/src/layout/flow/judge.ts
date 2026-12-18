@@ -56,7 +56,7 @@ export interface Shape {
   tracks: number;
   /** How many branches stand out of the order they are told in (`turnedOf`). */
   turned: number;
-  /** How many lines of the flow lead more down than to the side (`downOf`). */
+  /** How many lines of work lead more down, or more up, than to the side (`downOf`). */
   down: number;
   /** How many pairs of twins it does not draw the same (`Engine.unlike`). */
   unlike: number;
@@ -143,8 +143,10 @@ const shapeCost = ({ over, tracks, turned, down, unlike }: Shape): number =>
 /**
  * What a whole picture asks of its reader, in crossings: a line through a zone it has nothing to do
  * with counts as one; a place where a bundle of lines is crossed half; a bend, and a node where the
- * flow turns, a quarter, and a bend beyond the second of a line as much again; each unit of length a tenth; and its shape (`shapeCost`). Pictures are
- * compared so because hardly ever is one of them no worse in every respect.
+ * flow turns, a quarter, and a bend beyond the second of a line as much again; each unit of length
+ * (212) a tenth, and each unit that a line of the flow runs to the left or up along its rail 0.3;
+ * and its shape (`shapeCost`). Pictures are compared so because hardly ever is one of them no worse
+ * in every respect.
  */
 export function readingCost(d: Drawn): number {
   const { crossings, sharedCrossings, zonesPassed, railBends, railWinds, railLen } = d.lines;
@@ -155,6 +157,8 @@ export function readingCost(d: Drawn): number {
     0.5 * sharedCrossings +
     0.25 * (railBends + railWinds + flowTurns) +
     0.1 * railLen +
+    // how far the lines of the flow run up or to the left along their drawn rails, in units of 212
+    0.3 * ((d.lines.flowAgainst ?? 0) / 212) +
     shapeCost(d)
   );
 }
@@ -230,40 +234,61 @@ export function tracksOf(layout: Layout): number {
 }
 
 /**
- * How many branches stand out of the order they are told in. The lines of the flow that leave one node
+ * How many branches stand out of the order they are told in. The lines of work that leave one node
  * are read from the top down, and from left to right in one row: those of an earlier step, or written
  * first in one, should lead higher up. Counted are the branches to move until they do.
  */
 export function turnedOf(m: Model, layout: Layout): number {
   const branches = new Map<number, Array<{ x: number; y: number; kept: number }>>();
   let turned = 0;
-  for (const { u, v, kind } of m.edges) {
-    if (kind !== 0) continue;
-    const r = layout.nodes[m.ids[v] as string] ?? layout.groups[m.ids[v] as string];
-    if (!r) continue;
+  const tell = (from: number, id: string): void => {
+    const r = layout.nodes[id] ?? layout.groups[id];
+    if (!r) return;
     const at = { x: r.x + r.width / 2, y: r.y + r.height / 2, kept: 1 };
-    const told = branches.get(u) ?? [];
+    const told = branches.get(from) ?? [];
     for (const b of told) {
       const down = at.y - b.y;
       const after = Math.abs(down) > IN_LINE ? down > 0 : at.x >= b.x;
       if (after) at.kept = Math.max(at.kept, b.kept + 1);
     }
     told.push(at);
-    branches.set(u, told);
+    branches.set(from, told);
+  };
+  // where the work starts: a node that work leaves and none comes into. The starts are read as the
+  // branches of the story, in the order its steps tell them
+  const comesIn = new Set<number>();
+  for (const { v, kind, work } of m.edges) if (kind === 0 && work) comesIn.add(v);
+  const started = new Set<number>();
+  for (const { u, v, kind, work } of m.edges) {
+    // a two-way line, a call and its answer, may stand on either side of the work that goes on
+    if (kind !== 0 || !work) continue;
+    if (!comesIn.has(u) && !started.has(u)) {
+      started.add(u);
+      tell(-1, m.ids[u] as string);
+    }
+    tell(u, m.ids[v] as string);
   }
   for (const told of branches.values())
     turned += told.length - Math.max(...told.map((b) => b.kept));
   return turned;
 }
 
-/** How many lines of the flow between two nodes lead more down than to the side. */
+/**
+ * How many lines of work between two nodes lead more down than to the side, or more up: a picture is
+ * read from its top, and one with its start low and its lines climbing to what follows reads against
+ * the steps. A two-way line, a call and its answer, may run either way and does not count.
+ */
 export function downOf(m: Model, layout: Layout): number {
   let down = 0;
-  for (const { u, v, kind } of m.edges) {
-    if (kind !== 0) continue;
+  for (const { u, v, kind, work } of m.edges) {
+    // a two-way line may run either way; the work is what is read in order
+    if (kind !== 0 || !work) continue;
     const a = layout.nodes[m.ids[u] as string];
     const b = layout.nodes[m.ids[v] as string];
-    if (a && b && b.y - a.y > Math.abs(b.x + b.width / 2 - a.x - a.width / 2)) down++;
+    if (!a || !b) continue;
+    const side = Math.abs(b.x + b.width / 2 - a.x - a.width / 2);
+    if (b.y - a.y > side) down++;
+    else if (a.y - b.y > side) down++;
   }
   return down;
 }

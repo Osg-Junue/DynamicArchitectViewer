@@ -35,6 +35,11 @@ const BOTTOM_PORT_WIDTH_AT_MOST = 96;
 /** The same beside a loop, where the rails keep to one half of the station. */
 const LOOP_SIDE_WIDTH = 18;
 const LOOP_SIDE_WIDTH_AT_MOST = 20;
+/**
+ * How far a lane keeps from a station, a name or a wall where its track has too little room to keep
+ * the clearances of the grid: the half of a rail, and a little.
+ */
+const HARD_CLEAR = 2;
 /** The least rails are set apart to keep them out of the nodes beside their line: half a unit clear. */
 const TIGHT_GAP = RAIL_WIDTH + 0.5;
 /** Minimum clearance kept between spread parallel rails and nearby zone borders. */
@@ -672,8 +677,12 @@ function spread(
     let gap = Math.min(GAP, room / maxTrack);
     let shift = 0;
     if (!bias) {
-      let minOff = -room;
-      let maxOff = room;
+      // how far the lanes may reach either way: `soft` keeps the room the grid keeps round nodes,
+      // names and zone borders; `hard` keeps only off stations, names and walls, for a track with
+      // too little room for the first
+      const soft = { min: -room, max: room };
+      const far = Math.max(room, maxTrack * GAP);
+      const hard = { min: -far, max: far };
       let gLo = Number.POSITIVE_INFINITY;
       let gHi = Number.NEGATIVE_INFINITY;
       for (const s of group) {
@@ -682,23 +691,30 @@ function spread(
       }
       gLo += 1;
       gHi -= 1;
-      const clampBox = (box: Rect, pad: number, bottomPad = pad) => {
+      const clampBox = (
+        b: { min: number; max: number },
+        box: Rect,
+        pad: number,
+        bottomPad = pad,
+      ) => {
         const par0 = up ? box.y : box.x;
         const par1 = par0 + (up ? box.height : box.width);
         if (gHi <= par0 || gLo >= par1) return;
         const perp0 = up ? box.x : box.y;
         const perp1 = perp0 + (up ? box.width : box.height);
-        if (perp1 <= fx) minOff = Math.max(minOff, perp1 + (up ? pad : bottomPad) - fx);
-        else if (perp0 >= fx) maxOff = Math.min(maxOff, perp0 - pad - fx);
+        if (perp1 <= fx) b.min = Math.max(b.min, perp1 + (up ? pad : bottomPad) - fx);
+        else if (perp0 >= fx) b.max = Math.min(b.max, perp0 - pad - fx);
       };
       for (const nd of nodes) {
         if (nd.groupBorder) continue;
-        clampBox(nd.area, 1.5, NODE_BOTTOM_CLEAR);
-        if (nd.labelArea) clampBox(nd.labelArea, 1.5, NODE_BOTTOM_CLEAR);
+        clampBox(soft, nd.area, 1.5, NODE_BOTTOM_CLEAR);
+        if (nd.labelArea) clampBox(soft, nd.labelArea, 1.5, NODE_BOTTOM_CLEAR);
+        clampBox(hard, nd.station, HARD_CLEAR);
+        if (nd.labelArea) clampBox(hard, nd.labelArea, HARD_CLEAR);
       }
       const clampB = (b: number) => {
-        if (b < fx) minOff = Math.max(minOff, b + BORDER_KEEP_OUT - fx);
-        else if (b > fx) maxOff = Math.min(maxOff, b - BORDER_KEEP_OUT - fx);
+        if (b < fx) soft.min = Math.max(soft.min, b + BORDER_KEEP_OUT - fx);
+        else if (b > fx) soft.max = Math.min(soft.max, b - BORDER_KEEP_OUT - fx);
       };
       for (const { rect } of groups) {
         const par0 = up ? rect.y : rect.x;
@@ -707,7 +723,10 @@ function spread(
         clampB(p0);
         clampB(p0 + (up ? rect.width : rect.height));
       }
-      for (const w of walls) clampBox(w, 2);
+      for (const w of walls) {
+        clampBox(soft, w, 2);
+        clampBox(hard, w, 2);
+      }
       if (port && bottomSpan === undefined) {
         const clampStation = (nd: RouteNode | undefined, s: Stretch) => {
           if (!nd || nd.groupBorder) return;
@@ -718,8 +737,10 @@ function spread(
           const p0 = (up ? nd.station.x : nd.station.y) + 2;
           const p1 = (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
           if (fx >= p0 - 1 && fx <= p1 + 1) {
-            minOff = Math.max(minOff, p0 - fx);
-            maxOff = Math.min(maxOff, p1 - fx);
+            for (const b of [soft, hard]) {
+              b.min = Math.max(b.min, p0 - fx);
+              b.max = Math.min(b.max, p1 - fx);
+            }
           }
         };
         for (const s of group) {
@@ -728,11 +749,14 @@ function spread(
           if (s.ae) clampStation(nodes[s.e.to], s);
         }
       }
-      if (maxOff - minOff >= maxTrack * (TIGHT_GAP + 0.05)) {
-        gap = Math.max(TIGHT_GAP, Math.min(gap, (maxOff - minOff) / maxTrack));
+      const fits = (b: { min: number; max: number }) =>
+        b.max - b.min >= maxTrack * (TIGHT_GAP + 0.05);
+      const within = fits(soft) ? soft : fits(hard) ? hard : undefined;
+      if (within) {
+        gap = Math.max(TIGHT_GAP, Math.min(gap, (within.max - within.min) / maxTrack));
         const half = (maxTrack * gap) / 2;
-        if (-half < minOff) shift = minOff + half;
-        else if (half > maxOff) shift = maxOff - half;
+        if (-half < within.min) shift = within.min + half;
+        else if (half > within.max) shift = within.max - half;
       }
     }
     for (let i = 0; i < n; i++) {

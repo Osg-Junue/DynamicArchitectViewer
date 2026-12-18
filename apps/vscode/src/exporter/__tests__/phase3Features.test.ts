@@ -954,7 +954,7 @@ step "Flow" {
     });
     expect(both.length, 'pins on horizontal and vertical borders of one zone').toBeGreaterThan(1);
 
-    // Only a picture with a pin defect (p-58, p-2575) is laid out again under the rules of the
+    // Only a picture with a pin defect (p-58, pins fuzz 2) is laid out again under the rules of the
     // repair, which would hold the other parts of any other (p-180) apart as well.
     const repaired = (dsl: string): boolean => {
       const finish = vi.spyOn(Engine.prototype, 'finish');
@@ -1045,36 +1045,54 @@ step "Flow" {
     assertAllBorderPinsValid(p58, 'p58');
     expect(repaired(p58), 'p58').toBe(true);
 
-    const p2575 = `title "r1-4 pins 2575"
+    // the pins fuzz of seed 2 (`makeMultiKind` below)
+    const pins2 = `title "pins fuzz 2"
 
-node e0 "Ext 0" [icon: storage]
-node e1 "Ext 1" [icon: queue]
-node e2 "Ext 2" [icon: cache]
-node e3 "Ext 3" [icon: server]
+node e0 "Ext 0" [icon: monitor]
+node e1 "Ext 1" [icon: cache]
+node e2 "Ext 2" [icon: server]
 group g "A service zone with a rather long name for its header" [icon: cloud] {
   node gp0 "Pin g0" [icon: gateway, mount: border]
   node gp1 "Pin g1" [icon: gateway, mount: border]
   node gp2 "Pin g2" [icon: gateway, mount: border]
-  node gp3 "Pin g3" [icon: gateway, mount: border]
-  node gp4 "Pin g4" [icon: gateway, mount: border]
-  node gc0 "Core g0" [icon: function]
+  node gc0 "Core g0" [icon: api]
+  node gc1 "Core g1" [icon: storage]
+  node gc2 "Core g2" [icon: monitor]
+  node gc3 "Core g3" [icon: api]
+  node gc4 "Core g4" [icon: monitor]
+}
+group h "" {
+  node hp0 "Pin h0" [icon: gateway, mount: border]
+  node hp1 "Pin h1" [icon: gateway, mount: border]
+  node hp2 "Pin h2" [icon: gateway, mount: border]
+  node hc0 "Core h0" [icon: function]
 }
 step "Flow" {
-  animate gp0 --> e1
-  animate gp0 --> gc0
+  animate e2 --> gp0
+  animate gc4 --> gp0
+  animate gp0 --> gc3
   animate e0 --> gp0
-  animate gp1 --> e3
-  animate gp1 --> gc0
+  animate e0 --> gp1
+  animate gp1 --> gc3
+  animate gc2 --> gp1
+  animate gp1 --> gp2
   animate e0 --> gp2
-  animate gp2 --> gc0
-  animate gp3 --> e0
-  animate gc0 --> gp3
-  animate gp4 --> e2
-  animate gp4 --> gc0
+  animate gc4 --> gp2
+  animate gc0 --> gc1
+  animate gc1 --> gc2
+  animate hp0 --> e0
+  animate hp0 --> hc0
+  animate e0 --> hp1
+  animate hp1 --> hc0
+  animate hp2 --> e2
+  animate hp2 --> hc0
+  animate gc0 --> hc0
+  animate gp0 --> hp0
+  animate e1 --> gc1
 }
 `;
-    assertAllBorderPinsValid(p2575, 'p2575');
-    expect(repaired(p2575), 'p2575').toBe(true);
+    assertAllBorderPinsValid(pins2, 'pins2');
+    expect(repaired(pins2), 'pins2').toBe(true);
 
     // Deterministic multi-kind fuzz (single, nested, two groups, like twins, subgroup) confirming
     // 0 defects remaining and 0 drift on defect-free solves.
