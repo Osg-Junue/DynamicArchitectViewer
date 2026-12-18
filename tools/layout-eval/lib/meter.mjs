@@ -110,6 +110,17 @@ const ems = (text) =>
     return w + 0.3;
   }, 0);
 
+/** A text without its tags, taken out again until none is left. */
+function tagless(text) {
+  let s = text;
+  let before;
+  do {
+    before = s;
+    s = s.replace(/<[^>]*>/g, '');
+  } while (s !== before);
+  return s;
+}
+
 /** The boxes of a node's name and sub line, from their text (an estimate: SVG carries no measured width). */
 function nameBoxes(body) {
   const out = [];
@@ -126,13 +137,7 @@ function nameBoxes(body) {
           y: +(attr(` ${t[1]}`, 'y') ?? attr(tag, 'y')),
           s: t[2],
         }))
-      : [
-          {
-            x: +attr(tag, 'x'),
-            y: +attr(tag, 'y'),
-            s: m[2].replace(/<[^>]*>/g, '').replace(/[<>]/g, ''),
-          },
-        ];
+      : [{ x: +attr(tag, 'x'), y: +attr(tag, 'y'), s: tagless(m[2]) }];
     for (const p of parts) {
       const w = ems(unesc(p.s)) * fs;
       const x0 = anchor === 'middle' ? p.x - w / 2 : anchor === 'end' ? p.x - w : p.x;
