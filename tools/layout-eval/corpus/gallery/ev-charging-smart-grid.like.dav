@@ -1,0 +1,992 @@
+title "Fictional EV Charging & Smart Grid Platform"
+
+// A fictional network of EV chargers run by one operator (a CPO).
+// Zones follow lanes of work; each store sits in the lane that owns it.
+// ops_console is declared first on purpose: the on-call link back to it
+// is then the edge that closes the loop, and the console stays on the left.
+
+group g_clients "Drivers & Staff" [color: teal] {
+  node ops_console "NOC Console" [icon: desktop, sub: "24/7 operations"]
+  node driver_app "Driver App" [icon: mobile, sub: "iOS / Android"]
+  node fleet_portal "Fleet Portal" [icon: browser, sub: "React SPA"]
+  node support_agent "Support Agent" [icon: users, sub: "Driver hotline"]
+  node field_tech "Field Technician" [icon: user, sub: "Tablet app"]
+  node dev_engineer "Platform Engineer" [icon: terminal, sub: "Signs releases"]
+}
+
+group g_sites "Charging Sites" [color: teal] {
+  group g_hwy "Highway Hub A12" [color: teal] {
+    node cp_dc1 "DC Charger 01" [icon: device, sub: "350 kW · OCPP 2.0.1"]
+    node cp_dc2 "DC Charger 02" [icon: device, sub: "350 kW · OCPP 2.0.1"]
+    node solar_pv "Solar Inverter" [icon: device, sub: "Canopy PV 400 kWp"]
+    node bess "Battery Storage" [icon: storage, sub: "BESS 1 MWh"]
+    node site_meter "Grid Meter" [icon: device, sub: "Revenue meter"]
+    node site_ems "Site EMS" [icon: logic, sub: "Local load control"]
+  }
+  group g_depot "Depot Fleet Yard" [color: teal] {
+    node cp_ac1 "AC Charger 14" [icon: device, sub: "22 kW · OCPP 1.6J"]
+    node cp_ac2 "AC Charger 15" [icon: device, sub: "22 kW · OCPP 1.6J"]
+    node depot_gw "Depot Gateway" [icon: router, sub: "LTE · local proxy"]
+  }
+  group g_city like g_depot "City Curbside" [color: teal] {
+    node cp_curb1 "Curbside AC 31" [icon: device, sub: "11 kW · OCPP 2.0.1"]
+    node cp_curb2 "Curbside AC 32" [icon: device, sub: "11 kW · OCPP 2.0.1"]
+  }
+}
+
+group g_edge "Edge & Ingress" [color: purple] {
+  node dns "Geo DNS" [icon: cloud, sub: "Latency routing"]
+  node cdn "CDN" [icon: cdn, sub: "Portal · map tiles"]
+  node waf "WAF" [icon: firewall, sub: "Rate limits · bot rules"]
+  node api_gw "API Gateway" [icon: router, sub: "REST · OAuth 2.1"]
+  group g_device_edge "Device Edge" [color: purple] {
+    node ocpp_lb "OCPP Load Balancer" [icon: lb, sub: "WSS · mutual TLS"]
+    node mqtt_broker "MQTT Broker" [icon: hub, sub: "Site telemetry"]
+  }
+}
+
+group g_identity "Identity & Trust" [color: purple] {
+  node idp "Identity Provider" [icon: auth, sub: "OIDC · passkeys"]
+  node policy "Policy Engine" [icon: logic, sub: "OPA · RBAC / ABAC"]
+  node session_cache "Refresh Tokens" [icon: cache, sub: "Redis"]
+  node device_pki "Device PKI" [icon: key, sub: "X.509 · ISO 15118"]
+  node hsm "HSM" [icon: key, sub: "Signing keys"]
+}
+
+group g_app "App Backend" [color: blue] {
+  node driver_bff "Driver BFF" [icon: api, sub: "GraphQL"]
+  node fleet_bff "Fleet BFF" [icon: api, sub: "REST"]
+  node station_search "Station Search" [icon: search, sub: "Geo index · H3"]
+  node availability "Live Availability" [icon: cache, sub: "Connector status"]
+  node route_planner "Route Planner" [icon: ai, sub: "Charging stops"]
+  node reservation_svc "Reservations" [icon: schedule, sub: "15-minute holds"]
+  node fleet_sched "Depot Scheduler" [icon: schedule, sub: "Departure times"]
+}
+
+group g_cpms "Charge Point Management" [color: blue] {
+  group g_conn "Connectivity" [color: blue] {
+    node ocpp_gw "OCPP Gateway" [icon: api, sub: "Primary · eu-central"]
+    node ocpp_gw_dr "OCPP Gateway DR" [icon: api, sub: "Standby · eu-west", visible: false]
+    node conn_registry "Socket Registry" [icon: cache, sub: "Charger → pod"]
+  }
+  group g_devices "Devices" [color: blue] {
+    node digital_twin "Digital Twin" [icon: logic, sub: "Live charger state"]
+    node device_registry "Device Registry" [icon: database, sub: "PostgreSQL"]
+    node fw_ota "Firmware OTA" [icon: storage, sub: "Signed images"]
+    node diag_svc "Remote Diagnostics" [icon: terminal, sub: "Logs · resets"]
+    node local_list "Local Auth Lists" [icon: file, sub: "Offline RFID lists"]
+  }
+  group g_sessions "Sessions" [color: blue] {
+    node auth_svc "Driver Auth" [icon: auth, sub: "RFID · app · roaming"]
+    node session_svc "Session Service" [icon: container, sub: "Transaction state"]
+    node meter_svc "Metering" [icon: sheet, sub: "Signed kWh readings"]
+    group g_session_store "Session Store" [color: blue] {
+      node session_db "Session DB" [icon: database, sub: "PostgreSQL primary"]
+      node session_replica "Session Replica" [icon: database, sub: "Hot standby · AZ-b"]
+    }
+  }
+}
+
+group g_energy "Energy Management" [color: green] {
+  node load_mgr "Load Manager" [icon: logic, sub: "Smart charging"]
+  node grid_limits "Feeder Limits" [icon: cache, sub: "kW cap per site"]
+  node profile_svc "Charging Profiles" [icon: file, sub: "kW limit per EVSE"]
+  node der_ctrl "DER Controller" [icon: logic, sub: "PV + battery dispatch"]
+  node ven "OpenADR VEN" [icon: webhook, sub: "Demand response"]
+  node forecast_svc "Demand Forecast" [icon: ai, sub: "15-minute horizon"]
+  node trading_svc "Energy Trading" [icon: sheet, sub: "Day-ahead bids"]
+}
+
+group g_roaming "Roaming" [color: orange] {
+  node location_pub "Location Publisher" [icon: webhook, sub: "EVSE status push"]
+  node ocpi_gw "OCPI Gateway" [icon: api, sub: "OCPI 2.2.1"]
+  node token_store "Roaming Tokens" [icon: cache, sub: "Partner token cache"]
+}
+
+group g_pricing "Pricing & Payments" [color: pink] {
+  node cdr_svc "CDR Service" [icon: file, sub: "Charge detail records"]
+  node cdr_db "CDR Store" [icon: database, sub: "Append-only"]
+  node tariff_svc "Tariff Engine" [icon: logic, sub: "Time-of-use · idle fee"]
+  node payment_svc "Payments" [icon: payment, sub: "Pre-auth · capture"]
+  node fraud_svc "Fraud Screening" [icon: ai, sub: "Card + token risk"]
+  node psp "Card Acquirer" [icon: external, sub: "3-D Secure"]
+  node billing_svc "Billing" [icon: sheet, sub: "Invoices · VAT"]
+  node tax_api "Tax Service" [icon: external, sub: "VAT rates"]
+  node fleet_wallet "Fleet Accounts" [icon: payment, sub: "Monthly invoicing"]
+  node erp "ERP" [icon: building, sub: "General ledger"]
+}
+
+group g_events "Event Streaming" [color: yellow] {
+  node outbox_relay "CDC Relay" [icon: runtime, sub: "Debezium"]
+  node schema_reg "Schema Registry" [icon: file, sub: "Avro"]
+  node event_bus "Event Bus" [icon: queue, sub: "Kafka · 3 AZ"]
+  node dlq "Dead Letter Queue" [icon: queue, sub: "Retry topics"]
+  node replay_worker "Replay Worker" [icon: terminal, sub: "Idempotent retries"]
+}
+
+group g_telemetry "Telemetry" [color: green] {
+  node telemetry_ingest "Telemetry Ingest" [icon: function, sub: "MQTT bridge"]
+  node stream_proc "Stream Processor" [icon: runtime, sub: "Flink"]
+  node tsdb "Time-Series DB" [icon: database, sub: "1-second points"]
+  node anomaly_svc "Anomaly Detection" [icon: ai, sub: "Connector health"]
+}
+
+group g_ml "ML Platform" [color: green] {
+  node feature_store "Feature Store" [icon: database, sub: "Online + offline"]
+  node ml_train "Training Pipeline" [icon: ai, sub: "Nightly retrain"]
+  node model_registry "Model Registry" [icon: storage, sub: "Versioned models"]
+  node model_serving "Model Serving" [icon: ai, sub: "GPU inference"]
+}
+
+group g_data "Data & Reporting" [color: green] {
+  node lake "Data Lake" [icon: storage, sub: "Iceberg"]
+  node etl "Batch ETL" [icon: schedule, sub: "Spark · hourly"]
+  node dwh "Warehouse" [icon: database, sub: "Columnar"]
+  node bi "BI Dashboards" [icon: monitor, sub: "Utilization · revenue"]
+  node reg_reports "Regulatory Reports" [icon: file, sub: "Uptime · kWh sold"]
+}
+
+group g_engage "Driver Engagement" [color: blue] {
+  node notify_svc "Notifications" [icon: mail, sub: "Templates · locales"]
+  node loyalty_svc "Green Rewards" [icon: container, sub: "Points per kWh"]
+  node push_api "Push Service" [icon: mobile, sub: "APNs / FCM"]
+  node email_api "Email Service" [icon: mail, sub: "Receipts"]
+  node sms_api "SMS Gateway" [icon: chat, sub: "Fallback channel"]
+}
+
+group g_field "Field Service" [color: orange] {
+  node work_orders "Work Orders" [icon: file, sub: "ITSM"]
+  node dispatch_svc "Tech Dispatch" [icon: schedule, sub: "Skills · SLA"]
+  node spare_parts "Spare Parts" [icon: building, sub: "Regional depot"]
+}
+
+group g_partners "External Partners" [color: orange] {
+  group g_grid "Grid & Market" [color: orange] {
+    node dso_vtn "Grid Operator" [icon: building, sub: "DSO · OpenADR VTN"]
+    node power_exchange "Power Exchange" [icon: external, sub: "Day-ahead auction"]
+    node carbon_api "Carbon Intensity" [icon: cloud, sub: "gCO2 per kWh"]
+    node weather_api "Weather Service" [icon: cloud, sub: "Irradiance · temp"]
+  }
+  group g_roam_net "Roaming Network" [color: orange] {
+    node roaming_hub "Roaming Hub" [icon: external, sub: "OCPI hub"]
+    node partner_emsp "Partner eMSP" [icon: external, sub: "Roaming driver app"]
+    node partner_cpo "Partner CPO" [icon: external, sub: "Foreign chargers"]
+  }
+  group g_oem "Vehicle OEMs" [color: orange] {
+    node oem_cloud "OEM Vehicle Cloud" [icon: cloud, sub: "State of charge API"]
+  }
+}
+
+group g_obs "Observability" [color: red] {
+  node otel "OTel Collector" [icon: hub, sub: "Traces · metrics · logs"]
+  node metrics "Metrics" [icon: monitor, sub: "Prometheus"]
+  node logs "Logs" [icon: sheet, sub: "Loki"]
+  node traces "Traces" [icon: search, sub: "Tempo"]
+  node dashboards "Dashboards" [icon: monitor, sub: "Grafana"]
+  node alert_mgr "Alert Manager" [icon: webhook, sub: "Dedupe · routing"]
+  node oncall "On-call SRE" [icon: user, sub: "Paged 24/7"]
+  node status_page "Status Page" [icon: browser, sub: "Public uptime"]
+  group g_secops "Security Ops" [color: red] {
+    node siem "SIEM" [icon: firewall, sub: "Correlation rules"]
+    node audit_archive "Audit Archive" [icon: storage, sub: "WORM · 7 years"]
+  }
+}
+
+group g_platform "Platform" [color: gray] {
+  node ci_cd "CI / CD" [icon: terminal, sub: "Build · sign · test"]
+  node gitops "GitOps" [icon: file, sub: "Argo CD"]
+  node mesh "Service Mesh" [icon: hub, sub: "mTLS · xDS"]
+  node flags "Feature Flags" [icon: logic, sub: "Staged rollout"]
+  node secrets "Secrets Vault" [icon: key, sub: "Dynamic credentials"]
+}
+
+step "Charger boots and joins the network" {
+  desc "At 06:58 DC Charger 01 restarts after maintenance. It proves its identity over mutual TLS and reports in, so the platform can route commands to it again."
+  state cp_dc1 [badge: "ONLINE", color: green]
+  state conn_registry [badge: "ocpp-7"]
+  animate cp_dc1 --> ocpp_lb : "WebSocket upgrade" [icon: key, desc: "The charger opens one long-lived socket and presents its factory certificate; plain TCP is never accepted"] {
+    code http "Handshake" ```
+      GET /ocpp/A12-DC-01 HTTP/1.1
+      Host: ocpp.example.net
+      Upgrade: websocket
+      Sec-WebSocket-Protocol: ocpp2.0.1
+    ```
+  }
+  animate ocpp_lb <-> device_pki : "OCSP check" [icon: key, desc: "A revoked or unknown certificate is refused before a single OCPP message is read"]
+  animate ocpp_lb --> ocpp_gw : "BootNotification" [icon: file, desc: "The first call says which model and firmware restarted, and why"] {
+    code json "OCPP CALL" ```
+      [2, "19223201", "BootNotification", {
+        "reason": "PowerUp",
+        "chargingStation": {
+          "model": "HPC-350",
+          "vendorName": "ExampleVolt",
+          "firmwareVersion": "4.1.7"
+        }
+      }]
+    ```
+  }
+  animate ocpp_gw <-> conn_registry : "Register socket" [desc: "Commands for A12-DC-01 must reach the pod that holds its socket, so the gateway records it with a short TTL"] {
+    code "SET conn:A12-DC-01 ocpp-7 EX 90"
+  }
+  animate ocpp_gw --> digital_twin : "Connected" [parallel: true, desc: "The twin marks the charger reachable; apps and roaming partners read its state from here"]
+  animate ocpp_lb <-- ocpp_gw : "Accepted · 300 s" [desc: "The gateway accepts the charger and sets how often it must send a heartbeat"]
+  animate cp_dc1 <-- ocpp_lb : "BootNotification result" [color: green, desc: "The charger syncs its clock and starts its heartbeat; its connectors report Available next"] {
+    code json "OCPP CALLRESULT" ```
+      [3, "19223201", {
+        "status": "Accepted",
+        "interval": 300,
+        "currentTime": "2026-11-18T06:58:02Z"
+      }]
+    ```
+  }
+  static device_pki <-> hsm : "CA keys"
+  static digital_twin <-> device_registry : "Device model"
+  static digital_twin --> availability : "Connector status"
+  static digital_twin --> location_pub : "EVSE status"
+  static digital_twin --> event_bus : "StatusChanged"
+  static ocpp_gw <-> local_list : "SendLocalList"
+  static ocpp_gw ..> otel : "Spans"
+}
+
+step "Driver signs in with a passkey" {
+  desc "A driver on the motorway signs in to the app with a passkey. Every later call carries the short-lived access token issued here."
+  state session_cache [badge: "drv_2201"]
+  animate driver_app <-> dns : "Resolve api.example.net" [desc: "Geo DNS answers with the nearest healthy region"]
+  animate driver_app --> waf : "POST /auth/passkey" [icon: key, desc: "The phone signs the server's challenge with a key that never leaves the device"] {
+    code http "Request" ```
+      POST /auth/passkey/verify
+      Content-Type: application/json
+
+      { "credentialId": "cred_test_9f2",
+        "signature": "sig_test_51c" }
+    ```
+  }
+  animate waf --> api_gw : "Inspected request" [desc: "Rate limits and bot rules pass, so only clean traffic reaches the gateway"]
+  animate api_gw --> idp : "Verify assertion" [icon: auth, desc: "The identity provider checks the signature against the public key stored at registration"]
+  animate idp <-> hsm : "Sign tokens (ES256)" [icon: key, desc: "The token signing key stays inside the HSM; only signatures come out"]
+  animate idp <-> session_cache : "Store refresh token" [parallel: true, desc: "Refresh tokens live server-side, so a lost phone can be signed out at once"]
+  animate api_gw <-- idp : "Token pair" [icon: key, desc: "A 15-minute access token and a rotating refresh token"]
+  animate waf <-- api_gw : "200 OK" [desc: "The answer leaves through the same inspected path"]
+  animate driver_app <-- waf : "Signed in" [color: green, desc: "The app keeps the access token in memory and the refresh token in the keychain"] {
+    code json "Response" ```
+      { "token_type": "Bearer",
+        "access_token": "tok_test_123",
+        "expires_in": 900,
+        "sub": "drv_2201" }
+    ```
+  }
+  static api_gw ..> otel : "Spans"
+}
+
+step "Plan the trip and find a charger" {
+  desc "The app asks for chargers on the route. The planner reads the car's battery level from the carmaker while search reads live connector status."
+  state availability [badge: "A12: 2 free", color: green]
+  animate driver_app --> waf : "query nearbyChargers" [icon: search, desc: "One GraphQL call asks for fast chargers near the planned route"] {
+    code graphql "Query" ```
+      query {
+        nearbyChargers(lat: 48.71, lng: 9.12, minKw: 150) {
+          id status maxKw pricePerKwh
+        }
+      }
+    ```
+  }
+  animate waf --> api_gw : "Inspected request" [desc: "The gateway validates the access token from sign-in before it routes the call"]
+  animate api_gw --> driver_bff : "/driver" [desc: "The driver BFF fans the query out to the services that answer it"]
+  animate driver_bff --> route_planner : "Plan stops" [desc: "The planner needs the car's charge level to choose where to stop"]
+  animate driver_bff --> station_search : "Nearby chargers" [parallel: true, desc: "An H3 geo index finds chargers within the detour limit"]
+  animate route_planner <-> oem_cloud : "Read state of charge" [icon: cloud, desc: "The carmaker's API reports the battery level the driver allowed us to read"] {
+    code json "OEM response" ```
+      { "vin": "VIN_TEST_0001", "soc": 18, "rangeKm": 64 }
+    ```
+  }
+  animate station_search <-> availability : "Live status" [parallel: true, desc: "Connector status comes from a cache that the digital twin keeps current"]
+  animate api_gw <-- driver_bff : "2 chargers on route" [desc: "The BFF merges the plan and the search into one answer"]
+  animate waf <-- api_gw : "200 OK" [desc: "The answer goes back the way the request came"]
+  animate driver_app <-- waf : "Stop at A12 in 41 km" [color: green, desc: "The app suggests Highway Hub A12, where both fast chargers are free"] {
+    code json "Response" ```
+      { "stop": "Highway Hub A12", "inKm": 41,
+        "chargers": [
+          { "id": "A12-DC-01", "status": "Available",
+            "maxKw": 350, "pricePerKwh": 0.55 },
+          { "id": "A12-DC-02", "status": "Available",
+            "maxKw": 350, "pricePerKwh": 0.55 }
+        ] }
+    ```
+  }
+  static driver_app <-> cdn : "Map tiles"
+}
+
+step "Hold the charger for 15 minutes" {
+  desc "The driver reserves DC Charger 01. The reservation service answers the app at once and, at the same time, tells the charger to accept only this driver's card."
+  state reservation_svc [badge: "rsv_5530"]
+  state cp_dc1 [badge: "RESERVED", color: orange]
+  animate driver_app --> waf : "mutation reserve" [icon: schedule, desc: "The driver taps Reserve on A12-DC-01"] {
+    code graphql "Mutation" ```
+      mutation {
+        reserve(evseId: "A12-DC-01", minutes: 15) {
+          id expiresAt
+        }
+      }
+    ```
+  }
+  animate waf --> api_gw : "Inspected request" [desc: "Same checks as every app call: rate limits, then the access token"]
+  animate api_gw --> driver_bff : "/driver" [desc: "The BFF turns the mutation into a reservation request"]
+  animate driver_bff --> reservation_svc : "Reserve A12-DC-01" [desc: "The service stores a hold for drv_2201 that expires at 07:41"]
+  animate driver_bff <-- reservation_svc : "rsv_5530" [desc: "The hold is valid as soon as it is stored, so the app need not wait for the charger"]
+  animate reservation_svc --> ocpp_gw : "ReserveNow" [parallel: true, icon: schedule, desc: "In parallel, the charger is told to keep the connector for this card"]
+  animate api_gw <-- driver_bff : "Reservation" [desc: "The answer heads back to the app"]
+  animate ocpp_gw --> ocpp_lb : "ReserveNow" [parallel: true, desc: "The gateway writes to the socket held by pod ocpp-7"]
+  animate waf <-- api_gw : "200 OK" [desc: "The answer leaves through the inspected path"]
+  animate ocpp_lb <-> cp_dc1 : "ReserveNow" [parallel: true, icon: schedule, desc: "The charger accepts and shows Reserved on its screen"] {
+    code json "OCPP CALL" ```
+      [2, "50007", "ReserveNow", {
+        "id": 5530,
+        "expiryDateTime": "2026-11-18T07:41:00Z",
+        "evseId": 1,
+        "idToken": { "idToken": "04A2F91C",
+                     "type": "ISO14443" }
+      }]
+    ```
+  }
+  animate driver_app <-- waf : "Held until 07:41" [color: green, desc: "The app shows a countdown and the route to the charger"] {
+    code json "Response" ```
+      { "id": "rsv_5530",
+        "evseId": "A12-DC-01",
+        "expiresAt": "2026-11-18T07:41:00Z" }
+    ```
+  }
+}
+
+step "Plug in and tap the card" {
+  desc "At 07:38 the driver plugs in and taps the charge card. The platform checks that the card is valid and matches the reservation."
+  state cp_dc1 [badge: "AUTHORIZED", color: blue]
+  animate cp_dc1 --> ocpp_lb : "Authorize 04A2F91C" [icon: key, desc: "The charger reads the card's RFID UID and asks whether it may start"] {
+    code json "OCPP CALL" ```
+      [2, "50011", "Authorize", {
+        "idToken": {
+          "idToken": "04A2F91C",
+          "type": "ISO14443"
+        }
+      }]
+    ```
+  }
+  animate ocpp_lb --> ocpp_gw : "Authorize" [desc: "The request rides the socket that was registered at boot"]
+  animate ocpp_gw <-> auth_svc : "Check card + hold" [icon: auth, desc: "The card belongs to drv_2201, is not blocked, and matches reservation rsv_5530"]
+  animate ocpp_lb <-- ocpp_gw : "Accepted" [desc: "The reservation is consumed; nobody else can take this connector now"]
+  animate cp_dc1 <-- ocpp_lb : "Accepted" [color: green, desc: "The charger locks the cable and begins the handshake with the car"] {
+    code json "[3, \"50011\", { \"idTokenInfo\": { \"status\": \"Accepted\" } }]"
+  }
+  static auth_svc <-> token_store : "Roaming tokens"
+  static auth_svc --> local_list : "Whitelist changes"
+}
+
+step "Start the session and hold €50" {
+  desc "The charger starts a transaction. The session service records it and places a €50 hold on the driver's card before much energy flows."
+  state cp_dc1 [badge: "CHARGING", color: green]
+  state session_db [badge: "ses_7Q41"]
+  state psp [badge: "HOLD €50", color: blue]
+  animate cp_dc1 --> ocpp_lb : "TransactionEvent Started" [icon: file, desc: "The car accepted the cable, so the charger opens transaction 7Q41"] {
+    code json "OCPP CALL" ```
+      [2, "50012", "TransactionEvent", {
+        "eventType": "Started", "seqNo": 0,
+        "triggerReason": "Authorized",
+        "timestamp": "2026-11-18T07:38:15Z",
+        "transactionInfo": { "transactionId": "7Q41" },
+        "evse": { "id": 1, "connectorId": 1 },
+        "idToken": { "idToken": "04A2F91C",
+                     "type": "ISO14443" }
+      }]
+    ```
+  }
+  animate ocpp_lb --> ocpp_gw : "TransactionEvent" [desc: "The gateway forwards every transaction event in order, by seqNo"]
+  animate ocpp_gw --> session_svc : "Started 7Q41" [desc: "The session service owns the transaction from here on"]
+  animate session_svc --> session_svc : "Idle → Charging" [desc: "The state machine allows only legal moves, such as Charging to SuspendedEV, never back to Idle"]
+  animate session_svc <-> session_db : "INSERT session" [icon: database, desc: "The session is stored before payment, so a crash cannot lose energy that was delivered"] {
+    code sql "Write" ```
+      INSERT INTO sessions (id, evse_id, driver_id,
+                            tx_id, status, started_at)
+      VALUES ('ses_7Q41', 'A12-DC-01', 'drv_2201',
+              '7Q41', 'CHARGING', '2026-11-18 07:38:15');
+    ```
+  }
+  animate session_svc --> payment_svc : "Pre-authorize €50" [icon: payment, desc: "The hold caps what the platform risks if the card later fails"]
+  animate payment_svc <-> fraud_svc : "Risk score 0.03" [icon: ai, desc: "A known card on a known car at a usual time scores low risk, so no 3-D Secure prompt"]
+  animate payment_svc <-> psp : "Hold €50.00" [icon: payment, desc: "The acquirer reserves the amount without capturing it"] {
+    code json "Request" ```
+      { "paymentMethod": "pm_test_visa_4242",
+        "amount": 5000, "currency": "EUR",
+        "captureMethod": "manual",
+        "reference": "ses_7Q41" }
+    ```
+  }
+  static driver_bff <-> session_svc : "Start / stop"
+  static session_db --> session_replica : "WAL streaming"
+  static fraud_svc <-> model_serving : "Inference"
+}
+
+step "Readings reach the load manager" {
+  desc "At 07:40 the car asks for 250 kW. Readings from the charger and from the site's grid meter reach the load manager by two paths: the site is importing 230 kW on a 200 kW connection."
+  state cp_dc1 [badge: "250 kW", color: green]
+  state site_meter [badge: "230 kW", color: red]
+  animate cp_dc1 --> ocpp_lb : "TransactionEvent Updated" [icon: sheet, desc: "Every 10 seconds the charger reports power, energy and the car's battery level"] {
+    code json "OCPP CALL" ```
+      [2, "50031", "TransactionEvent", {
+        "eventType": "Updated", "seqNo": 4,
+        "timestamp": "2026-11-18T07:40:00Z",
+        "triggerReason": "MeterValuePeriodic",
+        "transactionInfo": { "transactionId": "7Q41" },
+        "meterValue": [{ "sampledValue": [
+          { "measurand": "Power.Active.Import",
+            "value": 250000 },
+          { "measurand": "SoC", "value": 23 } ] }]
+      }]
+    ```
+  }
+  animate site_meter --> site_ems : "Import 230 kW" [parallel: true, desc: "The revenue meter at the grid connection measures the whole site, chargers included"]
+  animate solar_pv --> site_ems : "PV 40 kW" [parallel: true, desc: "A November morning: the canopy gives a tenth of its peak output"]
+  animate ocpp_lb --> ocpp_gw : "Meter reading" [desc: "The reading rides the same socket as every other message from A12-DC-01"]
+  animate site_ems --> mqtt_broker : "site/A12/power" [parallel: true, desc: "The site controller publishes its state once a second over MQTT"]
+  animate ocpp_gw --> meter_svc : "250 kW · SoC 23%" [desc: "Metering keeps the signed energy register that billing will rely on"]
+  animate mqtt_broker --> der_ctrl : "Site state" [parallel: true, desc: "Solar output, battery charge and grid import arrive in one message"] {
+    code json "MQTT site/A12/power" ```
+      { "site": "A12", "importKw": 230,
+        "pvKw": 40, "auxKw": 20,
+        "bessSoc": 64, "bessKw": 0 }
+    ```
+  }
+  animate mqtt_broker --> telemetry_ingest : "site/A12/power" [parallel: true, desc: "The same message is kept as history for forecasts and reports"]
+  animate meter_svc --> load_mgr : "EVSE demand 250 kW" [desc: "The car would take 250 kW if nothing held it back"]
+  animate der_ctrl --> load_mgr : "Grid import 230 kW" [parallel: true, desc: "The site is 30 kW over what its grid connection allows"]
+  static meter_svc --> tsdb : "Signed readings"
+  static telemetry_ingest --> tsdb : "Write points"
+  static telemetry_ingest --> stream_proc : "Raw telemetry"
+  static tsdb --> dashboards : "Site charts"
+}
+
+step "Cap Charger 01 at the site limit" {
+  desc "The load manager shares the 200 kW connection. Solar covers part of the site's own load, so Charger 01 may draw 220 kW and the site drops back to its cap."
+  state grid_limits [badge: "A12 ≤ 200 kW"]
+  state cp_dc1 [badge: "220 kW", color: green]
+  state site_meter [badge: "200 kW", color: green]
+  animate load_mgr <-> grid_limits : "Read A12 cap" [desc: "The connection agreement allows 200 kW of import at this site"]
+  animate load_mgr --> load_mgr : "Rebalance" [desc: "200 kW from the grid plus 40 kW of solar, minus 20 kW for the site itself, leaves 220 kW for chargers"]
+  animate load_mgr --> profile_svc : "A12-DC-01 ≤ 220 kW" [desc: "The allocation becomes a charging profile for that one EVSE and transaction"]
+  animate profile_svc --> ocpp_gw : "SetChargingProfile" [icon: file, desc: "A transaction profile overrides the charger's default limit until the session ends"] {
+    code json "OCPP CALL" ```
+      [2, "50040", "SetChargingProfile", {
+        "evseId": 1,
+        "chargingProfile": {
+          "id": 901, "stackLevel": 1,
+          "chargingProfilePurpose": "TxProfile",
+          "chargingProfileKind": "Relative",
+          "transactionId": "7Q41",
+          "chargingSchedule": [{ "id": 1,
+            "chargingRateUnit": "W", "chargingSchedulePeriod":
+              [{ "startPeriod": 0, "limit": 220000 }] }] } }]
+    ```
+  }
+  animate ocpp_gw --> ocpp_lb : "SetChargingProfile" [desc: "The gateway looks up the pod that holds the charger's socket and sends it there"]
+  animate ocpp_lb <-> cp_dc1 : "Limit 220 kW" [color: green, desc: "The charger accepts and lowers the current it offers the car within seconds"]
+  static load_mgr <-> forecast_svc : "Next-hour demand"
+}
+
+step "Grid operator calls a demand-response event" {
+  desc "At 07:44 the grid operator asks the hub to import at most 50 kW from 07:45 to 08:45. The VEN commits only after the load manager confirms the battery can cover it."
+  state dso_vtn [badge: "DR 07:45-08:45", color: orange]
+  state ven [badge: "OPT IN", color: green]
+  animate ven <-> dso_vtn : "oadrPoll → event" [icon: webhook, desc: "The VEN polls every 10 seconds; this time the answer carries a new event for site A12"] {
+    code xml "Event (abridged)" ```
+      <oadrDistributeEvent>
+        <ei:eventID>evt-2211</ei:eventID>
+        <xcal:dtstart>2026-11-18T07:45:00Z</xcal:dtstart>
+        <xcal:duration>PT1H</xcal:duration>
+        <ei:signalName>LOAD_DISPATCH</ei:signalName>
+        <ei:signalType>setpoint</ei:signalType>
+        <ei:value>50</ei:value>  <!-- kW import -->
+      </oadrDistributeEvent>
+    ```
+  }
+  animate ven --> load_mgr : "Cap import at 50 kW" [color: orange, desc: "The VEN turns the event into a hard limit for the next hour"]
+  animate load_mgr <-> der_ctrl : "Battery headroom" [desc: "The battery is at 64% and can give 100 kW for an hour, so the hub can keep charging"]
+  animate ven <-- load_mgr : "Can deliver" [desc: "Committing to an event the site cannot meet would cost a penalty, so the check comes first"]
+  animate ven <-> dso_vtn : "oadrCreatedEvent optIn" [icon: webhook, color: green, desc: "The hub commits to evt-2211, and the operator counts on this capacity"]
+}
+
+step "Discharge the battery and cap the charger" {
+  desc "From 07:45 the battery covers most of the gap. Charger 01 drops to 170 kW instead of stopping, and the site imports the 50 kW it promised."
+  state dso_vtn [badge: "DR 07:45-08:45", color: orange]
+  state bess [badge: "−100 kW", color: yellow]
+  state cp_dc1 [badge: "170 kW", color: orange]
+  state site_meter [badge: "50 kW", color: green]
+  animate load_mgr --> load_mgr : "Rebalance" [desc: "50 kW from the grid, 40 kW of solar and 100 kW from the battery, minus 20 kW for the site, leave 170 kW"]
+  animate load_mgr --> der_ctrl : "Discharge 100 kW" [icon: logic, desc: "The battery takes over most of what the grid no longer supplies"]
+  animate load_mgr --> profile_svc : "A12-DC-01 ≤ 170 kW" [parallel: true, desc: "The charger gives up 50 kW; the driver keeps charging"]
+  animate der_ctrl --> mqtt_broker : "Setpoint" [icon: logic, desc: "Commands to the site travel over the same broker as its telemetry"] {
+    code json "MQTT site/A12/bess/setpoint" ```
+      { "mode": "discharge", "kw": 100,
+        "until": "2026-11-18T08:45:00Z",
+        "event": "evt-2211" }
+    ```
+  }
+  animate profile_svc --> ocpp_gw : "SetChargingProfile" [parallel: true, icon: file, desc: "Profile 901 is replaced by one with a 170 kW limit"]
+  animate mqtt_broker --> site_ems : "Setpoint" [desc: "The site controller applies the setpoint and acknowledges it"]
+  animate ocpp_gw --> ocpp_lb : "SetChargingProfile" [parallel: true, desc: "Sent to the pod that holds the socket"]
+  animate site_ems <-> bess : "Discharge 100 kW" [color: yellow, desc: "The battery inverter ramps up within two seconds"]
+  animate ocpp_lb <-> cp_dc1 : "Limit 170 kW" [parallel: true, color: orange, desc: "The charger accepts the lower limit, and the grid import falls to 50 kW"]
+}
+
+step "Driver stops at 80%" {
+  desc "At 07:57 the car reaches 80% and the driver taps the card to stop. The session closes on the charger's signed energy register: 48.2 kWh."
+  state session_db [badge: "ENDED"]
+  animate cp_dc1 --> ocpp_lb : "TransactionEvent Ended" [icon: file, desc: "The final message carries the meter register that the bill will be based on"] {
+    code json "OCPP CALL" ```
+      [2, "50077", "TransactionEvent", {
+        "eventType": "Ended", "seqNo": 31,
+        "timestamp": "2026-11-18T07:57:09Z",
+        "triggerReason": "StopAuthorized",
+        "transactionInfo": { "transactionId": "7Q41",
+                             "stoppedReason": "Local" },
+        "meterValue": [{ "sampledValue": [{
+          "measurand": "Energy.Active.Import.Register",
+          "value": 48200 }] }]
+      }]
+    ```
+  }
+  animate ocpp_lb --> ocpp_gw : "TransactionEvent" [desc: "Message 31 of the transaction, in order"]
+  animate ocpp_gw --> session_svc : "Ended 7Q41" [desc: "The session service closes its own record of the transaction"]
+  animate session_svc --> session_svc : "Charging → Ended" [desc: "An ended session can no longer receive energy or change its driver"]
+  animate session_svc <-> session_db : "UPDATE session" [icon: database, desc: "The final energy is stored with the session, ready for pricing"] {
+    code sql "Write" ```
+      UPDATE sessions
+      SET status = 'ENDED', kwh = 48.2,
+          ended_at = '2026-11-18 07:57:09'
+      WHERE id = 'ses_7Q41';
+    ```
+  }
+}
+
+step "Price the session and capture €26.51" {
+  desc "The CDR service prices the 48.2 kWh with the hub's tariff, stores the record, and turns the €50 hold into a €26.51 charge."
+  state cdr_db [badge: "cdr_7Q41"]
+  state psp [badge: "€26.51 PAID", color: green]
+  animate session_svc --> cdr_svc : "Session closed" [icon: file, desc: "Only a closed session with a signed final register can be billed"]
+  animate cdr_svc <-> tariff_svc : "Price 48.2 kWh" [icon: logic, desc: "No idle fee: the car left the bay within the grace period"] {
+    code json "Price" ```
+      { "tariff": "A12-HPC-2026",
+        "energyKwh": 48.2, "pricePerKwh": 0.55,
+        "idleMinutes": 0,
+        "totalInclVat": 26.51, "vat": 4.23 }
+    ```
+  }
+  animate cdr_svc --> cdr_db : "Append cdr_7Q41" [icon: database, desc: "CDRs are never updated; a correction is a new record that points to the old one"] {
+    code sql "Write" ```
+      INSERT INTO cdrs (id, session_id, kwh, total_eur)
+      VALUES ('cdr_7Q41', 'ses_7Q41', 48.2, 26.51);
+    ```
+  }
+  animate cdr_svc --> payment_svc : "Capture €26.51" [icon: payment, desc: "Payments captures the final amount against the hold from the start"]
+  animate payment_svc <-> psp : "Capture · release rest" [icon: payment, color: green, desc: "€26.51 is charged and the unused €23.49 of the hold goes back to the card"] {
+    code json "Request" ```
+      { "paymentIntent": "pi_test_7q41",
+        "amountToCapture": 2651,
+        "currency": "EUR" }
+    ```
+  }
+}
+
+step "Session events fan out" {
+  desc "The CDC relay reads the new CDR from the store's log and publishes it once. Billing, receipts, rewards and analytics each react on their own."
+  state event_bus [badge: "CdrCreated"]
+  state loyalty_svc [badge: "+48 points", color: green]
+  animate cdr_db --> outbox_relay : "CDC insert" [icon: database, desc: "Debezium reads the insert from the write-ahead log, so the event can never disagree with the store"]
+  animate outbox_relay <-> schema_reg : "Validate CdrCreated v3" [icon: file, desc: "A message that does not match the registered schema is stopped before any consumer sees it"]
+  animate outbox_relay --> event_bus : "CdrCreated" [icon: mail, desc: "One event, keyed by session, so all events of a session stay in order"] {
+    code json "Event" ```
+      { "type": "CdrCreated", "cdrId": "cdr_7Q41",
+        "sessionId": "ses_7Q41", "evseId": "A12-DC-01",
+        "driverId": "drv_2201", "kwh": 48.2,
+        "totalInclVat": 26.51, "currency": "EUR" }
+    ```
+  }
+  animate event_bus --> billing_svc : "CdrCreated" [icon: mail, desc: "Billing books the revenue; this driver has already paid by card"]
+  animate event_bus --> notify_svc : "SessionCompleted" [parallel: true, icon: mail, desc: "Notifications turn the session into a receipt in the driver's language"]
+  animate event_bus --> loyalty_svc : "kWh earned" [parallel: true, icon: mail, desc: "Green Rewards gives one point per kWh charged"]
+  animate event_bus --> stream_proc : "All topics" [parallel: true, icon: mail, desc: "Analytics gets every event, without slowing down the services that publish"]
+  animate billing_svc <-> tax_api : "VAT rate DE" [desc: "19% for Germany; the rate is looked up, never hard-coded"]
+  animate notify_svc --> email_api : "Receipt" [parallel: true, icon: mail, desc: "A PDF receipt with the signed meter values, as German calibration law expects"]
+  animate notify_svc --> push_api : "Charging complete" [parallel: true, icon: mobile, desc: "The phone shows 48.2 kWh and €26.51"]
+  animate billing_svc --> erp : "Revenue €22.28 net" [icon: sheet, desc: "The ledger gets the net amount and the VAT separately"]
+  static session_db ..> outbox_relay : "CDC"
+  static event_bus ..> otel : "Consumer lag"
+  static loyalty_svc --> notify_svc : "Points earned"
+  static notify_svc --> sms_api : "Fallback"
+  static billing_svc --> fleet_wallet : "Fleet charges"
+}
+
+step "A roaming driver starts on Charger 02" {
+  desc "At 09:05 a driver who uses a partner's app starts DC Charger 02 from their phone. The command arrives through the roaming hub, and the platform checks the partner's token before it starts the charger."
+  state token_store [badge: "PEM-993-112"]
+  state cp_dc2 [badge: "ses_7Q58", color: green]
+  animate partner_emsp --> roaming_hub : "START_SESSION" [icon: mobile, desc: "The partner's app asks to start A12-DC-02 on behalf of its customer"]
+  animate roaming_hub --> ocpi_gw : "POST START_SESSION" [icon: file, desc: "The hub forwards the command to the operator of the charger"] {
+    code http "OCPI command" ```
+      POST /ocpi/2.2.1/commands/START_SESSION
+
+      { "response_url": "https://hub.example/cmd/58",
+        "token": { "uid": "PEM-993-112",
+                   "type": "APP_USER",
+                   "party_id": "PEM" },
+        "location_id": "A12",
+        "evse_uid": "A12-DC-02",
+        "authorization_reference": "auth_test_58" }
+    ```
+  }
+  animate ocpi_gw <-> token_store : "Token PEM-993-112" [icon: key, desc: "Partner tokens are synced ahead of time, so the check needs no call back to the partner"]
+  animate ocpi_gw --> session_svc : "Remote start" [desc: "OCPI answers ACCEPTED at once; the real result follows later to the response URL"]
+  animate session_svc --> ocpp_gw : "RequestStartTransaction" [desc: "The session service asks the gateway to start the charger for this token"]
+  animate ocpp_gw --> ocpp_lb : "RequestStartTransaction" [desc: "Sent to the pod that holds A12-DC-02's socket"]
+  animate ocpp_lb <-> cp_dc2 : "RequestStartTransaction" [icon: key, desc: "The charger accepts, and a TransactionEvent with remoteStartId 58 follows"] {
+    code json "OCPP CALL" ```
+      [2, "61002", "RequestStartTransaction", {
+        "evseId": 1,
+        "remoteStartId": 58,
+        "idToken": { "idToken": "PEM-993-112",
+                     "type": "Central" }
+      }]
+    ```
+  }
+  animate ocpi_gw <-- session_svc : "Session ses_7Q58 active" [desc: "The session is linked to the partner, so its CDR will go to them"]
+  animate roaming_hub <-- ocpi_gw : "CommandResult ACCEPTED" [desc: "Posted to the response URL the hub gave in the command"]
+  animate partner_emsp <-- roaming_hub : "Charging started" [color: green, desc: "The partner's app shows the session as running"]
+  static location_pub --> ocpi_gw : "PATCH locations"
+  static roaming_hub <-> partner_cpo : "OCPI"
+  static secrets ..> ocpi_gw : "Partner tokens"
+}
+
+step "Roaming hub times out: the CDR waits in the DLQ" {
+  desc "The roaming session ends at 09:38 and is priced like the first one. Its CDR must reach the partner, but the hub does not answer, so the gateway parks the CDR instead of losing it."
+  state roaming_hub [badge: "504", color: red]
+  state dlq [badge: "1 CDR", color: orange]
+  animate event_bus --> ocpi_gw : "CdrCreated cdr_7Q58" [icon: mail, desc: "The CDR belongs to partner PEM, so the OCPI gateway must deliver it"] {
+    code json "Event" ```
+      { "type": "CdrCreated", "cdrId": "cdr_7Q58",
+        "sessionId": "ses_7Q58", "partyId": "PEM",
+        "kwh": 31.6, "totalInclVat": 17.38 }
+    ```
+  }
+  animate ocpi_gw --> roaming_hub : "POST /cdrs" [icon: file, desc: "The CDR is pushed to the hub, which forwards it to the partner"] {
+    code http "OCPI CDR" ```
+      POST /ocpi/2.2.1/cdrs
+
+      { "id": "cdr_7Q58",
+        "start_date_time": "2026-11-18T09:05:12Z",
+        "end_date_time": "2026-11-18T09:38:40Z",
+        "total_energy": 31.6,
+        "total_cost": { "excl_vat": 14.61,
+                        "incl_vat": 17.38 } }
+    ```
+  }
+  animate ocpi_gw <-- roaming_hub : "504 Gateway Timeout" [color: red, desc: "The hub gives up after 30 seconds; nothing proves the partner received the CDR"]
+  animate ocpi_gw --> dlq : "Park cdr_7Q58" [icon: mail, color: orange, desc: "The CDR is kept with its error and attempt count, so nothing is lost and nothing is sent twice"] {
+    code json "{ \"cdrId\": \"cdr_7Q58\", \"attempt\": 1, \"error\": 504 }"
+  }
+  static dlq --> alert_mgr : "Backlog alert"
+}
+
+step "Replay the CDR over a direct peer link" {
+  desc "The replay worker retries with backoff. The hub keeps failing, so the CDR goes over the direct OCPI link that the operator keeps with this partner for exactly this case."
+  state roaming_hub [badge: "504", color: red]
+  state replay_worker [badge: "attempt 3"]
+  state partner_emsp [badge: "CDR OK", color: green]
+  animate dlq --> replay_worker : "cdr_7Q58" [icon: mail, desc: "The worker takes the parked CDR with its attempt count"]
+  animate replay_worker --> replay_worker : "Wait, then retry" [desc: "Attempts 2 and 3 wait 2 and then 4 minutes; the hub still answers 504"]
+  animate replay_worker --> ocpi_gw : "Send by direct link" [color: orange, desc: "After three failures through the hub, the worker asks for the direct route"]
+  animate ocpi_gw <.> partner_emsp : "POST /cdrs" [icon: file, color: orange, desc: "The partner stores the CDR once by its id, so a late copy from the hub would be ignored"] {
+    code json "OCPI response" ```
+      { "status_code": 1000,
+        "status_message": "Success",
+        "timestamp": "2026-11-18T09:55:04Z" }
+    ```
+  }
+}
+
+step "Forecast demand and bid day-ahead" {
+  desc "Before the day-ahead auction closes at noon, the forecast of tomorrow's charging and solar becomes bids on the power exchange. The roaming hub has recovered."
+  state trading_svc [badge: "38.4 MWh"]
+  state power_exchange [badge: "BIDS IN", color: green]
+  animate tsdb --> forecast_svc : "90 days of load" [icon: database, desc: "Load per site in 15-minute steps, with weather and holidays as features"]
+  animate forecast_svc <-> weather_api : "Irradiance · temperature" [parallel: true, icon: cloud, desc: "Cold mornings raise charging demand; sun lowers what the grid must supply"]
+  animate forecast_svc <-> model_serving : "Demand model v12" [icon: ai, desc: "The model predicts tomorrow's charging per site, with a range as well as a value"]
+  animate forecast_svc --> trading_svc : "Expected MWh" [icon: sheet, desc: "The trading desk buys for the middle of the range and hedges the top"] {
+    code json "Forecast" ```
+      { "deliveryDay": "2026-11-19", "sites": 214,
+        "expectedMwh": 38.4, "p90Mwh": 41.0 }
+    ```
+  }
+  animate trading_svc <-> power_exchange : "Bids for tomorrow" [icon: sheet, color: green, desc: "Bids go in before 12:00; the cheap periods will shape tonight's smart charging"] {
+    code json "Orders" ```
+      { "deliveryDay": "2026-11-19",
+        "biddingZone": "DE-LU",
+        "orders": [
+          { "period": "01:00", "mw": 8.2, "eur": 60 },
+          { "period": "18:00", "mw": 13.6, "eur": 140 } ] }
+    ```
+  }
+}
+
+step "Fleet manager sets tomorrow's departures" {
+  desc "At 17:30 a fleet manager enters when each depot van must leave tomorrow and how much energy it needs. The load manager looks up the night's greenest hours and the depot's limit."
+  state fleet_sched [badge: "12 vans · 06:00"]
+  animate fleet_portal --> cdn : "PUT departures" [icon: schedule, desc: "The portal sends the plan for tomorrow morning"] {
+    code http "Request" ```
+      PUT /fleet/depots/DEP-1/departures
+
+      { "date": "2026-11-19",
+        "departures": [
+          { "van": "VAN-07", "at": "06:00", "needKwh": 54 },
+          { "van": "VAN-11", "at": "06:30", "needKwh": 38 }
+        ] }
+    ```
+  }
+  animate cdn --> waf : "Dynamic request" [desc: "Only static files are served from the CDN; writes always reach the origin"]
+  animate waf --> api_gw : "Inspected request" [desc: "Rate limits and bot rules pass; the gateway validates the fleet manager's token"]
+  animate api_gw <-> policy : "May write DEP-1?" [icon: logic, desc: "An attribute rule lets a fleet manager change only the depots of their own fleet"]
+  animate api_gw --> fleet_bff : "/fleet" [desc: "The fleet BFF validates the plan against the vans of this fleet"]
+  animate fleet_bff --> fleet_sched : "12 departures" [icon: schedule, desc: "The scheduler stores the plan and works out each van's energy need"]
+  animate fleet_sched --> load_mgr : "512 kWh by 06:00" [icon: schedule, desc: "Each need becomes energy by a deadline, not a fixed start time, which leaves the load manager room to plan"] {
+    code json "{ \"site\": \"DEP-1\", \"kwh\": 512, \"by\": \"06:00\" }"
+  }
+  animate load_mgr <-> carbon_api : "Greenest hours" [icon: cloud, desc: "Grid carbon intensity is lowest between 01:00 and 05:00 tonight"]
+  animate load_mgr <-> grid_limits : "DEP-1 cap" [parallel: true, desc: "The depot's connection allows 160 kW, enough for all vans in that window"]
+  static fleet_bff <-> billing_svc : "Invoices"
+  static policy ..> logs : "Decision logs"
+}
+
+step "Night schedules reach the depot chargers" {
+  desc "The load manager turns the plan into a schedule for each charger. The depot's AC chargers speak OCPP 1.6J, so their profiles use amperes per phase."
+  state cp_ac1 [badge: "16 A from 01:00", color: blue]
+  state cp_ac2 [badge: "16 A from 01:00", color: blue]
+  animate load_mgr --> load_mgr : "Plan the night" [desc: "Charging is packed into the green window, staggered so the depot never exceeds 160 kW"]
+  animate load_mgr --> profile_svc : "Night schedules" [desc: "One default profile per charger, valid for tonight only"]
+  animate profile_svc --> ocpp_gw : "SetChargingProfile" [icon: file, desc: "The gateway speaks OCPP 1.6J to these chargers and 2.0.1 to the newer ones"]
+  animate ocpp_gw --> ocpp_lb : "SetChargingProfile" [desc: "Both chargers share one socket through the depot gateway"]
+  animate ocpp_lb --> depot_gw : "SetChargingProfile" [desc: "The depot gateway relays each message to the right charger on its LAN"]
+  animate depot_gw <-> cp_ac1 : "TxDefaultProfile" [icon: file, color: blue, desc: "Any van that plugs in tonight waits until 01:00, then charges at 16 A per phase"] {
+    code json "OCPP 1.6J CALL" ```
+      [2, "71004", "SetChargingProfile", {
+        "connectorId": 1,
+        "csChargingProfiles": {
+          "chargingProfileId": 77, "stackLevel": 0,
+          "chargingProfilePurpose": "TxDefaultProfile",
+          "chargingProfileKind": "Absolute",
+          "chargingSchedule": { "chargingRateUnit": "A",
+            "startSchedule": "2026-11-19T00:00:00Z",
+            "chargingSchedulePeriod": [
+              { "startPeriod": 0, "limit": 16 } ] } } }]
+    ```
+  }
+  animate depot_gw <-> cp_ac2 : "TxDefaultProfile" [parallel: true, icon: file, color: blue, desc: "The second charger gets the same window, so the two vans share the depot's capacity"]
+}
+
+step "Depot loses its uplink: store and forward" {
+  desc "At 21:40 the depot's LTE link drops for 14 minutes. The depot gateway keeps the chargers working on its own and delivers everything, in order, when the link returns."
+  state depot_gw [badge: "LTE DOWN 14 min", color: red]
+  state cp_ac1 [badge: "PLUGGED IN", color: blue]
+  animate cp_ac1 --> depot_gw : "Authorize 7731" [icon: key, desc: "A van driver badges in at 21:45; the uplink has been down since 21:40"]
+  animate depot_gw --> depot_gw : "Check local list" [desc: "The gateway keeps the depot's list of known badges, so they work without the cloud"]
+  animate cp_ac1 <-- depot_gw : "Accepted" [color: green, desc: "The van stays plugged in and will charge from 01:00, as tonight's profile says"]
+  animate cp_ac1 --> depot_gw : "StartTransaction" [icon: file, desc: "The charger starts the transaction with the time and meter value of this moment"] {
+    code json "OCPP 1.6J CALL" ```
+      [2, "88101", "StartTransaction", {
+        "connectorId": 1,
+        "idTag": "7731",
+        "meterStart": 104220,
+        "timestamp": "2026-11-18T20:45:31Z"
+      }]
+    ```
+  }
+  animate depot_gw --> depot_gw : "Queue in order" [desc: "17 messages from both chargers wait on disk, so a gateway restart loses none"]
+  animate depot_gw --> ocpp_lb : "Replay 17 messages" [color: orange, desc: "At 21:54 LTE is back, and the queue is sent oldest first"]
+  animate ocpp_lb --> ocpp_gw : "StartTransaction (late)" [color: orange, desc: "The messages keep their original timestamps"]
+  animate ocpp_gw --> session_svc : "Session ses_8D20" [desc: "The session starts at 21:45, not 21:54, and is billed to the fleet account"]
+}
+
+step "Primary OCPP gateway fails over to standby" {
+  desc "At 23:05 the gateway pods in eu-central stop answering health checks. Chargers reconnect, and the load balancer hands their sockets to the standby gateway in eu-west."
+  state ocpp_gw [badge: "DOWN", color: red]
+  state ocpp_gw_dr [visible: true, badge: "ACTIVE", color: green]
+  state conn_registry [badge: "eu-west"]
+  animate ocpp_lb <-> ocpp_gw : "Health check failed" [color: red, desc: "Three probes in a row time out, so the balancer stops sending sockets to eu-central"] {
+    code "GET /healthz  timeout 2 s  (3 of 3 failed)"
+  }
+  animate cp_dc1 --> ocpp_lb : "Reconnect" [icon: key, desc: "Each charger waits a random few seconds before it reconnects, so 412 chargers do not arrive at once"]
+  animate cp_dc2 --> ocpp_lb : "Reconnect" [parallel: true, icon: key, desc: "The same certificate check applies as at boot"]
+  animate cp_curb1 --> ocpp_lb : "Reconnect" [parallel: true, icon: key, desc: "City chargers reconnect the same way"]
+  animate cp_curb2 --> ocpp_lb : "Reconnect" [parallel: true, icon: key, desc: "City chargers reconnect the same way"]
+  animate depot_gw --> ocpp_lb : "Reconnect" [parallel: true, icon: key, desc: "The depot gateway reconnects once for both of its chargers"]
+  animate ocpp_lb --> ocpp_gw_dr : "Standby route" [color: orange, desc: "New sockets go to the standby gateway, which has been running warm all along"]
+  animate ocpp_gw_dr <-> conn_registry : "Re-register sockets" [color: orange, desc: "The registry is replicated across regions, so every pod learns the new owner of each socket"] {
+    code "SET conn:A12-DC-01 ocpp-dr-2 EX 90"
+  }
+  animate ocpp_gw_dr --> session_svc : "Resume sessions" [color: orange, desc: "Open transactions continue: chargers resend their latest event with the next seqNo, and nothing is billed twice"]
+}
+
+step "The outage pages the on-call SRE" {
+  desc "The gateway's error rate trips an alert. The on-call SRE is paged, the public status page shows the incident, and the SRE joins from the NOC console."
+  state ocpp_gw [badge: "DOWN", color: red]
+  state ocpp_gw_dr [visible: true, badge: "ACTIVE", color: green]
+  state conn_registry [badge: "eu-west"]
+  state alert_mgr [badge: "FIRING", color: red]
+  state oncall [badge: "PAGED", color: orange]
+  state status_page [badge: "DEGRADED", color: orange]
+  animate ocpp_gw --> otel : "Error spans" [color: red, desc: "The last spans from the dying pods report timeouts on every socket"]
+  animate otel --> metrics : "Error rate 38%" [color: red, desc: "Metrics turn the spans into rates per region"]
+  animate otel --> logs : "Pod crash logs" [parallel: true, desc: "The logs show the pods running out of memory"]
+  animate otel --> traces : "Failed spans" [parallel: true, desc: "The traces keep which charger calls failed"]
+  animate metrics --> alert_mgr : "OCPPGatewayDown" [color: red, desc: "The rule fires after one minute with no healthy gateway in the region"] {
+    code yaml "Alert rule" ```
+      alert: OCPPGatewayDown
+      expr: sum(up{job="ocpp-gw",region="eu-central"}) == 0
+      for: 1m
+      labels: { severity: page }
+    ```
+  }
+  animate metrics --> dashboards : "Panels" [parallel: true, desc: "The gateway dashboard turns red for everyone watching"]
+  animate alert_mgr --> oncall : "Page" [color: red, desc: "The alert pages the SRE on call; duplicates from other rules are folded into it"]
+  animate alert_mgr --> status_page : "Incident" [parallel: true, color: orange, desc: "Drivers and partners see that starting a charge may be slow"]
+  animate oncall --> ops_console : "Join incident" [desc: "The SRE opens the NOC console from the page and finds the failover already done"]
+  static ops_console <-> waf : "SSO · HTTPS"
+  static support_agent <-> waf : "SSO · HTTPS"
+  static api_gw <-> diag_svc : "/ops"
+  static diag_svc <-> ocpp_gw : "GetLog · Reset"
+  static dashboards <-> logs : "Queries"
+  static traces --> dashboards : "Traces"
+}
+
+step "Fail back to the primary region" {
+  desc "At 23:40 eu-central is healthy again. The standby gateway closes its sockets in batches, the chargers reconnect to the primary, and the alert resolves."
+  state ocpp_gw [badge: "ACTIVE", color: green]
+  state ocpp_gw_dr [badge: "DRAINING", color: orange]
+  state conn_registry [badge: "eu-central"]
+  state alert_mgr [badge: "RESOLVED", color: green]
+  state status_page [badge: "OPERATIONAL", color: green]
+  animate ocpp_lb <-> ocpp_gw : "Health check OK" [color: green, desc: "The primary passes its probes for five minutes in a row"]
+  animate ocpp_lb --> ocpp_gw_dr : "Drain in batches" [color: orange, desc: "The standby closes 50 sockets every 30 seconds, so the primary is never flooded"]
+  animate cp_dc1 --> ocpp_lb : "Reconnect" [icon: key, desc: "Chargers whose socket closed reconnect and land on the primary again"]
+  animate cp_curb1 --> ocpp_lb : "Reconnect" [parallel: true, icon: key, desc: "Batch by batch, until the standby holds no sockets"]
+  animate depot_gw --> ocpp_lb : "Reconnect" [parallel: true, icon: key, desc: "The depot moves back with the rest"]
+  animate ocpp_lb --> ocpp_gw : "Sockets return" [color: green, desc: "The balancer sends new sockets to eu-central again"]
+  animate ocpp_gw <-> conn_registry : "Re-register" [color: green, desc: "Each socket's owner is updated, so commands reach the primary pods"]
+  animate alert_mgr --> oncall : "Resolved" [color: green, desc: "The page closes itself; the SRE writes up the incident in the morning"]
+}
+
+step "Firmware 4.2.0 starts on a canary" {
+  desc "In the 02:00 maintenance window, a release built and signed by CI goes to a 5% canary first. Curbside AC 31 is one of the first chargers to download it."
+  state flags [badge: "canary 5%", color: blue]
+  state cp_curb1 [badge: "UPDATING", color: blue]
+  animate dev_engineer --> ci_cd : "Tag v4.2.0" [icon: terminal, desc: "A signed tag starts the release pipeline"] {
+    code sh "Release" ```
+      git tag -s v4.2.0 -m "Charger firmware 4.2.0"
+      git push origin v4.2.0
+    ```
+  }
+  animate ci_cd --> fw_ota : "Signed image 4.2.0" [icon: file, desc: "CI builds, tests and signs the image; the OTA store accepts only signed images"]
+  animate flags --> fw_ota : "Canary 5%" [icon: logic, desc: "The rollout flag lets the first 5% of eligible chargers update tonight"]
+  animate fw_ota <-> device_registry : "Pick canary chargers" [icon: database, desc: "Idle chargers of every model and site type are picked, so one canary covers them all"]
+  animate fw_ota --> ocpp_gw : "UpdateFirmware" [icon: file, desc: "One request per canary charger, each with its own request id"]
+  animate ocpp_gw --> ocpp_lb : "UpdateFirmware" [desc: "Sent to the pod that holds each charger's socket"]
+  animate ocpp_lb <-> cp_curb1 : "UpdateFirmware" [icon: file, color: blue, desc: "The charger accepts and downloads the image in the background"] {
+    code json "OCPP CALL" ```
+      [2, "90310", "UpdateFirmware", {
+        "requestId": 4200,
+        "firmware": {
+          "location": "https://fw.example.net/4.2.0.bin",
+          "retrieveDateTime": "2026-11-19T01:00:00Z",
+          "signingCertificate": "-----BEGIN CERT…",
+          "signature": "MEUCIQ…" } }]
+    ```
+  }
+  static ci_cd --> gitops : "Manifests"
+  static gitops ..> mesh : "mTLS policy"
+  static gitops ..> flags : "Flag config"
+  static gitops ..> secrets : "Vault policy"
+}
+
+step "Canary rejects the signature: rollout halted" {
+  desc "Curbside AC 31 refuses the image because its signature does not match the certificate. The charger keeps its old firmware, the rollout stops, and security is alerted."
+  state cp_curb1 [badge: "BAD SIGNATURE", color: red]
+  state fw_ota [badge: "4.2.0 BLOCKED", color: red]
+  state flags [badge: "HALTED", color: red]
+  state siem [badge: "FIRMWARE ALERT", color: red]
+  animate cp_curb1 --> ocpp_lb : "FirmwareStatusNotification" [icon: file, color: red, desc: "The charger checks the signature before installing anything, and stops"] {
+    code json "OCPP CALL" ```
+      [2, "1044", "FirmwareStatusNotification", {
+        "status": "InvalidSignature",
+        "requestId": 4200
+      }]
+    ```
+  }
+  animate ocpp_lb --> ocpp_gw : "InvalidSignature" [color: red, desc: "The charger also raises an InvalidFirmwareSignature security event"]
+  animate ocpp_gw --> fw_ota : "Install failed" [color: red, desc: "The OTA store marks 4.2.0 as rejected by a charger"]
+  animate ocpp_gw --> otel : "Security event" [parallel: true, color: red, desc: "Security events go to the log pipeline as well as to the release team"]
+  animate fw_ota --> flags : "Halt rollout" [icon: logic, color: red, desc: "One signature failure stops the release everywhere; no other charger downloads it"]
+  animate otel --> logs : "Security event" [parallel: true, color: red, desc: "The event keeps the charger, the image hash and the certificate it was checked against"]
+  animate logs --> siem : "InvalidFirmwareSignature" [color: red, desc: "A bad signature may mean a tampered image, so security looks at it, not only the release team"]
+  animate siem --> audit_archive : "Evidence" [icon: storage, desc: "The event and the image hash go to write-once storage for the investigation"]
+  animate siem --> alert_mgr : "Security alert" [parallel: true, color: red, desc: "The security on-call is paged; the cause turns out to be a CI job that signed with a rotated key"]
+}
+
+step "Retrain models and publish reports" {
+  desc "At 03:00 the nightly jobs turn the day's events into reports and training data. A retrained connector-health model passes its checks and starts serving as a canary."
+  state model_registry [badge: "health v8"]
+  state model_serving [badge: "v8 canary", color: green]
+  state reg_reports [badge: "uptime 99.4%", color: green]
+  animate stream_proc --> lake : "Day's events" [icon: storage, desc: "Every event of the day lands in the lake as hourly partitions"]
+  animate stream_proc --> feature_store : "Features" [parallel: true, icon: database, desc: "Session curves and connector temperatures become training features"]
+  animate lake --> etl : "Hourly partitions" [desc: "Spark reads only the partitions of the last day"]
+  animate feature_store --> ml_train : "Training set" [parallel: true, icon: ai, desc: "Ninety days of connector data, with past cable failures as labels"]
+  animate etl --> dwh : "Load facts" [icon: database, desc: "Sessions, energy and revenue become facts that reports can join"] {
+    code sql "Load" ```
+      INSERT INTO fact_sessions
+      SELECT session_id, evse_id, kwh, total_eur
+      FROM lake.sessions
+      WHERE day = DATE '2026-11-18';
+    ```
+  }
+  animate ml_train --> model_registry : "health v8 · AUC 0.94" [parallel: true, icon: ai, desc: "The new model beats v7 on held-out data, so it is registered"]
+  animate dwh --> bi : "Utilization" [icon: monitor, desc: "Morning dashboards show use and revenue per site"]
+  animate dwh --> reg_reports : "Uptime · kWh sold" [parallel: true, icon: file, desc: "The failover kept chargers usable, so the outage barely shows in uptime"] {
+    code json "Daily report" ```
+      { "date": "2026-11-18", "chargers": 412,
+        "uptimePct": 99.4, "kwhSold": 61840 }
+    ```
+  }
+  animate model_registry --> model_serving : "Canary rollout" [parallel: true, icon: ai, desc: "v8 serves a share of requests next to v7 until it proves itself"]
+}
+
+step "Fault predicted: a technician is sent" {
+  desc "At 03:30 the new model scores Charger 02's cable at 0.91: its temperature crept up all evening. A technician with the right part replaces the cable the next morning, before any driver is affected."
+  state model_serving [badge: "v8 canary", color: green]
+  state anomaly_svc [badge: "cable 0.91", color: orange]
+  state work_orders [badge: "WO-3317"]
+  state cp_dc2 [badge: "CABLE SWAPPED", color: green]
+  animate stream_proc --> anomaly_svc : "Temperature trend" [icon: sheet, desc: "Each session adds a temperature curve for the cable and its connector"] {
+    code json "Features" ```
+      { "evseId": "A12-DC-02", "connector": 1,
+        "tempRiseC": 18.5, "sessions": 9,
+        "ambientC": 4 }
+    ```
+  }
+  animate anomaly_svc <-> model_serving : "Score with v8" [icon: ai, desc: "Curves like this one usually end in a thermal trip within days"]
+  animate anomaly_svc --> work_orders : "Predicted fault" [color: orange, desc: "A work order is opened while the charger still works"]
+  animate work_orders --> dispatch_svc : "WO-3317" [icon: file, desc: "Dispatch matches the job to a technician with high-power DC training"] {
+    code json "Work order" ```
+      { "id": "WO-3317", "asset": "A12-DC-02",
+        "task": "Replace DC cable",
+        "due": "2026-11-19T09:00:00+01:00" }
+    ```
+  }
+  animate dispatch_svc <-> spare_parts : "Reserve DC cable" [icon: building, desc: "The nearest depot has the liquid-cooled cable in stock"]
+  animate dispatch_svc --> field_tech : "Job at 08:00" [icon: mobile, color: orange, desc: "The job, the part and the site access code reach the technician's tablet"]
+  animate field_tech --> cp_dc2 : "Replace cable" [color: green, desc: "At 08:20 the cable is replaced, and the charger is back in service 25 minutes later"]
+}

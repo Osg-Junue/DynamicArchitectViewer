@@ -1,0 +1,36 @@
+title "Zero-Trust B2B Payment Webhook Processor"
+
+node partner_sys "Payment Partner Gateway" [icon: external]
+node billing_api "Downstream Billing API" [icon: webhook]
+
+group aws_cloud "AWS Cloud" [color: gray] {
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    node api_gw "API Gateway" [icon: api, sub: "Webhook Ingress"]
+    node lambda_auth "Lambda Authorizer" [icon: auth, sub: "HMAC Verify"]
+    node secrets "Secrets Manager" [icon: vault, sub: "Signing Keys"]
+    node sqs_fifo "SQS FIFO" [icon: queue, sub: "Payment Queue"]
+    node kms "AWS KMS" [icon: key, sub: "Queue CMK"]
+    node lambda_worker "Payment Worker" [icon: payment, sub: "Lambda"]
+    node dynamo_idem "DynamoDB" [icon: database, sub: "Idempotency Ledger"]
+    node event_bridge "EventBridge" [icon: event, sub: "Billing Events"]
+    node cloudtrail "CloudTrail" [icon: audit, sub: "Compliance Audit"]
+  }
+}
+
+step "HMAC verification and FIFO queueing" {
+  desc "Incoming partner payment webhooks are verified by a Lambda Authorizer using HMAC keys from Secrets Manager before enqueueing to a KMS-encrypted SQS FIFO queue."
+  animate partner_sys --> api_gw : "Webhook HTTPS" [desc: "Signed B2B payment webhook"]
+  animate api_gw <-> lambda_auth : "Authorize" [color: pink, desc: "Validate signature and replay window"]
+  static lambda_auth ..> secrets : "HMAC Secret" [color: pink]
+  animate api_gw --> sqs_fifo : "Enqueue FIFO" [desc: "Durable ordered delivery"]
+  static kms ..> sqs_fifo : "Encrypt" [color: pink]
+}
+
+step "Idempotent settlement and billing callback" {
+  desc "The payment worker deduplicates and commits transactions in DynamoDB, publishes a settlement event via EventBridge to the billing callback API, and records compliance audit trails."
+  animate sqs_fifo --> lambda_worker : "Consume" [desc: "Ordered batch processing"]
+  animate lambda_worker <-> dynamo_idem : "Dedup / Commit" [desc: "Idempotency check and ledger write"]
+  animate lambda_worker --> event_bridge : "PaymentSettled" [desc: "Emit settled payment event"]
+  animate event_bridge --> billing_api : "Callback" [desc: "Deliver downstream billing webhook"]
+  static lambda_worker ..> cloudtrail : "Audit" [color: gray]
+}

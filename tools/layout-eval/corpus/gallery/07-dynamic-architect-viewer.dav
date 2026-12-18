@@ -1,0 +1,154 @@
+title "DynamicArchitectViewer: DSL parsing, auto layout, live preview, HTML and SVG export"
+
+group vscode_host "VS Code Extension Host" [color: teal] {
+  node editor ".dav Editor" [icon: file, sub: "TextDocument"]
+  node ext "Extension Host" [icon: runtime, sub: "extension/extension.ts"]
+}
+
+group core_pipeline "DSL & Layout" [color: blue] {
+  node dsl "DSL Parser" [icon: logic, sub: "dsl/ (Lezer parser)"]
+  node layout "Auto Layout" [icon: sheet, sub: "layout/ (computeLayout)"]
+}
+
+group scene_runtime "Scene & Runtime" [color: purple] {
+  node scene "Scene Builder" [icon: function, sub: "scene/ (resolveView)"]
+  node player "SVG Player" [icon: monitor, sub: "runtime/player.ts"]
+}
+
+group outputs "Preview & Exports" [color: green] {
+  node webview "Preview Webview" [icon: screen, sub: "editor/App.ts"]
+  node exporter "HTML Exporter" [icon: storage, sub: "exporter/ (SHA-256 CSP)"]
+  node html_out "Standalone HTML" [icon: browser, sub: "#dav-data + player.js", visible: false]
+  node svg_exporter "SVG Exporter" [icon: function, sub: "exporter/svg.ts (SMIL)"]
+  node svg_out "Animated SVG" [icon: file, sub: "<img> in a README", visible: false]
+}
+
+step "Editing a .dav file and running language diagnostics" {
+  desc "When the .dav file changes in the editor, the extension host parses the syntax tree with Lezer and updates diagnostics, Quick Fixes, completions and outline symbols."
+  state editor [badge: "EDITING", color: teal]
+  state dsl [badge: "PARSE", color: blue]
+  animate editor --> ext : "onDidChangeTextDocument" [icon: file, desc: "The editor notifies the extension host that the document text changed"]
+  animate ext --> dsl : "parse(text)" [icon: file, desc: "The extension host passes the .dav source to the DSL module"] {
+    code dav ".dav Source" ```
+      node api "Order API" [icon: api]
+      step "Request" {
+        animate client --> api : "POST /orders"
+      }
+    ```
+  }
+  animate dsl --> dsl : "analyze (AST)" [color: blue, desc: "The Lezer grammar builds the syntax tree and produces DavDocument, Diagnostics and SourceMap"]
+  animate ext <-- dsl : "Diagnostics / Completions" [color: teal, desc: "Diagnostics, Quick Fix suggestions and completion items are returned"] {
+    code json "Diagnostic" ```
+      {
+        "code": "undefined-reference",
+        "severity": "error",
+        "from": 42,
+        "to": 48
+      }
+    ```
+  }
+  animate editor <-- ext : "set(uri, diagnostics)" [color: teal, desc: "Squiggles, Quick Fixes and document symbols are updated in the editor"]
+}
+
+step "Computing the layout from flow and zone structure" {
+  desc "computeLayout ranks stages from step flows and places zones cleanly while minimizing local crossings."
+  state dsl [badge: "VALID", color: green]
+  state layout [badge: "FLOW & ZONES", color: blue]
+  animate dsl --> layout : "DavDocument" [icon: sheet, desc: "The validated groups, nodes and steps are passed to the layout engine"] {
+    code json "DavDocument" ```
+      {
+        "title": "...",
+        "nodes": [{ "id": "api", "icon": "api" }],
+        "steps": [{ "title": "Request" }]
+      }
+    ```
+  }
+  animate layout --> layout : "Stage & Order" [color: blue, desc: "Primary flows shape columns and bands, then rows are ordered locally"]
+}
+
+step "Resolving the step scene and rendering the live preview" {
+  desc "resolveView builds step-local state, orthogonal rails and callout boxes, then buildScene creates the virtual SVG tree that Player mounts in the webview."
+  state scene [badge: "RESOLVED", color: purple]
+  state player [badge: "MOUNTED", color: purple]
+  state webview [badge: "LIVE PREVIEW", color: green]
+  animate layout --> scene : "Layout (Rect)" [icon: sheet, desc: "Deterministic node and group rectangles are passed to the scene module"] {
+    code json "Layout" ```
+      {
+        "nodes": {
+          "api": { "x": 320, "y": 140, "width": 176 }
+        }
+      }
+    ```
+  }
+  animate scene --> player : "resolveView → buildScene" [icon: function, color: purple, desc: "Step-local state, rail geometry and callouts become a virtual SVG tree (VElement)"] {
+    code json "VElement" ```
+      {
+        "tag": "g",
+        "attrs": { "class": "dav-node", "data-id": "api" }
+      }
+    ```
+  }
+  animate player --> webview : "createElementNS (SVG)" [icon: monitor, color: green, desc: "Player renders the SVG into the preview webview via DOM APIs without innerHTML"]
+}
+
+step "Playing step animations and syncing the cursor" {
+  desc "During playback, Player animates packets phase by phase while syncing cursor highlights and double-click jumps with the editor."
+  state player [badge: "PLAYING", color: green]
+  state webview [badge: "SYNCED", color: teal]
+  animate webview <-> player : "play() / goTo(step)" [color: green, desc: "Moving the editor cursor jumps to the matching step and highlights the active element"]
+  animate player --> player : "Phase / Parallel" [color: purple, desc: "Animations run in phase order, with parallel: true joining the preceding phase"]
+  animate player --> webview : "dblclick [data-id]" [icon: search, color: teal, desc: "Double-clicking a node looks up its SourceMap span and posts revealRange to the editor"] {
+    code json "WebviewToHostMessage" ```
+      {
+        "type": "revealRange",
+        "from": 128,
+        "to": 162
+      }
+    ```
+  }
+}
+
+step "Exporting a standalone HTML file" {
+  desc "exportHtml embeds the parsed document, layout, used icons and runtime player into a single HTML file locked down by a SHA-256 Content Security Policy."
+  state exporter [badge: "BUNDLE", color: green]
+  state html_out [visible: true, badge: "EXPORTED", color: green]
+  animate player --> exporter : "player.js / CSS" [icon: file, desc: "The prebuilt player runtime and stylesheet are supplied for inlining"]
+  animate exporter --> html_out : "exportHtml(dsl)" [icon: key, color: green, desc: "Writes a self-contained HTML file with escaped #dav-data JSON and SHA-256 CSP hashes"] {
+    code html "Standalone HTML" ```
+      <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'sha256-...'">
+      <script type="application/json" id="dav-data">...</script>
+    ```
+  }
+}
+
+step "Re-importing the .dav source from exported HTML" {
+  desc "importContent reads the #dav-data JSON block without executing the HTML page and restores the original .dav text."
+  state html_out [visible: true, badge: "READ", color: teal]
+  state exporter [badge: "EXTRACTED", color: teal]
+  animate html_out ..> exporter : "importContent(html)" [icon: file, color: teal, desc: "Extracts payload.dsl from the embedded #dav-data script element without evaluating scripts"] {
+    code json "ExportPayload (#dav-data)" ```
+      {
+        "format": "dynamic-architect-viewer",
+        "version": 1,
+        "dsl": "title \"...\""
+      }
+    ```
+  }
+}
+
+step "Exporting an animated SVG" {
+  desc "exportSvg draws the same scene for every step and moves it with SMIL on one looping clock. The file runs no script, so it plays as an image in a README on GitHub."
+  state scene [badge: "EVERY STEP", color: purple]
+  state svg_exporter [badge: "SMIL", color: orange]
+  state svg_out [visible: true, badge: "EXPORTED", color: orange]
+  animate scene --> svg_exporter : "buildScene (per step)" [icon: function, color: purple, desc: "The scene of each step is built as the preview builds it, and the camera is planned by the same rules"]
+  animate svg_exporter --> svg_out : "exportSvg(dsl)" [icon: file, color: orange, desc: "Writes one SVG whose animations all last the whole playback and repeat"] {
+    code xml "Animated SVG" ```
+      <svg class="dav-svg" viewBox="0 0 960 680">
+        <animate attributeName="viewBox" dur="18043ms"
+          repeatCount="indefinite" calcMode="spline"/>
+      </svg>
+    ```
+  }
+}

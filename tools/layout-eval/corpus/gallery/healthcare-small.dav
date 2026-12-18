@@ -1,0 +1,55 @@
+title "Telemedicine Booking & Digital Intake"
+
+group clients "Clinic & Patients" [color: teal] {
+  node patient "Patient App" [icon: mobile, sub: "Telemedicine App"]
+  node doctor "Doctor Portal" [icon: browser, sub: "Clinician Web"]
+}
+
+group aws_cloud "AWS Cloud" [color: blue] {
+  node cognito "Cognito MFA" [icon: auth, sub: "HIPAA Auth"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "HTTPS Edge"]
+  node api_gw "Intake API" [icon: api, sub: "REST API"]
+  node fn_book "Booking Fn" [icon: function, sub: "AWS Lambda"]
+  node fn_triage "Triage Notifier" [icon: function, sub: "AWS Lambda"]
+  node aurora "EHR Database" [icon: database, sub: "Aurora Serverless"]
+  node s3_forms "Intake PDFs" [icon: storage, sub: "Encrypted S3"]
+  node kms "PHI Key" [icon: key, sub: "AWS KMS"]
+  node ses "Email Notify" [icon: mail, sub: "Amazon SES"]
+}
+
+step "Patient submits digital intake and books visit" {
+  desc "The patient completes MFA login, submits the encrypted intake form, and books a telemedicine appointment."
+  static aurora ..> kms : "Encrypt PHI"
+  static s3_forms ..> kms : "SSE-KMS"
+  animate patient --> cognito : "MFA Login" [icon: key, desc: "Patient completes SMS and TOTP multi-factor sign-in"]
+  animate patient --> cloudfront : "Submit Intake" [icon: file, desc: "Symptom questionnaire and slot choice are sent over TLS 1.3"]
+  animate cloudfront --> api_gw : "HTTPS /v1" [desc: "CloudFront routes the authorized POST request to Intake API"]
+  animate api_gw --> fn_book : "Book Slot" [desc: "API Gateway validates the JWT and invokes Booking Fn"] {
+    code json "Appointment Request" ```
+      {
+        "slotId": "slt_20261120_1030",
+        "department": "InternalMedicine",
+        "urgent": true
+      }
+    ```
+  }
+  animate fn_book <-> aurora : "Store EHR" [desc: "Appointment and structured PHI commit to Aurora Serverless"]
+  animate fn_book --> s3_forms : "Save PDF" [parallel: true, icon: file, desc: "Signed consent PDF is stored with KMS encryption"]
+}
+
+step "Trigger triage notification and patient confirmation" {
+  desc "An urgent symptom flag invokes the Triage Notifier asynchronously and sends a confirmation email via SES."
+  state fn_triage [badge: "URGENT", color: orange]
+  animate fn_book ..> fn_triage : "Urgent Flag" [color: orange, desc: "High-fever symptom score triggers async triage escalation"]
+  animate fn_triage --> ses : "Send Reminder" [desc: "Triage Notifier formats a HIPAA-safe booking confirmation"]
+  animate ses ..> patient : "Booking Email" [icon: mail, color: green, desc: "Patient receives a video link reminder without raw PHI"]
+}
+
+step "Clinician signs in and reviews patient chart" {
+  desc "The attending physician authenticates through Cognito SSO and opens the intake summary before the call."
+  animate doctor --> cognito : "Clinician SSO" [icon: key, desc: "Physician signs in via hospital SAML federation"]
+  animate doctor --> cloudfront : "Review Chart" [desc: "Clinician portal fetches the upcoming visit chart"]
+  animate cloudfront --> api_gw : "HTTPS /v1" [desc: "API request passes through CloudFront edge"]
+  animate api_gw --> fn_book : "Book Slot" [desc: "Function authorizes clinician access to the encounter"]
+  animate fn_book <-> aurora : "Store EHR" [desc: "Structured intake history is returned to the portal"]
+}

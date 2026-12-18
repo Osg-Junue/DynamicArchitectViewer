@@ -1,0 +1,60 @@
+title "Warehouse Barcode Scan & Real-Time Inventory Sync"
+
+node manager "Floor Manager" [icon: user, sub: "Mobile / Web"]
+
+group warehouse "Warehouse Floor" [color: orange] {
+  node scanner "Barcode Scanner" [icon: device, sub: "Handheld RF"]
+  node greengrass "Edge Gateway" [icon: hub, sub: "IoT Greengrass"]
+}
+
+group aws_cloud "AWS Cloud" [color: blue] {
+  node iot_core "IoT Core" [icon: router, sub: "AWS IoT Core"]
+  node api_gw "Inventory API" [icon: api, sub: "API Gateway"]
+  node lambda_inv "Inventory Fn" [icon: function, sub: "AWS Lambda"]
+  node dynamodb "Stock Table" [icon: database, sub: "DynamoDB"]
+  node s3_archive "Scan Archive" [icon: storage, sub: "Amazon S3"]
+  node sns_alert "Low Stock Alert" [icon: mail, sub: "Amazon SNS"]
+  node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Metrics"]
+}
+
+step "Ingest warehouse barcode scan" {
+  desc "A handheld scanner reports a picked pallet through the edge gateway to update real-time stock and archive the raw scan."
+  static lambda_inv ..> cloudwatch : "Logs & Metrics"
+  animate scanner --> greengrass : "MQTT Scan" [icon: file, desc: "The scanner publishes a SKU pick event over local MQTT"] {
+    code json "Scan Event" ```
+      {
+        "sku": "SKU-4821",
+        "delta": -12,
+        "aisle": "B-04"
+      }
+    ```
+  }
+  animate greengrass --> iot_core : "TLS MQTT" [desc: "Greengrass batches and forwards the scan over mutual TLS"]
+  animate iot_core --> lambda_inv : "IoT Rule" [desc: "An IoT Topic Rule invokes the inventory processor"]
+  animate lambda_inv <-> dynamodb : "Update Stock" [desc: "The function decrements stock atomically and reads the new balance"]
+  animate lambda_inv ..> s3_archive : "Archive Raw" [parallel: true, desc: "The raw scan payload is stored in S3 for audit"]
+}
+
+step "Trigger low-stock threshold alert" {
+  desc "When stock drops below the reorder threshold, the processor alerts the floor manager via SNS."
+  state dynamodb [badge: "LOW STOCK", color: orange]
+  animate lambda_inv ..> sns_alert : "Threshold Alert" [color: orange, desc: "Stock for SKU-4821 fell below 20 units"] {
+    code json "Alert Payload" ```
+      {
+        "sku": "SKU-4821",
+        "remaining": 14,
+        "threshold": 20
+      }
+    ```
+  }
+  animate sns_alert ..> manager : "Push Alert" [icon: mail, color: orange, desc: "The floor manager receives an immediate replenishment alert"]
+}
+
+step "Query stock level from floor dashboard" {
+  desc "The floor manager checks current SKU counts across aisles via the REST API."
+  animate manager --> api_gw : "HTTPS Query" [desc: "The dashboard requests live stock details for SKU-4821"]
+  animate api_gw --> lambda_inv : "Invoke" [desc: "API Gateway routes the GET request to the inventory function"]
+  animate lambda_inv <-> dynamodb : "Update Stock" [desc: "The function queries the latest consistent item count"]
+  animate api_gw <-- lambda_inv : "Stock count"
+  animate manager <-- api_gw : "200 OK"
+}

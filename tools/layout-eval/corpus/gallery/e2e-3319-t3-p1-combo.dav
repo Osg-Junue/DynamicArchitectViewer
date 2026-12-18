@@ -1,0 +1,34 @@
+group g0 "Client" {
+  node c0 "C0"
+}
+group g1 "Gateway" {
+  node gw "GW"
+}
+group g2 "Core" {
+  node svc "SVC"
+}
+group g3 "Store" {
+  node db "DB"
+}
+group aux "Alerting" {
+  node mon "Mon"
+  node pager "Pager"
+}
+step "Forward" {
+  static gw ..> mon
+  static svc ..> mon
+  static db ..> mon
+  animate c0 --> gw
+  animate gw --> svc
+  animate svc --> db
+}
+step "Rollback" {
+  animate svc <.. db : "timeout"
+  animate gw <.. svc : "504"
+}
+step "Escalate" {
+  animate mon --> pager
+}
+step "Alert" {
+  animate pager ..> c0 : "incident"
+}

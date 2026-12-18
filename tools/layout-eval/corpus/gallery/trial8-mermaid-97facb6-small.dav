@@ -1,0 +1,28 @@
+title "Link Shortener"
+
+node user "Browser / API client" [icon: browser, color: gray]
+
+group app "Shortener service" {
+  node lb "Load balancer" [icon: lb]
+  node api "Shortener API" [icon: api]
+  node worker "Click-stats worker" [icon: server]
+}
+
+node cache "Redis cache" [icon: cache, color: blue]
+node db "PostgreSQL" [icon: database, color: blue]
+node queue "Click event queue" [icon: queue, color: blue]
+
+step "Resolve or create a short link" {
+  desc "A client resolves a short code or creates a new link; the API looks the code up in Redis and goes to PostgreSQL on a miss or a create."
+  animate user --> lb : "HTTPS GET /:code, POST /links" [desc: "The client either follows a short link or creates a new one"]
+  animate lb --> api [desc: "The load balancer forwards the request to the Shortener API"]
+  animate api --> cache : "lookup code" [desc: "Most short codes are answered from the cache"]
+  animate api --> db : "on cache miss / create link" [desc: "PostgreSQL is read when the cache has no entry, and written when a link is created"]
+}
+
+step "Count the click asynchronously" {
+  desc "Clicks are counted off the request path: the API publishes an event and a worker updates the counters."
+  animate api --> queue : "publish click event" [desc: "The redirect does not wait for the counters"]
+  animate queue --> worker : "consume" [desc: "The click-stats worker takes events from the queue"]
+  animate worker --> db : "increment counters" [desc: "Click counters are stored next to the links"]
+}

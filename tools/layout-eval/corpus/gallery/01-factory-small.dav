@@ -1,0 +1,54 @@
+title "Smart Factory Line Anomaly Alerting"
+
+group factory_floor "Factory Floor" [color: gray] {
+  node plc_sensors "PLC Sensors" [icon: device, sub: "Vibration & Temp"]
+  node greengrass "Edge Gateway" [icon: router, sub: "IoT Greengrass"]
+}
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  node iot_core "IoT Core" [icon: hub, sub: "MQTT Broker"]
+  node anomaly_fn "Anomaly Check" [icon: function, sub: "AWS Lambda"]
+  node timestream "Telemetry DB" [icon: database, sub: "Timestream"]
+  node alert_topic "Alert Topic" [icon: event, sub: "Amazon SNS"]
+  node cloudwatch "Monitoring" [icon: monitor, sub: "CloudWatch"]
+}
+
+node engineer "Line Engineer" [icon: user, sub: "Mobile Alert"]
+
+step "Normal telemetry ingestion" {
+  desc "Factory PLC sensors stream vibration and temperature readings via Greengrass into IoT Core, where Lambda stores metrics in Timestream."
+  static anomaly_fn ..> cloudwatch : "Logs & Metrics"
+  animate plc_sensors --> greengrass : "OPC-UA" [desc: "Line 3 spindle sensors sample vibration and bearing temperature every second"]
+  animate greengrass --> iot_core : "MQTT/TLS" [desc: "Greengrass batches telemetry over mutual TLS to AWS IoT Core"] {
+    code json "Telemetry Payload" ```
+      {
+        "lineId": "line-03",
+        "vibrationMmS": 2.4,
+        "tempC": 54.1
+      }
+    ```
+  }
+  animate iot_core --> anomaly_fn : "IoT Rule" [desc: "IoT Topic Rule forwards sensor readings to the anomaly check function"]
+  animate anomaly_fn --> timestream : "Write Metrics" [desc: "Normal baseline readings are persisted for historical trend charts"]
+}
+
+step "Vibration anomaly detected" {
+  desc "When spindle vibration exceeds the threshold, Lambda publishes an alert to SNS so the line engineer receives an immediate push notification."
+  state plc_sensors [badge: "SPIKE", color: red]
+  state anomaly_fn [badge: "ALERT", color: orange]
+  static anomaly_fn ..> cloudwatch : "Logs & Metrics"
+  animate plc_sensors --> greengrass : "OPC-UA" [color: red, desc: "Bearing vibration jumps to 9.8 mm/s on spindle 3"]
+  animate greengrass --> iot_core : "MQTT/TLS" [color: red, desc: "Edge gateway immediately flushes high-priority alert packet"]
+  animate iot_core --> anomaly_fn : "IoT Rule" [color: orange, desc: "Anomaly Check evaluates reading against 7.0 mm/s safety limit"]
+  animate anomaly_fn --> timestream : "Write Metrics" [desc: "Stores the anomaly point alongside baseline telemetry"]
+  animate anomaly_fn --> alert_topic : "Anomaly Event" [icon: mail, color: red, parallel: true, desc: "Publishes structured failure warning to the plant alert topic"] {
+    code json "SNS Alert" ```
+      {
+        "severity": "CRITICAL",
+        "lineId": "line-03",
+        "vibrationMmS": 9.8
+      }
+    ```
+  }
+  animate alert_topic --> engineer : "SMS / Push" [icon: mobile, color: red, desc: "Notifies the on-duty line engineer to inspect spindle 3"]
+}

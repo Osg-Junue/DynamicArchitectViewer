@@ -1,0 +1,330 @@
+title "ハナマルマート EC サイト（AWS・東京リージョン）"
+
+// 利用者（どのゾーンにも入らない）
+node web_browser "Web ブラウザ" [icon: browser, sub: "購入者（PC・スマホ）"]
+node mobile_app "モバイルアプリ" [icon: mobile, sub: "購入者（iOS・Android）"]
+node admin_user "運営スタッフ" [icon: user, sub: "管理画面・アラート受信"]
+
+group aws "AWS アカウント（本番）" [icon: account] {
+  group edge "エッジ（CloudFront）" [icon: cdn, color: purple] {
+    node waf "WAF" [icon: firewall, sub: "AWS WAF"]
+    node cloudfront "CDN" [icon: cdn, sub: "CloudFront"]
+  }
+  node s3_static "静的ファイル" [icon: storage, sub: "S3（画像・JS・CSS）"]
+  node cognito "認証" [icon: auth, sub: "Cognito ユーザープール"]
+
+  group vpc "VPC（東京リージョン）" [icon: network, color: green] {
+    node alb "ロードバランサ" [icon: lb, sub: "ALB（2AZ）", mount: border]
+    group app "アプリ層（ECS Fargate）" [color: orange] {
+      node api_svc "API（BFF）" [icon: api, sub: "ECS サービス"]
+      node admin_svc "管理 API" [icon: container, sub: "ECS サービス"]
+      node catalog_svc "商品カタログ" [icon: container, sub: "ECS サービス"]
+      node cart_svc "カート" [icon: container, sub: "ECS サービス"]
+      node order_svc "注文" [icon: container, sub: "ECS サービス"]
+      node inventory_svc "在庫" [icon: container, sub: "ECS サービス"]
+      node payment_svc "決済" [icon: container, sub: "ECS サービス"]
+      node order_worker "注文処理ワーカー" [icon: container, sub: "ECS（SQS を処理）"]
+    }
+    node opensearch "商品検索" [icon: search, sub: "OpenSearch（2AZ）"]
+    group az_a "AZ-a（1a）" [color: blue, border: dashed] {
+      node redis_primary "キャッシュ（主）" [icon: cache, sub: "ElastiCache Redis"]
+      node aurora_writer "DB プライマリ" [icon: database, sub: "Aurora MySQL 書込"]
+    }
+    group az_c like az_a "AZ-c（1c）" [color: blue, border: dashed] {
+      node redis_replica "キャッシュ（副）" [icon: cache, sub: "ElastiCache Redis"]
+      node aurora_reader "DB レプリカ" [icon: database, sub: "Aurora MySQL 読取"]
+    }
+  }
+
+  group async "非同期処理・通知" [color: pink] {
+    node eventbridge "イベントバス" [icon: event, sub: "EventBridge"]
+    node sqs_order "注文キュー" [icon: queue, sub: "SQS（DLQ 付き）"]
+    node notify_fn "通知処理" [icon: function, sub: "Lambda"]
+    node ses "メール送信" [icon: mail, sub: "Amazon SES"]
+  }
+
+  group ops "監視・運用" [color: teal] {
+    node cloudwatch "ログ・メトリクス" [icon: monitor, sub: "CloudWatch"]
+    node sns_alert "アラート通知" [icon: alert, sub: "SNS"]
+    node secrets "秘密情報" [icon: vault, sub: "Secrets Manager"]
+  }
+}
+
+group external "外部サービス" [icon: external, color: yellow] {
+  node psp "決済代行" [icon: payment, sub: "Stripe（カード決済）"]
+}
+
+// ===== S1. 商品を検索して閲覧する =====
+
+step "商品ページを開く" {
+  desc "購入者がブラウザで商品ページを開く。WAF の検査を通ったリクエストに、CloudFront が S3 の画像と JS を返す。"
+  animate web_browser --> waf : "GET /products/SKU-1182" [desc: "HTTPS のリクエストはまず CloudFront に付けた WAF の Web ACL で検査される"]
+  animate waf --> cloudfront : "許可したリクエスト" [desc: "ボットやレート超過でなければ CloudFront の処理に進む"]
+  animate cloudfront --> s3_static : "静的ファイル取得" [icon: file, desc: "画像・JS・CSS はエッジにキャッシュし、ないときだけ S3 から取る"] {
+    code http "オリジンへの要求" ```
+      GET /assets/app.3f9c.js
+      Host: hanamaru-static.s3.ap-northeast-1.amazonaws.com
+      Authorization: (OAC の署名)
+    ```
+  }
+}
+
+step "商品を検索する" {
+  desc "検索は /api/* として ALB から BFF に届き、商品カタログが OpenSearch で全文検索する。"
+  animate cloudfront --> alb : "GET /api/search?q=ほうじ茶" [desc: "API のパスはキャッシュせずに ALB へ転送する"]
+  animate alb --> api_svc : "/api/*" [desc: "パスで振り分け、両 AZ にある BFF のタスクのどれかに送る"]
+  animate api_svc --> catalog_svc : "商品の検索・詳細" [desc: "BFF は画面に必要な形にまとめるため、カタログに検索を頼む"]
+  animate catalog_svc --> opensearch : "検索・索引更新" [icon: search, desc: "キーワードと絞り込み条件で全文検索し、上位の商品 ID を得る"] {
+    code json "検索クエリ" ```
+      {
+        "query": { "match": { "name": "ほうじ茶" } },
+        "filter": { "term": { "inStock": true } },
+        "size": 20
+      }
+    ```
+  }
+}
+
+step "商品詳細をキャッシュと DB から読む" {
+  desc "商品詳細はまず Redis を見て、なければ Aurora のリードレプリカから読む。書込側には負荷をかけない。"
+  state redis_primary [badge: "MISS", color: yellow]
+  static aurora_writer ..> aurora_reader : "ストレージ複製"
+  animate catalog_svc --> redis_primary : "商品キャッシュ" [desc: "GET product:SKU-1182 がキャッシュになかったので DB を読みに行く"]
+  animate catalog_svc --> aurora_reader : "商品の参照" [desc: "参照はリードレプリカで受ける。結果は Redis に 10 分キャッシュする"] {
+    code sql ```
+      SELECT sku, name, price, stock_status
+      FROM products
+      WHERE sku = 'SKU-1182';
+    ```
+  }
+}
+
+// ===== S2. アプリでログインしてカートに入れる =====
+
+step "アプリでログインする" {
+  desc "モバイルアプリのユーザーが Cognito でログインし、ID トークンを受け取る。以降の API 呼び出しにはこのトークンを付ける。"
+  state cognito [badge: "認証 OK", color: green]
+  animate mobile_app --> cognito : "ログイン" [icon: key, desc: "メールアドレスとパスワードで認証し、ID トークンとリフレッシュトークンを受け取る"] {
+    code http "トークン要求" ```
+      POST /oauth2/token
+      Host: auth.hanamaru-mart.example
+      Content-Type: application/x-www-form-urlencoded
+
+      grant_type=authorization_code&client_id=mobile-app
+    ```
+  }
+}
+
+step "カートへの追加がエッジを通る" {
+  desc "トークン付きの API 呼び出しも、Web と同じ WAF・CloudFront・ALB を通って BFF に届く。"
+  animate mobile_app --> waf : "HTTPS（API）" [desc: "アプリの API 呼び出しも WAF の Web ACL で検査する"]
+  animate waf --> cloudfront : "許可したリクエスト" [desc: "レート制限の範囲内なので CloudFront の処理に進む"]
+  animate cloudfront --> alb : "POST /api/cart/items" [desc: "API のパスはキャッシュせずに ALB へ転送する"]
+  animate alb --> api_svc : "/api/*" [desc: "BFF のタスクのどれかに振り分ける"]
+}
+
+step "トークンを検証してカートに渡す" {
+  desc "BFF は ID トークンの署名を確かめてから、ユーザー ID を付けてカートサービスに追加を頼む。"
+  animate api_svc --> cognito : "JWT の検証" [icon: key, desc: "キャッシュした公開鍵（JWKS）で署名と有効期限を確かめる。鍵が古いときだけ取り直す"]
+  animate api_svc --> cart_svc : "カート操作" [desc: "検証済みのユーザー ID を付けて、商品の追加を頼む"] {
+    code json "カート追加" ```
+      {
+        "userId": "u_5520",
+        "sku": "SKU-1182",
+        "quantity": 2
+      }
+    ```
+  }
+}
+
+step "在庫を確かめてカートを保存する" {
+  desc "カートは在庫サービスに在庫を確かめ、在庫があれば Redis に保存する。Redis は別の AZ のレプリカに複製される。"
+  state inventory_svc [badge: "在庫 14"]
+  static redis_primary ..> redis_replica : "非同期複製"
+  animate cart_svc --> inventory_svc : "在庫確認" [desc: "SKU-1182 を 2 個引き当てられるかを問い合わせる"]
+  animate inventory_svc --> aurora_writer : "在庫数の参照" [desc: "在庫は書込側で読み、複製の遅れで古い値を返さないようにする"]
+  animate cart_svc --> redis_primary : "カート保存" [desc: "カートは 30 日間保持し、どの端末からも同じ中身が見える"] {
+    code redis ```
+      HSET cart:u_5520 SKU-1182 2
+      EXPIRE cart:u_5520 2592000
+    ```
+  }
+}
+
+// ===== S3. 注文を確定して与信を取る =====
+
+step "ログインして注文を確定する" {
+  desc "Web の購入者がログインし、注文を確定する。注文のリクエストはエッジと ALB を通って BFF に届く。"
+  animate web_browser --> cognito : "ログイン" [icon: key, desc: "注文の前にログインして ID トークンを得る"]
+  animate web_browser --> waf : "POST /api/orders" [desc: "ID トークンと冪等キーを付けて注文を送る"] {
+    code http "注文確定" ```
+      POST /api/orders
+      Authorization: Bearer (ID トークン)
+      Idempotency-Key: 9b1e-44f0
+
+      { "cartId": "cart_771", "cardToken": "tok_8842" }
+    ```
+  }
+  animate waf --> cloudfront : "許可したリクエスト" [desc: "WAF のルールを通過したので CloudFront に進む"]
+  animate cloudfront --> alb : "/api・/admin" [desc: "API のパスは ALB へ転送する"]
+  animate alb --> api_svc : "/api/*" [desc: "BFF のタスクに振り分ける"]
+}
+
+step "注文サービスが在庫を引き当てる" {
+  desc "BFF が注文サービスを呼び、注文サービスはまず在庫を引き当てる。引き当てた分は他の注文には売れない。"
+  state inventory_svc [badge: "引当済"]
+  animate api_svc --> order_svc : "注文確定" [desc: "カートの中身と配送先を付けて、注文を作るよう頼む"]
+  animate order_svc --> inventory_svc : "在庫引当" [desc: "SKU-1182 を 2 個、15 分の期限付きで押さえる"]
+  animate inventory_svc --> aurora_writer : "在庫の引当・確定" [desc: "在庫行を条件付きで更新し、売り越しを防ぐ"] {
+    code sql ```
+      UPDATE stock
+      SET available = available - 2,
+          reserved = reserved + 2
+      WHERE sku = 'SKU-1182' AND available >= 2;
+    ```
+  }
+}
+
+step "決済代行で与信を取る" {
+  desc "決済サービスが Secrets Manager の API キーで決済代行を呼び、カードの与信だけを取る。売上の確定は出荷のときに行う。"
+  state psp [badge: "承認", color: green]
+  static payment_svc ..> secrets : "API キー取得"
+  animate order_svc --> payment_svc : "与信依頼" [icon: payment, desc: "注文 ord_2041 の 3,280 円について与信を頼む"]
+  animate payment_svc --> psp : "オーソリ API" [icon: payment, desc: "カードのトークンで与信を取り、承認の結果を受け取る"] {
+    code json "PaymentIntent の作成" ```
+      {
+        "amount": 3280,
+        "currency": "jpy",
+        "capture_method": "manual",
+        "metadata": { "orderId": "ord_2041" }
+      }
+    ```
+  }
+}
+
+step "注文を登録してイベントを出す" {
+  desc "与信が取れたら注文を登録し、OrderPlaced を発行して購入者に応答する。この先の処理は非同期に進む。"
+  state aurora_writer [badge: "AUTHORIZED"]
+  animate order_svc --> aurora_writer : "注文登録" [desc: "注文と明細を 1 つのトランザクションで保存する"] {
+    code sql ```
+      INSERT INTO orders (id, user_id, amount, status)
+      VALUES ('ord_2041', 'u_5520', 3280, 'AUTHORIZED');
+    ```
+  }
+  animate order_svc ..> eventbridge : "OrderPlaced" [desc: "後続の処理はこのイベントを受けて動く。注文 API はここで 201 を返す"] {
+    code json "OrderPlaced" ```
+      {
+        "source": "hanamaru.order",
+        "detail-type": "OrderPlaced",
+        "detail": { "orderId": "ord_2041", "amount": 3280 }
+      }
+    ```
+  }
+}
+
+// ===== S4. 注文を非同期に処理してメールを送る =====
+
+step "注文キューを経てワーカーが受け取る" {
+  desc "EventBridge のルールが OrderPlaced を注文キューに入れ、ワーカーがキューから受け取る。処理に失敗したメッセージは DLQ に残る。"
+  state sqs_order [badge: "1 件"]
+  animate eventbridge ..> sqs_order : "注文処理ルール" [desc: "detail-type が OrderPlaced のイベントだけをキューに送る"]
+  animate sqs_order ..> order_worker : "メッセージ受信" [desc: "ワーカーはロングポーリングで受け取り、処理が終わるまで他のワーカーから見えなくする"] {
+    code json "SQS メッセージの本文" ```
+      {
+        "detail-type": "OrderPlaced",
+        "detail": { "orderId": "ord_2041", "amount": 3280 }
+      }
+    ```
+  }
+}
+
+step "在庫を確定してステータスを更新する" {
+  desc "ワーカーは引き当てた在庫を確定し、注文を出荷準備中にする。DB の更新は別の AZ のレプリカに複製される。"
+  state inventory_svc [badge: "確定済"]
+  state aurora_writer [badge: "出荷準備中", color: green]
+  static aurora_writer ..> aurora_reader : "ストレージ複製"
+  animate order_worker --> inventory_svc : "在庫確定" [desc: "引当を確定に変え、期限切れで在庫に戻らないようにする"]
+  animate inventory_svc --> aurora_writer : "在庫の引当・確定" [desc: "reserved から 2 を引き、出荷待ちの数に移す"]
+  animate order_worker --> aurora_writer : "ステータス更新" [desc: "同じメッセージを 2 回受けても結果が変わらないよう、今の状態を条件にして更新する"] {
+    code sql ```
+      UPDATE orders
+      SET status = 'READY_TO_SHIP'
+      WHERE id = 'ord_2041' AND status = 'AUTHORIZED';
+    ```
+  }
+}
+
+step "注文確認メールを送る" {
+  desc "ワーカーが OrderConfirmed を発行し、ルールで起動した Lambda が SES で購入者に注文確認メールを送る。"
+  animate order_worker ..> eventbridge : "OrderConfirmed" [desc: "注文の確定を知らせる。通知のほか、後から加わる処理もこのイベントを使える"] {
+    code json "OrderConfirmed" ```
+      {
+        "source": "hanamaru.order",
+        "detail-type": "OrderConfirmed",
+        "detail": { "orderId": "ord_2041" }
+      }
+    ```
+  }
+  animate eventbridge ..> notify_fn : "通知ルール" [desc: "OrderConfirmed を受けて通知用の Lambda を起動する"]
+  animate notify_fn --> ses : "注文確認メール" [icon: mail, desc: "テンプレートに注文の内容を差し込み、購入者のアドレスに送る"]
+}
+
+// ===== S5. 管理画面で商品を登録し、注文を確認する =====
+
+step "運営スタッフが管理画面に入る" {
+  desc "運営スタッフは MFA 付きでログインする。管理画面の API は /admin/* として ALB から管理 API に届く。"
+  state cognito [badge: "MFA OK", color: green]
+  animate admin_user --> cognito : "ログイン（MFA）" [icon: key, desc: "管理者グループのユーザーだけが、ワンタイムコードと合わせてログインできる"]
+  animate admin_user --> waf : "HTTPS（管理画面）" [desc: "WAF は管理画面のパスを社内の IP アドレスからだけ通す"]
+  animate waf --> cloudfront : "許可したリクエスト" [desc: "IP 制限を通ったリクエストだけが CloudFront に進む"]
+  animate cloudfront --> alb : "/api・/admin" [desc: "管理画面の API も ALB へ転送する"]
+  animate alb --> admin_svc : "/admin/*" [desc: "パスで管理 API のタスクに振り分ける"]
+}
+
+step "商品画像と商品情報を登録する" {
+  desc "管理 API が商品画像を S3 に保存し、商品情報をカタログに渡す。カタログは DB と検索索引を更新する。"
+  animate admin_svc --> s3_static : "商品画像の保存" [icon: file, desc: "画像は S3 に置き、CloudFront から配信する"]
+  animate admin_svc --> catalog_svc : "商品の登録・更新" [desc: "商品マスタの持ち主はカタログなので、登録はカタログに頼む"] {
+    code json "商品の登録" ```
+      {
+        "sku": "SKU-1305",
+        "name": "玄米茶ティーバッグ 50 包",
+        "price": 1280,
+        "image": "products/SKU-1305.webp"
+      }
+    ```
+  }
+  animate catalog_svc --> aurora_writer : "商品の更新" [desc: "商品マスタに SKU-1305 の行を追加する"]
+  animate catalog_svc --> opensearch : "検索・索引更新" [icon: search, desc: "新しい商品をすぐ検索に出すため、索引に登録する"]
+}
+
+step "注文一覧を確認する" {
+  desc "運営スタッフが当日の注文を一覧で見る。読み込みはリードレプリカで受け、注文処理の書込を妨げない。"
+  static aurora_writer ..> aurora_reader : "ストレージ複製"
+  animate admin_svc --> aurora_reader : "注文一覧の参照" [desc: "今日の注文を新しい順に 50 件読む"] {
+    code sql ```
+      SELECT id, user_id, amount, status
+      FROM orders
+      WHERE created_at >= CURRENT_DATE
+      ORDER BY created_at DESC LIMIT 50;
+    ```
+  }
+}
+
+// ===== S6. 障害を検知して運営スタッフに知らせる =====
+
+step "障害を検知して運営スタッフに知らせる" {
+  desc "アプリ層のログとメトリクスで CloudWatch アラームが発報し、SNS が運営スタッフにメールで知らせる。"
+  state cloudwatch [badge: "ALARM", color: red]
+  static app ..> cloudwatch : "ログ・メトリクス"
+  animate cloudwatch ..> sns_alert : "アラーム" [icon: alert, color: red, desc: "決済 API の 5xx の割合が 5 分間 2% を超えた"] {
+    code json "アラームの通知" ```
+      {
+        "AlarmName": "payment-5xx-rate",
+        "NewStateValue": "ALARM",
+        "NewStateReason": "5xx 3.1% > 2% (5 min)"
+      }
+    ```
+  }
+  animate sns_alert ..> admin_user : "障害通知メール" [icon: mail, color: red, desc: "当番の運営スタッフにメールが届き、ダッシュボードで原因を調べる"]
+}

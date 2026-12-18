@@ -30,3 +30,6 @@ Thumbs.db
 
 # Generated runtime bundle (built by apps/vscode build:runtime)
 apps/vscode/src/runtime/generated/
+
+# What the layout evaluation draws and writes (tools/layout-eval)
+tools/layout-eval/out/

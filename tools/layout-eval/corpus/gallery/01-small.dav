@@ -1,0 +1,36 @@
+title "Serverless Customer Portal"
+
+node users "End Users" [icon: users]
+
+group aws_cloud "AWS Cloud" [color: gray] {
+  node route53 "Route 53" [icon: router, sub: "DNS"]
+  node waf "AWS WAF" [icon: firewall, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "CDN"]
+
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    node s3_web "S3 Bucket" [icon: storage, sub: "Static SPA"]
+    node api_gateway "API Gateway" [icon: api, sub: "REST API"]
+    node lambda_api "AWS Lambda" [icon: function, sub: "API Handler"]
+    node dynamodb "DynamoDB" [icon: database, sub: "App Table"]
+    node cognito "Amazon Cognito" [icon: auth, sub: "User Pool"]
+    node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Metrics"]
+  }
+}
+
+step "Static SPA delivery" {
+  desc "End users resolve DNS via Route 53 and load the static SPA from S3 through AWS WAF and CloudFront."
+  animate users ..> route53 : "DNS Lookup" [color: gray]
+  animate users --> waf : "HTTPS" [desc: "Inbound user web/API traffic"]
+  animate waf --> cloudfront : "Allow" [desc: "Inspected traffic forwarded to CDN"]
+  animate cloudfront --> s3_web : "Static (OAC)" [desc: "Static SPA asset origin fetch"]
+}
+
+step "Authenticated REST API request" {
+  desc "Users sign in with Cognito for a JWT, then call the API Gateway, Lambda, and DynamoDB backend with CloudWatch telemetry."
+  animate users ..> cognito : "Sign-in / OIDC" [color: pink, desc: "Direct user sign-in to obtain JWT"]
+  animate cloudfront --> api_gateway : "/api/*" [desc: "API path behavior routed to REST API"]
+  animate api_gateway ..> cognito : "Verify JWT" [color: pink, desc: "Cognito authorizer token validation"]
+  animate api_gateway --> lambda_api : "Invoke" [desc: "Proxy integration invocation"]
+  animate lambda_api <-> dynamodb : "Read / Write" [desc: "CRUD queries and mutations"]
+  static lambda_api ..> cloudwatch : "Logs & Metrics" [color: gray]
+}

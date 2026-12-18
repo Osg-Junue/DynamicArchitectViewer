@@ -1,0 +1,204 @@
+group g0 "Edge Router 0" {
+  group g1 "API 1" [border: dashed] {
+    node n34 "API 34" [icon: schedule]
+    node n39 "在庫サービス 39" [icon: users, sub: "Order Service", badge: "B39"]
+    node n45 "在庫サービス 45" [icon: event, mount: border, sub: "在庫サービス"]
+    node n65 "API 65" [icon: building]
+    node n70 "DB 70" [icon: monitor]
+    node n71 "Payment Gateway 71" [icon: database, mount: border]
+  }
+  group g2 "Payment Gateway 2" {
+    group g4 "API 4" [color: pink] {
+      node n1 "Worker 1" [icon: runtime]
+      node n10 "Analytics Pipeline Long Name Here 10" [icon: container, color: blue, sub: "Order Service"]
+      node n19 "DB 19" [icon: logic, sub: "Queue"]
+      node n47 "Cache 47" [icon: desktop, color: orange]
+      node n53 "Cache 53" [icon: sheet]
+      node n59 "在庫サービス 59" [icon: wifi]
+    }
+    node n18 "API 18" [icon: browser]
+    node n22 "Order Service 22" [icon: key]
+    node n32 "Auth 32" [icon: key]
+    node n49 "API 49" [icon: screen]
+    node n55 "在庫サービス 55" [icon: browser]
+  }
+  group g6 "Order Service 6" {
+    group g10 "在庫サービス 10" {
+      group g11 "Payment Gateway 11" {
+        group g12 "Mail 12" [color: yellow] {
+          group g13 "Edge Router 13" [color: green] {
+            node n69 "Cache 69" [icon: modal]
+            node n76 "DB 76" [icon: terminal]
+          }
+          node n12 "Analytics Pipeline Long Name Here 12" [icon: external, color: blue]
+          node n44 "Payment Gateway 44" [icon: registry]
+          node n67 "Analytics Pipeline Long Name Here 67" [icon: user, color: green]
+          node n81 "Mail 81" [icon: auth, sub: "Analytics Pipeline Long Name Here"]
+        }
+        node n2 "Order Service 2" [icon: api, color: green, sub: "DB"]
+        node n27 "Cache 27" [icon: cache]
+        node n36 "Worker 36" [icon: modal, color: blue]
+        node n41 "Queue 41" [icon: device]
+        node n56 "Analytics Pipeline Long Name Here 56" [icon: schedule, sub: "Auth"]
+        node n75 "API 75" [icon: user, sub: "DB"]
+      }
+      node n5 "Queue 5" [icon: bot, color: red]
+      node n6 "Cache 6" [icon: hub, mount: border, color: purple]
+      node n8 "DB 8" [icon: database]
+      node n9 "Mail 9" [icon: cloud]
+      node n26 "在庫サービス 26" [icon: chat]
+      node n72 "Analytics Pipeline Long Name Here 72" [icon: cloud, color: teal]
+      node n83 "Worker 83" [icon: container]
+    }
+    node n11 "API 11" [icon: chat]
+    node n24 "Analytics Pipeline Long Name Here 24" [icon: payment]
+    node n51 "Mail 51" [icon: ai]
+    node n54 "Auth 54" [icon: webhook, color: yellow]
+    node n57 "Mail 57" [icon: stream]
+    node n64 "Payment Gateway 64" [icon: webhook]
+    node n74 "Analytics Pipeline Long Name Here 74" [icon: cloud, sub: "Analytics Pipeline Long Name Here"]
+  }
+  node n21 "在庫サービス 21" [icon: printer]
+  node n23 "API 23" [icon: stream]
+  node n50 "Worker 50" [icon: ai]
+  node n66 "Payment Gateway 66" [icon: vault]
+}
+group g3 "Cache 3" {
+  group g9 "在庫サービス 9" {
+    node n3 "Cache 3" [icon: browser, sub: "Queue"]
+    node n14 "API 14" [icon: schedule]
+    node n31 "Edge Router 31" [icon: bot]
+    node n38 "Edge Router 38" [icon: hub]
+    node n60 "Mail 60" [icon: schedule]
+    node n78 "Queue 78" [icon: external]
+    node n79 "Auth 79" [icon: warehouse]
+  }
+  node n30 "Order Service 30" [icon: function]
+  node n33 "在庫サービス 33" [icon: audit]
+  node n46 "Mail 46" [icon: browser, sub: "DB"]
+}
+group g5 "Cache 5" [border: dashed] {
+  node n16 "Cache 16" [icon: file]
+  node n25 "DB 25" [icon: desktop]
+  node n40 "API 40" [icon: printer, color: purple]
+  node n52 "Edge Router 52" [icon: cloud, badge: "B52"]
+  node n61 "DB 61" [icon: printer]
+  node n73 "Mail 73" [icon: webhook]
+}
+group g7 "Cache 7" [color: blue] {
+  node n7 "Payment Gateway 7" [icon: registry, color: gray]
+  node n13 "Auth 13" [icon: wifi, sub: "Order Service"]
+  node n15 "Payment Gateway 15" [icon: ai]
+  node n20 "Queue 20" [icon: users]
+  node n62 "Mail 62" [icon: mobile]
+  node n77 "API 77" [icon: wifi, badge: "B77"]
+  node n84 "Analytics Pipeline Long Name Here 84" [icon: modal, sub: "Order Service"]
+}
+group g8 "在庫サービス 8" [color: purple] {
+  node n17 "Payment Gateway 17" [icon: cloud]
+  node n35 "Payment Gateway 35" [icon: database, sub: "Auth"]
+  node n37 "Queue 37" [icon: wifi]
+  node n63 "Mail 63" [icon: ai]
+}
+node n0 "Worker 0" [icon: auth]
+node n4 "Analytics Pipeline Long Name Here 4" [icon: terminal, color: teal, badge: "B4"]
+node n28 "在庫サービス 28" [icon: container]
+node n29 "API 29" [icon: shield, color: teal]
+node n42 "API 42" [icon: device]
+node n43 "Edge Router 43" [icon: stream, sub: "DB"]
+node n48 "Queue 48" [icon: cloud, color: blue, sub: "在庫サービス"]
+node n58 "Analytics Pipeline Long Name Here 58" [icon: wifi]
+node n68 "Cache 68" [icon: server, sub: "API"]
+node n80 "Queue 80" [icon: browser]
+node n82 "DB 82" [icon: registry, visible: false]
+step "Step 1" {
+  desc "Step 1 description"
+  state n13 [visible: false]
+  animate n19 <.> n18 : "API"
+  animate n67 --> n9 : "Queue" [desc: "Packet 1"]
+  animate n16 --> n68 [color: red]
+  animate n70 --> n46 : "Analytics Pipeline Long Name Here" [parallel: true, color: red]
+  animate n12 <-> n3 [color: yellow]
+  animate n15 <.> n43 : "API"
+  animate n15 <-> n59 : "Cache" [desc: "Packet 6"]
+  animate n1 ..> n7 : "Auth"
+}
+step "Step 2" {
+  desc "Step 2 description"
+  static n15 --> g10 : "Mail"
+  animate n67 <-> n60 : "Payment Gateway" [parallel: true, color: green]
+  animate n40 <-> n60
+  animate n23 --> n70 [desc: "Packet 3"]
+  animate n49 ..> n13 : "Payment Gateway"
+  static n43 <.> n32
+  static n15 ..> n24 : "在庫サービス"
+  animate n51 <.> n56 [desc: "Packet 7"]
+}
+step "Step 3" {
+  desc "Step 3 description"
+  focus n35
+  animate n68 <-> n72 : "Auth" [color: yellow]
+  static n21 ..> n81 : "API"
+  animate n27 ..> n70
+  animate n55 <-> n8
+  animate n49 <.> n31 [icon: firewall]
+  animate n53 --> n6
+  animate n3 <.> n68 : "Mail"
+  animate n67 ..> n52 : "Edge Router"
+}
+step "Step 4" {
+  animate n80 --> n80 : "Mail"
+  static n15 ..> n59 : "Auth"
+  static n36 --> n41
+  animate n34 <.> n36 : "Auth" [desc: "Packet 3"]
+  animate n15 ..> n15 : "Worker"
+  animate n62 <.> n36 : "Payment Gateway" [desc: "Packet 5"]
+  animate n59 ..> n44 [parallel: true]
+  animate n51 ..> n76 : "在庫サービス"
+}
+step "Step 5" {
+  state n65 [color: orange]
+  static n63 --> n10 : "Worker" [color: green]
+  static n41 <-> n58 : "Payment Gateway"
+  animate n5 <.> n69 : "Mail" [parallel: true]
+  animate n15 ..> n72
+  static n14 <.> n57 : "Queue"
+  animate n55 --> n74 : "Edge Router"
+  animate n43 <-> n8 : "Order Service" [desc: "Packet 6"]
+  animate n70 ..> n62 : "Worker" [parallel: true]
+}
+step "Step 6" {
+  desc "Step 6 description"
+  state g11 [color: teal]
+  animate n60 <.> n49
+  animate n60 <-> n67 [parallel: true]
+  animate n15 --> n77 : "Analytics Pipeline Long Name Here" [parallel: true]
+  animate n33 --> n77
+  animate n8 <-> n84 : "Edge Router" [desc: "Packet 4"]
+  static n23 ..> n23 : "Cache" [color: blue]
+  static n79 ..> n52
+  animate n55 ..> n14 : "API"
+}
+step "Step 7" {
+  desc "Step 7 description"
+  static n15 ..> n22 : "Analytics Pipeline Long Name Here"
+  animate n15 <-> n3 : "在庫サービス"
+  static n30 <-> n59 : "Worker"
+  animate n82 <.> n47 : "Payment Gateway" [parallel: true]
+  animate n74 <.> n77
+  animate n63 --> n20
+  animate n69 <.> n21 : "Queue"
+  static g6 <-> n63 [color: orange]
+}
+step "Step 8" {
+  desc "Step 8 description"
+  state g2 [color: teal]
+  animate n62 --> n54 : "Edge Router"
+  animate n15 --> n17 : "Payment Gateway"
+  static n69 <.> n18 : "Edge Router" [color: teal]
+  static n38 <.> n11
+  static n22 ..> n30
+  animate n42 <.> n22 [desc: "Packet 5"]
+  static n23 <.> n77 : "Queue" [color: orange]
+  animate n1 <-> n59 : "Queue"
+}

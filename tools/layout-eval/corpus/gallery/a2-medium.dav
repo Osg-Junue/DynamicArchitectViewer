@@ -1,0 +1,93 @@
+title "Enterprise Generative AI RAG Platform"
+
+node corp_users "Corporate Users" [icon: users]
+node doc_uploaders "Knowledge Admins" [icon: users]
+
+group aws_cloud "AWS Cloud — Enterprise Generative AI RAG Platform" [color: gray] {
+  node route53 "Route 53" [icon: dns, sub: "DNS"]
+  node waf "AWS WAF" [icon: firewall, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "UI & API Edge"]
+
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    group ai_vpc "AI Application VPC (10.10.0.0/16)" [color: purple] {
+      node igw "Internet Gateway" [icon: router, mount: border]
+      node alb "Application Load Balancer" [icon: lb]
+
+      group az1 "Availability Zone A (ap-northeast-1a)" [color: teal, border: dashed] {
+        group app_sub_a "App Subnet A (10.10.11.0/24)" [color: blue] {
+          node rag_api_a "RAG API" [icon: container, sub: "ECS Fargate (AZ-a)"]
+        }
+        group vec_sub_a "Vector Subnet A (10.10.21.0/24)" [color: blue] {
+          node os_primary "OpenSearch" [icon: search, sub: "Vector Primary"]
+        }
+      }
+
+      group az2 "Availability Zone C (ap-northeast-1c)" [color: teal, border: dashed] {
+        group app_sub_c "App Subnet C (10.10.12.0/24)" [color: blue] {
+          node rag_api_c "RAG API" [icon: container, sub: "ECS Fargate (AZ-c)"]
+        }
+        group vec_sub_c "Vector Subnet C (10.10.22.0/24)" [color: blue] {
+          node os_replica "OpenSearch" [icon: search, sub: "Vector Replica"]
+        }
+      }
+
+      node vpce "VPC Endpoint" [icon: hub, sub: "(Bedrock / Secrets)", mount: border]
+    }
+
+    group ingestion_group "Offline Document Indexing Pipeline" [color: orange] {
+      node s3_docs "S3 Bucket" [icon: storage, sub: "Knowledge Docs"]
+      node event_bridge "EventBridge" [icon: event, sub: "Doc Events"]
+      node step_fn "Step Functions" [icon: logic, sub: "Index Workflow"]
+      node lambda_chunker "AWS Lambda" [icon: function, sub: "Chunk & Embed"]
+    }
+
+    group bedrock_group "Foundation Models & Chat State" [color: blue] {
+      node bedrock_llm "Amazon Bedrock" [icon: ai, sub: "LLM & Guardrails"]
+      node bedrock_embed "Amazon Bedrock" [icon: ai, sub: "Embeddings"]
+      node dynamo_chat "DynamoDB" [icon: database, sub: "Chat History"]
+    }
+
+    group gov_group "Security & Observability" [color: red] {
+      node cognito "Amazon Cognito" [icon: auth, sub: "OIDC Auth"]
+      node secrets "Secrets Manager" [icon: vault, sub: "API Keys"]
+      node cloudwatch "CloudWatch" [icon: monitor, sub: "Logs & Latency"]
+      node cloudtrail "CloudTrail" [icon: audit, sub: "AI Audit Log"]
+    }
+  }
+}
+
+step "Online RAG query and LLM response" {
+  desc "Corporate users query the Multi-AZ RAG API through CloudFront and ALB, retrieve nearest-neighbor vectors from OpenSearch, and invoke Bedrock LLM over PrivateLink."
+  static corp_users ..> route53 : "DNS" [color: gray]
+  static corp_users ..> cognito : "SSO / JWT" [color: pink]
+  animate corp_users --> waf : "HTTPS" [desc: "Authenticated user query"]
+  animate waf --> cloudfront : "Allow" [desc: "WAF inspection"]
+  animate cloudfront --> igw : "Query" [desc: "Origin request into AI VPC"]
+  animate igw --> alb [desc: "Public ingress"]
+  animate alb --> rag_api_a : "HTTP" [desc: "Route to AZ-a RAG API"]
+  animate alb --> rag_api_c : "HTTP" [parallel: true, desc: "Route to AZ-c RAG API"]
+  animate rag_api_a <-> os_primary : "k-NN" [desc: "Vector similarity search"]
+  animate rag_api_c <-> os_replica : "k-NN" [parallel: true, desc: "Replica vector search"]
+  static os_primary ..> os_replica : "Shard Sync" [color: blue]
+  animate rag_api_a --> vpce [desc: "PrivateLink model request"]
+  animate rag_api_c --> vpce [parallel: true, desc: "PrivateLink model request"]
+  animate vpce <-> bedrock_llm : "Invoke LLM" [desc: "Grounded prompt completion"]
+  animate vpce <-> dynamo_chat : "History" [parallel: true, desc: "Read/write conversation turn"]
+}
+
+step "Offline document chunking and vector indexing" {
+  desc "Knowledge admins upload PDFs to S3, triggering EventBridge, Step Functions, and Lambda to generate Bedrock embeddings and upsert vectors into OpenSearch."
+  animate doc_uploaders --> s3_docs : "Upload PDFs" [desc: "Upload source knowledge documents"]
+  animate s3_docs --> event_bridge : "ObjectCreated" [desc: "S3 event notification"]
+  animate event_bridge --> step_fn : "Trigger" [desc: "Start indexing workflow"]
+  animate step_fn --> lambda_chunker : "Chunk" [desc: "Extract and split document chunks"]
+  animate lambda_chunker <-> bedrock_embed : "Embed" [desc: "Generate vector embeddings"]
+  animate lambda_chunker --> os_primary : "Upsert Vectors" [desc: "Index vectors into OpenSearch"]
+}
+
+step "Secrets, telemetry and AI audit" {
+  desc "VPC endpoints fetch API keys from Secrets Manager while the AI VPC emits operational logs and audit trails."
+  static vpce ..> secrets : "Secrets" [color: pink]
+  static ai_vpc ..> cloudwatch : "VPC & App Logs" [color: gray]
+  static ai_vpc ..> cloudtrail : "Audit" [color: gray]
+}

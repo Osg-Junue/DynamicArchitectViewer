@@ -1,0 +1,27 @@
+group s0 "S0" {
+  node n0 "N0"
+}
+group s1 "S1" {
+  node n1 "N1"
+}
+group s2 "S2" {
+  node n2 "N2"
+}
+group s3 "S3" {
+  node n3 "N3"
+}
+group s4 "S4" {
+  node n4 "N4"
+}
+step "1" {
+  animate n0 --> n1
+}
+step "2" {
+  animate n1 --> n2
+}
+step "3" {
+  animate n2 --> n3
+}
+step "4" {
+  animate n3 --> n4
+}

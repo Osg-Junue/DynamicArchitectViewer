@@ -1,0 +1,86 @@
+title "Real-Time Fraud Payment & Hybrid Core Banking"
+
+node customer "Mobile Banking App" [icon: mobile, sub: "Customer Client"]
+node card_scheme "Card Scheme" [icon: payment, sub: "ISO 8583 Network"]
+
+group onprem "Corporate Data Center" [color: gray] {
+  node cgw "Customer GW" [icon: router, sub: "DX Router", mount: border]
+  node core_bank "Core Banking" [icon: server, sub: "Mainframe Ledger"]
+}
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  node waf "AWS WAF" [icon: firewall, sub: "PCI Edge ACL"]
+
+  group pay_vpc "Payment VPC (10.10.0.0/16)" [color: purple] {
+    node igw "Internet GW" [icon: router, sub: "VPC IGW", mount: border]
+    node vgw "Virtual Private GW" [icon: router, sub: "DX VGW", mount: border]
+
+    group pub_sub "Public Subnet" [color: green] {
+      node natgw "NAT Gateway" [icon: nat, sub: "Static Egress IP"]
+      node alb "Application LB" [icon: lb, sub: "TLS Ingress"]
+    }
+
+    group app_sub "Private App Subnet" [color: teal] {
+      node ecs_pay "Payment Engine" [icon: container, sub: "ECS Fargate"]
+      node ecs_fraud "Risk Orchestrator" [icon: container, sub: "ECS Fargate"]
+      node ecs_settle "Settlement Worker" [icon: container, sub: "ECS Fargate"]
+    }
+
+    group data_sub "Isolated Data Subnet" [color: blue] {
+      node redis "ElastiCache Redis" [icon: cache, sub: "Velocity Counters"]
+      node aurora_w "Aurora Primary" [icon: database, sub: "PostgreSQL Writer"]
+      node aurora_r "Aurora Replica" [icon: database, sub: "PostgreSQL Reader"]
+    }
+  }
+  node sqs "Settlement FIFO" [icon: queue, sub: "Amazon SQS"]
+
+  group shared_svc "ML, Crypto & Audit" [color: gray, border: dashed] {
+    node sagemaker "SageMaker Fraud ML" [icon: ai, sub: "Real-Time Endpoint"]
+    node kms "AWS KMS" [icon: key, sub: "PAN Tokenization"]
+    node cloudtrail "CloudTrail" [icon: audit, sub: "API Audit"]
+    node audit_s3 "Audit S3 WORM" [icon: vault, sub: "S3 Object Lock"]
+  }
+}
+
+step "Receive payment and run real-time fraud scoring" {
+  desc "The mobile request enters through WAF and ALB, then checks velocity limits in Redis and scores risk via SageMaker."
+  animate customer --> waf : "HTTPS" [icon: payment, desc: "Submits card payment over mTLS/HTTPS"]
+  animate waf --> igw : "Inspect" [desc: "Filters OWASP and credential-stuffing rules"]
+  animate igw --> alb : "Ingress" [desc: "Routes request into the Payment VPC"]
+  animate alb --> ecs_pay : "Forward TX" [desc: "Delivers transaction to Payment Engine"]
+  animate ecs_pay --> ecs_fraud : "Fraud Check" [desc: "Requests synchronous fraud decision under 80ms"]
+  animate ecs_fraud <-> redis : "Velocity" [desc: "Checks per-card spend frequency in sliding window"]
+  animate ecs_fraud <-> sagemaker : "ML Score" [icon: ai, parallel: true, desc: "Computes fraud probability from behavioral features"] {
+    code json "Fraud Score" ```
+      { "txId": "pay_502", "riskScore": 0.04, "decision": "APPROVE" }
+    ```
+  }
+  animate ecs_pay <-- ecs_fraud : "Decision"
+}
+
+step "Tokenize PAN, authorize card, and commit transaction" {
+  desc "Approved transactions tokenize card data with KMS, authorize via NAT Gateway to the card scheme, and commit to Aurora."
+  state ecs_fraud [badge: "LOW RISK", color: green]
+  animate ecs_pay <-> kms : "Tokenize" [icon: key, desc: "Encrypts PAN using PCI-managed KMS key"]
+  animate ecs_pay --> natgw : "Egress Auth" [desc: "Routes outbound card authorization through static IP"]
+  animate natgw <-> card_scheme : "ISO 8583 Auth" [icon: payment, desc: "Authorizes funds with the external card network"]
+  animate ecs_pay --> aurora_w : "Commit TX" [desc: "Records authorized transaction in Aurora Primary"]
+  animate ecs_pay --> sqs : "Queue Settle" [parallel: true, desc: "Enqueues settlement job for core banking posting"]
+  static aurora_w ..> aurora_r : "Sync Replication"
+}
+
+step "Post settlement to on-premises core banking and archive audit" {
+  desc "The settlement worker posts ledger updates over Direct Connect to the mainframe and writes WORM audit receipts."
+  state audit_s3 [badge: "WORM LOCKED", color: blue]
+  animate sqs --> ecs_settle : "Consume FIFO" [desc: "Picks up authorized payment for core settlement"]
+  animate ecs_settle --> vgw : "Private Route" [desc: "Sends clearing message toward Direct Connect VGW"]
+  animate vgw <-> cgw : "Direct Connect" [desc: "Traverses dedicated private VIF to corporate DC"]
+  animate cgw <-> core_bank : "Post Ledger" [desc: "Updates customer account balance on mainframe"] {
+    code json "Clearing Record" ```
+      { "txId": "pay_502", "account": "acct_9910", "status": "POSTED" }
+    ```
+  }
+  animate ecs_settle --> audit_s3 : "WORM Receipt" [desc: "Archives immutable settlement proof in Object Lock S3"]
+  static kms ..> cloudtrail : "Key Usage Log"
+  static cloudtrail ..> audit_s3 : "Audit Trail"
+}

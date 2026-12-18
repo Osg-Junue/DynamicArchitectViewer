@@ -17,7 +17,8 @@
     "test": "npm --workspace=apps/vscode run test",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "check": "npm run lint && npm run typecheck && npm run test"
+    "check": "npm run lint && npm run typecheck && npm run test",
+    "eval:layout": "node tools/layout-eval/eval.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10"

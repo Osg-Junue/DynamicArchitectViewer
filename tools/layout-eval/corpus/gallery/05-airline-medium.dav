@@ -1,0 +1,87 @@
+title "Multi-AZ Airline Reservation & Payment Platform"
+
+node passenger "Passengers" [icon: users, sub: "Web & App"]
+
+group edge_sec "Edge & DNS" [color: purple] {
+  node route53 "Route 53" [icon: dns, sub: "DNS"]
+  node cloudfront "CloudFront + WAF" [icon: cdn, sub: "CDN / Firewall"]
+}
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  group prod_vpc "Production VPC" [color: blue] {
+    node igw "Internet GW" [icon: router, sub: "VPC Border", mount: border]
+    node nat_gw "NAT Gateway" [icon: nat, sub: "Egress", mount: border]
+    node alb "Booking ALB" [icon: lb, sub: "App LB"]
+
+    group az_a "Availability Zone A" [border: dashed] {
+      group priv_a "Private Subnet A" [color: teal] {
+        node ecs_a "Booking Svc A" [icon: container, sub: "ECS Fargate"]
+        node redis "Seat Cache" [icon: cache, sub: "ElastiCache"]
+        node aurora_pri "Booking DB Pri" [icon: database, sub: "Aurora Writer"]
+      }
+    }
+
+    group az_b "Availability Zone B" [border: dashed] {
+      group priv_b "Private Subnet B" [color: teal] {
+        node ecs_b "Booking Svc B" [icon: container, sub: "ECS Fargate"]
+        node aurora_sby "Booking DB Sby" [icon: database, sub: "Aurora Reader"]
+        node opensearch "Flight Search" [icon: search, sub: "OpenSearch"]
+      }
+    }
+  }
+
+  group async_ops "Async & Security" [color: green] {
+    node secrets "Secrets Mgr" [icon: vault, sub: "API Keys"]
+    node eventbridge "Booking Bus" [icon: event, sub: "EventBridge"]
+    node notify_fn "Ticket Notifier" [icon: function, sub: "AWS Lambda"]
+    node ses "Amazon SES" [icon: mail, sub: "Email"]
+  }
+}
+
+group external_sys "External Partners" [color: gray] {
+  node psp "Payment PSP" [icon: payment, sub: "PCI Card Net"]
+  node gds "Airline GDS" [icon: external, sub: "Sabre / Amadeus"]
+}
+
+step "Flight search & itinerary lookup" {
+  desc "Passengers resolve DNS and browse flights via CloudFront and ALB to AZ-b Fargate tasks, which query OpenSearch and the Aurora Reader."
+  static aurora_pri ..> aurora_sby : "Sync Replica"
+  static ecs_b ..> secrets : "Fetch Keys"
+  animate passenger --> route53 : "DNS Query" [desc: "Resolves airline booking domain to nearest CloudFront edge"]
+  animate passenger --> cloudfront : "HTTPS" [desc: "Requests Tokyo-to-London flight availability over TLS"]
+  animate cloudfront --> igw : "Forward TLS" [desc: "Routes dynamic search query into Production VPC"]
+  animate igw --> alb : "Ingress" [desc: "Terminates edge connection at the Application Load Balancer"]
+  animate alb --> ecs_b : "Active Route" [desc: "Dispatches read-heavy search request to Booking Service in AZ-b"]
+  animate ecs_b --> opensearch : "Search Flights" [desc: "Queries indexed fare classes, schedules, and open seats"]
+  animate ecs_b --> aurora_sby : "Read Itinerary" [parallel: true, desc: "Reads passenger profile and existing itineraries from Aurora Reader"]
+}
+
+step "Seat lock, card payment & GDS sync" {
+  desc "Booking Service in AZ-a locks the seat in Redis, charges the card via the PCI PSP and syncs the PNR with the Airline GDS through NAT Gateway, then commits to Aurora Primary."
+  state redis [badge: "LOCKED 14A", color: orange]
+  state aurora_pri [badge: "COMMITTED", color: green]
+  static aurora_pri ..> aurora_sby : "Sync Replica"
+  static ecs_a ..> secrets : "Fetch Keys"
+  animate alb --> ecs_a : "Active Route" [desc: "Routes checkout POST request to AZ-a Booking Service"]
+  animate ecs_a <-> redis : "Lock Seat" [desc: "Acquires 10-minute distributed hold on seat 14A"]
+  animate ecs_a --> nat_gw : "External Call" [desc: "Sends outbound partner API calls via static NAT egress IP"]
+  animate nat_gw <-> psp : "Authorize Card" [icon: payment, color: orange, desc: "Authorizes fare amount with external PCI card network"] {
+    code json "Payment Auth" ```
+      {
+        "pnr": "NH882K",
+        "amountJpy": 148000,
+        "status": "AUTHORIZED"
+      }
+    ```
+  }
+  animate nat_gw <-> gds : "Sync PNR" [parallel: true, desc: "Reserves interline segment in Sabre/Amadeus GDS"]
+  animate ecs_a --> aurora_pri : "Commit PNR" [color: green, desc: "Persists paid reservation record in Aurora Primary"]
+}
+
+step "Event-driven e-ticket delivery" {
+  desc "After committing the PNR, Booking Service publishes a BookingPaid event to EventBridge, triggering Lambda to send the e-ticket email via SES."
+  animate ecs_a --> eventbridge : "BookingPaid" [icon: event, desc: "Emits confirmed reservation event without blocking checkout"]
+  animate eventbridge --> notify_fn : "Trigger" [desc: "Invokes Ticket Notifier Lambda for matched paid events"]
+  animate notify_fn --> ses : "Issue Ticket" [icon: mail, desc: "Renders e-ticket receipt and hands it to Amazon SES"]
+  animate ses --> passenger : "E-Ticket Email" [icon: mail, color: green, desc: "Delivers boarding confirmation email to passenger"]
+}
