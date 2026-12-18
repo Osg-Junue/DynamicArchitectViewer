@@ -3,8 +3,6 @@ import { ATTRIBUTE_SCHEMA, KEYWORDS } from '../dsl';
 import { ARROW_TOKENS, type AttrType } from '../dsl/schema';
 
 const IDENT = '[A-Za-z_][A-Za-z0-9_]*';
-/** The arrows of the language, as the alternatives of a regular expression. */
-const ARROWS = ARROW_TOKENS.map((arrow) => arrow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
 /** What may follow `code`: a language or nothing, then the text. */
 const CODE_TEXT = '(?=\\s*(?:"|```))';
 
@@ -38,6 +36,7 @@ function attributes(named: boolean): string {
 export const DAV_TOKENS: languages.IMonarchLanguage = {
   defaultToken: '',
   keywords: [...KEYWORDS],
+  arrows: [...ARROW_TOKENS],
   tokenizer: {
     root: [
       [/\/\/.*$/, 'comment'],
@@ -61,8 +60,10 @@ export const DAV_TOKENS: languages.IMonarchLanguage = {
         ['keyword', '', 'identifier', '', 'keyword'],
       ],
       [/\b(?:true|false)\b/, 'constant.language'],
-      [new RegExp(ARROWS), 'operator'],
       [/-?\b\d+(?:\.\d+)?\b/, 'number'],
+      // An arrow: a run of the signs arrows are made of that is one of them. Not a pattern of the
+      // arrows themselves, which holds `-->` and reads to a scanner as a filter of HTML comments.
+      [/[-.<>]+/, { cases: { '@arrows': 'operator', '@default': '' } }],
       // A string ends with its line, closed or not.
       [/"(?:[^"\\]|\\.)*$/, 'string'],
       [/"/, { token: 'string', next: '@string' }],

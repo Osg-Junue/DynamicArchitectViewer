@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ARROW_TOKENS } from '../../dsl/schema';
 import { DAV_TOKENS } from '../tokens';
 
 function namedAttrRule(): RegExp {
@@ -48,6 +49,18 @@ describe('playground Monarch tokenizer', () => {
     expect(rule?.[0].test('node like "Like"')).toBe(false);
     expect(rule?.[0].test('group like "Like" {')).toBe(false);
     expect(DAV_TOKENS.keywords).not.toContain('like');
+  });
+
+  it('colors each arrow as an operator, and a negative number as a number', () => {
+    const root = DAV_TOKENS.tokenizer.root ?? [];
+    const at = root.findIndex((r) => Array.isArray(r) && JSON.stringify(r[1]).includes('@arrows'));
+    const rule = root[at] as [RegExp, unknown];
+    expect(DAV_TOKENS.arrows).toEqual([...ARROW_TOKENS]);
+    for (const arrow of ARROW_TOKENS) expect(rule[0].exec(`a ${arrow} b`)?.[0], arrow).toBe(arrow);
+    const number = root.findIndex((r) => Array.isArray(r) && r[1] === 'number');
+    expect(number).toBeGreaterThanOrEqual(0);
+    expect(number).toBeLessThan(at);
+    expect((root[number] as [RegExp, string])[0].exec('x: -5')?.[0]).toBe('-5');
   });
 
   it('covers every constant-valued attribute in dav.tmLanguage.json', () => {
