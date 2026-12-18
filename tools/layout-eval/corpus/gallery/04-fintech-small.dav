@@ -1,0 +1,40 @@
+title "Payment Webhook & Ledger API"
+
+node merchant "Merchant POS" [icon: desktop, sub: "Terminal / Checkout"]
+node card_net "Card Network PSP" [icon: payment, sub: "Acquirer Gateway"]
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  node apigw "API Gateway" [icon: api, sub: "Amazon API Gateway"]
+  node auth_lambda "Payment Validator" [icon: function, sub: "AWS Lambda"]
+  node kms "AWS KMS" [icon: key, sub: "HMAC & Encryption"]
+  node sqs_fifo "Settlement FIFO" [icon: queue, sub: "Amazon SQS FIFO"]
+  node ledger_lambda "Ledger Writer" [icon: function, sub: "AWS Lambda"]
+  node ledger_db "Ledger Table" [icon: database, sub: "Amazon DynamoDB"]
+  node sns "Merchant Webhook" [icon: webhook, sub: "Amazon SNS"]
+}
+
+step "Authenticate request and authorize payment" {
+  desc "API Gateway invokes the validator, which checks the HMAC signature via KMS and authorizes the charge with the card network."
+  animate merchant --> apigw : "POST /payments" [icon: payment, desc: "Submits card charge with idempotency key"] {
+    code json "Charge Request" ```
+      { "txId": "tx_8801", "amount": 12500, "currency": "JPY" }
+    ```
+  }
+  animate apigw --> auth_lambda : "Invoke" [desc: "Forwards signed payload to the validator Lambda"]
+  animate auth_lambda <-> kms : "Verify HMAC" [icon: key, desc: "Validates merchant signature and decrypts token"]
+  animate auth_lambda <-> card_net : "Authorize" [icon: payment, desc: "Places card hold with the external PSP"]
+  animate auth_lambda --> sqs_fifo : "Enqueue" [desc: "Queues authorized transaction in strict FIFO order"]
+}
+
+step "Record double-entry ledger and notify merchant" {
+  desc "The ledger writer consumes the FIFO batch, writes immutable double-entry records, and delivers an async webhook."
+  state ledger_db [badge: "SETTLED", color: green]
+  animate sqs_fifo --> ledger_lambda : "Batch Poll" [desc: "Polls ordered settlement messages with deduplication"]
+  animate ledger_lambda --> ledger_db : "Double-Entry" [desc: "Commits debit and credit rows atomically"] {
+    code json "Ledger Entry" ```
+      { "txId": "tx_8801", "debit": "card_clr", "credit": "m_42" }
+    ```
+  }
+  animate ledger_lambda --> sns : "Settled Event" [icon: event, desc: "Publishes settlement confirmation to SNS topic"]
+  animate merchant <.. sns : "Webhook" [color: green, desc: "Delivers signed asynchronous settlement callback"]
+}

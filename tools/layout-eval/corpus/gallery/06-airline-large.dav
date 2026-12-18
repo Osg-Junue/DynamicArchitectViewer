@@ -1,0 +1,144 @@
+title "Global Multi-Region Airline Booking & Flight Ops"
+
+node passengers "Passengers" [icon: users, sub: "Web & Mobile"]
+node gate_agent "Gate Agent" [icon: desktop, sub: "Airport Desk"]
+
+group global_edge "Global Edge" [color: purple] {
+  node route53 "Route 53" [icon: dns, sub: "Failover DNS"]
+  node shield_waf "Shield & WAF" [icon: shield, sub: "DDoS / ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "Global CDN"]
+}
+
+group primary_region "Primary Region (ap-northeast-1)" [color: orange] {
+  group api_auth "B2B API & Identity" [color: purple] {
+    node cognito "Cognito" [icon: auth, sub: "Customer SSO"]
+    node apigw_b2b "Partner API" [icon: api, sub: "API Gateway"]
+  }
+
+  group pri_vpc "Production VPC" [color: blue] {
+    node igw "Internet GW" [icon: router, sub: "VPC Ingress", mount: border]
+    node nat_gw "NAT Gateway" [icon: nat, sub: "VPC Egress", mount: border]
+    node alb "Core ALB" [icon: lb, sub: "App LB"]
+
+    group az_a "AZ-a" [border: dashed] {
+      group app_a "Private App A" [color: teal] {
+        node eks_book_a "Booking Pod A" [icon: container, sub: "Amazon EKS"]
+        node eks_ops_a "Flight Ops Pod A" [icon: container, sub: "Amazon EKS"]
+      }
+      group data_a "Private Data A" [color: blue] {
+        node aurora_pri "Booking DB Pri" [icon: database, sub: "Aurora Global"]
+        node redis_pri "Seat Redis Pri" [icon: cache, sub: "ElastiCache"]
+        node opensearch "Flight Search" [icon: search, sub: "OpenSearch"]
+      }
+    }
+
+    group az_b "AZ-b" [border: dashed] {
+      group app_b "Private App B" [color: teal] {
+        node eks_book_b "Booking Pod B" [icon: container, sub: "Amazon EKS"]
+        node eks_ops_b "Flight Ops Pod B" [icon: container, sub: "Amazon EKS"]
+      }
+      group data_b "Private Data B" [color: blue] {
+        node aurora_sby "Booking DB Sby" [icon: database, sub: "Aurora Reader"]
+        node redis_rep "Seat Redis Rep" [icon: cache, sub: "ElastiCache"]
+      }
+    }
+  }
+
+  group orch_msg "Saga & Ticketing" [color: green] {
+    node eventbridge "Flight EventBus" [icon: event, sub: "EventBridge"]
+    node saga_sfn "Booking Saga" [icon: logic, sub: "Step Functions"]
+    node ticket_sqs "Ticket Queue" [icon: queue, sub: "Amazon SQS"]
+    node ticket_fn "Ticket Issuer" [icon: function, sub: "AWS Lambda"]
+    node ses "Amazon SES" [icon: mail, sub: "E-Ticket Mail"]
+  }
+
+  group analytics_sec "Analytics & Security" [color: teal] {
+    node kinesis "Ops Stream" [icon: stream, sub: "Kinesis Streams"]
+    node s3_pri "Ops Data Lake" [icon: storage, sub: "Amazon S3"]
+    node athena "Ops Analytics" [icon: warehouse, sub: "Amazon Athena"]
+    node kms_sec "KMS & Secrets" [icon: key, sub: "Vault / Keys"]
+    node cloudwatch "CloudWatch" [icon: monitor, sub: "APM & Logs"]
+    node guardduty "GuardDuty" [icon: audit, sub: "Threat Detect"]
+  }
+}
+
+group dr_region "DR Region (ap-southeast-1)" [color: red, border: dashed] {
+  group dr_vpc "Standby VPC" [color: blue] {
+    node eks_dr "DR EKS Standby" [icon: container, sub: "Warm Standby"]
+    node aurora_dr "Aurora Secondary" [icon: database, sub: "Global DB DR"]
+  }
+  node s3_dr "DR S3 Replica" [icon: storage, sub: "CRR Bucket"]
+}
+
+group ext_partners "External Ecosystem" [color: gray] {
+  node card_psp "Card Network PSP" [icon: payment, sub: "PCI-DSS Gate"]
+  node ota_gds "Partner OTA/GDS" [icon: external, sub: "B2B Aggregator"]
+}
+
+step "B2C booking, seat hold & PCI payment" {
+  desc "Passengers search and book flights through Global Edge and EKS Booking Pods, locking seats in Redis, authorizing payment via Card PSP, and committing to Aurora Global."
+  static aurora_pri ..> aurora_sby : "AZ Sync"
+  static redis_pri ..> redis_rep : "Cache Sync"
+  static eks_book_a ..> kms_sec : "PCI Encrypt"
+  animate passengers --> route53 : "Latency DNS" [desc: "Routes passenger traffic to healthy Tokyo Primary Region"]
+  animate passengers --> shield_waf : "HTTPS" [desc: "Inspects incoming web and mobile booking traffic"]
+  animate shield_waf --> cloudfront : "Filtered HTTP" [desc: "Forwards clean HTTPS traffic to CloudFront edge"]
+  animate cloudfront --> cognito : "Authenticate" [icon: key, desc: "Verifies passenger session and loyalty tier JWT"]
+  animate cloudfront --> igw : "Web/App API" [desc: "Routes authenticated checkout request into Production VPC"]
+  animate igw --> alb : "TLS Ingress" [desc: "Distributes requests across Multi-AZ EKS workloads"]
+  animate alb --> eks_book_a : "Booking A" [desc: "Sends checkout write transaction to AZ-a Booking Pod"]
+  animate alb --> eks_book_b : "Booking B" [parallel: true, desc: "Routes read-only itinerary lookup to AZ-b Booking Pod"]
+  animate eks_book_a --> opensearch : "Flight Search" [desc: "Checks latest fare availability in OpenSearch"]
+  animate eks_book_a <-> redis_pri : "Hold Seat" [parallel: true, desc: "Locks seat 12C in primary ElastiCache cluster"]
+  animate eks_book_b --> redis_rep : "Read Seat" [parallel: true, desc: "Reads seat map cache from AZ-b Redis replica"]
+  animate eks_book_b --> aurora_sby : "Read Booking" [parallel: true, desc: "Serves read-only booking history from Aurora Reader"]
+  animate eks_book_a --> nat_gw : "PCI Egress" [desc: "Routes outbound card payment through NAT Gateway"]
+  animate nat_gw <-> card_psp : "Charge Card" [icon: payment, color: orange, desc: "Authorizes ticket fare via external PCI-DSS network"] {
+    code json "PCI Charge" ```
+      {
+        "pnr": "JL924M",
+        "seat": "12C",
+        "amount": 215000
+      }
+    ```
+  }
+  animate eks_book_a --> aurora_pri : "Write PNR" [color: green, desc: "Commits paid booking record in Aurora Primary"]
+}
+
+step "B2B partner NDC booking & Saga e-ticketing" {
+  desc "Partner OTAs submit B2B NDC reservations through API Gateway while confirmed bookings drive a Step Functions Saga to issue and email boarding tickets."
+  animate ota_gds --> apigw_b2b : "B2B NDC API" [desc: "Partner travel aggregator calls throttled NDC partner API"]
+  animate apigw_b2b --> igw : "Partner Route" [desc: "Forwards signed partner reservation payload into VPC"]
+  animate nat_gw <-> ota_gds : "Sync Inventory" [parallel: true, desc: "Synchronizes seat inventory updates with global GDS"]
+  animate eks_book_a --> eventbridge : "OrderCreated" [icon: event, desc: "Publishes committed reservation event to Flight EventBus"]
+  animate eventbridge --> saga_sfn : "Run Saga" [desc: "Starts durable booking orchestration workflow"]
+  animate saga_sfn --> ticket_sqs : "Enqueue Ticket" [desc: "Buffers ticket generation jobs for spike resilience"]
+  animate ticket_sqs --> ticket_fn : "Issue PNR" [desc: "Lambda generates boarding pass and updates ticket ledger"]
+  animate ticket_fn --> ses : "Send E-Ticket" [icon: mail, desc: "Submits e-ticket email with QR boarding pass"]
+  animate ses --> passengers : "Boarding Email" [icon: mail, color: green, desc: "Delivers confirmed ticket to passenger inbox"]
+}
+
+step "Airport gate ops, telemetry streaming & analytics" {
+  desc "Airport gate agents update boarding and delay events through Flight Ops Pods, streaming operational telemetry to Kinesis, S3 Data Lake, Athena, and CloudWatch."
+  static alb ..> eks_ops_b : "Gate Ops B"
+  static eks_ops_a ..> cloudwatch : "Metrics/Logs"
+  static guardduty ..> cloudwatch : "Security Alert"
+  animate gate_agent --> shield_waf : "Gate Ops TLS" [desc: "Airport gate terminal posts boarding and departure status"]
+  animate alb --> eks_ops_a : "Gate Ops A" [desc: "Routes gate boarding update to AZ-a Flight Ops Pod"]
+  animate eks_ops_a --> kinesis : "Gate Telemetry" [desc: "Streams boarding scan and turnaround telemetry"]
+  animate eks_ops_b --> kinesis : "Delay Events" [parallel: true, desc: "Streams weather and crew delay notifications"]
+  animate kinesis --> s3_pri : "Archive Stream" [desc: "Stores partitioned flight operations Parquet logs in S3"]
+  animate kinesis --> eventbridge : "Schedule Alert" [parallel: true, color: orange, desc: "Emits gate-change and delay notifications to EventBus"]
+  animate athena --> s3_pri : "SQL Analytics" [desc: "Operations analysts query on-time performance metrics"]
+}
+
+step "Cross-region replication & DR failover" {
+  desc "Aurora Global Database and S3 CRR replicate continuously to Singapore; during a primary region outage, Route 53 fails over traffic to the Warm Standby EKS cluster."
+  state primary_region [color: red]
+  state eks_dr [badge: "PROMOTED", color: green]
+  state aurora_dr [badge: "WRITER", color: green]
+  static aurora_pri ..> aurora_dr : "Global DB Sync"
+  static s3_pri ..> s3_dr : "Cross-Region CRR"
+  animate route53 ..> eks_dr : "DR Failover" [color: red, desc: "Route 53 health check shifts global DNS to Singapore Standby VPC"]
+  animate eks_dr ..> aurora_dr : "DR Standby DB" [color: green, desc: "Promoted DR EKS cluster serves bookings against promoted Aurora Secondary"]
+}

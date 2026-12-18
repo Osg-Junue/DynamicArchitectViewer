@@ -1,0 +1,21 @@
+group edge "Edge" {
+  node cdn "CDN"
+}
+group ingress "Ingress" {
+  node waf "WAF"
+  node lb "LB"
+}
+group app "App" {
+  node api "API"
+  node worker "Worker"
+}
+group data "Data" {
+  node pg "Postgres"
+}
+step "Request" {
+  animate cdn --> waf
+  animate waf --> lb
+  animate lb --> api
+  animate api --> worker
+  animate worker --> pg
+}

@@ -1,0 +1,147 @@
+title "Zero-Trust Multi-Tenant Cell-Based SaaS"
+
+node customers "Tenant End Users" [icon: users]
+node tenant_admins "SaaS Platform Admins" [icon: users]
+
+group external_idp "External Identity Provider" [color: gray] {
+  node corp_idp "Corporate IdP" [icon: auth, sub: "(OIDC / SAML)"]
+}
+
+group aws_cloud "AWS Cloud — Zero-Trust Multi-Tenant Cell-Based SaaS" [color: gray] {
+  group global_edge "Global Zero-Trust Edge" [color: blue] {
+    node route53 "Route 53" [icon: dns, sub: "Tenant Routing"]
+    node shield "AWS Shield" [icon: shield, sub: "Advanced"]
+    node waf "AWS WAF" [icon: firewall, sub: "Tenant ACL"]
+    node cloudfront "CloudFront" [icon: cdn, sub: "Cell Router"]
+  }
+
+  group region "Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    group control_plane_account "SaaS Control Plane Account" [color: pink] {
+      group control_vpc "Control Plane VPC (10.0.0.0/16)" [color: purple] {
+        node control_igw "Control IGW" [icon: router, mount: border]
+
+        group control_sub "Control Services Subnet" [color: blue] {
+          node control_alb "Control ALB" [icon: lb]
+          node tenant_router "Tenant Routing Service" [icon: container]
+        }
+      }
+
+      group control_serverless "Onboarding, Auth & Billing Tier" [color: orange] {
+        node control_api_gw "Control API Gateway" [icon: api]
+        node cognito "Amazon Cognito" [icon: auth, sub: "Federation"]
+        node provision_sfn "Step Functions" [icon: logic, sub: "Tenant Provisioner"]
+        node tenant_registry_db "DynamoDB" [icon: database, sub: "Tenant Registry"]
+        node control_bus "EventBridge" [icon: event, sub: "Control Bus"]
+      }
+
+      node transit_gateway "AWS Transit Gateway" [icon: hub, sub: "(Cell Interconnect)"]
+    }
+
+    group data_plane_account "Cell-Based Tenant Data Plane Account" [color: pink] {
+      group data_vpc "Data Plane VPC (10.50.0.0/16)" [color: purple] {
+        node data_tgw_attach "TGW Attachment" [icon: hub, mount: border]
+        node data_nlb "Cell Ingress NLB" [icon: lb]
+
+        group cell_a "Tenant Cell A (Isolated Shard 1)" [color: teal, border: dashed] {
+          group cell_a_app "Cell A App Subnet" [color: blue] {
+            node cell_a_eks_core "EKS Core App" [icon: container, sub: "(Cell A)"]
+            node cell_a_eks_billing "EKS Ledger" [icon: payment, sub: "(Cell A)"]
+          }
+          group cell_a_data "Cell A Data Subnet" [color: blue] {
+            node cell_a_aurora "Aurora Cell A" [icon: database]
+            node cell_a_redis "Redis Cell A" [icon: cache]
+          }
+        }
+
+        group cell_b "Tenant Cell B (Isolated Shard 2)" [color: teal, border: dashed] {
+          group cell_b_app "Cell B App Subnet" [color: blue] {
+            node cell_b_eks_core "EKS Core App" [icon: container, sub: "(Cell B)"]
+            node cell_b_eks_analytics "EKS Reports" [icon: sheet, sub: "(Cell B)"]
+          }
+          group cell_b_data "Cell B Data Subnet" [color: blue] {
+            node cell_b_aurora "Aurora Cell B" [icon: database]
+            node cell_b_redis "Redis Cell B" [icon: cache]
+          }
+        }
+
+        node data_vpce "VPC Endpoint" [icon: hub, sub: "(S3 / ECR / KMS)", mount: border]
+      }
+
+      group shared_data_services "Shared Artifacts & Tenant Backups" [color: gray] {
+        node ecr "Amazon ECR" [icon: registry]
+        node s3_backups "S3 Encrypted" [icon: storage, sub: "Tenant Backups"]
+        node sqs_async "SQS Queue" [icon: queue, sub: "Tenant Jobs"]
+        node lambda_async "Async Worker" [icon: function, sub: "Lambda"]
+      }
+    }
+
+    group soc_account "Security Operations & Compliance Account" [color: pink] {
+      group sec_controls "Zero-Trust Secrets, Keys & Threats" [color: red] {
+        node guard_duty "GuardDuty" [icon: shield]
+        node security_hub "Security Hub" [icon: monitor]
+        node kms "AWS KMS" [icon: key, sub: "Per-Tenant CMK"]
+        node secrets "Secrets Manager" [icon: vault]
+      }
+
+      group audit_siem "Central Audit & SIEM" [color: gray] {
+        node cloudtrail "CloudTrail" [icon: audit, sub: "Org Trail"]
+        node cloudwatch "CloudWatch" [icon: monitor, sub: "Central Ops"]
+        node siem_search "OpenSearch" [icon: search, sub: "SIEM"]
+        node s3_audit_vault "S3 WORM" [icon: storage, sub: "Audit Archive"]
+      }
+    }
+  }
+}
+
+step "Zero-trust end-user request routed to isolated tenant cell" {
+  desc "Tenant users enter through Shield, WAF, and CloudFront to the Control Plane router, which looks up the tenant shard and routes traffic via Transit Gateway into Cell A or Cell B."
+  static customers ..> route53 : "DNS" [color: gray]
+  animate customers --> shield : "HTTPS" [desc: "Tenant web/API request"]
+  animate shield --> waf [desc: "DDoS protection"]
+  animate waf --> cloudfront [desc: "Tenant ACL filtering"]
+  animate cloudfront --> control_igw : "mTLS" [desc: "Authenticated ingress"]
+  animate control_igw --> control_alb [desc: "Control Plane ALB"]
+  animate control_alb --> tenant_router [desc: "Inspect tenant claims"]
+  animate tenant_router --> tenant_registry_db : "Lookup Cell" [desc: "Resolve tenant shard mapping"]
+  animate tenant_router --> transit_gateway [desc: "Forward to assigned cell"]
+  animate transit_gateway --> data_tgw_attach : "Cell Route" [color: purple, desc: "Cross-account cell transit"]
+  animate data_tgw_attach --> data_nlb [desc: "Data Plane VPC entry"]
+  animate data_nlb --> cell_a_eks_core [desc: "Route Tenant Cell A traffic"]
+  animate data_nlb --> cell_b_eks_core [parallel: true, desc: "Route Tenant Cell B traffic"]
+  animate cell_a_eks_core --> cell_a_eks_billing : "gRPC" [desc: "Cell A ledger call"]
+  animate cell_a_eks_core <-> cell_a_redis [parallel: true, desc: "Cell A cache"]
+  animate cell_a_eks_billing <-> cell_a_aurora [desc: "Cell A persistence"]
+  animate cell_b_eks_core <-> cell_b_aurora [parallel: true, desc: "Cell B persistence"]
+  animate cell_b_eks_core <-> cell_b_redis [parallel: true, desc: "Cell B cache"]
+  animate cell_b_eks_analytics --> cell_b_aurora [parallel: true, desc: "Cell B reporting query"]
+}
+
+step "Admin tenant onboarding and IdP federation" {
+  desc "SaaS admins authenticate via federated Cognito to trigger Step Functions provisioning, register the tenant in DynamoDB, and dispatch asynchronous cell setup jobs."
+  static corp_idp ..> cognito : "SAML / OIDC" [color: pink]
+  animate tenant_admins --> control_api_gw : "Admin API" [desc: "Tenant onboarding call"]
+  animate control_api_gw ..> cognito : "Verify JWT" [color: pink]
+  animate control_api_gw --> provision_sfn : "Provision" [desc: "Start onboarding workflow"]
+  animate provision_sfn --> tenant_registry_db [desc: "Persist tenant cell record"]
+  animate provision_sfn --> control_bus [parallel: true, desc: "Emit provisioning event"]
+  animate control_bus --> sqs_async : "TenantCreated" [desc: "Cross-account tenant setup event"]
+  animate sqs_async --> lambda_async [desc: "Run async tenant bootstrap"]
+}
+
+step "Private container pulls and encrypted backups" {
+  desc "Cell workloads pull images from ECR and write encrypted tenant backups to S3 through the Data VPC Endpoint."
+  animate cell_b_eks_core --> data_vpce [desc: "PrivateLink service traffic"]
+  animate data_vpce ..> ecr : "Pull Image" [color: gray]
+  animate data_vpce ..> s3_backups : "Backup" [color: gray]
+}
+
+step "SOC telemetry, per-tenant CMK and audit archive" {
+  desc "Control and Data Plane VPCs stream audit and operational logs to the SOC account, where KMS manages per-tenant CMKs and GuardDuty feeds Security Hub."
+  static guard_duty ..> security_hub : "Findings" [color: red]
+  static cloudtrail ..> s3_audit_vault : "Archive" [color: gray]
+  static cloudwatch ..> siem_search : "Index Logs" [color: gray]
+  static control_vpc ..> cloudtrail : "Control Audit" [color: gray]
+  static data_vpc ..> cloudwatch : "Cell Telemetry" [color: gray]
+  static kms ..> data_vpc : "Tenant CMK" [color: pink]
+  static secrets ..> data_vpc : "DB Creds" [color: pink]
+}

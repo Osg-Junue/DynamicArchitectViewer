@@ -1,0 +1,98 @@
+title "ネストしたゾーンの検証"
+
+node users "利用者" [icon: users]
+
+group region_tokyo "東京リージョン" [color: blue] {
+  node edge_tokyo "ロードバランサ" [icon: lb]
+
+  group vpc_tokyo "本番 VPC" [color: teal] {
+    group az_tokyo_a "AZ-a" [color: green] {
+      node web_a "Web サーバー A" [icon: server]
+      node app_a "アプリ A" [icon: container]
+    }
+
+    group az_tokyo_c "AZ-c" [color: green] {
+      node web_c "Web サーバー C" [icon: server]
+      node app_c "アプリ C" [icon: container]
+    }
+
+    node db_tokyo "データベース" [icon: database]
+  }
+}
+
+group region_osaka "大阪リージョン" [color: purple] {
+  node edge_osaka "ロードバランサ" [icon: lb]
+
+  group vpc_osaka "待機系 VPC" [color: teal] {
+    group az_osaka_a "AZ-a" [color: green] {
+      node web_o "Web サーバー" [icon: server]
+      node app_o "アプリ" [icon: container]
+    }
+
+    node db_osaka "レプリカ" [icon: database]
+  }
+}
+
+group shared "共通基盤" [color: gray] {
+  group observability "監視" [color: red] {
+    node metrics "メトリクス" [icon: monitor]
+    node logs "ログ" [icon: sheet]
+  }
+
+  group security "セキュリティ" [color: orange] {
+    node vault "シークレット" [icon: key]
+    node audit "監査" [icon: file]
+  }
+}
+
+group batch "夜間バッチ" [color: yellow] {
+  node scheduler "スケジューラ" [icon: schedule]
+  node worker_1 "ワーカー 1" [icon: runtime]
+  node worker_2 "ワーカー 2" [icon: runtime]
+  node worker_3 "ワーカー 3" [icon: runtime]
+  node report "レポート" [icon: file]
+}
+
+step "東京へのアクセス" {
+  desc "利用者のリクエストが、ネストした AZ のサーバーへ届きます。"
+  animate users --> edge_tokyo : "HTTPS"
+  animate edge_tokyo --> web_a : "振り分け"
+  animate web_a --> app_a : "API"
+  animate app_a <-> db_tokyo : "SQL"
+  static db_tokyo ..> db_osaka : "レプリケーション"
+}
+
+step "ゾーンをまたぐ監視とシークレット" {
+  desc "深いネストから、別のトップレベルゾーンの中にあるノードへ移動します。"
+  animate app_a ..> metrics : "メトリクス"
+  animate app_c ..> logs : "ログ" [parallel: true]
+  animate app_a <-> vault : "資格情報"
+  static logs --> audit : "保管"
+}
+
+step "大阪への切り替え" {
+  desc "東京と大阪のネストした VPC の間を移動します。"
+  state db_tokyo [badge: "DOWN", color: red]
+  animate db_tokyo ..> db_osaka : "レプリケーション" [color: orange]
+  animate users ..> edge_osaka : "切替" [color: orange]
+  animate edge_osaka --> web_o : "振り分け"
+  animate web_o --> app_o : "API"
+  animate app_o <-> db_osaka : "SQL"
+}
+
+step "同じトップレベルの中の移動" {
+  desc "同じ東京リージョンの中で、別の AZ へ移動します。"
+  animate web_c --> app_c : "API"
+  animate app_c <-> db_tokyo : "SQL"
+  static edge_tokyo --> web_c : "振り分け"
+}
+
+step "夜間バッチ集計" {
+  desc "スケジューラがワーカーを順次実行し、データベースを参照してレポートを作成します。"
+  animate scheduler --> worker_1 : "起動"
+  animate worker_1 --> worker_2 : "次"
+  animate worker_2 --> worker_3 : "次"
+  animate worker_3 ..> db_tokyo : "参照"
+  animate worker_3 --> report : "集計"
+  static users --> scheduler : "手動実行"
+}

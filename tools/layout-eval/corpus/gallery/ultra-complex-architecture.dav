@@ -1,0 +1,212 @@
+title "統合データ連携・ゼロトラスト認可基盤"
+
+group edge_access "クライアント・境界" [color: teal] {
+  node dev_user "開発者" [icon: user, sub: "申請・開発端末"]
+  node admin_user "運用管理者" [icon: users, sub: "承認・監査担当"]
+  node portal "管理ポータル" [icon: browser, sub: "React SPA"]
+  node waf "WAF / IAP" [icon: firewall, sub: "Zero Trust"]
+  node api_gw "API ゲートウェイ" [icon: router, sub: "Envoy / mTLS"]
+}
+
+group auth_zone "認証・ゼロトラスト基盤" [color: purple] {
+  node idp "IdP / OIDC" [icon: auth, sub: "OIDC / パスキー"]
+  node kms "KMS / HSM" [icon: key, sub: "鍵管理・署名"]
+  node policy "ポリシーエンジン" [icon: logic, sub: "OPA / RBAC"]
+  node secret_mgr "シークレット管理" [icon: key, sub: "Secret Manager"]
+  node sa_broker "SA 発行基盤" [icon: auth, sub: "Workload ID"]
+  node token_cache "トークンキャッシュ" [icon: cache, sub: "Redis"]
+}
+
+group sync_runtime "連携・認可制御ランタイム" [color: blue] {
+  node scheduler "定期スケジューラ" [icon: schedule, sub: "Cloud Scheduler"]
+  node sync_job "権限同期ジョブ" [icon: function, sub: "Cloud Run Job / 別 SA"]
+  node webhook_rx "Webhook 受信" [icon: webhook, sub: "HMAC 署名検証"]
+  group grant_core "認可・同期コア" [color: blue] {
+    node access_svc "権限付与サービス" [icon: container, sub: "Cloud Run / 実行 SA"]
+    node reconciler "差分調停ワーカー" [icon: runtime, sub: "定期リコンサイル"]
+    node dlq_worker "再試行ワーカー" [icon: terminal, sub: "DLQ リプレイ"]
+  }
+  node workflow "承認ワークフロー" [icon: logic, sub: "Workflows"]
+}
+
+group event_hub "イベント連携基盤" [color: purple] {
+  node event_bus "イベントバス" [icon: queue, sub: "Pub/Sub / Kafka"]
+  node schema_reg "スキーマ管理" [icon: file, sub: "Schema Registry"]
+  node dlq "デッドレター" [icon: queue, sub: "失敗イベント"]
+  node router_fn "イベントルーター" [icon: function, sub: "Eventarc"]
+}
+
+group dwh_zone "データウェアハウス (BigQuery)" [color: yellow] {
+  node raw_tbl "raw テーブル" [icon: database, sub: "追記イベント"]
+  node latest_view "最新スナップショット" [icon: sheet, sub: "統合マスタビュー"]
+  node members_tbl "gitlab_table" [icon: database, sub: "認可対象テーブル"]
+  node diff_view "権限差分ビュー" [icon: sheet, sub: "増分抽出"]
+  node etl_sql "定期集計クエリ" [icon: schedule, sub: "Scheduled Query"]
+  group dwh_mart "分析・監査マート" [color: orange] {
+    node audit_mart "監査履歴マート" [icon: database, sub: "長期保全テーブル"]
+    node risk_score "逸脱検知AI" [icon: ai, sub: "BQML スコアリング"]
+    node search_idx "構成メタ検索" [icon: search, sub: "横断インデックス"]
+  }
+}
+
+group cache_state "状態・証跡ストア" [color: green] {
+  node grant_db "認可状態 DB" [icon: database, sub: "Cloud SQL"]
+  node lock_redis "分散ロック" [icon: cache, sub: "Memorystore"]
+  node idemp_store "冪等性ストア" [icon: storage, sub: "Firestore"]
+  node artifact_gcs "証跡アーカイブ" [icon: storage, sub: "GCS WORM"]
+  node outbox_relay "Outbox リレー" [icon: runtime, sub: "CDC 配信"]
+}
+
+group external_saas "外部 SaaS / Git 基盤" [color: orange] {
+  node gitlab "GitLab SaaS" [icon: external, sub: "Members API"]
+  node github_ent "GitHub Ent" [icon: external, sub: "Org / Team API"]
+  node hr_idp "人事マスタ SaaS" [icon: building, sub: "SCIM 連携"]
+  node slack_bot "通知 Bot" [icon: chat, sub: "Slack 承認通知"]
+  node mail_gw "メール通知" [icon: mail, sub: "SES / SMTP"]
+  node ticket_sys "申請チケット" [icon: file, sub: "Jira / ITSM"]
+}
+
+group obs_zone "可観測性・監査基盤" [color: teal] {
+  node audit_log "監査ログ基盤" [icon: file, sub: "Cloud Logging"]
+  node trace_col "分散トレース" [icon: monitor, sub: "Cloud Trace"]
+  node metrics_db "メトリクス基盤" [icon: monitor, sub: "Prometheus"]
+  node alert_mgr "アラート制御" [icon: chat, sub: "PagerDuty"]
+  node siem "SIEM 相関監視" [icon: search, sub: "脅威検知"]
+  node dash "統合ダッシュボード" [icon: screen, sub: "Grafana"]
+  node sre_oncall "SRE 当番" [icon: user, sub: "一次対応"]
+}
+
+step "ゼロトラスト認証と権限申請" {
+  desc "開発者が管理ポータルから権限申請を行うと、WAF・IdP・ポリシーエンジンで検証されたうえで承認ワークフローへ進みます。"
+  focus dev_user, admin_user, portal, waf, api_gw, idp, token_cache, sa_broker, kms, policy, workflow, slack_bot, ticket_sys, audit_log, trace_col
+  state idp [color: green, badge: "OIDC OK"]
+  state workflow [color: blue, badge: "PENDING"]
+  animate dev_user --> portal : "1. HTTPS アクセス"
+  animate portal --> waf : "2. TLS 1.3"
+  animate waf --> api_gw : "3. 検査済み要求"
+  animate api_gw <-> idp : "4. OIDC 検証"
+  animate idp <-> token_cache : "セッション参照" [parallel: true]
+  animate api_gw <-> policy : "5. 認可判定"
+  animate api_gw --> workflow : "6. 申請受付"
+  animate workflow --> slack_bot : "7. 承認依頼"
+  animate workflow <-> ticket_sys : "起票・更新" [parallel: true]
+  static admin_user --> portal : "HTTPS"
+  static idp --> sa_broker : "権限委譲"
+  static sa_broker <-> kms : "署名発行"
+  static api_gw ..> audit_log : "アクセスログ"
+  static api_gw ..> trace_col : "span"
+}
+
+step "DWH 日次集計と監査マート更新" {
+  desc "スケジューラが定期集計クエリを起動し、raw テーブルから最新スナップショット・権限差分ビュー・分析マートを更新します。"
+  focus scheduler, etl_sql, raw_tbl, latest_view, diff_view, audit_mart, risk_score, search_idx, policy
+  state etl_sql [color: blue, badge: "AGGREGATING"]
+  animate scheduler ..> etl_sql : "1. 日次トリガ"
+  animate etl_sql <-> raw_tbl : "2. 集計入力"
+  animate etl_sql --> latest_view : "3. スナップショット更新"
+  animate etl_sql --> diff_view : "差分抽出" [parallel: true]
+  animate raw_tbl --> audit_mart : "4. 長期保全"
+  animate latest_view --> risk_score : "異常判定" [parallel: true]
+  animate latest_view --> search_idx : "メタ索引" [parallel: true]
+  static policy ..> latest_view : "属性参照"
+}
+
+step "定期同期と最新スナップショット照合" {
+  desc "スケジューラが別 SA の同期ジョブを起動し、DWH の最新ビューと外部 Git 基盤を突き合わせます。"
+  focus scheduler, sync_job, sa_broker, secret_mgr, latest_view, raw_tbl, gitlab, github_ent, event_bus, audit_log, trace_col
+  state sync_job [color: blue, badge: "RUNNING"]
+  state sa_broker [badge: "IMPERSONATED"]
+  animate scheduler ..> sync_job : "1. 定期トリガ実行" [desc: "Cloud Scheduler が権限同期ジョブを定時起動します"]
+  animate sync_job <-> sa_broker : "2. 別 SA トークン発行" [icon: key, desc: "Workload Identity 経由で専用サービスアカウントの短命トークンを取得します"]
+  animate sync_job --> latest_view : "3. SELECT (今日以前の最新)" [desc: "DWH の最新スナップショットから有効な認可対象一覧を取得します"] {
+    code sql "Latest snapshot" ```
+      SELECT member_id, project_role, expires_at
+      FROM dwh.latest_snapshot
+      WHERE snapshot_date <= CURRENT_DATE();
+    ```
+  }
+  animate sync_job --> raw_tbl : "4. raw テーブルへ追記" [desc: "突合前の生スナップショットと実行ログを追記します"]
+  animate sync_job --> event_bus : "5. 同期完了イベント発行" [color: green, desc: "後続の差分調停向けに同期完了イベントを送出します"]
+  static sync_job <-> secret_mgr : "資格情報取得"
+  static sync_job --> gitlab : "メンバー棚卸し"
+  static sync_job --> github_ent : "チーム棚卸し"
+  static sync_job ..> audit_log : "コード・ログ"
+  static sync_job ..> trace_col : "span"
+}
+
+step "ゼロトラスト認可とメンバー付与" {
+  desc "権限付与サービスが認可の再確認を行い、ロック取得のうえで DWH と GitLab へ反映します。"
+  focus workflow, api_gw, policy, access_svc, lock_redis, idemp_store, grant_db, latest_view, diff_view, members_tbl, gitlab, github_ent, event_bus, audit_log, trace_col
+  state access_svc [color: green, badge: "VERIFYING"]
+  state lock_redis [badge: "LOCKED"]
+  animate api_gw --> access_svc : "1. 権限付与リクエスト" [desc: "検証済み JWT と申請コンテキストを権限付与サービスへ渡します"]
+  animate access_svc ..> access_svc : "2. 認可の再確認" [color: orange, desc: "実行直前に OPA と有効期限を再検証して権限昇格を防ぎます"]
+  animate access_svc <-> lock_redis : "3. 分散ロック取得" [desc: "同一メンバーへの並行更新を防ぐためロックを獲得します"]
+  animate access_svc --> members_tbl : "4. 追加" [desc: "認可台帳テーブルへ付与レコードを追加します"]
+  animate access_svc --> gitlab : "5. GitLab メンバー招待" [color: green, desc: "外部 SaaS の API を呼び出してプロジェクト権限を反映します"]
+  static workflow --> access_svc : "承認後実行"
+  static access_svc <-> latest_view : "最新状態読取"
+  static diff_view --> access_svc : "差分投入"
+  static access_svc <-> policy : "ポリシー評価"
+  static access_svc <-> idemp_store : "冪等キー"
+  static access_svc --> grant_db : "状態永続化"
+  static access_svc --> github_ent : "Team 付与"
+  static access_svc --> event_bus : "付与イベント"
+  static access_svc ..> audit_log : "認可証跡"
+  static access_svc ..> trace_col : "span"
+}
+
+step "Webhook 受信・Outbox 配信と差分調停" {
+  desc "外部 Webhook と DB Outbox からのイベントをイベントバス経由で調停ワーカーへ配信し、外部 SaaS との整合性を保ちます。"
+  focus hr_idp, gitlab, webhook_rx, secret_mgr, grant_db, outbox_relay, event_bus, schema_reg, router_fn, reconciler, members_tbl, raw_tbl, slack_bot, mail_gw, dlq, artifact_gcs, metrics_db
+  state outbox_relay [color: green, badge: "STREAMING"]
+  state reconciler [color: blue, badge: "RECONCILING"]
+  animate hr_idp --> webhook_rx : "1. 入社・異動通知"
+  animate gitlab --> webhook_rx : "変更 Webhook" [parallel: true]
+  animate grant_db --> outbox_relay : "2. WAL 読取"
+  animate outbox_relay --> event_bus : "3. Outbox 発行"
+  animate webhook_rx --> event_bus : "Webhook イベント" [parallel: true]
+  animate event_bus --> router_fn : "4. イベント配信"
+  animate router_fn --> reconciler : "5. 調停起動"
+  animate reconciler ..> reconciler : "6. 状態再照合"
+  animate reconciler --> members_tbl : "7. 整合更新"
+  animate reconciler --> gitlab : "差分是正" [parallel: true]
+  static webhook_rx <-> secret_mgr : "署名鍵取得"
+  static event_bus <.> schema_reg : "スキーマ検証"
+  static event_bus --> event_bus : "コンパクション"
+  static router_fn --> raw_tbl : "監査記録追記"
+  static router_fn --> slack_bot : "通知送信"
+  static router_fn --> mail_gw : "メール配信"
+  static reconciler --> dlq : "失敗退避"
+  static grant_db ..> artifact_gcs : "スナップショット"
+  static event_bus --> metrics_db : "遅延メトリクス"
+}
+
+step "イベント駆動の整合調停と DLQ リプレイ" {
+  desc "一時失敗した付与イベントを DLQ へ退避し、SRE が確認のうえ再実行ワーカーで復旧します。"
+  focus access_svc, dlq, alert_mgr, sre_oncall, dlq_worker, portal
+  state access_svc [color: red, badge: "429 RATE LIMIT"]
+  state dlq [color: orange, badge: "QUEUED"]
+  state dlq_worker [color: green, badge: "REPLAYING"]
+  animate access_svc ..> dlq : "1. 一時失敗を DLQ 退避" [color: red, desc: "外部 API のレート制限超過により失敗イベントを退避します"]
+  animate dlq --> alert_mgr : "2. 滞留アラート発報" [color: orange, desc: "DLQ メッセージ滞留がしきい値を超えたため通知します"]
+  animate alert_mgr --> sre_oncall : "3. SRE 当番へ通知" [desc: "オンコール担当者が発生状況と原因を確認します"]
+  animate sre_oncall --> dlq_worker : "4. 手動リプレイ実行" [desc: "外部 API 回復後に再試行ワーカーを起動します"]
+  animate dlq_worker --> access_svc : "5. 冪等リトライ成功" [color: green, desc: "冪等キーにより二重付与を防ぎながら安全に再処理します"]
+  static dlq --> dlq_worker : "退避取得"
+  static sre_oncall --> portal : "状況確認"
+}
+
+step "監査ログ相関と逸脱リスク監視" {
+  desc "全経路のログとトレースを SIEM で相関分析し、ダッシュボードと証跡アーカイブへ保全します。"
+  focus audit_log, risk_score, siem, alert_mgr, artifact_gcs, trace_col, metrics_db, audit_mart, dash
+  state siem [color: purple, badge: "MONITORING"]
+  state artifact_gcs [color: green, badge: "WORM ARCHIVED"]
+  animate audit_log --> siem : "1. 認可・アクセスログ連携" [desc: "API GW・同期ジョブ・認可サービスの証跡を集約します"]
+  animate risk_score --> siem : "2. 逸脱スコア通知" [color: orange, desc: "通常と異なる権限付与パターンを検知して警告します"]
+  animate audit_log --> artifact_gcs : "3. 長期 WORM 保全" [desc: "改ざん防止設定の証跡バケットへ監査ログを保管します"]
+  animate trace_col --> dash : "4. レイテンシ可視化" [desc: "分散トレースとメトリクスを統合ダッシュボードへ表示します"]
+  static siem --> alert_mgr : "脅威検知"
+  static dash <-> metrics_db : "参照"
+  static audit_mart --> dash : "監査集計"
+}

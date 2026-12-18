@@ -1,0 +1,52 @@
+title "Serverless Airline E-Ticketing API"
+
+node passenger "Passenger" [icon: mobile, sub: "Web / Mobile"]
+
+group edge "Global Edge" [color: purple] {
+  node waf "AWS WAF" [icon: firewall, sub: "Web ACL"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "CDN"]
+}
+
+group aws_cloud "AWS Cloud (ap-northeast-1)" [color: orange] {
+  node apigw "Booking API" [icon: api, sub: "API Gateway"]
+  node cognito "Auth Pool" [icon: auth, sub: "Cognito"]
+  node booking_fn "Book Flight" [icon: function, sub: "AWS Lambda"]
+  node dynamodb "Bookings Table" [icon: database, sub: "DynamoDB"]
+  node ticket_sqs "Ticket Queue" [icon: queue, sub: "Amazon SQS"]
+  node issuer_fn "Ticket Issuer" [icon: function, sub: "AWS Lambda"]
+  node ses "E-Ticket Mail" [icon: mail, sub: "Amazon SES"]
+}
+
+step "Submit flight reservation" {
+  desc "The passenger submits a booking through WAF and CloudFront to API Gateway, which authenticates the JWT and invokes Lambda to save the booking."
+  animate passenger --> waf : "HTTPS" [desc: "Mobile app sends flight reservation request over TLS"]
+  animate waf --> cloudfront : "Inspect" [desc: "Filters bot traffic and SQL injection rules before edge caching"]
+  animate cloudfront --> apigw : "POST /bookings" [desc: "Forwards dynamic reservation API call to Tokyo region"] {
+    code http "Booking Request" ```
+      POST /bookings
+      Authorization: Bearer eyJ...
+
+      { "flight": "JL104", "seat": "14A" }
+    ```
+  }
+  animate apigw <-> cognito : "Verify JWT" [icon: key, desc: "Validates passenger identity token against Cognito User Pool"]
+  animate apigw --> booking_fn : "Invoke" [desc: "Executes serverless booking handler with validated passenger claims"]
+  animate booking_fn --> dynamodb : "Put Booking" [desc: "Conditionally locks seat 14A and stores PNR record in DynamoDB"]
+  animate booking_fn --> ticket_sqs : "Enqueue PNR" [parallel: true, desc: "Queues asynchronous ticket issuance so API response stays fast"]
+}
+
+step "Asynchronous e-ticket issuance" {
+  desc "A background Lambda worker consumes the queued PNR, generates the PDF itinerary, and emails the e-ticket via Amazon SES."
+  state dynamodb [badge: "CONFIRMED", color: green]
+  animate ticket_sqs --> issuer_fn : "Poll Batch" [desc: "SQS event source mapping delivers pending PNR message to issuer"]
+  animate issuer_fn --> ses : "Send E-Ticket" [icon: mail, desc: "Generates boarding barcode PDF and hands email to SES"] {
+    code json "Ticket Event" ```
+      {
+        "pnr": "X7K9Q2",
+        "flight": "JL104",
+        "status": "ISSUED"
+      }
+    ```
+  }
+  animate ses --> passenger : "PDF Itinerary" [icon: file, color: green, desc: "Delivers confirmed e-ticket and mobile boarding pass to passenger"]
+}

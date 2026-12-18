@@ -1,0 +1,100 @@
+title "Active-Passive Multi-Region Disaster Recovery"
+
+node users "Global Customers" [icon: users]
+
+group aws_cloud "AWS Cloud — Active-Passive Multi-Region DR" [color: gray] {
+  node route53 "Route 53" [icon: dns, sub: "Failover DNS"]
+  node shield "AWS Shield" [icon: shield, sub: "DDoS"]
+  node waf "AWS WAF" [icon: firewall]
+  node cloudfront "CloudFront" [icon: cdn, sub: "Origin Group"]
+
+  group primary_region "Primary Region: ap-northeast-1 (Tokyo)" [color: teal] {
+    group pri_vpc "Primary VPC (10.1.0.0/16)" [color: purple] {
+      node pri_igw "Primary IGW" [icon: router, mount: border]
+      node pri_alb "Primary ALB" [icon: lb]
+
+      group pri_az_a "Tokyo AZ-a" [color: teal, border: dashed] {
+        group pri_app_sub_a "App Subnet A" [color: blue] {
+          node pri_ecs_a "Core API" [icon: container, sub: "ECS (Tokyo-a)"]
+        }
+        group pri_data_sub_a "Data Subnet A" [color: blue] {
+          node pri_aurora_writer "Aurora Global" [icon: database, sub: "Primary Writer"]
+        }
+      }
+
+      group pri_az_c like pri_az_a "Tokyo AZ-c" [color: teal, border: dashed] {
+        group pri_app_sub_c "App Subnet C" [color: blue] {
+          node pri_ecs_c "Core API" [icon: container, sub: "ECS (Tokyo-c)"]
+        }
+        group pri_data_sub_c "Data Subnet C" [color: blue] {
+          node pri_aurora_reader "Aurora" [icon: database, sub: "Local Reader"]
+        }
+      }
+    }
+
+    node pri_s3 "S3 Primary" [icon: storage, sub: "Documents"]
+    node pri_cw "CloudWatch" [icon: monitor, sub: "Tokyo"]
+  }
+
+  group dr_region like primary_region "DR Region: ap-northeast-3 (Osaka — Warm Standby)" [color: teal] {
+    group dr_vpc "DR VPC (10.2.0.0/16)" [color: purple] {
+      node dr_igw "DR IGW" [icon: router, mount: border]
+      node dr_alb "DR ALB" [icon: lb, sub: "(Standby)"]
+
+      group dr_az_a "Osaka AZ-a" [color: teal, border: dashed] {
+        group dr_app_sub_a "DR App Subnet A" [color: blue] {
+          node dr_ecs_a "Core API" [icon: container, sub: "ECS (Osaka-a)"]
+        }
+        group dr_data_sub_a "DR Data Subnet A" [color: blue] {
+          node dr_aurora_sec "Aurora Global" [icon: database, sub: "Secondary Cluster"]
+        }
+      }
+
+      group dr_az_c "Osaka AZ-c" [color: teal, border: dashed] {
+        group dr_app_sub_c "DR App Subnet C" [color: blue] {
+          node dr_ecs_c "Core API" [icon: container, sub: "ECS (Osaka-c)"]
+        }
+        group dr_data_sub_c "DR Data Subnet C" [color: blue] {
+          node dr_aurora_reader "Aurora" [icon: database, sub: "DR Reader"]
+        }
+      }
+    }
+
+    node dr_s3 "S3 DR" [icon: storage, sub: "Replica"]
+    node dr_cw "CloudWatch" [icon: monitor, sub: "Osaka"]
+  }
+}
+
+step "Normal active traffic in Tokyo primary region" {
+  desc "Global customers connect through Shield, WAF, and CloudFront into the Tokyo Primary VPC while Aurora Global DB and S3 CRR continuously replicate to Osaka."
+  static users ..> route53 : "Health Check DNS" [color: gray]
+  animate users --> shield : "HTTPS" [desc: "Customer ingress traffic"]
+  animate shield --> waf [desc: "DDoS protection"]
+  animate waf --> cloudfront [desc: "L7 filtering"]
+  animate cloudfront --> pri_igw : "Active Origin" [desc: "Primary origin route"]
+  animate pri_igw --> pri_alb [desc: "Ingress to Primary ALB"]
+  animate pri_alb --> pri_ecs_a [desc: "Route to Tokyo AZ-a"]
+  animate pri_alb --> pri_ecs_c [parallel: true, desc: "Route to Tokyo AZ-c"]
+  animate pri_ecs_a <-> pri_aurora_writer : "R/W" [desc: "Transactional writes and reads"]
+  animate pri_ecs_c --> pri_aurora_reader : "Read" [parallel: true, desc: "Read offload"]
+  animate pri_ecs_a --> pri_s3 : "Store" [parallel: true, desc: "Store documents"]
+  static pri_aurora_writer ..> pri_aurora_reader [color: blue]
+  static pri_vpc ..> pri_cw : "Metrics" [color: gray]
+  static pri_aurora_writer ..> dr_aurora_sec : "Global DB Repl (<1s)" [color: blue]
+  static pri_s3 ..> dr_s3 : "S3 CRR" [color: blue]
+}
+
+step "Disaster recovery failover to Osaka warm standby" {
+  desc "When Tokyo becomes unavailable, CloudFront origin group and Route 53 fail traffic over to Osaka where the Aurora Global secondary cluster is promoted to writer."
+  state pri_vpc [color: red]
+  state dr_aurora_sec [badge: "PROMOTED", color: green]
+  animate cloudfront ..> dr_igw : "DR Failover" [color: orange, desc: "Origin failover to Osaka"]
+  animate dr_igw --> dr_alb [color: orange, desc: "Ingress to DR ALB"]
+  animate dr_alb --> dr_ecs_a [color: orange, desc: "Route to Osaka AZ-a"]
+  animate dr_alb --> dr_ecs_c [parallel: true, color: orange, desc: "Route to Osaka AZ-c"]
+  animate dr_ecs_a <-> dr_aurora_sec : "Promoted R/W" [color: orange, desc: "Read/write on promoted cluster"]
+  animate dr_ecs_c --> dr_aurora_reader [parallel: true, color: orange, desc: "Read on DR replica"]
+  animate dr_ecs_a --> dr_s3 [parallel: true, color: orange, desc: "Read/write DR bucket"]
+  static dr_aurora_sec ..> dr_aurora_reader [color: blue]
+  static dr_vpc ..> dr_cw : "DR Metrics" [color: gray]
+}

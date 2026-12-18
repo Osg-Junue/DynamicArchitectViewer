@@ -1,0 +1,254 @@
+title "Factory IoT telemetry on Azure"
+
+// Tsubame Precision (fictional): two plants, one IoT Edge gateway each, IoT Hub in Japan East.
+// IDs match spec.md; the connection id of each statement is in a comment after it.
+
+group plant_a "Plant A · Toyama (machining)" [icon: building, color: orange] {
+  node cnc_a "CNC machines" [icon: device, sub: "12 machining centers"]
+  node plc_a "Line PLCs" [icon: logic, sub: "Siemens S7-1500 · OPC UA"]
+  node edge_a "Edge gateway A" [icon: gateway, sub: "Azure IoT Edge 1.5"]
+}
+
+group plant_b like plant_a "Plant B · Kumamoto (assembly)" [icon: building, color: orange] {
+  node robot_b "Assembly robots" [icon: device, sub: "8 robot cells"]
+  node plc_b "Line PLCs" [icon: logic, sub: "Omron NX · OPC UA"]
+  node meter_b "Energy meters" [icon: device, sub: "Modbus TCP"]
+  node edge_b "Edge gateway B" [icon: gateway, sub: "Azure IoT Edge 1.5"]
+}
+
+group azure "Azure · Japan East" [icon: cloud, color: blue] {
+  group ingest "Ingestion & device management" {
+    node dps "Provisioning" [icon: auth, sub: "IoT Hub DPS · X.509"]
+    node acr "Module registry" [icon: registry, sub: "Container Registry"]
+    node iothub "IoT Hub" [icon: hub, sub: "S2 · 2 units"]
+    node evgrid "Device events" [icon: event, sub: "Event Grid system topic"]
+  }
+  group stream "Stream processing" {
+    node asa "Stream Analytics" [icon: stream, sub: "Anomaly detection"]
+    node alertq "Alert queue" [icon: queue, sub: "Service Bus queue"]
+    node alertfn "Alert dispatcher" [icon: function, sub: "Azure Functions"]
+  }
+  group hot "Hot path · live (30 days)" [color: red] {
+    node adx "Data Explorer" [icon: database, sub: "ADX · KQL"]
+    node grafana "Live dashboards" [icon: monitor, sub: "Azure Managed Grafana"]
+  }
+  group cold "Cold path · history (7 years)" [color: teal] {
+    node adls "Data Lake" [icon: storage, sub: "ADLS Gen2 · raw JSON"]
+    node synapse "History SQL" [icon: warehouse, sub: "Synapse serverless SQL"]
+  }
+  group monitor_zone "Monitoring" [border: dashed] {
+    node law "Log Analytics" [icon: audit, sub: "Workspace · 90 days"]
+    node monitor "Azure Monitor" [icon: alert, sub: "Metric & log alert rules"]
+  }
+}
+
+group m365 "Microsoft 365" [icon: account, color: purple] {
+  node teams "Teams" [icon: chat, sub: "Plant alert channels"]
+  node powerbi "Power BI" [icon: sheet, sub: "Energy & OEE reports"]
+}
+
+node operators "Line operators" [icon: users, sub: "Plant A & B shifts"]
+node engineers "Maintenance team" [icon: users, sub: "Reliability engineers"]
+node managers "Plant managers" [icon: users, sub: "Monthly review"]
+node platform "IoT platform team" [icon: users, sub: "Cloud ops · on call"]
+
+// Scenario 1: live machine telemetry to the dashboard (Plant A, hot path)
+step "Machine data leaves Plant A" {
+  desc "A spindle-load change on CNC 7 reaches the line PLC, and Edge gateway A forwards it to IoT Hub over AMQP."
+  animate cnc_a --> plc_a : "Spindle load 82 %" [desc: "The machine reports its spindle load to the PLC over PROFINET every cycle"] // c01
+  animate plc_a --> edge_a : "OPC UA data change" [desc: "OPC Publisher on the gateway subscribes to the tag, so only changed values are sent"] // c02
+  // c06
+  animate edge_a --> iothub : "D2C telemetry (AMQP)" [desc: "The gateway batches values and sends them as device-to-cloud messages; edgeHub stores them while the uplink is down"] {
+    code json "Message body" ```
+      {
+        "deviceId": "gw-toyama-01",
+        "line": "L2", "machine": "cnc-07",
+        "tag": "SpindleLoadPct", "value": 82.4,
+        "ts": "2026-11-20T09:14:03.120Z"
+      }
+    ```
+  }
+}
+
+step "Engineers watch the line live" {
+  desc "ADX ingests the message within seconds through its IoT Hub data connection, and Grafana reads it with KQL."
+  animate iothub --> adx : "Raw telemetry ingest" [desc: "ADX reads its own consumer group of IoT Hub and appends rows to the Telemetry table"] // c08
+  animate engineers --> grafana : "Open Line 2 dashboard" [desc: "A reliability engineer opens the live dashboard over HTTPS"] // c16
+  // c17
+  animate grafana <-> adx : "KQL query (last 15 min)" [desc: "Grafana asks ADX for one-minute averages and draws them; the 30-day hot cache answers in under a second"] {
+    code kql ```
+      Telemetry
+      | where machine == "cnc-07" and ts > ago(15m)
+      | summarize avg(value) by bin(ts, 1m), tag
+    ```
+  }
+}
+
+// Scenario 2: anomaly alert to the line operators (Plant B, stream path)
+step "Robot telemetry from Plant B" {
+  desc "The torque of robot cell 4 rises sharply; the values travel the same way as in Plant A."
+  animate robot_b --> plc_b : "Joint torque 3.4 Nm" [desc: "The robot controller sends joint torque to the PLC over EtherNet/IP"] // c03
+  animate plc_b --> edge_b : "OPC UA data change" [desc: "OPC Publisher on Edge gateway B picks up each change of the torque tag"] // c04
+  animate edge_b --> iothub : "D2C telemetry (AMQP)" [desc: "Gateway B sends the values as device-to-cloud messages to the same IoT Hub"] // c07
+}
+
+step "Stream Analytics spots a spike" {
+  desc "Stream Analytics scores each value in a sliding window; a spike is written to ADX and queued as an alert."
+  state asa [badge: "SPIKE 0.97", color: orange]
+  animate iothub --> asa : "Telemetry stream" [desc: "The job reads its own consumer group, so it never competes with ADX for messages"] // c09
+  animate asa --> adx : "Anomaly score" [desc: "Scores go to ADX so that dashboards can mark the spike on the trend"] // c11
+  // c12
+  animate asa --> alertq : "AnomalyDetected" [icon: alert, color: orange, parallel: true, desc: "Only scores above the 0.95 threshold become alert events"] {
+    code sql "ASA query" ```
+      SELECT machine, AnomalyDetection_SpikeAndDip(
+        CAST(value AS float), 95, 120, 'spikes')
+        OVER (PARTITION BY machine LIMIT DURATION(minute, 2))
+        AS score
+      INTO alerts FROM telemetry
+    ```
+  }
+}
+
+step "Operators get the alert" {
+  desc "The dispatcher turns the queued event into a Teams card in Plant B's channel, and the operators' phones ring."
+  state teams [badge: "1 ALERT", color: red]
+  animate alertq --> alertfn : "Queue trigger" [desc: "Service Bus delivers the event to the function and keeps it until the function completes"] // c13
+  // c14
+  animate alertfn --> teams : "Alert card (Graph API)" [icon: alert, color: red, desc: "The function posts an adaptive card to the channel of the plant and line"] {
+    code json "Card" ```
+      {
+        "title": "Torque spike · Kumamoto · cell-04",
+        "score": 0.97, "value": "3.4 Nm (normal 2.1)",
+        "since": "09:21:40", "action": "Check gripper"
+      }
+    ```
+  }
+  animate teams --> operators : "Push notification" [color: red, desc: "Operators on shift see the alert on their tablets and stop cell 4 for a check"] // c15
+}
+
+// Scenario 3: energy history report (Plant B, cold path)
+step "Energy readings to the Data Lake" {
+  desc "Gateway B polls the energy meters, and IoT Hub routes every raw message to the Data Lake as JSON files by hour."
+  animate edge_b <-> meter_b : "Read kWh registers" [desc: "A Modbus TCP poll every 5 seconds; the meters answer with cumulative kWh per line"] // c05
+  animate edge_b --> iothub : "D2C telemetry (AMQP)" [desc: "Energy readings travel with the other telemetry of Plant B"] // c07
+  // c10
+  animate iothub --> adls : "Route: raw archive" [icon: file, desc: "A message route writes every message, unchanged, for seven years of history"] {
+    code text "Blob path" ```
+      raw/kumamoto/2026/11/20/09/gw-kumamoto-01_00.json
+    ```
+  }
+}
+
+step "Monthly energy report" {
+  desc "Power BI refreshes the plant managers' report through Synapse serverless SQL, which reads the JSON files in place."
+  animate powerbi --> synapse : "Scheduled refresh (SQL)" [desc: "The nightly refresh imports one row per line and day"] // c19
+  // c20
+  animate synapse <-> adls : "Query JSON (OPENROWSET)" [desc: "Serverless SQL scans only the folders of the month, so the lake needs no copy"] {
+    code sql ```
+      SELECT line, CAST(ts AS date) AS day, MAX(kwh) - MIN(kwh)
+      FROM OPENROWSET(BULK 'raw/kumamoto/2026/11/*/*/*.json',
+        DATA_SOURCE = 'lake', FORMAT = 'CSV',
+        FIELDTERMINATOR = '0x0b') WITH (doc NVARCHAR(MAX)) r
+      CROSS APPLY OPENJSON(doc) WITH (line varchar(8),
+        ts datetime2, kwh float)
+      GROUP BY line, CAST(ts AS date)
+    ```
+  }
+  animate powerbi <-- synapse : "One row per line and day"
+  animate managers --> powerbi : "Open November report" [desc: "Plant managers review kWh per unit for each line once a month"] // c18
+}
+
+// Scenario 4: provision gateways and deploy edge modules (both plants)
+step "Define the edge rollout" {
+  desc "The platform team publishes a layered deployment that targets every gateway tagged with a plant."
+  // c24
+  animate platform --> iothub : "Layered deployment" [icon: file, desc: "The deployment names the module images and their settings; IoT Hub applies it to matching twins"] {
+    code bash ```
+      az iot edge deployment create -n iot-hub-jpe \
+        -d opc-publisher-2-9 --layered \
+        --content opc-publisher.json \
+        --target-condition \
+          "tags.plant IN ['toyama','kumamoto']" \
+        --priority 10
+    ```
+  }
+}
+
+step "Gateways register through DPS" {
+  desc "On first boot each gateway proves its identity with its X.509 certificate, and DPS creates it in IoT Hub."
+  animate edge_a --> dps : "Register (X.509)" [icon: key, desc: "DPS checks the certificate chain and answers with the assigned hub"] // c21
+  animate edge_b --> dps : "Register (X.509)" [icon: key, parallel: true, desc: "Gateway B registers the same way with its own certificate"] // c22
+  // c23
+  animate dps --> iothub : "Create device identity" [desc: "The enrollment group adds the plant tag, so the deployment of the last step targets the new devices"] {
+    code json "Initial twin" ```
+      { "deviceId": "gw-kumamoto-01",
+        "tags": { "plant": "kumamoto" },
+        "capabilities": { "iotEdge": true } }
+    ```
+  }
+  animate edge_a <-- dps : "Assigned hub"
+  animate edge_b <-- dps : "Assigned hub" [parallel: true]
+}
+
+step "Twins deliver the deployment" {
+  desc "Each gateway receives the deployment through its module twin, pulls the images and reports back."
+  animate iothub <.> edge_a : "Twin: desired / reported" [desc: "Desired properties list the modules; the gateway reports which ones run"] // c25
+  animate iothub <.> edge_b : "Twin: desired / reported" [parallel: true, desc: "Gateway B gets the same deployment through its own twin"] // c26
+  animate edge_a <-> acr : "Pull module images" [icon: file, desc: "The edge agent pulls OPC Publisher and the other modules from the private registry"] // c27
+  animate edge_b <-> acr : "Pull module images" [icon: file, parallel: true, desc: "Gateway B pulls the same image versions"] // c28
+}
+
+// Scenario 5: a gateway goes offline (Plant A)
+step "Gateway A drops off" {
+  desc "Plant A's uplink fails; IoT Hub notices that the gateway's connection is gone and raises an event."
+  state edge_a [badge: "OFFLINE", color: red]
+  // c29
+  animate iothub --> evgrid : "DeviceDisconnected" [icon: event, color: red, desc: "IoT Hub publishes a lifecycle event on its Event Grid system topic"] {
+    code json ```
+      { "eventType": "Microsoft.Devices.DeviceDisconnected",
+        "data": { "deviceId": "gw-toyama-01",
+                  "deviceConnectionStateEventInfo":
+                    { "sequenceNumber": "000...0412" } } }
+    ```
+  }
+  animate evgrid --> alertfn : "Gateway offline event" [color: red, desc: "An Event Grid subscription calls the alert dispatcher"] // c30
+}
+
+step "Operators learn telemetry stopped" {
+  desc "The dispatcher waits five minutes for a reconnect, then tells Plant A's operators that the line is no longer watched."
+  state edge_a [badge: "OFFLINE", color: red]
+  animate alertfn --> teams : "Alert card (Graph API)" [icon: alert, color: red, desc: "The card says which gateway is offline and since when"] // c14
+  animate teams --> operators : "Push notification" [color: red, desc: "Operators check the gateway's network cable and power on the line"] // c15
+}
+
+// Scenario 6: platform health alert (monitoring)
+step "Metrics and logs flow in" {
+  desc "Both gateways send their metrics to Log Analytics, and the cloud services send their diagnostic logs."
+  state edge_b [badge: "QUEUE 18k", color: orange]
+  // c32
+  animate edge_b ..> law : "Edge metrics" [desc: "Gateway B's edgeHub queue is growing because its uplink is slow"] {
+    code json ```
+      { "name": "edgehub_queue_length", "value": 18240,
+        "tags": { "device": "gw-kumamoto-01" } }
+    ```
+  }
+  animate edge_a ..> law : "Edge metrics" [parallel: true, desc: "Gateway A reports a normal queue of a few messages"] // c31
+  static ingest ..> law : "Diagnostic logs" // c33
+  static stream ..> law : "Diagnostic logs" // c34
+}
+
+step "An alert rule pages the platform team" {
+  desc "A log alert rule runs every five minutes, finds Plant B's queue above its limit and pages the on-call engineer."
+  state edge_b [badge: "QUEUE 18k", color: orange]
+  // c35
+  animate monitor <.> law : "Log alert query" [desc: "The rule fires when a gateway queue stays above 10 000 messages for 10 minutes"] {
+    code kql ```
+      InsightsMetrics
+      | where Name == "edgehub_queue_length"
+      | summarize q = avg(Val)
+          by Computer, bin(TimeGenerated, 5m)
+      | where q > 10000
+    ```
+  }
+  animate monitor --> platform : "Platform alert (email, SMS)" [icon: alert, color: orange, desc: "The action group pages the on-call engineer of the IoT platform team"] // c36
+}

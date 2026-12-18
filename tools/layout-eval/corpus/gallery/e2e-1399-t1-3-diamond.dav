@@ -1,0 +1,18 @@
+group g0 "Router" {
+  node r "Router"
+}
+group g1 "North" {
+  node n "North"
+}
+group g2 "South" {
+  node s "South"
+}
+group g3 "Aggregator" {
+  node a "Agg"
+}
+step "Fan" {
+  animate r --> n
+  animate r --> s
+  animate n --> a
+  animate s --> a
+}

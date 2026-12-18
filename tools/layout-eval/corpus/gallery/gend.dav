@@ -1,0 +1,12 @@
+group g1 "G1" {
+  node a "A"
+}
+group g2 "G2" {
+  node b "B"
+}
+node c "C"
+step "s" {
+  animate a --> b
+  static g2 ..> c : "logs"
+  static g1 <-> g2
+}

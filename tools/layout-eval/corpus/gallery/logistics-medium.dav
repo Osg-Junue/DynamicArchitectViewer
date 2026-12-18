@@ -1,0 +1,98 @@
+title "Multi-Warehouse Real-Time Fleet Dispatch & Tracking"
+
+node operator "Ops Portal" [icon: browser, sub: "Dispatcher"]
+node driver_app "Driver App" [icon: mobile, sub: "iOS / Android"]
+node carrier_api "Carrier API" [icon: external, sub: "3PL Partner"]
+
+group aws_cloud "AWS Cloud" [color: blue] {
+  node route53 "Route 53" [icon: dns, sub: "DNS Routing"]
+  node cloudfront "CloudFront" [icon: cdn, sub: "CDN + WAF"]
+  node cognito "Cognito" [icon: auth, sub: "Driver Auth"]
+  node iot_core "IoT Core" [icon: router, sub: "GPS MQTT"]
+  node kinesis "Kinesis Stream" [icon: stream, sub: "Telemetry"]
+  node lambda_eta "ETA Calculator" [icon: function, sub: "AWS Lambda"]
+  node eventbridge "EventBridge" [icon: event, sub: "Shipment Bus"]
+  node sqs_dispatch "Dispatch Queue" [icon: queue, sub: "Amazon SQS"]
+  node cloudwatch "CloudWatch" [icon: monitor, sub: "Observability"]
+  node s3_lake "Telemetry Lake" [icon: storage, sub: "Amazon S3"]
+
+  group vpc "Production VPC" [color: purple] {
+    node igw "Internet GW" [icon: router, sub: "IGW", mount: border]
+
+    group pub_subnet "Public Subnet" [color: green] {
+      node alb "App Load Balancer" [icon: lb, sub: "ALB"]
+      node nat_gw "NAT Gateway" [icon: nat, sub: "Outbound NAT"]
+    }
+
+    group app_subnet "Private App Subnet" [color: teal] {
+      node ecs_dispatch "Dispatch Service" [icon: container, sub: "ECS Fargate"]
+      node ecs_route "Route Optimizer" [icon: container, sub: "ECS Fargate"]
+    }
+
+    group data_subnet "Private Data Subnet" [color: teal] {
+      node aurora "Orders DB" [icon: database, sub: "Aurora PG"]
+      node redis "Location Cache" [icon: cache, sub: "ElastiCache"]
+    }
+  }
+}
+
+step "Create delivery dispatch batch" {
+  desc "An operator resolves the portal endpoint and submits a new delivery batch, which is persisted and queued."
+  static ecs_dispatch ..> cloudwatch : "App Metrics"
+  animate operator ..> route53 : "DNS Lookup" [desc: "The browser resolves the dispatch portal domain"]
+  animate operator --> cloudfront : "HTTPS Portal" [desc: "The dispatcher posts a new batch of warehouse shipments"]
+  animate cloudfront --> igw : "Origin HTTPS" [desc: "CloudFront forwards the authenticated API request to the VPC"]
+  animate igw --> alb : "Route Traffic" [desc: "The Internet Gateway delivers HTTPS traffic to the public ALB"]
+  animate alb --> ecs_dispatch : "Dispatch API" [desc: "The load balancer routes the request to a Fargate task"]
+  animate ecs_dispatch <-> aurora : "Read/Write Orders" [desc: "Shipment records are committed in Aurora PostgreSQL"] {
+    code sql "Insert Dispatch" ```
+      INSERT INTO dispatches (batch_id, warehouse, status)
+      VALUES ('dsp_902', 'WH-EAST', 'QUEUED');
+    ```
+  }
+  animate ecs_dispatch --> sqs_dispatch : "Enqueue Job" [desc: "An optimization job is enqueued for asynchronous routing"]
+}
+
+step "Optimize route and notify 3PL carrier" {
+  desc "The Route Optimizer consumes the queued batch, saves optimized stops, and posts manifests to the external carrier."
+  animate sqs_dispatch --> ecs_route : "Poll Jobs" [desc: "Fargate worker pulls batch dsp_902 from the SQS queue"]
+  animate ecs_route <-> aurora : "Save Routes" [desc: "Calculated stop sequences and ETAs are saved to Aurora"]
+  animate ecs_route --> nat_gw : "External Route" [desc: "Outbound carrier webhook exits through the private subnet NAT"]
+  animate nat_gw --> carrier_api : "Webhook POST" [icon: webhook, desc: "The 3PL partner receives the finalized pickup manifest"] {
+    code json "Manifest Webhook" ```
+      {
+        "batchId": "dsp_902",
+        "stops": 18,
+        "pickupWindow": "14:00-15:00"
+      }
+    ```
+  }
+}
+
+step "Stream live driver GPS telemetry" {
+  desc "Drivers sign in via Cognito and stream GPS coordinates to update live location cache and archive telemetry."
+  static lambda_eta ..> cloudwatch : "Fn Logs"
+  animate driver_app --> cognito : "OIDC Login" [icon: key, desc: "The driver app exchanges credentials for a short-lived token"]
+  animate driver_app --> iot_core : "GPS MQTT" [desc: "Vehicle telemetry is published every 5 seconds over MQTT"]
+  animate iot_core --> kinesis : "Stream GPS" [desc: "IoT Core forwards telemetry shards into Kinesis Data Streams"]
+  animate kinesis --> lambda_eta : "Batch Trigger" [desc: "Lambda processes micro-batches to recompute arrival times"]
+  animate lambda_eta --> redis : "Update ETA" [desc: "Live driver coordinates and ETAs are written to Redis"]
+  animate lambda_eta ..> s3_lake : "Archive Raw" [parallel: true, desc: "Raw GPS pings are archived to S3 for historical analytics"]
+  animate ecs_dispatch <-> redis : "Live Positions" [desc: "The dispatch portal reads live vehicle markers from cache"]
+}
+
+step "Auto re-route on traffic delay" {
+  desc "When ETA slips beyond SLA, an EventBridge delay event triggers automatic re-routing of remaining stops."
+  state ecs_route [badge: "RE-ROUTING", color: orange]
+  animate lambda_eta ..> eventbridge : "Delay Event" [color: orange, desc: "ETA slip over 25 minutes emits a DelayDetected event"] {
+    code json "Delay Event" ```
+      {
+        "detailType": "DelayDetected",
+        "batchId": "dsp_902",
+        "delayMinutes": 28
+      }
+    ```
+  }
+  animate eventbridge ..> sqs_dispatch : "Re-route Job" [color: orange, desc: "EventBridge rule enqueues a high-priority re-optimization job"]
+  animate sqs_dispatch --> ecs_route : "Poll Jobs" [color: orange]
+}

@@ -1,0 +1,68 @@
+title "Dual-Entry Wide Ribbon Fold"
+group onprem "On-Prem" {
+  node plant "Plant" [icon: device]
+  node erp "ERP" [icon: server]
+  node cgw "CGW" [icon: router]
+}
+group cloud "Cloud" {
+  group edge "Edge & IoT" {
+    node cdn "CDN" [icon: cdn]
+    node iot "IoT" [icon: hub]
+  }
+  group vpc "Production VPC" {
+    node igw "IGW" [icon: router]
+    node dx "DX" [icon: router]
+    node vpce "VPCE" [icon: nat]
+    node alb "ALB" [icon: lb]
+    group az_a "AZ A" {
+      group app_a "App A" {
+        node api_a "API A" [icon: container]
+      }
+      group db_a "Data A" {
+        node db_pri "DB Pri" [icon: database]
+        node cache_pri "Cache" [icon: cache]
+      }
+    }
+  }
+  group stream "Streaming & ML" {
+    node kin "Kinesis" [icon: stream]
+    node flink "Flink" [icon: logic]
+    node s3 "S3" [icon: storage]
+    node glue "Glue" [icon: warehouse]
+    node ml "ML" [icon: ai]
+  }
+  group ops "Workflows" {
+    node bus "Bus" [icon: event]
+    node wf "Workflow" [icon: logic]
+    node q "Queue" [icon: queue]
+    node sns "SNS" [icon: mail]
+  }
+}
+node tech "Tech" [icon: mobile]
+step "1. Stream" {
+  animate plant --> iot : "MQTT"
+  animate iot --> kin : "Rule"
+  animate kin --> flink : "Window"
+  animate kin --> s3 : "Archive"
+  animate s3 --> glue : "Prep"
+  animate glue --> ml : "Train"
+}
+step "2. Workflow to VPC" {
+  animate flink --> bus : "Alert"
+  animate bus --> wf : "Start"
+  animate wf --> q : "Enqueue"
+  animate wf --> sns : "Notify"
+  animate sns --> tech : "Push"
+  animate q --> vpce : "Poll"
+  animate vpce <-> api_a : "WO"
+  animate api_a --> dx : "Sync"
+  animate dx <-> cgw : "DX"
+  animate cgw <-> erp : "Order"
+}
+step "3. Direct Edge to VPC" {
+  animate cdn --> igw : "API"
+  animate igw --> alb : "TLS"
+  animate alb --> api_a : "Route"
+  animate api_a --> db_pri : "SQL"
+  animate api_a --> cache_pri : "Cache"
+}

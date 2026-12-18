@@ -1,0 +1,406 @@
+title "Northbridge Bank: hybrid retail banking platform"
+
+// Outside the bank
+group z_customers "Retail Customers" [icon: users, color: gray] {
+  node cust_web "Web Browser" [icon: browser, sub: "Retail customer"]
+  node cust_mobile "Mobile App" [icon: mobile, sub: "iOS / Android"]
+}
+
+group z_ob_eco "Open Banking Ecosystem" [color: gray] {
+  node fintech "Fintech App" [icon: external, sub: "Third-party provider (TPP)"]
+  node ob_directory "OB Directory" [icon: registry, sub: "TPP trust registry"]
+}
+
+group z_providers "Notification Providers" [color: gray] {
+  node push_svc "Push Gateway" [icon: external, sub: "APNs / FCM"]
+  node sms_gw "SMS Aggregator" [icon: chat, sub: "SMS API"]
+}
+
+// The bank's own data center
+group z_onprem "On-Premises Data Center" [icon: building, color: orange] {
+  node staff "Bank Staff" [icon: users, sub: "Back office, analysts"]
+  group z_dc_edge "DC Network Edge" [border: dashed] {
+    node dc_fw "DC Firewall" [icon: firewall, sub: "Palo Alto NGFW"]
+    node dx_router "DX Edge Router" [icon: router, sub: "BGP, 2 × 10 Gbps"]
+    node vpn_cgw "VPN Customer GW" [icon: gateway, sub: "IPsec (standby)"]
+  }
+  group z_core "Core Banking Zone" [border: dashed] {
+    node mq_core "IBM MQ" [icon: queue, sub: "Core queue manager"]
+    node mainframe "Core Banking" [icon: server, sub: "IBM z16 / CICS"]
+    node core_db "Core Ledger" [icon: database, sub: "Db2 for z/OS"]
+    node mft "MFT Server" [icon: file, sub: "Sterling File Gateway"]
+    node batch_sched "Batch Scheduler" [icon: schedule, sub: "Control-M"]
+  }
+  group z_dc_sec "DC Security Services" [border: dashed] {
+    node ad "Active Directory" [icon: auth, sub: "Staff identities"]
+    node hsm "Payment HSM" [icon: key, sub: "Thales payShield"]
+  }
+}
+
+// AWS multi-account organization
+group z_aws "AWS Organization (eu-west-2)" [icon: cloud] {
+  group z_net_acct "Network Hub Account" [icon: account, color: purple] {
+    node route53 "Route 53" [icon: dns, sub: "Public DNS, health checks"]
+    node waf "AWS WAF" [icon: firewall, sub: "Shield Advanced, bots"]
+    node cloudfront "CloudFront" [icon: cdn, sub: "CDN, TLS 1.3"]
+    node tgw "Transit Gateway" [icon: hub, sub: "Inter-VPC, hybrid routing"]
+    node dx_gw "Direct Connect GW" [icon: gateway, sub: "Private VIF to DC"]
+    node aws_vpn "Site-to-Site VPN" [icon: gateway, sub: "IPsec backup"]
+    group z_inspect_vpc "Inspection & Egress VPC" [icon: network, color: green] {
+      node nfw "Network Firewall" [icon: shield, sub: "Stateful IPS rules"]
+      node nat_gw "NAT Gateway" [icon: nat, sub: "Central internet egress"]
+    }
+    group z_ingress_vpc "Ingress VPC" [icon: network, color: green] {
+      node ingress_alb "Ingress ALB" [icon: lb, sub: "Internet-facing, multi-AZ"]
+    }
+  }
+  group z_ob_acct "Open Banking API Account" [icon: account, color: pink] {
+    node ob_apigw "OB API Gateway" [icon: api, sub: "API Gateway, mTLS"]
+    node ob_authz "Consent & AuthZ" [icon: auth, sub: "FAPI OAuth 2.0 server"]
+    node ob_svc "OB API Service" [icon: function, sub: "Lambda (AIS / PIS)"]
+    node consent_db "Consent Store" [icon: nosql, sub: "DynamoDB"]
+  }
+  group z_ib_acct "Internet Banking Account" [icon: account, color: blue] {
+    node fraud_model "Fraud Model" [icon: ai, sub: "SageMaker endpoint"]
+    node batch_orch "Batch Orchestrator" [icon: workflow, sub: "Step Functions, 23:00"]
+    node s3_xfer "Batch File Bucket" [icon: storage, sub: "S3, SSE-KMS"]
+    node secrets "Secrets Manager" [icon: vault, sub: "DB credential rotation"]
+    node kms "AWS KMS" [icon: key, sub: "External key store (XKS)"]
+    group z_ib_vpc "Internet Banking VPC (3 AZs)" [icon: network, color: green] {
+      group z_web_sn "Web Subnets" [border: dashed] {
+        node web_app "Web Frontend" [icon: container, sub: "Next.js on ECS Fargate"]
+      }
+      group z_api_sn "API Subnets" [border: dashed] {
+        node api_gw "API Gateway" [icon: api, sub: "Kong on EKS"]
+        node ciam "Customer IAM" [icon: auth, sub: "ForgeRock AM, FIDO2"]
+      }
+      group z_app_sn "App Subnets" [border: dashed] {
+        node accounts_svc "Accounts Service" [icon: container, sub: "Java on EKS"]
+        node payments_svc "Payments Service" [icon: payment, sub: "Java on EKS"]
+        node fraud_svc "Fraud Scoring" [icon: logic, sub: "Rules + ML, EKS"]
+        node notify_svc "Notification Service" [icon: mail, sub: "Node.js on EKS"]
+        node core_gw "Core Integration" [icon: gateway, sub: "IBM ACE, MQ client"]
+        node mft_gw "MFT Gateway" [icon: server, sub: "SFTP client on EC2"]
+      }
+      group z_data_sn "Data Subnets" [border: dashed] {
+        node aurora "Accounts DB" [icon: database, sub: "Aurora PostgreSQL"]
+        node redis "Session Cache" [icon: cache, sub: "ElastiCache Redis"]
+        node msk "Event Bus" [icon: stream, sub: "Amazon MSK (Kafka)"]
+      }
+    }
+  }
+  group z_data_acct "Data & Analytics Account" [icon: account, color: teal] {
+    node stream_ingest "Stream Ingest" [icon: pipeline, sub: "Amazon Data Firehose"]
+    node datalake "Data Lake" [icon: storage, sub: "S3 + Lake Formation"]
+    node glue "ETL Jobs" [icon: workflow, sub: "AWS Glue"]
+    node redshift "Data Warehouse" [icon: warehouse, sub: "Amazon Redshift"]
+    node sm_train "Model Training" [icon: ai, sub: "SageMaker Pipelines"]
+    node quicksight "BI Dashboards" [icon: monitor, sub: "Amazon QuickSight"]
+  }
+  group z_sec_acct "Security & Logging Account" [icon: account, color: red] {
+    node cloudtrail "Org CloudTrail" [icon: audit, sub: "All accounts"]
+    node log_archive "Log Archive" [icon: storage, sub: "S3 Object Lock (WORM)"]
+    node guardduty "GuardDuty" [icon: shield, sub: "Threat detection"]
+    node sechub "Security Hub" [icon: alert, sub: "Findings aggregation"]
+    node siem "SIEM" [icon: search, sub: "OpenSearch Security"]
+    node cw_obs "Central Monitoring" [icon: monitor, sub: "CloudWatch cross-account"]
+    node iam_idc "IAM Identity Center" [icon: auth, sub: "Staff SSO"]
+  }
+}
+
+// Scenario 1: web customer views balances
+
+step "Web: reach the edge" {
+  desc "The browser resolves the bank's name, then sends the request through WAF and CloudFront to the ingress load balancer in the network hub."
+  animate cust_web --> route53 : "DNS lookup www.northbridge.bank" [icon: dns, desc: "Route 53 answers with the CloudFront alias, chosen by health checks"]
+  animate cust_web --> waf : "GET /accounts (TLS 1.3)" [desc: "WAF checks bot signatures, IP reputation and rate limits before anything reaches AWS origins"]
+  animate waf --> cloudfront : "Allowed request" [desc: "Only requests that pass the web ACL go on to the CDN"]
+  animate cloudfront --> ingress_alb : "Origin request" [desc: "CloudFront adds a secret origin header so the ALB accepts traffic from the CDN only"]
+}
+
+step "Web: inspected and routed to the web tier" {
+  desc "The ingress ALB hands the request to the Transit Gateway, which sends it through the network firewall before it reaches the web tier."
+  animate ingress_alb --> tgw : "To workload VPCs" [desc: "The ingress VPC has no workloads of its own; every flow crosses the hub"]
+  animate tgw <-> nfw : "Inspect (IPS)" [icon: shield, desc: "Appliance-mode routing sends both directions through the same firewall endpoint"]
+  animate tgw --> web_app : "Web traffic" [desc: "The Transit Gateway route table forwards the clean request to the web subnets"]
+}
+
+step "Web: token check and balances" {
+  desc "The web tier calls the banking API; the API checks the customer's session, then the Accounts Service reads the balances."
+  animate web_app --> api_gw : "REST /v1 (SSR)" [desc: "Server-side rendering calls the API with the customer's access token"]
+  animate api_gw --> ciam : "Validate token" [icon: key, desc: "Customer IAM checks the token signature, expiry and scopes"]
+  animate ciam <-> redis : "Session lookup" [desc: "The session store confirms that the session was not revoked"]
+  animate api_gw <-- ciam : "Token is valid"
+  animate api_gw --> accounts_svc : "GET /accounts" [desc: "The gateway routes the call once the token is valid"]
+  animate accounts_svc <-> aurora : "Read balances" [desc: "Balances come from the cloud copy that the core refreshes"] {
+    code sql "Balances" ```
+      SELECT account_id, available, booked
+      FROM balances
+      WHERE customer_id = 'cus_5521';
+    ```
+  }
+}
+
+// Scenario 2: mobile payment booked on the core
+
+step "Mobile: payment enters through the edge" {
+  desc "The app sends a payment; like the web flow, it is filtered at the edge, inspected in the hub and sent to the API tier."
+  static cust_mobile --> route53 : "DNS lookup"
+  animate cust_mobile --> waf : "POST /payments" [icon: payment, desc: "The app signs the request with a device-bound key and an idempotency key"] {
+    code http "Request" ```
+      POST /v1/payments
+      Idempotency-Key: 4c1e-77d0
+
+      { "from": "acc_1001", "to": "GB29NWBK60161331926819",
+        "amount": "250.00", "currency": "GBP" }
+    ```
+  }
+  animate waf --> cloudfront : "Allowed request" [desc: "Rate limits for payment calls are stricter than for reads"]
+  animate cloudfront --> ingress_alb : "Origin request" [desc: "Payments are never cached; CloudFront passes them straight to the origin"]
+  animate ingress_alb --> tgw : "To workload VPCs" [desc: "The request crosses the hub towards the banking VPC"]
+  animate tgw <-> nfw : "Inspect (IPS)" [icon: shield, desc: "The firewall inspects the payment request before it reaches the API"]
+  animate tgw --> api_gw : "API traffic" [desc: "Mobile traffic goes straight to the API subnets"]
+}
+
+step "Mobile: authorize and score" {
+  desc "The API validates the customer, then the Payments Service asks Fraud Scoring for a risk score before anything is booked."
+  animate api_gw <-> ciam : "Validate token" [icon: key, desc: "A payment needs the payments:write scope and a recent FIDO2 sign-in"]
+  animate api_gw --> payments_svc : "POST /payments" [icon: payment, desc: "The gateway passes the payment to the Payments Service"]
+  animate payments_svc --> fraud_svc : "Score payment" [desc: "Every payment is scored before it is accepted"]
+  animate fraud_svc <-> fraud_model : "Invoke endpoint" [icon: ai, desc: "The model scores device, payee and amount in under 30 ms"] {
+    code json "Score" ```
+      { "paymentId": "pay_7731", "score": 0.07,
+        "decision": "ALLOW" }
+    ```
+  }
+  animate fraud_svc <-> redis : "Velocity counters" [desc: "Counters of recent payments per customer and payee feed the rules"]
+}
+
+step "Mobile: save the payment" {
+  desc "The accepted payment is saved before it is booked, so a retry with the same key cannot pay twice."
+  state fraud_svc [badge: "ALLOW 0.07", color: green]
+  animate payments_svc --> aurora : "Save payment" [desc: "The payment is stored as PENDING with its idempotency key"] {
+    code sql ```
+      INSERT INTO payments (id, account_id, amount, status)
+      VALUES ('pay_7731', 'acc_1001', 250.00, 'PENDING');
+    ```
+  }
+  static z_app_sn ..> secrets : "Fetch credentials"
+  static z_data_sn ..> kms : "Encrypt at rest"
+  static kms ..> hsm : "XKS key ops"
+}
+
+step "Mobile: across the hub to the data center" {
+  desc "Core Integration puts the payment on the core's queue; the message is inspected, then leaves AWS over Direct Connect. The VPN stays on standby."
+  state aurora [badge: "PENDING"]
+  static tgw ..> aws_vpn : "Backup route"
+  static aws_vpn ..> vpn_cgw : "IPsec (standby)"
+  static vpn_cgw ..> dc_fw : "Backup path"
+  animate payments_svc --> core_gw : "Book payment" [desc: "The Payments Service hands the booking to the integration layer"]
+  animate core_gw --> tgw : "MQ channel (TLS)" [desc: "The MQ client channel to the core starts in the app subnets"]
+  animate tgw <-> nfw : "Inspect (IPS)" [icon: shield, desc: "Hybrid traffic is inspected like internet traffic"]
+  animate tgw --> dx_gw : "On-prem route" [desc: "The route to the data center prefers Direct Connect over the VPN"]
+  animate dx_gw --> dx_router : "Direct Connect" [desc: "Two 10 Gbps links carry the private VIF to the bank's edge router"]
+  animate dx_router --> dc_fw : "Private VIF (BGP)" [desc: "The edge router hands traffic from AWS to the data center firewall"]
+}
+
+step "Mobile: the core posts the payment" {
+  desc "The message reaches the mainframe, which verifies the cryptogram in the HSM and posts the payment to the ledger."
+  animate dc_fw --> mq_core : "MQ 1414" [icon: file, desc: "Only the MQ listener port is open from AWS"] {
+    code xml "MQ message" ```
+      <PostPayment id="pay_7731">
+        <Debit acct="acc_1001" amt="250.00" ccy="GBP"/>
+        <Credit iban="GB29NWBK60161331926819"/>
+      </PostPayment>
+    ```
+  }
+  animate mq_core --> mainframe : "Trigger CICS txn" [desc: "An MQ trigger starts the posting transaction"]
+  animate mainframe <-> hsm : "PIN / MAC verify" [icon: key, desc: "The HSM checks the message MAC with keys that never leave it"]
+  animate mainframe --> core_db : "Post to ledger" [desc: "The ledger is the system of record; the payment is now booked"]
+}
+
+step "Mobile: confirm with a push" {
+  desc "The booking is published as an event; the Notification Service sends a push through the hub's inspected egress."
+  state core_db [badge: "BOOKED", color: green]
+  animate payments_svc ..> msk : "PaymentBooked" [desc: "Other services react to the event on their own"] {
+    code json "Event" ```
+      { "type": "PaymentBooked", "paymentId": "pay_7731",
+        "accountId": "acc_1001", "amount": "250.00" }
+    ```
+  }
+  animate msk ..> notify_svc : "Consume events" [desc: "The Notification Service subscribes to payment events"]
+  animate notify_svc --> tgw : "Outbound HTTPS" [desc: "Workload VPCs have no internet gateway; egress goes through the hub"]
+  animate tgw <-> nfw : "Inspect (IPS)" [icon: shield, desc: "The firewall allows only listed provider domains"]
+  animate nfw --> nat_gw : "Allowed egress" [desc: "The central NAT gateway gives one set of public IPs to allow-list"]
+  animate nat_gw --> push_svc : "Push notification" [icon: mobile, desc: "The customer sees: £250.00 sent"]
+}
+
+// Scenario 3: suspicious payment held, SMS alert
+
+step "Fraud: a high score holds the payment" {
+  desc "A second payment to a new payee scores high, so the Payments Service holds it instead of booking it."
+  animate api_gw --> payments_svc : "POST /payments" [icon: payment, desc: "A £4,800 payment to a payee added ten minutes ago"]
+  animate payments_svc --> fraud_svc : "Score payment" [desc: "The same check runs on every payment"]
+  animate fraud_svc <-> fraud_model : "Invoke endpoint" [icon: ai, color: red, desc: "New payee, large amount and an unusual device give a high score"] {
+    code json "Score" ```
+      { "paymentId": "pay_7740", "score": 0.91,
+        "decision": "HOLD" }
+    ```
+  }
+  animate fraud_svc <-> redis : "Velocity counters" [color: red, desc: "Three payees were added today, which raises the score"]
+}
+
+step "Fraud: an SMS asks the customer" {
+  desc "Fraud Scoring publishes an alert; the Notification Service sends an SMS through the inspected egress, and the payment waits for the answer."
+  state payments_svc [badge: "HELD", color: red]
+  state fraud_svc [badge: "HOLD 0.91", color: red]
+  animate fraud_svc ..> msk : "FraudSuspected" [color: red, desc: "The alert carries the payment and the reason codes"] {
+    code json "Event" ```
+      { "type": "FraudSuspected", "paymentId": "pay_7740",
+        "reasons": ["NEW_PAYEE", "AMOUNT", "DEVICE"] }
+    ```
+  }
+  animate msk ..> notify_svc : "Consume events" [desc: "Fraud alerts go to SMS, which works without the app"]
+  animate notify_svc --> tgw : "Outbound HTTPS" [desc: "The SMS request leaves through the hub like any egress"]
+  animate tgw <-> nfw : "Inspect (IPS)" [icon: shield, desc: "Only the SMS provider's domain is allowed"]
+  animate nfw --> nat_gw : "Allowed egress" [desc: "Egress leaves through the central NAT gateway"]
+  animate nat_gw --> sms_gw : "SMS alert" [icon: chat, color: red, desc: "Did you send £4,800 to J Smith? Reply YES or NO"]
+}
+
+// Scenario 4: fintech reads account data (Open Banking AIS)
+
+step "OB: validate the TPP and get consent" {
+  desc "A fintech asks for access to a customer's accounts; the bank checks the fintech against the directory and the customer consents at the bank's own login."
+  animate fintech --> ob_apigw : "POST /account-access-consents" [desc: "The fintech calls with its mTLS certificate and a client-credentials token"]
+  animate ob_apigw <-> ob_authz : "Introspect token" [icon: key, desc: "The authorization server checks the token and the certificate binding"]
+  animate ob_authz <-> ob_directory : "Validate TPP" [desc: "The directory confirms that the fintech is registered for AIS"]
+  animate ob_authz <-> ciam : "Customer login" [icon: user, desc: "The customer signs in with the bank, not with the fintech, and approves"]
+  animate ob_authz --> consent_db : "Store consent" [desc: "The consent records the accounts, the permissions and the expiry"] {
+    code json "Consent" ```
+      { "consentId": "con_3307", "status": "Authorised",
+        "permissions": ["ReadBalances"],
+        "accounts": ["acc_1001"], "expires": "2027-02-19" }
+    ```
+  }
+}
+
+step "OB: check the consent" {
+  desc "With the consent in place, the fintech asks for balances; the OB API Service checks the consent before calling the bank."
+  state consent_db [badge: "con_3307"]
+  animate fintech --> ob_apigw : "GET /accounts/acc_1001/balances" [desc: "The fintech now uses the customer's access token"]
+  animate ob_apigw --> ob_svc : "AIS / PIS" [desc: "The gateway invokes the account-information function"]
+  animate ob_svc <-> consent_db : "Check consent" [desc: "The consent must be Authorised, unexpired and cover this account"]
+}
+
+step "OB: private call to the banking API" {
+  desc "The OB API Service reaches the internal banking API only through the Transit Gateway; the open-banking account has no other way in."
+  animate ob_svc --> tgw : "Private API call" [desc: "The Lambda function runs in a VPC attached to the hub"]
+  animate tgw <-> nfw : "Inspect (IPS)" [icon: shield, desc: "Traffic between accounts is inspected as well"]
+  animate tgw --> api_gw : "API traffic" [desc: "The call arrives at the same API gateway that the bank's own apps use"]
+  animate api_gw --> accounts_svc : "GET /accounts" [desc: "The gateway passes the consent scope to the service"]
+  animate accounts_svc <-> aurora : "Read balances" [desc: "Only the consented account is read"]
+}
+
+// Scenario 5: nightly batch exchange with the core
+
+step "Batch: extract the day's payments" {
+  desc "At 23:00 the orchestrator extracts the day's payments to a file and asks the MFT gateway to send it."
+  animate batch_orch <-> aurora : "Extract / load" [desc: "The extract covers all payments booked today"] {
+    code sql ```
+      SELECT id, account_id, amount, booked_at
+      FROM payments
+      WHERE booked_at::date = '2026-11-20';
+    ```
+  }
+  animate batch_orch --> s3_xfer : "Write extract" [icon: file, desc: "PAY_20261120.csv is written with SSE-KMS"]
+  animate batch_orch --> mft_gw : "Run transfer" [desc: "The orchestrator starts the transfer job and waits for it"]
+  animate mft_gw <-> s3_xfer : "Get / put files" [icon: file, desc: "The gateway reads the file it will send"]
+}
+
+step "Batch: send the file to the core" {
+  desc "The file goes to the data center's MFT server over SFTP, through the same inspected Direct Connect path as the online traffic."
+  animate mft_gw --> tgw : "SFTP to DC" [icon: file, desc: "PAY_20261120.csv leaves the banking VPC"]
+  animate tgw <-> nfw : "Inspect (IPS)" [icon: shield, desc: "Only SFTP to the MFT server is allowed"]
+  animate tgw --> dx_gw : "On-prem route" [desc: "Direct Connect carries the file"]
+  animate dx_gw --> dx_router : "Direct Connect" [desc: "The private VIF reaches the bank's edge"]
+  animate dx_router --> dc_fw : "Private VIF (BGP)" [desc: "The edge router passes the file traffic to the firewall"]
+  animate dc_fw --> mft : "SFTP 22" [icon: file, desc: "The MFT server receives and checks the file"]
+}
+
+step "Batch: end-of-day run on the mainframe" {
+  desc "The arriving file starts the end-of-day batch; the mainframe posts it and writes the closing balances to a file."
+  animate mft ..> batch_sched : "File arrived" [desc: "Control-M watches for the file and starts the job stream"]
+  animate batch_sched --> mainframe : "Run EOD jobs" [desc: "The EOD jobs reconcile the day's cloud payments"]
+  animate mainframe --> core_db : "Post to ledger" [desc: "Anything not yet booked online is posted now"]
+  animate mainframe ..> mft : "EOD balances file" [icon: file, desc: "BAL_20261120.csv holds every account's closing balance"]
+}
+
+step "Batch: balances come back" {
+  desc "The MFT gateway fetches the balances file over the same path, stores it, and the orchestrator loads it."
+  animate mft_gw --> tgw : "SFTP to DC" [desc: "The gateway connects again, this time to fetch"]
+  animate tgw <-> nfw : "Inspect (IPS)"
+  animate tgw --> dx_gw : "On-prem route" [desc: "The request takes the Direct Connect route"]
+  animate dx_gw --> dx_router : "Direct Connect" [desc: "Over the private VIF"]
+  animate dx_router --> dc_fw : "Private VIF (BGP)" [desc: "Into the data center"]
+  animate dc_fw <-> mft : "SFTP 22" [icon: file, desc: "BAL_20261120.csv comes back along the same session"]
+}
+
+step "Batch: load the balances" {
+  desc "The file is stored, the balances are loaded into the Accounts DB, and the file is copied to the data lake."
+  animate mft_gw --> s3_xfer : "Get / put files" [icon: file, desc: "The balances file lands in the batch bucket"]
+  animate batch_orch <-> aurora : "Extract / load" [desc: "Tomorrow's balance reads start from the core's closing figures"] {
+    code sql ```
+      COPY balances FROM 's3://nb-batch/BAL_20261120.csv'
+      WITH (FORMAT csv, HEADER true);
+    ```
+  }
+  animate s3_xfer ..> datalake : "Cross-account copy" [icon: file, desc: "S3 replication copies both files to the data lake"]
+}
+
+// Scenario 6: analytics and fraud-model retraining
+
+step "Analytics: events and tables reach the warehouse" {
+  desc "Events stream into the lake, Glue curates them into marts, and zero-ETL keeps the Accounts DB tables in Redshift."
+  animate msk ..> stream_ingest : "Event stream" [desc: "Payment and fraud events leave the banking account"]
+  animate stream_ingest ..> datalake : "Raw zone" [desc: "Firehose writes Parquet files every five minutes"]
+  animate datalake ..> glue : "Raw → curated" [desc: "Nightly Glue jobs clean and join the events"]
+  animate glue ..> redshift : "Load marts" [desc: "Curated marts land in the warehouse"]
+  animate aurora ..> redshift : "Zero-ETL" [desc: "Account and payment tables replicate without a pipeline"]
+}
+
+step "Analytics: retrain the fraud model" {
+  desc "A weekly pipeline trains a new fraud model on labelled payments and deploys it to the endpoint that Fraud Scoring calls."
+  animate datalake ..> sm_train : "Training data" [desc: "Payments labelled by confirmed fraud cases"]
+  animate sm_train ..> fraud_model : "Deploy model" [icon: ai, desc: "The approved model version replaces the endpoint's model"] {
+    code json "Model package" ```
+      { "model": "fraud-gbm", "version": 42,
+        "auc": 0.962, "approval": "Approved" }
+    ```
+  }
+}
+
+step "Analytics: staff read the dashboards" {
+  desc "Staff sign in with their AD identity through IAM Identity Center and read QuickSight dashboards built on Redshift."
+  animate staff --> iam_idc : "SSO sign-in" [icon: user, desc: "Staff sign in from the bank's network"]
+  animate iam_idc <-> ad : "AD Connector" [icon: auth, desc: "Identity Center checks the password and groups in Active Directory"]
+  animate staff --> quicksight : "Dashboards" [desc: "The fraud team opens the daily fraud dashboard"]
+  animate quicksight <-> redshift : "SQL queries" [desc: "Row-level security limits each team to its own data"]
+}
+
+// Background: logging and security, always on
+
+step "Background: logs and findings" {
+  desc "Every account sends its API activity to the organization trail; logs are kept in a WORM archive and analysed for threats."
+  static z_net_acct ..> cloudtrail : "API activity"
+  static z_ib_acct ..> cloudtrail : "API activity"
+  static z_ob_acct ..> cloudtrail : "API activity"
+  static z_data_acct ..> cloudtrail : "API activity"
+  static z_ib_acct ..> cw_obs : "Metrics & logs"
+  static nfw ..> log_archive : "IPS alerts"
+  static cloudtrail ..> log_archive : "Deliver logs"
+  static cloudtrail ..> guardduty : "Analyze events"
+  static guardduty ..> sechub : "Findings"
+  static sechub ..> siem : "Findings"
+  static log_archive ..> siem : "Ingest logs"
+  state log_archive [badge: "WORM"]
+}

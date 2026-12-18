@@ -1,0 +1,46 @@
+title "VOD Transcode & CDN Delivery"
+
+node creator "Content Creator" [icon: user, sub: "Upload Console"]
+node viewer "Viewer Player" [icon: mobile, sub: "HLS Client"]
+
+group aws_cloud "AWS Cloud" [color: orange] {
+  node raw_s3 "Raw Video S3" [icon: storage, sub: "Amazon S3"]
+  node job_lambda "Job Launcher" [icon: function, sub: "AWS Lambda"]
+  node mediaconvert "MediaConvert" [icon: logic, sub: "Elemental MediaConvert"]
+  node catalog_db "Video Catalog" [icon: database, sub: "Amazon DynamoDB"]
+  node hls_s3 "HLS Output S3" [icon: storage, sub: "Amazon S3"]
+  node cloudfront "CloudFront CDN" [icon: cdn, sub: "Amazon CloudFront"]
+}
+
+step "Upload raw video and trigger transcoding" {
+  desc "A creator uploads an MP4 file to S3, triggering Lambda to register metadata and submit a MediaConvert job."
+  animate creator --> raw_s3 : "Upload MP4" [icon: file, desc: "Uploads a 4K master video via presigned URL"]
+  animate raw_s3 --> job_lambda : "S3 Event" [icon: event, desc: "ObjectCreated notification invokes the launcher"]
+  animate job_lambda --> catalog_db : "Update Status" [desc: "Records the new video entry as PROCESSING"] {
+    code json "Catalog Item" ```
+      { "videoId": "vid_901", "status": "PROCESSING" }
+    ```
+  }
+  animate job_lambda --> mediaconvert : "CreateJob" [parallel: true, desc: "Submits an ABR HLS transcode profile"]
+}
+
+step "Transcode to HLS segments and mark ready" {
+  desc "MediaConvert reads the source file, writes adaptive HLS segments, and signals completion to update the catalog."
+  state mediaconvert [badge: "TRANSCODING", color: orange]
+  static raw_s3 ..> mediaconvert : "Read Source"
+  animate mediaconvert --> hls_s3 : "Write HLS" [icon: file, desc: "Outputs 1080p/720p segments and master.m3u8"]
+  animate mediaconvert ..> job_lambda : "Job Complete" [icon: event, color: green, desc: "Completion event notifies the launcher"]
+  animate job_lambda --> catalog_db : "Update Status" [color: green, desc: "Marks vid_901 as READY for playback"]
+}
+
+step "Deliver HLS stream to viewer" {
+  desc "The viewer requests the HLS playlist through CloudFront, which fetches segments from the output bucket."
+  state catalog_db [badge: "READY", color: green]
+  animate viewer --> cloudfront : "GET m3u8" [desc: "Requests the adaptive streaming manifest"] {
+    code http "Playback Request" ```
+      GET /vod/vid_901/master.m3u8 HTTP/2
+      Host: cdn.example.tv
+    ```
+  }
+  animate cloudfront --> hls_s3 : "Origin Fetch" [desc: "Fetches uncached HLS segments via OAC"]
+}

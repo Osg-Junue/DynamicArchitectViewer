@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, rectOverlaps, stationRect } from '../../layout';
+import { edgeLabelArea, nodeBody } from '../areas';
 import { calloutRect, computePacketCalloutBox } from '../callout';
 import { wholeDiagramFrame } from '../framing';
 import { type Point, type Route, segmentIntersectsRect } from '../geometry';
-import { edgeLabelArea, nodeBody } from '../rails';
 import { resolveView } from '../resolve';
 import { type RouteEdge, type RouteGroup, type RouteNode, routeEdges } from '../route';
 import { textCuts } from '../textCuts';

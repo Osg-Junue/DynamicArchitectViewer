@@ -1,0 +1,48 @@
+title "AWS Cloud Phase 3 Showcase"
+
+node users "Shoppers" [icon: users, sub: "Web / Mobile"]
+node r53 "Route 53" [icon: dns, sub: "DNS"]
+node shield "AWS Shield" [icon: shield, sub: "DDoS"]
+
+group vpc "Production VPC (10.0.0.0/16)" [color: blue] {
+  node igw "Internet Gateway" [icon: router, mount: border]
+  node alb "Application Load Balancer" [icon: lb, sub: "HTTPS :443"]
+
+  group az_a "Availability Zone A" [color: teal, border: dashed] {
+    node nat_a "NAT Gateway A" [icon: nat]
+    node app_a "Order Service" [icon: container, sub: "ECS Fargate"]
+  }
+
+  group az_c "Availability Zone C" [color: teal, border: dashed] {
+    node dw "Amazon Redshift" [icon: warehouse, sub: "OLAP"]
+  }
+
+  node vpce "VPC Endpoint" [icon: router, mount: border, sub: "PrivateLink"]
+}
+
+group managed "Managed & Governance" [color: gray] {
+  node ecr "Amazon ECR" [icon: registry, sub: "Images"]
+  node secrets "Secrets Manager" [icon: vault, sub: "DB Creds"]
+  node cw "CloudWatch" [icon: monitor, sub: "Logs"]
+  node trail "CloudTrail" [icon: audit, sub: "Audit"]
+  node bus "EventBridge" [icon: event, sub: "Order Bus"]
+  node stream "Kinesis Stream" [icon: stream, sub: "Events"]
+}
+
+step "End-to-end cloud flow" {
+  animate users --> shield : "HTTPS"
+  static users ..> r53 : "DNS"
+  animate shield --> igw : "Origin"
+  animate igw --> alb : "Forward"
+  animate alb --> app_a : "Route"
+  animate app_a --> bus : "OrderCreated"
+  animate bus --> stream : "Stream"
+  animate stream --> dw : "Load"
+  static app_a ..> nat_a : "Egress"
+  static nat_a ..> igw : "Internet"
+  static app_a ..> vpce : "PrivateLink"
+  static vpce ..> ecr : "Pull"
+  static vpce ..> secrets : "Secret"
+  static vpc ..> cw : "VPC Flow Logs"
+  static vpc ..> trail : "Audit"
+}

@@ -1,0 +1,99 @@
+title "Multi-AZ HIPAA Cloud EHR Platform"
+
+group hospital "Hospital Network" [color: orange] {
+  node ehr_client "Doctor Terminal" [icon: desktop, sub: "EHR Workstation"]
+  node vpn_cgw "Site VPN Router" [icon: router, sub: "IPsec CGW"]
+}
+
+group aws_cloud "AWS Cloud" [color: blue] {
+  group sec_audit "Security & Audit" [border: dashed, color: gray] {
+    node cognito "Cognito IdP" [icon: auth, sub: "SAML / MFA"]
+    node waf "AWS WAF" [icon: firewall, sub: "HIPAA Rules"]
+    node secrets "Secrets Mgr" [icon: vault, sub: "DB Creds"]
+    node kms "AWS KMS" [icon: key, sub: "CMK Keys"]
+    node cloudtrail "CloudTrail" [icon: audit, sub: "Audit Log"]
+  }
+
+  group vpc "EHR VPC" [color: purple] {
+    node igw "Internet GW" [icon: router, sub: "IGW", mount: border]
+    node vgw "VPN Gateway" [icon: router, sub: "Site VPN", mount: border]
+    node vpce "VPC Endpoint" [icon: shield, sub: "PrivateLink"]
+
+    group az_a "Availability Zone A" [border: dashed] {
+      group pub_a "Public Subnet A" [color: green] {
+        node alb "EHR ALB" [icon: lb, sub: "TLS 1.3 ALB"]
+      }
+
+      group app_a "App Subnet A" [color: teal] {
+        node ecs_ehr_a "EHR App A" [icon: container, sub: "ECS Fargate"]
+        node ecs_ord_a "Order Entry A" [icon: container, sub: "ECS Fargate"]
+      }
+
+      group db_a "DB Subnet A" [color: teal] {
+        node rds_pri "Aurora Primary" [icon: database, sub: "Writer AZ-A"]
+      }
+    }
+
+    group az_b "Availability Zone B" [border: dashed] {
+      group app_b "App Subnet B" [color: teal] {
+        node ecs_ehr_b "EHR App B" [icon: container, sub: "ECS Fargate"]
+        node ecs_ord_b "Order Entry B" [icon: container, sub: "ECS Fargate"]
+      }
+
+      group db_b "DB Subnet B" [color: teal] {
+        node rds_sby "Aurora Standby" [icon: database, sub: "Failover AZ-B"]
+      }
+    }
+  }
+
+  group storage_tier "Backup & Storage" [border: dashed, color: teal] {
+    node s3_docs "EHR Documents" [icon: storage, sub: "Encrypted S3"]
+    node backup "Backup Vault" [icon: vault, sub: "Immutable Vault"]
+  }
+}
+
+step "Authenticate and update inpatient EHR chart" {
+  desc "A clinician authenticates with MFA, enters through WAF and ALB, updates the patient chart, and commits a prescription order."
+  static ecs_ehr_a ..> secrets : "Fetch DB Cred"
+  static rds_pri ..> kms : "TDE Encrypt"
+  static rds_pri ..> rds_sby : "Sync Replicate"
+  static waf ..> cloudtrail : "Access Audit"
+  animate ehr_client --> cognito : "MFA Auth" [icon: key, desc: "Clinician completes SAML and hardware MFA authentication"]
+  animate ehr_client --> waf : "HTTPS Session" [desc: "Authenticated EHR session is inspected by HIPAA WAF rules"]
+  animate waf --> igw : "Filtered TLS" [desc: "Allowed TLS 1.3 traffic enters the EHR VPC"]
+  animate igw --> alb : "Public Ingress" [desc: "Internet Gateway routes web traffic to the ALB"]
+  animate alb --> ecs_ehr_a : "Active Chart" [desc: "ALB balances the chart request to EHR App in AZ-A"]
+  animate ecs_ehr_a <-> rds_pri : "Chart CRUD" [desc: "Updated clinical notes commit to Aurora Primary"]
+  animate ecs_ehr_a --> ecs_ord_a : "Rx Order" [desc: "EHR App dispatches a medication order to Order Entry"] {
+    code json "Medication Order" ```
+      {
+        "orderId": "rx_7721",
+        "drug": "Amoxicillin 500mg",
+        "dosage": "TID x 7d"
+      }
+    ```
+  }
+  animate ecs_ord_a <-> rds_pri : "Commit Order" [desc: "Order Entry persists the signed prescription transaction"]
+}
+
+step "Upload scanned consent via Site VPN and PrivateLink" {
+  desc "Hospital intranet traffic arrives over the IPsec VPN tunnel and uploads clinical documents privately to S3 without internet egress."
+  static rds_pri ..> backup : "Daily Snapshot"
+  static s3_docs ..> backup : "Vault Backup"
+  animate ehr_client --> vpn_cgw : "Clinical LAN" [desc: "Workstation sends scanned chart PDF to the site VPN router"]
+  animate vpn_cgw --> vgw : "IPsec Tunnel" [icon: shield, desc: "Encrypted site-to-site IPsec connects hospital to AWS VPC"]
+  animate vgw --> alb : "Private Ingress" [desc: "VPN Gateway delivers intranet traffic to the EHR ALB"]
+  animate alb --> ecs_ehr_a : "Active Chart" [desc: "ALB routes the upload to EHR App A"]
+  animate ecs_ehr_a --> vpce : "Upload Scan" [icon: file, desc: "Document stream targets the S3 Gateway/Interface endpoint"]
+  animate vpce --> s3_docs : "PrivateLink S3" [desc: "Encrypted document lands in S3 entirely over AWS backbone"]
+}
+
+step "Multi-AZ failover to Availability Zone B" {
+  desc "When AZ-A experiences an outage, ALB shifts clinical sessions to AZ-B tasks and Aurora promotes the standby database."
+  state rds_pri [badge: "OUTAGE", color: red]
+  state rds_sby [badge: "PROMOTED", color: green]
+  animate alb --> ecs_ehr_b : "Active Chart B" [color: orange, desc: "ALB routes active clinical traffic exclusively to AZ-B"]
+  animate ecs_ehr_b --> ecs_ord_b : "Rx Order B" [color: orange, desc: "AZ-B EHR App forwards prescriptions to Order Entry B"]
+  animate ecs_ehr_b ..> rds_sby : "Failover Conn" [color: green, desc: "EHR App B reconnects to the newly promoted Aurora writer"]
+  animate ecs_ord_b ..> rds_sby : "Failover Order" [parallel: true, color: green, desc: "Order Entry B resumes commits against the AZ-B database"]
+}
