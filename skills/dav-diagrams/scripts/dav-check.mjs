@@ -10433,7 +10433,8 @@ function ju(e, t, n, r, i = [], a = []) {
 }
 // src/scene/route.ts
 function Mu(e, t) {
-	return t ? e.bundleTo ?? "in" : e.bundleFrom ?? (e.bothWays ? "in" : "out");
+	let n = t ? e.bundleTo : e.bundleFrom;
+	return e.bothWays ? n ?? "none" : n ?? (t ? "in" : "out");
 }
 var Nu = 3, Pu = 4;
 function Fu(e, t) {

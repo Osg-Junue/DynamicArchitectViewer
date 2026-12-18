@@ -198,8 +198,9 @@ describe('shared-endpoint same-style trunk bundling', () => {
     expect(xMid).toBeLessThan(xRight);
   });
 
-  it('merges incoming one-way (A-->H) with bidirectional (B<->H) on shared hub H, while separating outgoing one-way (H-->A) from bidirectional (H<->B)', () => {
-    // Incoming case: A (0) --> H (2) and B (1) <-> H (2) both place an arrowhead onto H (row 3).
+  it('keeps a bidirectional rail (B<->H) off the trunk of a one-way rail on its hub H, incoming (A-->H) or outgoing (H-->A)', () => {
+    // Incoming case: A (0) --> H (2) and B (1) <-> H (2) both place an arrowhead onto H (row 3), but
+    // B's arrowhead at its own end would make A read as joined to B: they stay separate.
     const inNodes = [node(0, 0), node(2, 0), node(7, 3)];
     const inEdges = [
       edge('uni', 0, 2, { style: 'solid' }),
@@ -212,7 +213,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
     const inRails = spreadPaths(inPaths, grid, inEdges, inNodes);
     const inYUni = inRails.get('uni')?.points[2]?.y as number;
     const inYBi = inRails.get('bi')?.points[2]?.y as number;
-    expect(Math.abs(inYUni - inYBi)).toBeLessThan(0.001);
+    expect(Math.abs(inYUni - inYBi)).toBeGreaterThanOrEqual(7 - 0.01);
 
     // Outgoing case: H (0) --> A (1) has NO arrowhead at H, while H (0) <-> B (2) HAS an arrowhead at H.
     // Merging them would misread H-->A as bidirectional, so they must stay separate.
@@ -230,8 +231,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
     const outYBi = outRails.get('outBi')?.points[0]?.y as number;
     expect(Math.abs(outYUni - outYBi)).toBeGreaterThanOrEqual(7 - 0.01);
 
-    // Reversed bidirectional endpoint order (A-->H + H<->B) and bidirectional sharing `from`
-    // (A<->B + A<->C) both place arrowheads onto the shared hub and merge cleanly.
+    // So with the bidirectional endpoints in reversed order (A-->H + H<->B).
     const revEdges = [
       edge('uni', 0, 2, { style: 'solid' }),
       edge('revBi', 2, 1, { style: 'solid', bothWays: true }),
@@ -246,7 +246,7 @@ describe('shared-endpoint same-style trunk bundling', () => {
         (revRails.get('uni')?.points[2]?.y as number) -
           (revRails.get('revBi')?.points[0]?.y as number),
       ),
-    ).toBeLessThan(0.001);
+    ).toBeGreaterThanOrEqual(7 - 0.01);
   });
 
   it('keeps left/right branches separated across an already-claimed dual-pool bidirectional rail', () => {

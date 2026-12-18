@@ -57,11 +57,19 @@ export interface RouteEdge {
   bundleTo?: HubRole;
 }
 
+/**
+ * How a rail may share a trunk at one of its ends: with the rails that end there under one arrowhead
+ * (`in`), with those that leave from there (`out`), or with none. A two-way rail joins none: it has
+ * an arrowhead at its far end too, so two of them on one trunk, or one with a rail into the same end,
+ * would read as joined from one far end to the other.
+ */
 export function edgeHubRole(
   edge: Pick<RouteEdge, 'bothWays' | 'bundleFrom' | 'bundleTo'>,
   isTo: boolean,
 ): HubRole {
-  return isTo ? (edge.bundleTo ?? 'in') : (edge.bundleFrom ?? (edge.bothWays ? 'in' : 'out'));
+  const set = isTo ? edge.bundleTo : edge.bundleFrom;
+  if (edge.bothWays) return set ?? 'none';
+  return set ?? (isTo ? 'in' : 'out');
 }
 
 export interface RoutedRail {

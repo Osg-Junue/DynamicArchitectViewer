@@ -251,6 +251,36 @@ describe('finding routes', () => {
     expect(crossings).toEqual([]);
   });
 
+  it('gives two-way rails into one node no shared trunk, so their far ends do not read as joined', () => {
+    const nodes = [node(100, 100), node(300, 100), node(500, 100), node(800, 340)];
+    const edges: RouteEdge[] = [
+      { ...edge('a', 0, 3), style: 'solid', bothWays: true },
+      { ...edge('b', 1, 3), style: 'solid', bothWays: true },
+      { ...edge('c', 2, 3), style: 'solid', bothWays: false },
+    ];
+    const found = routeEdges(nodes, [], [], edges);
+    const pieces = (id: string) => stretches(found.get(id)?.points ?? []);
+    /** How long two rails lie on top of each other. */
+    const shared = (x: string, y: string) => {
+      let most = 0;
+      for (const [p, q] of pieces(x))
+        for (const [r, s] of pieces(y)) {
+          const level = p.y === q.y && r.y === s.y && p.y === r.y;
+          const upright = p.x === q.x && r.x === s.x && p.x === r.x;
+          if (!level && !upright) continue;
+          const [a, b] = level ? [p.x, q.x] : [p.y, q.y];
+          const [c, d] = level ? [r.x, s.x] : [r.y, s.y];
+          const over =
+            Math.min(Math.max(a, b), Math.max(c, d)) - Math.max(Math.min(a, b), Math.min(c, d));
+          most = Math.max(most, over);
+        }
+      return most;
+    };
+    expect(shared('a', 'b')).toBeLessThanOrEqual(1);
+    expect(shared('a', 'c')).toBeLessThanOrEqual(1);
+    expect(shared('b', 'c')).toBeLessThanOrEqual(1);
+  });
+
   it('keeps solid and dashed fan-in trunks separate even when sharing a hub', () => {
     const nodes = [node(100, 100), node(280, 100), node(460, 100), node(640, 100), node(900, 340)];
     const edges: RouteEdge[] = [
@@ -362,16 +392,16 @@ describe('a line beside another', () => {
   it('penalizes splitting across an opposite-heading trunk sibling that routeSpread cannot merge', () => {
     // Edge 1 (`1 -> 2`, solid) travels RIGHT along y = 300 from x = 100 to hub 2 at x = 900.
     // On the exact same corridor y = 300:
-    // - `eSame` (`0 <-> 2`, solid) enters from UP at x = 300, travels RIGHT to x = 700 (matching
+    // - `eSame` (`0 -> 2`, solid) enters from UP at x = 300, travels RIGHT to x = 700 (matching
     //   `hubTravelDir`), and exits DOWN -> merges on one track, and crosses nothing.
-    // - `eOpp` (`3 <-> 2`, solid) enters from UP at x = 700, travels LEFT to x = 300 (opposite
+    // - `eOpp` (`3 -> 2`, solid) enters from UP at x = 700, travels LEFT to x = 300 (opposite
     //   `hubTravelDir`), and exits DOWN -> `routeSpread` cannot merge them, so it crosses the trunk.
     // `eOpp` is 400 units longer, and turns as often.
     const nodes = [node(300, 100), node(100, 300), node(900, 300), node(700, 100), node(100, 500)];
     const edges: RouteEdge[] = [
-      { ...edge('eSame', 0, 2), style: 'solid', bothWays: true },
+      { ...edge('eSame', 0, 2), style: 'solid', bothWays: false },
       { ...edge('e1', 1, 2), style: 'solid', bothWays: false },
-      { ...edge('eOpp', 3, 2), style: 'solid', bothWays: true },
+      { ...edge('eOpp', 3, 2), style: 'solid', bothWays: false },
     ];
     const grid = buildGrid(nodes, [], [], edges);
     const x100 = grid.xIndex.get(100) as number;
