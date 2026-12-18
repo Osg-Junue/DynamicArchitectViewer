@@ -21,7 +21,9 @@ npm-debug.log*
 !.env.example
 
 # Editors / OS
-.claude/
+# Claude Code's local state stays out; the agents of the project are shared
+.claude/*
+!.claude/agents/
 .claude/skills/
 .vs/
 .idea/
