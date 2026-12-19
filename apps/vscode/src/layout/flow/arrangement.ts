@@ -14,8 +14,8 @@
  * A change to what the packing reads of a box (its two orders, which children are active, its
  * direction, the sides of its border nodes) is followed by `reindex` before the next `solve`, directly
  * or through `setLayered` and `setVariant`: `reindex` marks the box and those around it
- * (`dirtyYGroup`). `usePiece` and `Search.arrangeFree` mark them themselves, and the function `keep`
- * returns marks every box. Without that, places that no longer hold stay in use.
+ * (`dirtyYGroup`). `usePiece` and `Search.arrangeFree` mark them themselves, and `take` (and so the
+ * function `keep` returns) marks every box. Without that, places that no longer hold stay in use.
  */
 import { topPieces } from './alike';
 import type { Model, Names } from './model';
@@ -42,6 +42,19 @@ export interface Place {
   i: number;
   j: number;
   v: number;
+}
+
+/** An arrangement noted (`Arrangement.kept`): plain arrays only. */
+export interface Kept {
+  P: number[][];
+  M: number[][];
+  ranks: number[][][];
+  iso: Array<number[] | undefined>;
+  /**
+   * What is placed of each box: the arrays of `asPlaced`, and `rowsOfGroups`, each as long as there
+   * are boxes, one after another in one.
+   */
+  arrays: Int32Array;
 }
 
 /**
@@ -385,40 +398,52 @@ export class Arrangement {
 
   /** Notes the arrangement as it stands; the function returned brings it back. */
   keep(): () => void {
+    const kept = this.kept();
+    return () => this.take(kept);
+  }
+
+  /** The arrangement as it stands, in plain arrays: what one thread can hand to another. */
+  kept(): Kept {
     const lists = (from: number[][]): number[][] => from.map((a) => a.slice());
-    const P = lists(this.P);
-    const M = lists(this.M);
-    const ranks = this.ranks.map(lists);
-    const iso = this.isoOf.map((a) => a?.slice());
-    // the arrays, each as long as there are boxes, one after another in one
-    const arrays = [...this.asPlaced, this.rowsOfGroups];
+    const placed = [...this.asPlaced, this.rowsOfGroups];
     const n = this.m.n;
-    const kept = new Int32Array(arrays.length * n);
-    arrays.forEach((a, i) => {
-      kept.set(a, i * n);
+    const arrays = new Int32Array(placed.length * n);
+    placed.forEach((a, i) => {
+      arrays.set(a, i * n);
     });
-    return () => {
-      // A list that stands as it was noted is left: mostly a move changed one box or two. No two
-      // boxes share a list, and none is changed in place but the orders (`P`, `M`) of one box.
-      for (let g = 0; g < P.length; g++) {
-        const p = P[g] as number[];
-        const q = M[g] as number[];
-        const stages = ranks[g] as number[][];
-        const alone = iso[g];
-        if (!sameList(this.P[g] as number[], p)) this.P[g] = p.slice();
-        if (!sameList(this.M[g] as number[], q)) this.M[g] = q.slice();
-        if (!sameStages(this.ranks[g] as number[][], stages)) this.ranks[g] = lists(stages);
-        const now = this.isoOf[g];
-        if (alone === undefined || now === undefined ? alone !== now : !sameList(now, alone))
-          this.isoOf[g] = alone?.slice();
-      }
-      for (let i = 0, k = 0; i < arrays.length; i++) {
-        const a = arrays[i] as Int32Array | Uint8Array | Int8Array;
-        for (let b = 0; b < n; b++) a[b] = kept[k++] as number;
-      }
-      this.yDirty.fill(1);
-      this.xDirty.fill(1);
+    return {
+      P: lists(this.P),
+      M: lists(this.M),
+      ranks: this.ranks.map(lists),
+      iso: this.isoOf.map((a) => a?.slice()),
+      arrays,
     };
+  }
+
+  /** Arranges the diagram as `kept` notes it: here, or in another engine of the same diagram. */
+  take({ P, M, ranks, iso, arrays }: Kept): void {
+    // A list that stands as it was noted is left: mostly a move changed one box or two. No two boxes
+    // share a list, none is one of `kept` (each is taken as a copy), and none is changed in place but
+    // the orders (`P`, `M`) of one box.
+    for (let g = 0; g < P.length; g++) {
+      const p = P[g] as number[];
+      const q = M[g] as number[];
+      const stages = ranks[g] as number[][];
+      const alone = iso[g];
+      if (!sameList(this.P[g] as number[], p)) this.P[g] = p.slice();
+      if (!sameList(this.M[g] as number[], q)) this.M[g] = q.slice();
+      if (!sameStages(this.ranks[g] as number[][], stages))
+        this.ranks[g] = stages.map((a) => a.slice());
+      const now = this.isoOf[g];
+      if (alone === undefined || now === undefined ? alone !== now : !sameList(now, alone))
+        this.isoOf[g] = alone?.slice();
+    }
+    const n = this.m.n;
+    let k = 0;
+    for (const a of [...this.asPlaced, this.rowsOfGroups])
+      for (let b = 0; b < n; b++) a[b] = arrays[k++] as number;
+    this.yDirty.fill(1);
+    this.xDirty.fill(1);
   }
 
   /** How sibling a stands to sibling b. */
