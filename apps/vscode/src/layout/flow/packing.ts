@@ -25,7 +25,7 @@
  *   by every packing that ties them and by `finish` (`liveColumns`): it is never reused.
  */
 import { EMPTY_GROUP_CONTENT, GROUP_HEADER } from '../metrics';
-import type { Model } from './model';
+import { BOX_LINKED, LINKED, type Model } from './model';
 import { insertionSortIdx, sortIdxByKey } from './order';
 import type { FlowParams } from './params';
 import * as P from './params';
@@ -39,6 +39,9 @@ const NH = P.NH;
 const NW = P.NW;
 const BODY = P.BODY;
 const PAD = P.PAD;
+
+/** From so many children a box is sorted by counting (`activeInOrder`). */
+const COUNT_KIDS = 16;
 
 /** Optional switches for the engine, used by tests to exercise the reference packing paths. */
 export interface EngineOptions {
@@ -74,6 +77,8 @@ export class Packing extends Rules {
   private readonly yH: Float64Array;
   private readonly yRel: Float64Array;
   private readonly yOrdBuf: Int32Array;
+  /** Where the children at each place of `pp` start in `yOrdBuf` (`activeInOrder`). */
+  private readonly ordAt: Int32Array;
   private readonly xW: Float64Array;
   private readonly xRel: Float64Array;
   private readonly xHasIn: Uint8Array;
@@ -167,6 +172,7 @@ export class Packing extends Rules {
     this.yH = new Float64Array(n);
     this.yRel = new Float64Array(n);
     this.yOrdBuf = new Int32Array(n);
+    this.ordAt = new Int32Array(2 * n + 2);
     this.xW = new Float64Array(n);
     this.xRel = new Float64Array(n);
     this.xHasIn = new Uint8Array(n);
@@ -239,20 +245,7 @@ export class Packing extends Rules {
       if (active[k] && isGroup[k] && dirty[k]) this.updateX(k);
     }
     const ord = this.yOrdBuf;
-    const pp = this.pp;
-    let nk = 0;
-    for (let i = kids.length - 1; i >= 0; i--) {
-      const k = kids[i] as number;
-      if (!active[k]) continue;
-      const pk = pp[k] as number;
-      let j = nk - 1;
-      while (j >= 0 && (pp[ord[j] as number] as number) > pk) {
-        ord[j + 1] = ord[j] as number;
-        j--;
-      }
-      ord[j + 1] = k;
-      nk++;
-    }
+    const nk = this.activeInOrder(kids);
     const pad = g === 0 ? 0 : PAD;
     const xW = this.xW;
     const vStart = this.vStart;
@@ -288,7 +281,7 @@ export class Packing extends Rules {
     const nodeGap = this.layered[g] && this.orient[g] === 1 ? this.prm.gapPeerX : this.prm.gapFlowX;
     const gapBox = this.prm.gapBox;
     const gapLinked = this.prm.gapLinked;
-    const boxLinked = m.boxLinked;
+    const pairs = m.pairs;
     const mn = m.n;
     let maxRight = 0;
     for (let i = 0; i < nk; i++) {
@@ -301,6 +294,7 @@ export class Packing extends Rules {
       const sPos = ec;
       vStart[srcA] = sPos;
       const pmA = pm[a] as number;
+      const aRow = a * mn;
       let minPm = 0x7fffffff;
       for (let j = i + 1; j < nk; j++) {
         const b = ord[j] as number;
@@ -311,7 +305,7 @@ export class Packing extends Rules {
         hasIn[j] = 1;
         const gap =
           aGrp || isGroup[b]
-            ? boxLinked.has(a < b ? a * mn + b : b * mn + a)
+            ? ((pairs[aRow + b] as number) & BOX_LINKED) !== 0
               ? gapLinked
               : gapBox
             : nodeGap;
@@ -339,6 +333,64 @@ export class Packing extends Rules {
     vEnd[g2] = ec;
     xW[g] = maxRight;
     dirty[g] = 0;
+  }
+
+  /**
+   * Writes the active children of a box into `yOrdBuf` in the order of `pp`, those with the same
+   * place from the last of `kids` to the first; returns how many: as each inserted, from the last,
+   * after those with no later place. A box of many children is sorted by counting, which takes a
+   * step for each child where the insertion can take one for each pair.
+   */
+  private activeInOrder(kids: readonly number[]): number {
+    const ord = this.yOrdBuf;
+    const pp = this.pp;
+    const active = this.active;
+    let nk = 0;
+    let most = -1;
+    let least = 0;
+    if (kids.length >= COUNT_KIDS) {
+      for (let i = 0; i < kids.length; i++) {
+        const k = kids[i] as number;
+        if (!active[k]) continue;
+        const pk = pp[k] as number;
+        if (pk > most) most = pk;
+        if (pk < least) least = pk;
+      }
+    }
+    if (most < 0 || least < 0 || most + 2 > this.ordAt.length) {
+      for (let i = kids.length - 1; i >= 0; i--) {
+        const k = kids[i] as number;
+        if (!active[k]) continue;
+        const pk = pp[k] as number;
+        let j = nk - 1;
+        while (j >= 0 && (pp[ord[j] as number] as number) > pk) {
+          ord[j + 1] = ord[j] as number;
+          j--;
+        }
+        ord[j + 1] = k;
+        nk++;
+      }
+      return nk;
+    }
+    // where the children of each place start, then each put there, from the last
+    const at = this.ordAt;
+    at.fill(0, 0, most + 2);
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i] as number;
+      if (!active[k]) continue;
+      const next = (pp[k] as number) + 1;
+      at[next] = (at[next] as number) + 1;
+    }
+    for (let p = 1; p <= most + 1; p++) at[p] = (at[p] as number) + (at[p - 1] as number);
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const k = kids[i] as number;
+      if (!active[k]) continue;
+      const p = pp[k] as number;
+      ord[at[p] as number] = k;
+      at[p] = (at[p] as number) + 1;
+      nk++;
+    }
+    return nk;
   }
 
   /** Writes active boxes of subtree s into listBuf (preorder) and marks memb[]; returns true iff identical to last fast solve. */
@@ -661,20 +713,7 @@ export class Packing extends Rules {
     }
     // Topological order u ≺ v for ABOVE/BELOW: pp[u] < pp[v], breaking ties by higher kids index.
     const ord = this.yOrdBuf;
-    const pp = this.pp;
-    let nk = 0;
-    for (let i = kids.length - 1; i >= 0; i--) {
-      const k = kids[i] as number;
-      if (!active[k]) continue;
-      const pk = pp[k] as number;
-      let j = nk - 1;
-      while (j >= 0 && (pp[ord[j] as number] as number) > pk) {
-        ord[j + 1] = ord[j] as number;
-        j--;
-      }
-      ord[j + 1] = k;
-      nk++;
-    }
+    const nk = this.activeInOrder(kids);
     const pad = g === 0 ? 0 : PAD;
     const header = g === 0 ? 0 : GROUP_HEADER;
     const yH = this.yH;
@@ -698,9 +737,8 @@ export class Packing extends Rules {
     const gapLinked = this.prm.gapLinked;
     const bandOf = this.bandOf;
     const pm = this.pm;
+    const pairs = m.pairs;
     const mn = m.n;
-    const boxLinked = m.boxLinked;
-    const linked = m.linked;
     let maxBot = 0;
     for (let i = 0; i < nk; i++) {
       const a = ord[i] as number;
@@ -709,16 +747,17 @@ export class Packing extends Rules {
       const botPad = aBot + pad;
       if (botPad > maxBot) maxBot = botPad;
       const pmA = pm[a] as number;
+      const aRow = a * mn;
       for (let j = i + 1; j < nk; j++) {
         const b = ord[j] as number;
         if (pmA < (pm[b] as number)) continue;
         let gap: number;
         if (aGrp || isGroup[b]) {
-          gap = boxLinked.has(a < b ? a * mn + b : b * mn + a) ? gapLinked : gapBox;
+          gap = ((pairs[aRow + b] as number) & BOX_LINKED) !== 0 ? gapLinked : gapBox;
         } else if (isLay) {
           gap = orientG === 1 || bandOf[a] !== bandOf[b] ? gapFlowY : gapPeerY;
         } else {
-          gap = linked.has(a < b ? a * mn + b : b * mn + a) ? gapFlowY : gapPeerY;
+          gap = ((pairs[aRow + b] as number) & LINKED) !== 0 ? gapFlowY : gapPeerY;
         }
         const cand = aBot + gap + (loop[b] as number);
         if (cand > (ry[b] as number)) ry[b] = cand;

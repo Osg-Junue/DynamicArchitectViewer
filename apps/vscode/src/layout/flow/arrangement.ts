@@ -31,6 +31,9 @@ const BELOW = P.BELOW;
 const LEFT = P.LEFT;
 const RIGHT = P.RIGHT;
 
+/** Reads UTF-16 units as the text they make (`signature`). */
+const asText = new TextDecoder('utf-16le', { ignoreBOM: true });
+
 /**
  * A place of a child in a box laid out freely: where it stands in the two orders, and how it is
  * turned (-1: it has one way only).
@@ -364,9 +367,20 @@ export class Arrangement {
     return [pp, pm, layered, orient, pinSide, bandOf, rowHead, rowTail];
   }
 
-  /** The arrangement as a text: two with the same one are finished as the same picture. */
+  /**
+   * The arrangement as a text: two with the same one are finished as the same picture. Each number
+   * of `asPlaced`, one more than it is (a box on no border stands on side -1), is one UTF-16 unit:
+   * every one is below the number of boxes or 256, so none is read as half of a pair of units, and
+   * every array is as long as there are boxes. Far quicker than writing the numbers out.
+   */
   signature(): string {
-    return this.asPlaced.map((a) => a.join()).join(';');
+    const arrays = this.asPlaced;
+    const n = this.m.n;
+    if (n >= 0xd000) return arrays.map((a) => a.join()).join(';');
+    const units = new Uint16Array(arrays.length * n);
+    let k = 0;
+    for (const a of arrays) for (let b = 0; b < n; b++) units[k++] = (a[b] as number) + 1;
+    return asText.decode(units);
   }
 
   /** Notes the arrangement as it stands; the function returned brings it back. */
@@ -376,18 +390,32 @@ export class Arrangement {
     const M = lists(this.M);
     const ranks = this.ranks.map(lists);
     const iso = this.isoOf.map((a) => a?.slice());
+    // the arrays, each as long as there are boxes, one after another in one
     const arrays = [...this.asPlaced, this.rowsOfGroups];
-    const kept = arrays.map((a) => a.slice());
+    const n = this.m.n;
+    const kept = new Int32Array(arrays.length * n);
+    arrays.forEach((a, i) => {
+      kept.set(a, i * n);
+    });
     return () => {
+      // A list that stands as it was noted is left: mostly a move changed one box or two. No two
+      // boxes share a list, and none is changed in place but the orders (`P`, `M`) of one box.
       for (let g = 0; g < P.length; g++) {
-        this.P[g] = (P[g] as number[]).slice();
-        this.M[g] = (M[g] as number[]).slice();
-        this.ranks[g] = lists(ranks[g] as number[][]);
-        this.isoOf[g] = iso[g]?.slice();
+        const p = P[g] as number[];
+        const q = M[g] as number[];
+        const stages = ranks[g] as number[][];
+        const alone = iso[g];
+        if (!sameList(this.P[g] as number[], p)) this.P[g] = p.slice();
+        if (!sameList(this.M[g] as number[], q)) this.M[g] = q.slice();
+        if (!sameStages(this.ranks[g] as number[][], stages)) this.ranks[g] = lists(stages);
+        const now = this.isoOf[g];
+        if (alone === undefined || now === undefined ? alone !== now : !sameList(now, alone))
+          this.isoOf[g] = alone?.slice();
       }
-      arrays.forEach((a, i) => {
-        a.set(kept[i] as typeof a);
-      });
+      for (let i = 0, k = 0; i < arrays.length; i++) {
+        const a = arrays[i] as Int32Array | Uint8Array | Int8Array;
+        for (let b = 0; b < n; b++) a[b] = kept[k++] as number;
+      }
       this.yDirty.fill(1);
       this.xDirty.fill(1);
     };
@@ -797,4 +825,17 @@ export class Arrangement {
     (this.M[g] as number[]).splice(j, 0, c);
     this.reindex(g);
   }
+}
+
+function sameList(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameStages(a: readonly (readonly number[])[], b: readonly (readonly number[])[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++)
+    if (!sameList(a[i] as number[], b[i] as number[])) return false;
+  return true;
 }

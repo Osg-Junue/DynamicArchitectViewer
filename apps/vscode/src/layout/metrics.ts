@@ -90,15 +90,21 @@ export function zoneMinWidth(label: string, hasIcon = false): number {
   return Math.ceil(clamped / 2) * 2;
 }
 
-/** Header height reserved above a group's padding: expands to 2 lines when `label` exceeds 1 line. */
-export function groupHeaderHeight(label: string, width: number, hasIcon = false): number {
+/** How wide a group's name is written in its header. */
+export function zoneLabelWidth(label: string): number {
+  return textWidth(label, ZONE_LABEL_FONT_SIZE);
+}
+
+/**
+ * Header height reserved above a group's padding: expands to 2 lines when its name, `labelWidth` wide
+ * (`zoneLabelWidth`), exceeds 1 line.
+ */
+export function headerHeightOf(labelWidth: number, width: number, hasIcon = false): number {
   const room = Math.max(
     40,
     width - ZONE_LABEL_INSET - (hasIcon ? ZONE_ICON_OFFSET : 0) - ZONE_LABEL_END_GAP,
   );
-  return textWidth(label, ZONE_LABEL_FONT_SIZE) > room
-    ? GROUP_HEADER + ZONE_LABEL_LINE_HEIGHT
-    : GROUP_HEADER;
+  return labelWidth > room ? GROUP_HEADER + ZONE_LABEL_LINE_HEIGHT : GROUP_HEADER;
 }
 
 /** The station symbol within a node's rectangle. */
