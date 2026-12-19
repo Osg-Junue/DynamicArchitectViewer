@@ -1,9 +1,13 @@
 #!/usr/bin/env node
-// Evaluates the layout of one version against another, as docs/maintainers/layout-evaluation.md describes.
+// Evaluates the layout of one version against another, as docs/maintainers/layout-evaluation.md describes,
+// and its speed, as docs/maintainers/speed-evaluation.md describes.
 //
 //   node tools/layout-eval/eval.mjs compare <A> <B> [--corpus <dir>]... [--jobs <n>] [--no-sheets] [--lang ja|en]
 //   node tools/layout-eval/eval.mjs page <A> <B> [--lang ja|en]
 //   node tools/layout-eval/eval.mjs history <ref>... [--corpus <dir>]... [--jobs <n>]
+//   node tools/layout-eval/eval.mjs speed <A> <B> [--corpus <dir>]... [--jobs <n>]
+//   node tools/layout-eval/eval.mjs preview <A> <B> [--corpus <dir>]... [--threads 1,2] [--reps <n>] [--every <n>]
+//   node tools/layout-eval/eval.mjs profile <ref> [--corpus <dir>]... [--min-nodes <n>] [--max-nodes <n>]
 //
 // A version is anything git names as a commit (develop, a branch, a sha, HEAD~3) or `.`, the
 // working tree. Output goes to tools/layout-eval/out/.
@@ -16,7 +20,10 @@ import { corpus, readAll } from './lib/corpus.mjs';
 import { draw } from './lib/draw.mjs';
 import { writePage } from './lib/page.mjs';
 import { OUT } from './lib/paths.mjs';
+import { preview, previewSummary } from './lib/preview.mjs';
+import { profile } from './lib/profile.mjs';
 import { blind, sighted } from './lib/sheets.mjs';
+import { speed, speedSummary } from './lib/speed.mjs';
 import { load, tally } from './lib/verdicts.mjs';
 
 const { values: opts, positionals } = parseArgs({
@@ -26,6 +33,11 @@ const { values: opts, positionals } = parseArgs({
     jobs: { type: 'string' },
     lang: { type: 'string', default: 'ja' },
     'no-sheets': { type: 'boolean', default: false },
+    threads: { type: 'string', default: '1,2' },
+    reps: { type: 'string', default: '1' },
+    every: { type: 'string', default: '1' },
+    'min-nodes': { type: 'string', default: '0' },
+    'max-nodes': { type: 'string' },
   },
 });
 const [command, ...refs] = positionals;
@@ -142,10 +154,63 @@ async function history() {
   console.log(`\n${md}\n${file}`);
 }
 
-const commands = { compare, page: () => page(), history };
+async function speedCommand() {
+  if (refs.length !== 2) throw new Error('speed takes two versions: <A> <B>');
+  const versions = refs.map(resolveRef);
+  const items = corpus(opts.corpus);
+  console.log(
+    `laying out ${items.length} diagrams with ${versions.map((v) => v.label).join(' and ')} ...`,
+  );
+  const result = await speed(...versions, items, jobs);
+  const md = speedSummary(...versions, result);
+  writeFileSync(resolve(result.dir, 'results.json'), JSON.stringify(result.results));
+  writeFileSync(resolve(result.dir, 'summary.md'), md);
+  console.log(`\n${md}\n${resolve(result.dir, 'summary.md')}`);
+}
+
+async function previewCommand() {
+  if (refs.length !== 2) throw new Error('preview takes two versions: <A> <B>');
+  const versions = refs.map(resolveRef);
+  const every = Number(opts.every);
+  const items = corpus(opts.corpus).filter((_, i) => i % every === 0);
+  const threads = opts.threads.split(',').map(Number);
+  console.log(
+    `waiting for ${items.length} layouts in Chromium on ${threads.join(', ')} threads ...`,
+  );
+  const result = await preview(...versions, items, { threads, reps: Number(opts.reps) });
+  const md = previewSummary(...versions, result);
+  writeFileSync(resolve(result.dir, 'summary.md'), md);
+  console.log(`\n${md}\n${resolve(result.dir, 'summary.md')}`);
+}
+
+async function profileCommand() {
+  if (refs.length !== 1) throw new Error('profile takes one version');
+  const v = resolveRef(refs[0]);
+  const md = await profile(v, corpus(opts.corpus), {
+    minNodes: Number(opts['min-nodes']),
+    maxNodes: opts['max-nodes'] ? Number(opts['max-nodes']) : Number.POSITIVE_INFINITY,
+  });
+  const dir = resolve(OUT, 'profile');
+  mkdirSync(dir, { recursive: true });
+  const file = resolve(
+    dir,
+    `${v.id.slice(0, 7)}-${opts['min-nodes']}-${opts['max-nodes'] ?? 'up'}.md`,
+  );
+  writeFileSync(file, md);
+  console.log(`\n${md}\n${file}`);
+}
+
+const commands = {
+  compare,
+  page: () => page(),
+  history,
+  speed: speedCommand,
+  preview: previewCommand,
+  profile: profileCommand,
+};
 if (!commands[command]) {
   console.error(
-    'usage: eval.mjs compare <A> <B> | page <A> <B> | history <ref>...   (see docs/maintainers/layout-evaluation.md)',
+    'usage: eval.mjs compare <A> <B> | page <A> <B> | history <ref>... | speed <A> <B> | preview <A> <B> | profile <ref>\n(see docs/maintainers/layout-evaluation.md and speed-evaluation.md)',
   );
   process.exit(2);
 }

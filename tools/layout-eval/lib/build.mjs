@@ -14,6 +14,23 @@ const ENGINE = `import 'TREE/apps/vscode/src/scene/registerLayoutEvaluator';
 export { parse } from 'TREE/apps/vscode/src/dsl';
 export { exportSvg } from 'TREE/apps/vscode/src/exporter/svg';
 `;
+/** What the speed comparison needs: the layout alone, and both exports. */
+const SPEED = `import 'TREE/apps/vscode/src/scene/registerLayoutEvaluator';
+export { parse } from 'TREE/apps/vscode/src/dsl';
+export { computeLayout } from 'TREE/apps/vscode/src/layout';
+export { exportSvg } from 'TREE/apps/vscode/src/exporter/svg';
+`;
+/**
+ * What the preview's search needs in a browser: the arrangement, and, in versions that have them
+ * (#176 on), the search with helpers and a helper's side.
+ */
+const PREVIEW = `import 'TREE/apps/vscode/src/scene/registerLayoutEvaluator';
+export { parse } from 'TREE/apps/vscode/src/dsl';
+export { arrangeFlow } from 'TREE/apps/vscode/src/layout/flow2d';
+`;
+const PREVIEW_AHEAD = `export { arrangeFlowAsync } from 'TREE/apps/vscode/src/layout/flow2d';
+export { searchAhead, serveSearch } from 'TREE/apps/vscode/src/layout/flow/ahead';
+`;
 /** How the working tree reads the lines of a diagram (work, response, loop back, static). */
 const READER = `export { parse } from 'TREE/apps/vscode/src/dsl';
 export { flowLines } from 'TREE/apps/vscode/src/layout/flow2d';
@@ -35,6 +52,13 @@ export function resolveRef(ref) {
   return { ref, id: sha.slice(0, 12), sha, label, subject };
 }
 
+/**
+ * The tar to unpack with. On Windows, the one Windows has: a shell that puts Git's own tools first on
+ * the PATH can find a GNU tar there that does not start outside Git's shell.
+ */
+const WINDOWS_TAR = resolve(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+const TAR = process.platform === 'win32' && existsSync(WINDOWS_TAR) ? WINDOWS_TAR : 'tar';
+
 /** The sources of a version, unpacked once under out/trees. */
 function treeOf(v) {
   if (v.id === 'worktree') return REPO;
@@ -50,8 +74,8 @@ function treeOf(v) {
     },
   );
   // run in the folder: GNU tar (Git for Windows) reads `C:` in a path as a remote host
-  const r = spawnSync('tar', ['-x', '-f', '-'], { cwd: dir, input: tar });
-  if (r.status !== 0) throw new Error(`tar failed for ${v.label}: ${r.stderr}`);
+  const r = spawnSync(TAR, ['-x', '-f', '-'], { cwd: dir, input: tar });
+  if (r.status !== 0) throw new Error(`tar failed for ${v.label}: ${r.error ?? r.stderr}`);
   return dir;
 }
 
@@ -71,7 +95,7 @@ const raw = {
   },
 };
 
-async function bundle(name, template, tree, cached) {
+async function bundle(name, template, tree, cached, platform = 'node') {
   const dir = resolve(OUT, 'bundles');
   const file = resolve(dir, `${name}.mjs`);
   if (cached && existsSync(file)) return file;
@@ -84,7 +108,7 @@ async function bundle(name, template, tree, cached) {
   );
   const b = await rolldown({
     input: entry,
-    platform: 'node',
+    platform,
     plugins: [raw, lezer()],
     resolve: { modules: [NODE_MODULES, 'node_modules'] },
     logLevel: 'silent',
@@ -97,6 +121,28 @@ async function bundle(name, template, tree, cached) {
 /** The engine of a version, bundled (once for a commit; again each time for the working tree). */
 export async function engineOf(v) {
   return bundle(`engine-${v.id}`, ENGINE, treeOf(v), v.id !== 'worktree');
+}
+
+/** The layout and exports of a version, to time them and compare them byte for byte. */
+export async function speedEngineOf(v) {
+  return bundle(`speed-${v.id}`, SPEED, treeOf(v), v.id !== 'worktree');
+}
+
+/**
+ * The preview's search of a version, bundled for a browser; `ahead` tells whether the version can
+ * search with helpers (`searchAhead`, from #176 on).
+ */
+export async function previewEngineOf(v) {
+  const tree = treeOf(v);
+  const ahead = existsSync(resolve(tree, 'apps/vscode/src/layout/flow/ahead.ts'));
+  const file = await bundle(
+    `preview-${v.id}`,
+    ahead ? PREVIEW + PREVIEW_AHEAD : PREVIEW,
+    tree,
+    v.id !== 'worktree',
+    'browser',
+  );
+  return { file, ahead };
 }
 
 /** The reader of the lines: always the working tree, so that every version is read alike. */
