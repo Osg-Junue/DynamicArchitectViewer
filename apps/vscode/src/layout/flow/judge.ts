@@ -208,11 +208,16 @@ export function sizeOf(layout: Layout, prm: FlowParams): number {
   let y0 = Number.POSITIVE_INFINITY;
   let x1 = Number.NEGATIVE_INFINITY;
   let y1 = Number.NEGATIVE_INFINITY;
-  for (const r of [...Object.values(layout.nodes), ...Object.values(layout.groups)]) {
-    x0 = Math.min(x0, r.x);
-    y0 = Math.min(y0, r.y);
-    x1 = Math.max(x1, r.x + r.width);
-    y1 = Math.max(y1, r.y + r.height);
+  // read in place: an array of the rectangles (`Object.values`) takes longer to make than to read.
+  // The least and the most are the same in any order.
+  for (const rects of [layout.nodes, layout.groups]) {
+    for (const id in rects) {
+      const r = rects[id] as Rect;
+      x0 = Math.min(x0, r.x);
+      y0 = Math.min(y0, r.y);
+      x1 = Math.max(x1, r.x + r.width);
+      y1 = Math.max(y1, r.y + r.height);
+    }
   }
   if (x1 < x0) return 0.5;
   const wide = (x1 - x0) / prm.fitW;
@@ -223,14 +228,40 @@ export function sizeOf(layout: Layout, prm: FlowParams): number {
 /** Two nodes whose places differ by no more than this stand in one row, or one column. */
 const IN_LINE = 12;
 
+/** The places `tracksOf` sorts, kept from one picture to the next rather than made for each. */
+let middles: Float64Array = new Float64Array(64);
+let tops: Float64Array = new Float64Array(64);
+
 /** In how many rows and columns the nodes of a picture stand, together. */
 export function tracksOf(layout: Layout): number {
-  const count = (places: number[]): number => {
-    places.sort((a, b) => a - b);
-    return places.filter((at, i) => i === 0 || at - (places[i - 1] as number) > IN_LINE).length;
+  let n = 0;
+  for (const id in layout.nodes) {
+    const r = layout.nodes[id] as Rect;
+    if (n === middles.length) {
+      middles = grown(middles);
+      tops = grown(tops);
+    }
+    middles[n] = r.x + r.width / 2;
+    tops[n] = r.y;
+    n++;
+  }
+  const count = (places: Float64Array): number => {
+    // in the order of their numbers, as `(a, b) => a - b` sorts them: the places, and so the count,
+    // are the same
+    places.sort();
+    let tracks = 0;
+    for (let i = 0; i < places.length; i++)
+      if (i === 0 || (places[i] as number) - (places[i - 1] as number) > IN_LINE) tracks++;
+    return tracks;
   };
-  const nodes = Object.values(layout.nodes);
-  return count(nodes.map((r) => r.x + r.width / 2)) + count(nodes.map((r) => r.y));
+  return count(middles.subarray(0, n)) + count(tops.subarray(0, n));
+}
+
+/** Twice the room, with what it held. */
+function grown(a: Float64Array): Float64Array {
+  const more = new Float64Array(2 * a.length);
+  more.set(a);
+  return more;
 }
 
 /**
@@ -239,20 +270,69 @@ export function tracksOf(layout: Layout): number {
  * first in one, should lead higher up. Counted are the branches to move until they do.
  */
 export function turnedOf(m: Model, layout: Layout): number {
-  const branches = new Map<number, Array<{ x: number; y: number; kept: number }>>();
-  let turned = 0;
-  const tell = (from: number, id: string): void => {
+  const { from, to, ways } = toldOf(m);
+  /** Of each branch told so far: its middle, and its place in the order the branches stand in. */
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const kept: number[] = [];
+  /** The branch told before it from the same node, the last one told from each, and how many. */
+  const before: number[] = [];
+  const last = new Array<number>(ways).fill(-1);
+  const told = new Array<number>(ways).fill(0);
+  const most = new Array<number>(ways).fill(0);
+  for (let i = 0; i < from.length; i++) {
+    const id = to[i] as string;
     const r = layout.nodes[id] ?? layout.groups[id];
-    if (!r) return;
-    const at = { x: r.x + r.width / 2, y: r.y + r.height / 2, kept: 1 };
-    const told = branches.get(from) ?? [];
-    for (const b of told) {
-      const down = at.y - b.y;
-      const after = Math.abs(down) > IN_LINE ? down > 0 : at.x >= b.x;
-      if (after) at.kept = Math.max(at.kept, b.kept + 1);
+    if (!r) continue;
+    const way = from[i] as number;
+    const x = r.x + r.width / 2;
+    const y = r.y + r.height / 2;
+    let at = 1;
+    // those told before, the last first: the order does not change the most
+    for (let b = last[way] as number; b >= 0; b = before[b] as number) {
+      const down = y - (ys[b] as number);
+      const after = Math.abs(down) > IN_LINE ? down > 0 : x >= (xs[b] as number);
+      if (after) at = Math.max(at, (kept[b] as number) + 1);
     }
-    told.push(at);
-    branches.set(from, told);
+    before.push(last[way] as number);
+    last[way] = xs.length;
+    xs.push(x);
+    ys.push(y);
+    kept.push(at);
+    told[way] = (told[way] as number) + 1;
+    most[way] = Math.max(most[way] as number, at);
+  }
+  let turned = 0;
+  for (let way = 0; way < ways; way++) turned += (told[way] as number) - (most[way] as number);
+  return turned;
+}
+
+/**
+ * What `turnedOf` reads of the model, worked out once for each: the branches it tells, in their
+ * order, each as the node it is told from (numbered from 0 in the order they first come, the starts
+ * one of them) and the id of the box it leads to.
+ */
+interface Branches {
+  from: number[];
+  to: string[];
+  ways: number;
+}
+
+const branchesOf = new WeakMap<Model, Branches>();
+
+function toldOf(m: Model): Branches {
+  const known = branchesOf.get(m);
+  if (known) return known;
+  const out: Branches = { from: [], to: [], ways: 0 };
+  const ways = new Map<number, number>();
+  const tell = (from: number, id: string): void => {
+    let way = ways.get(from);
+    if (way === undefined) {
+      way = ways.size;
+      ways.set(from, way);
+    }
+    out.from.push(way);
+    out.to.push(id);
   };
   // where the work starts: a node that work leaves and none comes into. The starts are read as the
   // branches of the story, in the order its steps tell them
@@ -268,9 +348,9 @@ export function turnedOf(m: Model, layout: Layout): number {
     }
     tell(u, m.ids[v] as string);
   }
-  for (const told of branches.values())
-    turned += told.length - Math.max(...told.map((b) => b.kept));
-  return turned;
+  out.ways = ways.size;
+  branchesOf.set(m, out);
+  return out;
 }
 
 /**

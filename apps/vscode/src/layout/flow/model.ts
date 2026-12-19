@@ -22,6 +22,10 @@ import { type FlowParams, NW } from './params';
  */
 export type EdgeKind = 0 | 1 | 2 | 3;
 
+/** In `Model.pairs`: the two boxes are in `Model.linked`, in `Model.boxLinked`. */
+export const LINKED = 1;
+export const BOX_LINKED = 2;
+
 export interface Edge {
   u: number;
   v: number;
@@ -94,6 +98,13 @@ export interface Model extends Names {
    */
   linked: Set<number>;
   boxLinked: Set<number>;
+  /**
+   * `linked` and `boxLinked` as a table of n by n, each pair both ways round (`a * n + b`): `LINKED`
+   * and `BOX_LINKED` set where the pair is in them. The packing reads a pair for every two children
+   * of a box each time it is packed: a table is read far quicker than a set is looked in. One byte
+   * a pair (a diagram of 300 boxes: 90 kB).
+   */
+  pairs: Uint8Array;
   /**
    * Lines that close a loop, as they are written, each with the way the diagram already led from
    * its end back to its start.
@@ -515,6 +526,18 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     linked,
     boxLinked,
   });
+  const pairs = new Uint8Array(n * n);
+  for (const [set, bit] of [
+    [linked, LINKED],
+    [boxLinked, BOX_LINKED],
+  ] as const) {
+    for (const key of set) {
+      const a = Math.floor(key / n);
+      const b = key % n;
+      pairs[a * n + b] = (pairs[a * n + b] as number) | bit;
+      pairs[b * n + a] = (pairs[b * n + a] as number) | bit;
+    }
+  }
   // Precompute per-group edge index lists for rulesX and cost in exact ascending ei order.
   const rulesBuckets: number[][] = Array.from({ length: n }, () => []);
   const subEdgeBuckets: number[][] = Array.from({ length: n }, () => []);
@@ -611,6 +634,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     mounted,
     linked,
     boxLinked,
+    pairs,
     closing,
     rulesEdges,
     subtreeEdges,

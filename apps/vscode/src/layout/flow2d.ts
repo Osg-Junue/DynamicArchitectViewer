@@ -135,6 +135,8 @@ export function arrangeFlow(
     noted.judged = drawn.judged;
     best = drawn.picture;
   }
+  // The arrangement is kept to be finished (`finishFlow`), which searches no more.
+  best.eng.forget();
   return { picture: best, prm, options, noted };
 }
 

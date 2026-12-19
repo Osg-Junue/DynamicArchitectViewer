@@ -1,7 +1,7 @@
 /** What the drawn lines of a finished picture will ask of its reader, told without drawing them. */
 import type { Layout } from '../metrics';
 import type { Model } from './model';
-import { sortIdxByKey } from './order';
+import { insertionSortIdx, sortIdxByKey } from './order';
 import type { FlowParams } from './params';
 import * as P from './params';
 
@@ -28,6 +28,8 @@ const CHOOSE = { length: 0.16, turn: 0.25, met: 2, crossed: 0.8, shared: 0.4, be
 
 /** The most straight pieces of a way, the most ways a line is given, and the kinds they come in (`Forecast.waysOf`). */
 const PIECES = 4;
+/** The numbers told of each piece (`Forecast.piece`). */
+const SIDES = 4;
 const WAYS = 20;
 const KINDS = 4;
 /** The kind of a way round a corner, looked at only where the others cost much. */
@@ -35,11 +37,22 @@ const ROUND = 3;
 /** The turns the ways of each kind have at least. */
 const LEAST_TURNS = [0, 2, 2, 3] as const;
 
+/** How `Forecast.common` tells two counts in one number: crossed above these bits, beside in them. */
+const SHIFT = 5;
+const BESIDES = (1 << SHIFT) - 1;
+
 /** The four headings of a piece, each a bit. */
 const RIGHT = 1;
 const LEFT = 2;
 const DOWN = 4;
 const UP = 8;
+
+/** The numbers kept of each box of a picture (`Forecast.place`): whether it has one, its left, top, width and height. */
+const BOX = 5;
+/** What is counted on a picture (`Forecast.count`): length, turns, nodes met, crossed, beside, and flow turns. */
+const COUNTS = 6;
+/** The most numbers kept of the pictures counted before (`Forecast.recall`), some megabytes. */
+const KEEP = 1 << 20;
 
 /**
  * The forecast for the pictures of one diagram, one after another.
@@ -80,6 +93,10 @@ class Forecast {
   private readonly bx: Float64Array;
   private readonly by: Float64Array;
   private readonly span: Float64Array;
+  /** For `setLines`: the lines in the order they are written, as numbers of `m.edges` and how far apart their ends are, and their order by that. */
+  private readonly edgeOf: Int32Array;
+  private readonly far: Float64Array;
+  private readonly order: Int32Array;
   /** The first way of each kind a line has (-1: not looked at yet), and their number. */
   private readonly kindAt: Int32Array;
   private readonly kindSize: Uint8Array;
@@ -111,21 +128,40 @@ class Forecast {
   private readonly leaves: Uint8Array;
   private readonly arrives: Uint8Array;
   private readonly pieces: Uint8Array;
-  // Piece k of way w at `PIECES * w + k`: whether it is level, where it lies, and from where to where.
-  private readonly level: Uint8Array;
-  private readonly at: Float64Array;
-  private readonly lo: Float64Array;
-  private readonly hi: Float64Array;
+  /**
+   * Piece k of way w, at `SIDES * (PIECES * w + k)`: whether it is level (1) or not (0), where it lies,
+   * and from where to where. Side by side, as they are read together.
+   */
+  private readonly piece: Float64Array;
   /** The ways of one kind of a line, those that cost least first: numbers of ways. */
   private readonly inOrder: Int32Array;
-
-  /** What the last two ways compared have in common: where they cross, and where they run side by side. */
-  private crossed = 0;
-  private beside = 0;
+  /** The corners of the way being added (`add`). */
+  private readonly corners = new Float64Array(2 * PIECES);
 
   /** For each node, the headings lines of the flow come in by, and those they lead on by. */
   private readonly comesIn: Uint8Array;
   private readonly leadsOn: Uint8Array;
+
+  /**
+   * Where the boxes of the picture asked of now stand, `BOX` numbers each (all 0 for a box it does not
+   * have), and the same as bits, to know it again. That is all `count` reads of a picture.
+   */
+  private readonly place: Float64Array;
+  private readonly bits: Int32Array;
+  /** How far apart the ends of the lines that end at a group are, all together (`setLines`). */
+  private spans = 0;
+
+  // The pictures counted before. Many pictures the search finishes stand exactly as one it finished
+  // before; what was counted on that one is taken again, as counting the same numbers again gives the
+  // same counts. Kept are where its boxes stood (`place`, as bits) and its counts; one kept picture
+  // after another with the same hash of its place (`chain`, -1 ends it), the last first (`last`).
+  private keptBits: Int32Array = new Int32Array(0);
+  private keptCounts: Float64Array = new Float64Array(0);
+  private chain: Int32Array = new Int32Array(0);
+  private nKept = 0;
+  private readonly last = new Map<number, number>();
+  /** The kept picture asked of now: its counts are at `COUNTS * entry` of `keptCounts`. */
+  private entry = 0;
 
   constructor(private readonly m: Model) {
     const { n } = m;
@@ -150,6 +186,9 @@ class Forecast {
     this.bx = perLine();
     this.by = perLine();
     this.span = perLine();
+    this.edgeOf = new Int32Array(lines);
+    this.far = perLine();
+    this.order = new Int32Array(lines);
     this.kindAt = new Int32Array(KINDS * lines);
     this.kindSize = new Uint8Array(KINDS * lines);
     this.laid = new Int32Array(lines);
@@ -168,22 +207,111 @@ class Forecast {
     this.leaves = new Uint8Array(ways);
     this.arrives = new Uint8Array(ways);
     this.pieces = new Uint8Array(ways);
-    this.level = new Uint8Array(PIECES * ways);
-    this.at = new Float64Array(PIECES * ways);
-    this.lo = new Float64Array(PIECES * ways);
-    this.hi = new Float64Array(PIECES * ways);
+    this.piece = new Float64Array(SIDES * PIECES * ways);
     this.inOrder = new Int32Array(ways);
     this.comesIn = new Uint8Array(n);
     this.leadsOn = new Uint8Array(n);
+    this.place = new Float64Array(BOX * n);
+    this.bits = new Int32Array(this.place.buffer);
   }
 
   /** What the drawn lines of `layout` are foretold to ask. */
   asks(layout: Layout, w: FlowParams['estimate']): number {
-    this.setNodes(layout);
-    let length = 0;
-    const lines = this.setLines(layout, (span) => {
-      length += span;
-    });
+    const hash = this.setPlace(layout);
+    if (!this.recall(hash)) {
+      this.count();
+      this.keep(hash);
+    }
+    const c = this.keptCounts;
+    const at = COUNTS * this.entry;
+    return (
+      (w.length * (c[at] as number)) / UNIT +
+      w.turn * (c[at + 1] as number) +
+      w.met * (c[at + 2] as number) +
+      w.crossed * (c[at + 3] as number) +
+      w.beside * (c[at + 4] as number) +
+      w.flowTurn * (c[at + 5] as number)
+    );
+  }
+
+  /** Notes where the boxes of `layout` stand (`place`); returns a hash of it. */
+  private setPlace(layout: Layout): number {
+    const { m, place, bits } = this;
+    for (let b = 0; b < m.n; b++) {
+      const r = (m.isGroup[b] ? layout.groups : layout.nodes)[m.ids[b] as string];
+      const k = BOX * b;
+      if (r) {
+        place[k] = 1;
+        place[k + 1] = r.x;
+        place[k + 2] = r.y;
+        place[k + 3] = r.width;
+        place[k + 4] = r.height;
+      } else place.fill(0, k, k + BOX);
+    }
+    let h = 0;
+    for (let k = 0; k < bits.length; k++) {
+      h = Math.imul(h ^ (bits[k] as number), 0x9e3779b1);
+      h ^= h >>> 15;
+    }
+    // 30 bits: a small integer, which a `Map` keeps without a box
+    return h & 0x3fffffff;
+  }
+
+  /**
+   * Finds a picture counted before that stood exactly as the one in `place` and points `entry` to it;
+   * else points `entry` to where this one is to be counted and kept, and returns false.
+   */
+  private recall(hash: number): boolean {
+    const { bits } = this;
+    const size = bits.length;
+    for (let e = this.last.get(hash) ?? -1; e >= 0; e = this.chain[e] as number) {
+      const kept = this.keptBits;
+      let k = 0;
+      const from = size * e;
+      while (k < size && kept[from + k] === bits[k]) k++;
+      if (k === size) {
+        this.entry = e;
+        return true;
+      }
+    }
+    if ((this.nKept + 1) * size > KEEP) {
+      // full: those counted so far are let go, and the pictures to come kept instead
+      this.nKept = 0;
+      this.last.clear();
+    }
+    const e = this.nKept;
+    if (e >= this.chain.length) {
+      const room = Math.min(
+        Math.max(64, 2 * this.chain.length),
+        Math.max(1, Math.floor(KEEP / size)),
+      );
+      const keptBits = new Int32Array(room * size);
+      keptBits.set(this.keptBits);
+      this.keptBits = keptBits;
+      const keptCounts = new Float64Array(room * COUNTS);
+      keptCounts.set(this.keptCounts);
+      this.keptCounts = keptCounts;
+      const chain = new Int32Array(room);
+      chain.set(this.chain);
+      this.chain = chain;
+    }
+    this.entry = e;
+    return false;
+  }
+
+  /** Keeps the picture in `place`, counted at `entry`, to be known again. */
+  private keep(hash: number): void {
+    const e = this.nKept++;
+    this.keptBits.set(this.bits, this.bits.length * e);
+    this.chain[e] = this.last.get(hash) ?? -1;
+    this.last.set(hash, e);
+  }
+
+  /** Counts what the drawn lines of the picture in `place` will ask, into the counts of `entry`. */
+  private count(): void {
+    this.setNodes();
+    const lines = this.setLines();
+    let length = this.spans;
     for (let pass = 0; pass < 2; pass++) for (let i = 0; i < lines; i++) this.lay(i, lines);
 
     const { laid, comesIn, leadsOn, x1, y1, x2, y2 } = this;
@@ -211,9 +339,17 @@ class Forecast {
       for (let j = i + 1; j < lines; j++) {
         if ((x1[j] as number) >= right || (x2[j] as number) <= left) continue;
         if ((y1[j] as number) >= bottom || (y2[j] as number) <= top || this.share(i, j)) continue;
-        this.compare(way, j);
-        crossed += this.crossed;
-        beside += this.beside;
+        const common = this.common(
+          SIDES * PIECES * way,
+          SIDES * (PIECES * way + (this.pieces[way] as number)),
+          laid[j] as number,
+          x1[j] as number,
+          y1[j] as number,
+          x2[j] as number,
+          y2[j] as number,
+        );
+        crossed += common >> SHIFT;
+        beside += common & BESIDES;
       }
     }
     let flowTurns = 0;
@@ -225,26 +361,25 @@ class Forecast {
       comesIn[b] = 0;
       leadsOn[b] = 0;
     }
-    return (
-      (w.length * length) / UNIT +
-      w.turn * turns +
-      w.met * meets +
-      w.crossed * crossed +
-      w.beside * beside +
-      w.flowTurn * flowTurns
-    );
+    const c = this.keptCounts;
+    const at = COUNTS * this.entry;
+    c[at] = length;
+    c[at + 1] = turns;
+    c[at + 2] = meets;
+    c[at + 3] = crossed;
+    c[at + 4] = beside;
+    c[at + 5] = flowTurns;
   }
 
   /** Notes where the nodes stand, in both orders. */
-  private setNodes(layout: Layout): void {
-    const { m, left, top, down, downX, downY, across, acrossX, acrossY } = this;
+  private setNodes(): void {
+    const { m, place, left, top, down, downX, downY, across, acrossX, acrossY } = this;
     let n = 0;
     for (let b = 1; b < m.n; b++) {
-      if (m.isGroup[b]) continue;
-      const r = layout.nodes[m.ids[b] as string];
-      if (!r) continue;
-      left[b] = r.x + (r.width - NW) / 2;
-      top[b] = r.y;
+      const k = BOX * b;
+      if (m.isGroup[b] || !place[k]) continue;
+      left[b] = (place[k + 1] as number) + ((place[k + 3] as number) - NW) / 2;
+      top[b] = place[k + 2] as number;
       down[n] = b;
       across[n++] = b;
     }
@@ -263,46 +398,64 @@ class Forecast {
 
   /**
    * Notes the lines between two nodes, the short ones first, none of them laid yet; returns their
-   * number. A line that ends at a group is only given to `other`, with how far apart its ends are.
+   * number. Of a line that ends at a group, only how far apart its ends are is added to `spans`.
    */
-  private setLines(layout: Layout, other: (span: number) => void): number {
-    const { m, span } = this;
-    const ends: Array<[number, number, number, number, number]> = [];
-    for (const [ei, { u, v }] of m.edges.entries()) {
-      const a = (m.isGroup[u] ? layout.groups : layout.nodes)[m.ids[u] as string];
-      const b = (m.isGroup[v] ? layout.groups : layout.nodes)[m.ids[v] as string];
-      if (!a || !b) continue;
-      const ax = a.x + a.width / 2;
-      const ay = m.isGroup[u] ? a.y + a.height / 2 : a.y + CY;
-      const bx = b.x + b.width / 2;
-      const by = m.isGroup[v] ? b.y + b.height / 2 : b.y + CY;
-      const far = Math.abs(ax - bx) + Math.abs(ay - by);
+  private setLines(): number {
+    const { m, place, span, edgeOf, order, far } = this;
+    let lines = 0;
+    let unordered = false;
+    this.spans = 0;
+    for (let ei = 0; ei < m.edges.length; ei++) {
+      const { u, v } = m.edges[ei] as Model['edges'][number];
+      const a = BOX * u;
+      const b = BOX * v;
+      if (!place[a] || !place[b]) continue;
+      const ax = (place[a + 1] as number) + (place[a + 3] as number) / 2;
+      const ay = m.isGroup[u]
+        ? (place[a + 2] as number) + (place[a + 4] as number) / 2
+        : (place[a + 2] as number) + CY;
+      const bx = (place[b + 1] as number) + (place[b + 3] as number) / 2;
+      const by = m.isGroup[v]
+        ? (place[b + 2] as number) + (place[b + 4] as number) / 2
+        : (place[b + 2] as number) + CY;
+      const apart = Math.abs(ax - bx) + Math.abs(ay - by);
       if (m.isGroup[u] || m.isGroup[v]) {
-        other(far);
+        this.spans += apart;
         continue;
       }
-      span[ends.length] = far;
-      ends.push([ei, ax, ay, bx, by]);
+      if (Number.isNaN(apart)) unordered = true;
+      edgeOf[lines] = ei;
+      far[lines] = apart;
+      order[lines] = lines;
+      lines++;
     }
-    const order = ends.map((_, i) => i).sort((i, j) => (span[i] as number) - (span[j] as number));
-    const sorted = order.map((i) => span[i] as number);
-    for (const [i, at] of order.entries()) {
-      const [ei, ax, ay, bx, by] = ends[at] as [number, number, number, number, number];
-      const { u, v, kind } = m.edges[ei] as Model['edges'][number];
+    // The short ones first, as long ones in the order they are written: a stable sort, the same as
+    // `Array.prototype.sort` gives, which is taken where a NaN, as long as any, would leave it free.
+    if (unordered) {
+      const sorted = Array.from(order.subarray(0, lines)).sort(
+        (i, j) => (far[i] as number) - (far[j] as number),
+      );
+      order.set(sorted);
+    } else insertionSortIdx(order, lines, far);
+    for (let i = 0; i < lines; i++) {
+      const at = order[i] as number;
+      const { u, v, kind } = m.edges[edgeOf[at] as number] as Model['edges'][number];
+      const a = BOX * u;
+      const b = BOX * v;
       this.u[i] = u;
       this.v[i] = v;
       this.flow[i] = kind === 0 ? 1 : 0;
-      this.ax[i] = ax;
-      this.ay[i] = ay;
-      this.bx[i] = bx;
-      this.by[i] = by;
-      span[i] = sorted[i] as number;
+      this.ax[i] = (place[a + 1] as number) + (place[a + 3] as number) / 2;
+      this.ay[i] = (place[a + 2] as number) + CY;
+      this.bx[i] = (place[b + 1] as number) + (place[b + 3] as number) / 2;
+      this.by[i] = (place[b + 2] as number) + CY;
+      span[i] = far[at] as number;
       this.x1[i] = Number.POSITIVE_INFINITY;
     }
-    this.laid.fill(-1, 0, ends.length);
-    this.kindAt.fill(-1, 0, KINDS * ends.length);
+    this.laid.fill(-1, 0, lines);
+    this.kindAt.fill(-1, 0, KINDS * lines);
     this.nWays = 0;
-    return ends.length;
+    return lines;
   }
 
   private share(i: number, j: number): boolean {
@@ -310,11 +463,36 @@ class Forecast {
     return u[i] === u[j] || u[i] === v[j] || v[i] === u[j] || v[i] === v[j];
   }
 
-  /** Adds a way through these corners, from (ax, ay) on: x, y, x, y, … */
-  private add(ax: number, ay: number, corners: readonly number[]): void {
-    const { level, at, lo, hi } = this;
+  /** Adds a way from (ax, ay) on through its n corners (x, y, x, y, …; up to `PIECES`). */
+  private add(
+    ax: number,
+    ay: number,
+    n: number,
+    x0: number,
+    y0: number,
+    x1 = 0,
+    y1 = 0,
+    x2 = 0,
+    y2 = 0,
+    x3 = 0,
+    y3 = 0,
+  ): void {
+    const { corners } = this;
+    corners[0] = x0;
+    corners[1] = y0;
+    corners[2] = x1;
+    corners[3] = y1;
+    corners[4] = x2;
+    corners[5] = y2;
+    corners[6] = x3;
+    corners[7] = y3;
+    this.through(ax, ay, n);
+  }
+
+  /** Adds a way from (ax, ay) on through the first n of `corners`. */
+  private through(ax: number, ay: number, n: number): void {
+    const { piece, corners } = this;
     const way = this.nWays++;
-    const n = corners.length / 2;
     let x = ax;
     let y = ay;
     let length = 0;
@@ -325,12 +503,12 @@ class Forecast {
     for (let k = 0; k < n; k++) {
       const nx = corners[2 * k] as number;
       const ny = corners[2 * k + 1] as number;
-      const piece = PIECES * way + k;
+      const p = SIDES * (PIECES * way + k);
       const isLevel = y === ny;
-      level[piece] = isLevel ? 1 : 0;
-      at[piece] = isLevel ? y : x;
-      lo[piece] = isLevel ? Math.min(x, nx) : Math.min(y, ny);
-      hi[piece] = isLevel ? Math.max(x, nx) : Math.max(y, ny);
+      piece[p] = isLevel ? 1 : 0;
+      piece[p + 1] = isLevel ? y : x;
+      piece[p + 2] = isLevel ? Math.min(x, nx) : Math.min(y, ny);
+      piece[p + 3] = isLevel ? Math.max(x, nx) : Math.max(y, ny);
       length += Math.abs(nx - x) + Math.abs(ny - y);
       const heading = isLevel ? (x < nx ? RIGHT : LEFT) : y < ny ? DOWN : UP;
       if (k === 0) this.leaves[way] = heading;
@@ -365,44 +543,43 @@ class Forecast {
     const by = this.by[i] as number;
     const dx = Math.abs(bx - ax);
     const dy = Math.abs(by - ay);
-    const overY = (y: number): void => this.add(ax, ay, [ax, y, bx, y, bx, by]);
-    const overX = (x: number): void => this.add(ax, ay, [x, ay, x, by, bx, by]);
     const first = this.nWays;
     if (kind === 0) {
-      if (dy <= 4) this.add(ax, ay, [bx, ay]);
-      else if (dx <= 4) this.add(ax, ay, [ax, by]);
+      if (dy <= 4) this.add(ax, ay, 1, bx, ay);
+      else if (dx <= 4) this.add(ax, ay, 1, ax, by);
       else {
-        this.add(ax, ay, [bx, ay, bx, by]);
-        this.add(ax, ay, [ax, by, bx, by]);
+        this.add(ax, ay, 2, bx, ay, bx, by);
+        this.add(ax, ay, 2, ax, by, bx, by);
       }
     } else if (kind === 1 && dy > 4 && dx > 4) {
       // Where there is room between the ends, there is also a way just past either of them.
-      overX((ax + bx) / 2);
+      this.overX(i, (ax + bx) / 2);
       if (dx > PITCH + 48) {
         const past = Math.sign(bx - ax) * ASIDE;
-        overX(ax + past);
-        overX(bx - past);
+        this.overX(i, ax + past);
+        this.overX(i, bx - past);
       }
-      overY((ay + by) / 2);
+      this.overY(i, (ay + by) / 2);
       if (dy > 260) {
         const past = Math.sign(by - ay) * ASIDE;
-        overY(ay + past);
-        overY(by - past);
+        this.overY(i, ay + past);
+        this.overY(i, by - past);
       }
     } else if (kind === 2) {
       if (dx > 4) {
-        overY(Math.min(ay, by) - ASIDE);
-        overY(Math.max(ay, by) + ASIDE);
+        this.overY(i, Math.min(ay, by) - ASIDE);
+        this.overY(i, Math.max(ay, by) + ASIDE);
       }
       if (dy > 4) {
-        overX(Math.min(ax, bx) - ASIDE);
-        overX(Math.max(ax, bx) + ASIDE);
+        this.overX(i, Math.min(ax, bx) - ASIDE);
+        this.overX(i, Math.max(ax, bx) + ASIDE);
       }
     } else if (kind === ROUND) {
-      for (const x of [-ASIDE, ASIDE]) {
-        for (const y of [-ASIDE, ASIDE]) {
-          this.add(ax, ay, [ax, ay + y, bx + x, ay + y, bx + x, by, bx, by]);
-          this.add(ax, ay, [ax + x, ay, ax + x, by + y, bx, by + y, bx, by]);
+      // x and y are -ASIDE, then ASIDE
+      for (let x = -ASIDE; x <= ASIDE; x += 2 * ASIDE) {
+        for (let y = -ASIDE; y <= ASIDE; y += 2 * ASIDE) {
+          this.add(ax, ay, 4, ax, ay + y, bx + x, ay + y, bx + x, by, bx, by);
+          this.add(ax, ay, 4, ax + x, ay, ax + x, by + y, bx, by + y, bx, by);
         }
       }
     }
@@ -417,9 +594,24 @@ class Forecast {
     this.kindSize[KINDS * i + kind] = this.nWays - first;
   }
 
+  /** Adds the way of line i that leads level at y between the columns of its ends. */
+  private overY(i: number, y: number): void {
+    const ax = this.ax[i] as number;
+    const bx = this.bx[i] as number;
+    this.add(ax, this.ay[i] as number, 3, ax, y, bx, y, bx, this.by[i] as number);
+  }
+
+  /** Adds the way of line i that leads up or down at x between the rows of its ends. */
+  private overX(i: number, x: number): void {
+    const ay = this.ay[i] as number;
+    const by = this.by[i] as number;
+    this.add(this.ax[i] as number, ay, 3, x, ay, x, by, this.bx[i] as number, by);
+  }
+
   /** Lays line i by the way that costs least beside the lines laid so far. */
   private lay(i: number, lines: number): void {
-    this.setNear(i, lines);
+    // In the first pass the lines after i are not laid yet: they come near none.
+    this.setNear(i, (this.laid[i] as number) < 0 ? i : lines);
     if ((this.laid[i] as number) < 0) {
       this.waysOf(i, 0);
       this.laid[i] = this.inOrder[this.kindAt[KINDS * i] as number] as number;
@@ -453,8 +645,11 @@ class Forecast {
     this.y2[i] = (this.wy2[best] as number) + BESIDE;
   }
 
-  /** Lists the lines laid so far that any way of line i can come near: none leads further than `ASIDE` past its ends. */
-  private setNear(i: number, lines: number): void {
+  /**
+   * Lists the lines before `upTo` laid so far that any way of line i can come near: none leads further
+   * than `ASIDE` past its ends.
+   */
+  private setNear(i: number, upTo: number): void {
     const { near, x1, y1, x2, y2 } = this;
     const ax = this.ax[i] as number;
     const ay = this.ay[i] as number;
@@ -465,17 +660,23 @@ class Forecast {
     const top = Math.min(ay, by) - ASIDE;
     const bottom = Math.max(ay, by) + ASIDE;
     let n = 0;
-    for (let j = 0; j < lines; j++) {
-      if ((x1[j] as number) >= right || (x2[j] as number) <= left) continue;
-      if ((y1[j] as number) >= bottom || (y2[j] as number) <= top || j === i) continue;
-      near[n++] = j;
+    for (let j = 0; j < upTo; j++) {
+      // without a branch: j is written in any case, and kept where its line comes near
+      near[n] = j;
+      const apart =
+        Number((x1[j] as number) >= right) |
+        Number((x2[j] as number) <= left) |
+        Number((y1[j] as number) >= bottom) |
+        Number((y2[j] as number) <= top) |
+        Number(j === i);
+      n += apart ^ 1;
     }
     this.nNear = n;
   }
 
   /** What a way of line i costs beside the lines laid so far; worked out to the end only where it is below `least`. */
   private costOf(i: number, way: number, least: number): number {
-    const { near, nNear, x1, y1, x2, y2 } = this;
+    const { near, nNear, x1, y1, x2, y2, laid } = this;
     if ((this.met[way] as number) < 0)
       this.met[way] = this.meets(way, this.u[i] as number, this.v[i] as number);
     let cost = (this.cost[way] as number) + CHOOSE.met * (this.met[way] as number);
@@ -483,67 +684,79 @@ class Forecast {
     const top = this.wy1[way] as number;
     const right = this.wx2[way] as number;
     const bottom = this.wy2[way] as number;
+    const from = SIDES * PIECES * way;
+    const to = from + SIDES * (this.pieces[way] as number);
     for (let k = 0; k < nNear && cost < least; k++) {
       const j = near[k] as number;
-      if ((x1[j] as number) >= right || (x2[j] as number) <= left) continue;
-      if ((y1[j] as number) >= bottom || (y2[j] as number) <= top) continue;
-      this.compare(way, j);
-      if (this.crossed === 0 && this.beside === 0) continue;
+      const jLeft = x1[j] as number;
+      const jRight = x2[j] as number;
+      if (jLeft >= right || jRight <= left) continue;
+      const jTop = y1[j] as number;
+      const jBottom = y2[j] as number;
+      if (jTop >= bottom || jBottom <= top) continue;
+      const common = this.common(from, to, laid[j] as number, jLeft, jTop, jRight, jBottom);
+      if (common === 0) continue;
+      const crossed = common >> SHIFT;
       cost += this.share(i, j)
-        ? CHOOSE.shared * this.crossed
-        : CHOOSE.crossed * this.crossed + CHOOSE.beside * this.beside;
+        ? CHOOSE.shared * crossed
+        : CHOOSE.crossed * crossed + CHOOSE.beside * (common & BESIDES);
     }
     return cost;
   }
 
-  /** Notes what way `way` and the one line j is laid by have in common (`crossed`, `beside`). */
-  private compare(way: number, j: number): void {
-    const { level, at, lo, hi } = this;
-    const end = PIECES * way + (this.pieces[way] as number);
-    const other = this.laid[j] as number;
-    const from = PIECES * other;
-    const to = from + (this.pieces[other] as number);
-    const left = this.x1[j] as number;
-    const right = this.x2[j] as number;
-    const top = this.y1[j] as number;
-    const bottom = this.y2[j] as number;
+  /**
+   * What a way, its pieces from `start` to `end` of `piece`, and the way `other` of a line have in
+   * common: where they cross, times 2 ** `SHIFT`, and where they run side by side (`BESIDES` of it).
+   * Each is at most `PIECES` ** 2. That line comes within left, top, right and bottom (`x1`, …).
+   */
+  private common(
+    start: number,
+    end: number,
+    other: number,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): number {
+    const { piece } = this;
+    const from = SIDES * PIECES * other;
+    const to = SIDES * (PIECES * other + (this.pieces[other] as number));
     let crossed = 0;
     let beside = 0;
-    for (let a = PIECES * way; a < end; a++) {
-      const aLevel = level[a] as number;
-      const aAt = at[a] as number;
-      const a1 = lo[a] as number;
-      const a2 = hi[a] as number;
+    for (let a = start; a < end; a += SIDES) {
+      const aLevel = piece[a] as number;
+      const aAt = piece[a + 1] as number;
+      const a1 = piece[a + 2] as number;
+      const a2 = piece[a + 3] as number;
       // Most pieces stay clear of the other way as a whole.
       if (aLevel === 1) {
         if (aAt <= top || aAt >= bottom || a1 >= right || a2 <= left) continue;
       } else if (aAt <= left || aAt >= right || a1 >= bottom || a2 <= top) continue;
-      for (let b = from; b < to; b++) {
-        const bAt = at[b] as number;
-        if (aLevel !== level[b]) {
+      for (let b = from; b < to; b += SIDES) {
+        const bAt = piece[b + 1] as number;
+        if (aLevel !== piece[b]) {
           if (bAt <= a1 + 2 || bAt >= a2 - 2) continue;
-          if (aAt > (lo[b] as number) + 2 && aAt < (hi[b] as number) - 2) crossed++;
+          if (aAt > (piece[b + 2] as number) + 2 && aAt < (piece[b + 3] as number) - 2) crossed++;
         } else if (aAt - bAt < BESIDE && bAt - aAt < BESIDE) {
-          const b1 = lo[b] as number;
-          const b2 = hi[b] as number;
+          const b1 = piece[b + 2] as number;
+          const b2 = piece[b + 3] as number;
           if ((a2 < b2 ? a2 : b2) - (a1 > b1 ? a1 : b1) > 12) beside++;
         }
       }
     }
-    this.crossed = crossed;
-    this.beside = beside;
+    return (crossed << SHIFT) | beside;
   }
 
   /** The nodes other than the ends of its line, u and v, that a way runs over. */
   private meets(way: number, u: number, v: number): number {
-    const { down, downX, downY, across, acrossX, acrossY } = this;
-    const end = PIECES * way + (this.pieces[way] as number);
+    const { down, downX, downY, across, acrossX, acrossY, piece } = this;
+    const end = SIDES * (PIECES * way + (this.pieces[way] as number));
     let n = 0;
-    for (let k = PIECES * way; k < end; k++) {
-      const at = this.at[k] as number;
-      const lo = this.lo[k] as number;
-      const hi = this.hi[k] as number;
-      if (this.level[k]) {
+    for (let k = SIDES * PIECES * way; k < end; k += SIDES) {
+      const at = piece[k + 1] as number;
+      const lo = piece[k + 2] as number;
+      const hi = piece[k + 3] as number;
+      if (piece[k]) {
         for (let i = firstAbove(downY, this.nNodes, at - CY - 44); i < this.nNodes; i++) {
           if ((downY[i] as number) >= at - CY + 44) break;
           const left = downX[i] as number;
@@ -574,6 +787,14 @@ function firstAbove(sorted: Float64Array, n: number, from: number): number {
 }
 
 const forecasts = new WeakMap<Model, Forecast>();
+
+/**
+ * Lets go of the pictures of `m` counted before: where no more search is done with `m`, they only take
+ * room (up to `KEEP` numbers). A search with `m` later counts them anew, to the same counts.
+ */
+export function forgetForecast(m: Model): void {
+  forecasts.delete(m);
+}
 
 /** What the drawn lines of a finished picture of `m` are foretold to ask of its reader (`Forecast`). */
 export function estimate(m: Model, layout: Layout, w: FlowParams['estimate']): number {

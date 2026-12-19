@@ -5,6 +5,8 @@
  */
 import type { Place } from './arrangement';
 import { Costs } from './cost';
+import { forgetForecast } from './estimate';
+import { KnownCosts } from './known';
 import type { Model } from './model';
 import { acrossOrder, downOrder } from './order';
 import type { EngineOptions } from './packing';
@@ -30,11 +32,30 @@ export interface Move {
  */
 type Part = (list: Shortlist<Move>) => void;
 
+/** So many numbers of keys, at most, are kept in one generation of `Search.known`. */
+const KNOWN_UNITS = 1 << 19;
+
 export class Search extends Costs {
   /** How many boxes hold a single line of children too large for the screen: what can be folded. */
   lines = 0;
   /** For each box, the lines of work between two of its children, or between boxes inside them: [from, to]. */
   private readonly works: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
+  /**
+   * The costs of the arrangements tried lately, by `knownKey`: the passes and the last moves try up
+   * to four arrangements in ten again (in diagrams of some 30 nodes; one in ten from 50), most of
+   * them within some thousand tries (a part at a place it had before it was moved, one picture
+   * reached by moving either of two parts).
+   */
+  private readonly known: KnownCosts;
+  /** The costs of `prm` the known ones were worked out with: another start switches them (`Start`). */
+  private knownPrm: Partial<FlowParams> = {};
+  /** The key of `knownKey`, and its hash. */
+  private readonly keyBuf: Uint16Array;
+  private keyHash = 0;
+  /** The stage of each child of a box laid in stages, where `inStage` is `stageStamp` (`placesInStages`). */
+  private readonly stageOf: Int32Array;
+  private readonly inStage: Int32Array;
+  private stageStamp = 0;
 
   constructor(m: Model, prm: FlowParams, options?: EngineOptions) {
     super(m, prm, options);
@@ -42,6 +63,127 @@ export class Search extends Costs {
     for (const { lca, kind, work, cu, cv } of m.edges)
       if (kind === 0 && work && cu !== cv) works[lca]?.push([cu, cv]);
     this.works = works;
+    this.keyBuf = new Uint16Array(6 * m.n + 1);
+    this.stageOf = new Int32Array(m.n);
+    this.inStage = new Int32Array(m.n);
+    this.known = new KnownCosts(Math.max(256, Math.floor(KNOWN_UNITS / (m.n + 1))), KNOWN_UNITS);
+  }
+
+  /**
+   * evaluate(scope, cutoff), as `tryPlaces` and `tryEach` ask it: from what is known of the same
+   * arrangement where it was tried before. The cost of an arrangement packed the fast way depends on
+   * nothing but what `knownKey` reads and the costs of `prm` (`knownFor`): every cache of the packing
+   * and of the cost gives the numbers worked out anew. A cost known exactly is the one `cost`
+   * returns, or lies above the cutoff, where `cost` may give it up: the caller then takes neither.
+   * One known to lie above a cutoff at least as high lies above this one: given up. A cost known is
+   * counted as the `solve` it stands for (`evals`). The packing stays as the last `solve` left it,
+   * which every cache goes on from; the callers read none of it before the next `solve`.
+   */
+  private evaluateKnown(scope: number, cutoff: number): number {
+    if (this.withLabels || !this.fastX || !this.intGapY) return this.evaluate(scope, cutoff);
+    const len = this.knownKey(scope);
+    if (len < 0) return this.evaluate(scope, cutoff);
+    const { known, keyBuf: key, keyHash: hash } = this;
+    const i = known.find(key, len, hash);
+    if (i >= 0 && (known.exact(i) || cutoff <= known.cost(i))) {
+      const was = known.cost(i);
+      const cost = known.exact(i) && was <= cutoff ? was : Number.POSITIVE_INFINITY;
+      if (this.verifyCaches) this.verifyKnown(scope, cutoff, was, known.exact(i));
+      this.evals++;
+      return cost;
+    }
+    const cost = this.evaluate(scope, cutoff);
+    // A cost given up lies above the cutoff: no term of it is below 0.
+    const exact = Number.isFinite(cost);
+    if (i >= 0) known.set(i, exact ? cost : cutoff, exact);
+    else known.add(key, len, hash, exact ? cost : cutoff, exact);
+    return cost;
+  }
+
+  /**
+   * Writes the arrangement as the fast packing and the cost read it into `keyBuf`, and its hash into
+   * `keyHash`; returns its length, or -1 where a number does not fit. It holds the subtree judged,
+   * the places of every box among its siblings, and each box that is set aside, laid in stages,
+   * turned or folded into rows, with how: two arrangements with the same key are the same to them.
+   * Each number is one unit of the key, but for two places below 2^8, which make one together.
+   */
+  private knownKey(scope: number): number {
+    const { pp, pm, active, layered, orient, bandOf, rowHead, rowTail } = this;
+    const n = this.m.n;
+    if (n > 0x10000) return -1;
+    const buf = this.keyBuf;
+    let k = 0;
+    // all of the numbers written, or-ed: they fit where this does
+    let all = 0;
+    buf[k++] = scope;
+    if (n <= 256) {
+      for (let b = 0; b < n; b++) {
+        const i = pp[b] as number;
+        const j = pm[b] as number;
+        all |= (i | j) << 8;
+        buf[k++] = i | (j << 8);
+      }
+    } else {
+      for (let b = 0; b < n; b++) {
+        const i = pp[b] as number;
+        const j = pm[b] as number;
+        all |= i | j;
+        buf[k++] = i;
+        buf[k++] = j;
+      }
+    }
+    // The rest, only of the boxes where any of it is not as it mostly is, each with its number.
+    for (let b = 0; b < n; b++) {
+      const way =
+        ((active[b] as number) ^ 1) |
+        ((layered[b] as number) << 1) |
+        ((rowHead[b] as number) << 2) |
+        ((rowTail[b] as number) << 3);
+      if (way === 0 && orient[b] === 0 && bandOf[b] === 0) continue;
+      buf[k++] = b;
+      buf[k++] = way;
+      buf[k++] = orient[b] as number;
+      all |= bandOf[b] as number;
+      buf[k++] = bandOf[b] as number;
+    }
+    if (all >>> 16 !== 0) return -1;
+    // FNV-1a, kept to a small integer
+    let hash = 0x811c9dc5 | 0;
+    for (let i = 0; i < k; i++) hash = Math.imul(hash ^ (buf[i] as number), 0x01000193);
+    this.keyHash = hash & 0x3fffffff;
+    return k;
+  }
+
+  /**
+   * Forgets the costs known, and the pictures of its model counted (`forgetForecast`): where no more
+   * search is done in the engine, they only take room.
+   */
+  forget(): void {
+    this.known.clear();
+    forgetForecast(this.m);
+  }
+
+  /** Forgets the known costs where the costs of `prm` are no longer those they were worked out with. */
+  private knownFor(): void {
+    const prm = this.prm as unknown as Record<string, unknown>;
+    const was = this.knownPrm as Record<string, unknown>;
+    let same = true;
+    for (const key in prm) if (prm[key] !== was[key]) same = false;
+    if (same) return;
+    this.known.clear();
+    this.knownPrm = { ...this.prm };
+  }
+
+  /** `verifyCaches`: what was known of an arrangement, against its cost worked out anew. */
+  private verifyKnown(scope: number, cutoff: number, was: number, exact: boolean): void {
+    const evals = this.evals;
+    const cost = this.evaluate(scope, cutoff);
+    this.evals = evals;
+    const right = exact
+      ? cost === was || (cost === Number.POSITIVE_INFINITY && was > cutoff)
+      : cost > cutoff;
+    if (!right)
+      throw new Error(`a cost known as ${was} (exact: ${exact}) was worked out as ${cost}`);
   }
 
   /**
@@ -172,6 +314,7 @@ export class Search extends Costs {
       ? back(was.i, was.j)
       : Math.min(...ci.flatMap((i) => cj.map((j) => back(i, j))));
     this.setActive(c, 1);
+    this.knownFor();
     for (const v of this.variants(c)) {
       this.setVariant(c, v);
       const asWas = was !== undefined && (v < 0 || v === was.v);
@@ -181,7 +324,7 @@ export class Search extends Costs {
           if ((asWas && i === was.i && j === was.j) || back(i, j) > most) continue;
           M.splice(j, 0, c);
           this.reindex(g);
-          const cost = this.evaluate(scope, list.limit);
+          const cost = this.evaluateKnown(scope, list.limit);
           M.splice(j, 1);
           if (cost < list.limit) list.offer(cost, as({ i, j, v }));
         }
@@ -661,9 +804,10 @@ export class Search extends Costs {
 
   /** Makes each of these moves in turn and offers it to `list`. The last one stays. */
   private tryEach(moves: Iterable<Move>, list: Shortlist<Move>): void {
+    this.knownFor();
     for (const move of moves) {
       move.apply();
-      list.offer(this.evaluate(0, list.limit), move);
+      list.offer(this.evaluateKnown(0, list.limit), move);
     }
   }
 
@@ -720,9 +864,23 @@ export class Search extends Costs {
       this.setLayered(g);
     };
     const back = (stages: number[][]): number => {
-      if (this.orient[g] !== 0) return 0;
-      const at = new Map(stages.flatMap((stage, r) => stage.map((x) => [x, r] as const)));
-      return this.leadBack(g, (a, b) => (at.get(a) as number) < (at.get(b) as number));
+      if (this.orient[g] !== 0 || this.prm.ahead <= 0) return 0;
+      const { stageOf, inStage } = this;
+      const now = ++this.stageStamp;
+      for (let r = 0; r < stages.length; r++) {
+        for (const x of stages[r] as number[]) {
+          stageOf[x] = r;
+          inStage[x] = now;
+        }
+      }
+      // a box in no stage (on the border, or without a line) stands before none, and after none
+      return this.leadBack(
+        g,
+        (a, b) =>
+          inStage[a] === now &&
+          inStage[b] === now &&
+          (stageOf[a] as number) < (stageOf[b] as number),
+      );
     };
     const most = back(ranks);
     const others = [...this.otherStages(g, c), ...this.chainsMoved(g, c)].filter(

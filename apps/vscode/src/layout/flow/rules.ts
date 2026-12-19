@@ -3,9 +3,9 @@
  * borders. The final coordinates are worked out from them (`Engine.finish`); the search packs by a
  * faster way that gives the same places (`Packing`).
  */
-import { EMPTY_GROUP_CONTENT, GROUP_HEADER, groupHeaderHeight } from '../metrics';
+import { EMPTY_GROUP_CONTENT, GROUP_HEADER, headerHeightOf, zoneLabelWidth } from '../metrics';
 import { Arrangement } from './arrangement';
-import type { Edge, Model } from './model';
+import { BOX_LINKED, type Edge, LINKED, type Model } from './model';
 import type { FlowParams } from './params';
 import * as P from './params';
 import type { Column } from './piles';
@@ -22,6 +22,9 @@ const PIN_CLEAR = P.PIN_CLEAR;
 const PIN_CORNER = P.PIN_CORNER;
 const PIN_INSET = P.PIN_INSET;
 const RIGHT = P.RIGHT;
+
+/** No box: what `renderedSpanX` gives as the nodes on the sides of a group without any on its border. */
+const NONE: readonly number[] = Object.freeze([]);
 
 /** What is left between the texts of two nodes side by side, and between those of a node and its zone's border. */
 const TEXT_GAP = 24;
@@ -65,11 +68,39 @@ export class Rules extends Arrangement {
   protected curHasSweepTurn = false;
   protected lastSolveFast = false;
   protected lastCostValid = false;
+  /**
+   * What `rulesX` works in, kept from one call to the next: made anew each time, they took longer
+   * than the work done in them. The rules by the variable they start from (`ruleStart`, `ruleOut`),
+   * how many lead to each (`ruleInto`), where the next of each goes (`ruleFill`), and the variables
+   * met while one is looked for, marked with `ruleSeenStamp` (`ruleSeen`).
+   */
+  private readonly ruleStart: Int32Array;
+  private readonly ruleInto: Int32Array;
+  private readonly ruleFill: Int32Array;
+  private readonly ruleSeen: Int32Array;
+  private ruleSeenStamp = 0;
+  private ruleOut = new Int32Array(64);
+  /** `allAlikePairs` of each group and node asked, by `group * n + node`. */
+  private readonly alikeOf = new Map<number, Array<[number, number]>>();
+  /** The widths of the names of groups, by the name (`nameWidth`). */
+  private readonly nameWidths = new Map<string, number>();
+  /** The `copyMaps` that `copied` and `original` were read from. */
+  private sharedFrom: Array<Map<number, number>> | undefined;
+  /** The boxes of a copy, and of an original, in `sharedFrom` (`shareRules`). */
+  private copied: Uint8Array;
+  private original: Uint8Array;
 
   constructor(m: Model, prm: FlowParams, verifyCaches: boolean) {
     super(m, prm);
     this.verifyCaches = verifyCaches;
     this.sweepTurnMark = new Int32Array(Math.max(1, m.edges.length));
+    const nv = 2 * m.n;
+    this.ruleStart = new Int32Array(nv + 1);
+    this.ruleInto = new Int32Array(nv);
+    this.ruleFill = new Int32Array(nv);
+    this.ruleSeen = new Int32Array(nv);
+    this.copied = new Uint8Array(m.n);
+    this.original = new Uint8Array(m.n);
   }
 
   /**
@@ -77,6 +108,17 @@ export class Rules extends Arrangement {
    * the group: what one of them needs, the others are given too, so that they stay the same.
    */
   alikePairs(g: number, node: number): Array<[number, number]> {
+    const key = g * this.m.n + node;
+    let all = this.alikeOf.get(key);
+    if (!all) {
+      all = this.allAlikePairs(g, node);
+      this.alikeOf.set(key, all);
+    }
+    return all.filter(([gTwin, twin]) => this.has(gTwin) && this.has(twin));
+  }
+
+  /** `alikePairs` among all boxes, being laid out or not: the same for the whole life of the engine. */
+  private allAlikePairs(g: number, node: number): Array<[number, number]> {
     const m = this.m;
     const out: Array<[number, number]> = [];
     for (let q = g; q > 0; q = m.parent[q] as number) {
@@ -99,7 +141,7 @@ export class Rules extends Arrangement {
           twin = y;
           to = this.peers.get(x)?.find((e) => e.box === y)?.to;
         }
-        if (gTwin > 0 && twin > 0 && this.has(gTwin) && this.has(twin)) out.push([gTwin, twin]);
+        if (gTwin > 0 && twin > 0) out.push([gTwin, twin]);
       }
     }
     return out;
@@ -115,17 +157,18 @@ export class Rules extends Arrangement {
     g: number,
     left: Float64Array,
     right: Float64Array,
-  ): { l: number; r: number; lefts: number[]; rights: number[] } {
+  ): { l: number; r: number; lefts: readonly number[]; rights: readonly number[] } {
     const pins = this.pinsOf[g];
+    // Without a node on its border, a group is drawn as wide as it stands.
+    if (!pins || g === 0)
+      return { l: left[g] as number, r: right[g] as number, lefts: NONE, rights: NONE };
     const lefts: number[] = [];
     const rights: number[] = [];
-    if (pins && g > 0) {
-      for (const k of pins) {
-        if (!this.active[k]) continue;
-        const side = this.pinSide[k];
-        if (side === 0) lefts.push(k);
-        else if (side === 1) rights.push(k);
-      }
+    for (const k of pins) {
+      if (!this.active[k]) continue;
+      const side = this.pinSide[k];
+      if (side === 0) lefts.push(k);
+      else if (side === 1) rights.push(k);
     }
     const baseL = left[g] as number;
     const baseR = right[g] as number;
@@ -147,7 +190,7 @@ export class Rules extends Arrangement {
       }
       r = x + NW / 2;
     }
-    const minW = g === 0 ? 0 : (this.names.minW[g] as number);
+    const minW = this.names.minW[g] as number;
     if (r - l < minW) {
       const maxR = baseR - (rights.length > 0 ? PIN_INSET : 0);
       if (rights.length > 0 && r < maxR) {
@@ -200,7 +243,7 @@ export class Rules extends Arrangement {
   gapX(g: number, a: number, b: number): number {
     const m = this.m;
     if (m.isGroup[a] || m.isGroup[b]) {
-      return m.boxLinked.has(a < b ? a * m.n + b : b * m.n + a)
+      return ((m.pairs[a * m.n + b] as number) & BOX_LINKED) !== 0
         ? this.prm.gapLinked
         : Math.max(this.prm.gapBox, this.textsPast(a) + this.textsPast(b) + TEXT_GAP);
     }
@@ -217,7 +260,7 @@ export class Rules extends Arrangement {
   gapY(g: number, a: number, b: number): number {
     const m = this.m;
     if (m.isGroup[a] || m.isGroup[b]) {
-      return m.boxLinked.has(a < b ? a * m.n + b : b * m.n + a)
+      return ((m.pairs[a * m.n + b] as number) & BOX_LINKED) !== 0
         ? this.prm.gapLinked
         : this.prm.gapBox;
     }
@@ -226,7 +269,7 @@ export class Rules extends Arrangement {
     // above the other keep the pitch of a row unless a line runs between them.
     const apart = this.layered[g]
       ? this.orient[g] === 1 || this.bandOf[a] !== this.bandOf[b]
-      : m.linked.has(pair);
+      : ((m.pairs[a * m.n + b] as number) & LINKED) !== 0;
     const base = apart ? this.prm.gapFlowY : this.prm.gapPeerY;
     return this.withLabels ? Math.max(base, this.names.stopsNeed.get(pair) ?? 0) : base;
   }
@@ -242,11 +285,28 @@ export class Rules extends Arrangement {
     const maps = this.copyMaps;
     if (!maps || maps.length === 0 || this.lean) return;
     const nv = 2 * this.m.n;
+    if (maps !== this.sharedFrom) {
+      this.copied.fill(0);
+      this.original.fill(0);
+      for (const map of maps) {
+        for (const [copy, of] of map) {
+          this.copied[copy] = 1;
+          this.original[of] = 1;
+        }
+      }
+      this.sharedFrom = maps;
+    }
+    // Only a rule between two boxes of copies is asked of others, and only between two boxes of
+    // originals is one asked: the others are passed by.
+    const { copied, original } = this;
     const before = c.tail.length;
     const most = new Map<number, number>();
     for (let e = 0; e < before; e++) {
       if (c.soft[e]) continue;
-      const key = (c.tail[e] as number) * nv + (c.head[e] as number);
+      const t = c.tail[e] as number;
+      const h = c.head[e] as number;
+      if (!original[t >> 1] || !original[h >> 1]) continue;
+      const key = t * nv + h;
       const l = c.len[e] as number;
       if (l > (most.get(key) ?? Number.NEGATIVE_INFINITY)) most.set(key, l);
     }
@@ -254,6 +314,7 @@ export class Rules extends Arrangement {
       if (c.soft[e]) continue;
       const t = c.tail[e] as number;
       const h = c.head[e] as number;
+      if (!copied[t >> 1] || !copied[h >> 1]) continue;
       const l = c.len[e] as number;
       for (const map of maps) {
         const bt = map.get(t >> 1);
@@ -396,6 +457,20 @@ export class Rules extends Arrangement {
     return c;
   }
 
+  /**
+   * How wide the name of group g is written (`zoneLabelWidth`), kept by the name: `consY` asks it of
+   * every group for every picture finished, and the names change only where others are put in.
+   */
+  private nameWidth(g: number): number {
+    const label = this.names.labels[g] as string;
+    let width = this.nameWidths.get(label);
+    if (width === undefined) {
+      width = zoneLabelWidth(label);
+      this.nameWidths.set(label, width);
+    }
+    return width;
+  }
+
   consY(list: number[], left: Float64Array, right: Float64Array): Cons {
     const m = this.m;
     const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
@@ -418,7 +493,7 @@ export class Rules extends Arrangement {
       } else if (this.withLabels) {
         const { l, r } = this.renderedSpanX(g, left, right);
         const w = r - l;
-        header = groupHeaderHeight(this.names.labels[g] as string, w, m.hasIcon[g] === 1);
+        header = headerHeightOf(this.nameWidth(g), w, m.hasIcon[g] === 1);
         if (m.inLike[g] && this.peers.has(g)) {
           const seen = new Set<number>([g]);
           const q = [g];
@@ -427,11 +502,7 @@ export class Rules extends Arrangement {
               if (!p.written || seen.has(p.box) || !this.has(p.box)) continue;
               seen.add(p.box);
               q.push(p.box);
-              const ph = groupHeaderHeight(
-                this.names.labels[p.box] as string,
-                w,
-                m.hasIcon[p.box] === 1,
-              );
+              const ph = headerHeightOf(this.nameWidth(p.box), w, m.hasIcon[p.box] === 1);
               if (ph > header) header = ph;
             }
           }
@@ -555,8 +626,8 @@ export class Rules extends Arrangement {
     const nv = 2 * m.n;
     const nBase = c.tail.length;
     const rep = (v: number): number => (pinRep ? (pinRep[v] as number) : v);
-    const start = new Int32Array(nv + 1);
-    const indeg = new Int32Array(nv);
+    const start = this.ruleStart.fill(0);
+    const indeg = this.ruleInto.fill(0);
     for (let e = 0; e < nBase; e++) {
       const t = rep(c.tail[e] as number);
       const h = rep(c.head[e] as number);
@@ -565,9 +636,13 @@ export class Rules extends Arrangement {
       indeg[h] = (indeg[h] as number) + 1;
     }
     for (let i = 0; i < nv; i++) start[i + 1] = (start[i + 1] as number) + (start[i] as number);
-    const outE = new Int32Array(start[nv] as number);
+    if (this.ruleOut.length < (start[nv] as number))
+      this.ruleOut = new Int32Array(Math.max(start[nv] as number, 2 * this.ruleOut.length));
+    // every place up to start[nv] is written below; none past it is read
+    const outE = this.ruleOut;
     {
-      const fill = start.slice(0, nv);
+      const fill = this.ruleFill;
+      for (let i = 0; i < nv; i++) fill[i] = start[i] as number;
       for (let e = 0; e < nBase; e++) {
         const t = rep(c.tail[e] as number);
         const h = rep(c.head[e] as number);
@@ -603,11 +678,11 @@ export class Rules extends Arrangement {
     if (flow.length > 0 || tied) {
       /** The rules of the lines so far, by the end they start from: the other end, then how far. */
       const extra: Array<number[] | undefined> = [];
-      const mark = new Int32Array(nv);
+      const mark = this.ruleSeen;
       let stamp = 0;
       const st: number[] = [];
       const reach = (a: number, b: number): boolean => {
-        stamp++;
+        stamp = ++this.ruleSeenStamp;
         st.length = 0;
         st.push(a);
         mark[a] = stamp;

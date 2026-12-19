@@ -465,8 +465,9 @@ export class Costs extends Packing {
       }
       return c;
     };
-    /** Those that a stretch down at x crosses. */
+    /** Those that a stretch down at x crosses: none where it has no length. */
     const down = (x: number, ya: number, yb: number): number => {
+      if (ya === yb) return 0;
       const y0 = Math.min(ya, yb);
       const y1 = Math.max(ya, yb);
       let c = 0;

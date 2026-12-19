@@ -231,7 +231,12 @@ class Ties {
 }
 
 /** Each variable by itself. */
-const loose = (count: number): Int32Array => Int32Array.from({ length: count }, (_, v) => v);
+function loose(count: number): Int32Array {
+  // a loop: `Int32Array.from` with a function to call is several times slower
+  const one = new Int32Array(count);
+  for (let v = 0; v < count; v++) one[v] = v;
+  return one;
+}
 
 /**
  * What pulls along one axis: variable `head` towards `tail + len`, where it may not be nearer. The
@@ -248,6 +253,39 @@ interface Pulls {
   held: Uint8Array;
   /** The variables counted, those of the boxes first. */
   count: number;
+}
+
+/**
+ * The graph one axis is solved on (`Alignment.minimize`): its edges, and the number each variable is
+ * given in it. Kept from one solution to the next rather than made anew, as the search asks for two
+ * solutions of each picture it finishes, and handed to `networkSimplex` as they are, without a copy;
+ * grown where a larger one comes. Each solution writes all it reads of them.
+ */
+interface GraphRoom {
+  tail: Int32Array;
+  head: Int32Array;
+  len: Float64Array;
+  pull: Float64Array;
+  index: Int32Array;
+}
+
+let graph: GraphRoom = roomOf(256, 256);
+
+function roomOf(edges: number, vars: number): GraphRoom {
+  return {
+    tail: new Int32Array(edges),
+    head: new Int32Array(edges),
+    len: new Float64Array(edges),
+    pull: new Float64Array(edges),
+    index: new Int32Array(vars),
+  };
+}
+
+/** Room for a graph of so many edges, on so many variables. */
+function graphRoom(edges: number, vars: number): GraphRoom {
+  if (edges > graph.tail.length || vars > graph.index.length)
+    graph = roomOf(Math.max(edges, 2 * graph.tail.length), Math.max(vars, 2 * graph.index.length));
+  return graph;
 }
 
 /** One solution, from the rules of the arrangement as it stands. */
@@ -431,10 +469,11 @@ class Alignment {
   ): Float64Array | undefined {
     const vertical = pulls === this.pullsDown;
     const bound = 2 * this.n;
-    const tail: number[] = [];
-    const head: number[] = [];
-    const len: number[] = [];
-    const pull: number[] = [];
+    const { tail, head, len, pull, index } = graphRoom(
+      c.tail.length + pulls.tail.length,
+      pulls.count,
+    );
+    let m = 0;
     for (let e = 0; e < c.tail.length; e++) {
       if (c.soft[e] && this.dropped[e]) continue;
       const t = c.tail[e] as number;
@@ -448,36 +487,47 @@ class Alignment {
         yielded.push(e);
         continue;
       }
-      tail.push(anchor[t] as number);
-      head.push(anchor[h] as number);
-      len.push(l);
+      tail[m] = anchor[t] as number;
+      head[m] = anchor[h] as number;
+      len[m] = l;
       if (c.extent[e]) {
         const g = t >> 1;
-        if (!vertical && this.folded.has(g)) pull.push(PULL.folded);
-        else if (g === 0) pull.push(PULL.whole);
-        else pull.push(PULL.box + (pulls.held[g] ? (pulls.onGroup[g] as number) : 0));
-      } else pull.push(c.nearBorder[e] ? PULL.near : 0);
+        if (!vertical && this.folded.has(g)) pull[m] = PULL.folded;
+        else if (g === 0) pull[m] = PULL.whole;
+        else pull[m] = PULL.box + (pulls.held[g] ? (pulls.onGroup[g] as number) : 0);
+      } else pull[m] = c.nearBorder[e] ? PULL.near : 0;
+      m++;
     }
     for (let e = 0; e < pulls.tail.length; e++) {
       const h = pulls.head[e] as number;
-      tail.push(pulls.tail[e] as number);
-      head.push(anchor[h] as number);
-      len.push((pulls.len[e] as number) - (off[h] as number));
-      pull.push(pulls.pull[e] as number);
+      tail[m] = pulls.tail[e] as number;
+      head[m] = anchor[h] as number;
+      len[m] = (pulls.len[e] as number) - (off[h] as number);
+      pull[m] = pulls.pull[e] as number;
+      m++;
     }
     /** The variables that take part, numbered from 0, the left or top of the whole. */
-    const index = new Int32Array(pulls.count).fill(-1);
+    index.fill(-1, 0, pulls.count);
     let count = 0;
     const id = (v: number): number => {
       if ((index[v] as number) < 0) index[v] = count++;
       return index[v] as number;
     };
     id(0);
-    const tails = tail.map(id);
-    const heads = head.map(id);
+    // numbered as they first come: all the tails in order, then all the heads
+    for (let e = 0; e < m; e++) tail[e] = id(tail[e] as number);
+    for (let e = 0; e < m; e++) head[e] = id(head[e] as number);
     // The rules must not turn in a circle once boxes are made rigid; groups written `like` are
     // rigid, so rules may turn in a circle no longer than 0 there.
-    const x = networkSimplex(count, tails, heads, len, pull, 4 * count + 200, !yielded);
+    const x = networkSimplex(
+      count,
+      tail.subarray(0, m),
+      head.subarray(0, m),
+      len.subarray(0, m),
+      pull.subarray(0, m),
+      4 * count + 200,
+      !yielded,
+    );
     if (!x) return undefined;
     const out = new Float64Array(bound);
     for (let v = 0; v < bound; v++) {
@@ -501,11 +551,13 @@ class Alignment {
       left[b] = x[2 * b] as number;
       right[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
     }
-    const widths = Float64Array.from(list, (b) => {
-      if (b === 0 || !m.isGroup[b]) return 0;
+    const widths = new Float64Array(list.length);
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i] as number;
+      if (b === 0 || !m.isGroup[b]) continue;
       const { l, r } = eng.renderedSpanX(b, left, right);
-      return r - l;
-    });
+      widths[i] = r - l;
+    }
     if (!this.rulesDown?.widths.every((w, i) => w === widths[i]))
       this.rulesDown = { widths, rules: eng.consY(list, left, right) };
     const y = this.minimize(this.rulesDown.rules, this.pullsDown, down);
