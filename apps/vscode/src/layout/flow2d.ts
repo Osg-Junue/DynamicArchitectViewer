@@ -9,13 +9,16 @@
  *    stations line up and nothing is spread further than it has to be.
  */
 import type { DavDocument } from '../model/types';
+import { Doer } from './flow/doer';
 import { Engine, type EngineOptions } from './flow/engine';
+import { linesOf, type Steps } from './flow/jobs';
 import { byRules, type FlowLayoutStats, type Picture, pictureOf, rulesOf } from './flow/judge';
 import { buildModel, type Names } from './flow/model';
-import { DEFAULT_FLOW_PARAMS, type FlowParams, type Start } from './flow/params';
-import { distinct, settle, settleDrawn } from './flow/settle';
+import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
+import { registeredSearch, type Search, type SearchAsync } from './flow/searchHere';
+import { type Found, steps } from './flow/settle';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
-import { drawInTurn, getRailEvaluator, type RailsHandedOver } from './routerHook';
+import { getRailEvaluator } from './routerHook';
 
 export { Engine, type EngineOptions } from './flow/engine';
 export type { Counted, FlowLayoutStats } from './flow/judge';
@@ -95,49 +98,68 @@ export function computeFlowLayout(
  * All this is done on the diagram alone, its ids, names and labels left out (`unnamed`): so typing one
  * moves no part of the diagram past another, and the arrangement serves every diagram that differs in
  * them only.
+ *
+ * What comes after the first picture is told as steps (`steps` in `settle.ts`). Their jobs are done by
+ * `search`: here, one after another (`searchHere`), or some ahead on other threads, as registered
+ * (`registerSearch`); the picture is the same.
  */
 export function arrangeFlow(
   doc: DavDocument,
   params: Partial<FlowParams> = {},
   options?: EngineOptions,
+  search: Search = registeredSearch(),
 ): Arranged {
+  const begun = begin(doc, params, options);
+  return end(begun, begun.search && search(begun.search.doer, begun.search.steps));
+}
+
+/** `arrangeFlow` with a search that lets this thread go on meanwhile (`searchAhead`): the same picture. */
+export async function arrangeFlowAsync(
+  doc: DavDocument,
+  params: Partial<FlowParams>,
+  options: EngineOptions | undefined,
+  search: SearchAsync,
+): Promise<Arranged> {
+  const begun = begin(doc, params, options);
+  return end(begun, begun.search && (await search(begun.search.doer, begun.search.steps)));
+}
+
+/** A diagram arranged as far as its first picture (`arrangeFlow`), and the search that goes on from it. */
+interface Begun {
+  first: Picture;
+  prm: FlowParams;
+  options: EngineOptions | undefined;
+  noted: FlowLayoutStats;
+  /** None without a line, as there is nothing to choose by, nor where nothing can draw one. */
+  search?: { doer: Doer; steps: Steps<Found> };
+}
+
+function begin(doc: DavDocument, params: Partial<FlowParams>, options?: EngineOptions): Begun {
   const prm = { ...DEFAULT_FLOW_PARAMS, ...params };
   const bare = unnamed(doc);
   const model = buildModel(bare, prm);
-  const noted: FlowLayoutStats = {};
-  const lay = (p: FlowParams, start?: Start): Picture =>
-    layOut(new Engine(model, { ...p, ...start }, options), p, start);
-  let best = arrange(prm, lay);
-  const { evals, lines, copies, alike, pieceLined } = best.eng;
-  Object.assign(noted, { evals, lines, copies: copies.length, alike: alike.length });
-  // Without a line there is nothing to choose by, nor where nothing can draw one.
-  if (pieceLined[0] && getRailEvaluator()) {
-    const { prm: p } = best.eng;
-    const pictures = distinct([best, ...prm.starts.map((start) => lay(p, start))]);
-    const flow: Array<readonly [string, string]> = [];
-    for (const { kind, u, v } of model.edges)
-      if (kind === 0) flow.push([model.ids[u] as string, model.ids[v] as string]);
-    const told = settle(pictures, prm);
-    if (told.pictures[0]?.stats.astray && prm.strict.length > 0) {
-      const more = settle(distinct(prm.strict.map((start) => lay(p, start))), prm);
-      told.pictures = distinct([...told.pictures, ...more.pictures]).sort((a, b) =>
-        byRules(a.stats, b.stats),
-      );
-    }
-    const draw = (layouts: readonly Layout[]): RailsHandedOver => drawInTurn(bare, layouts, flow);
-    const drawn = settleDrawn(best, told.pictures, prm, draw);
-    noted.settled = {
-      from: pictures.length,
-      ...told.settled,
-      drawn: drawn.settled,
-      shaken: drawn.shaken,
-    };
-    noted.judged = drawn.judged;
-    best = drawn.picture;
+  const first = arrange(prm, (p) => layOut(new Engine(model, { ...p }, options), p));
+  const { evals, lines, copies, alike, pieceLined } = first.eng;
+  const noted: FlowLayoutStats = { evals, lines, copies: copies.length, alike: alike.length };
+  const begun: Begun = { first, prm, options, noted };
+  if (!pieceLined[0] || !getRailEvaluator()) return begun;
+  const size = linesOf(first.eng);
+  const doer = new Doer(bare, prm, first.eng.prm.fold, options, model);
+  return { ...begun, search: { doer, steps: steps(doer.handOver(first), prm, size) } };
+}
+
+/** The arrangement taken: the first picture, or the one the search `found`. */
+function end({ first, prm, options, noted, search }: Begun, found?: Found): Arranged {
+  let picture = first;
+  if (search && found) {
+    const { from, settled, drawn, shaken, judged } = found;
+    noted.settled = { from, ...settled, drawn, shaken };
+    noted.judged = judged;
+    picture = search.doer.pictureOf(found.picture);
   }
   // The arrangement is kept to be finished (`finishFlow`), which searches no more.
-  best.eng.forget();
-  return { picture: best, prm, options, noted };
+  picture.eng.forget();
+  return { picture, prm, options, noted };
 }
 
 /**
@@ -208,15 +230,12 @@ function arrange(prm: FlowParams, lay: (p: FlowParams) => Picture): Picture {
 }
 
 /**
- * Lays the diagram out once, without its other pieces: arranged with the costs of a `start`, and one
- * round of passes over it; or, without one, with the costs as they are and passes to their end. The
- * costs are those of `prm` afterwards.
+ * Lays the diagram out once, without its other pieces: with the costs as they are, and passes to their
+ * end. (From the other starts, the search lays it out with one round of passes: `Doer`, `doer.ts`.)
  */
-function layOut(eng: Engine, prm: FlowParams, start?: Start): Picture {
+function layOut(eng: Engine, prm: FlowParams): Picture {
   eng.arrangeAll();
-  if (start) eng.improveAll(1);
-  else improve(eng);
-  Object.assign(eng.prm, prm);
+  improve(eng);
   return pictureOf(eng, prm);
 }
 

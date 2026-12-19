@@ -17,7 +17,7 @@ import { LARGE_DIAGRAMS } from './helpers';
 import '../registerLayoutEvaluator';
 
 const NONE = { notAlike: [], apart: [], beside: [] };
-/** A gain less than a bend is not seen (`SEEN` in `settle.ts`). */
+/** A gain less than a bend is not seen (`SEEN` in `drawn.ts`). */
 const SEEN_FOR_TEST = 0.25;
 
 const flowOf = (dsl: string) => {

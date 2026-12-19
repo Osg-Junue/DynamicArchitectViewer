@@ -15,6 +15,7 @@ import { DocumentSession, type ValidState } from './documentSession';
 import { ExportMenu } from './ExportMenu';
 import type { HelpModal } from './HelpModal';
 import { MessageCoalescer } from './messageCoalescer';
+import { addHelpers, type RoleWorker } from './searchHelpers';
 import { type SearchWorker, ZonePlanner } from './zonePlanner';
 import ZoneSearchWorker from './zoneSearch.worker?worker&inline';
 
@@ -61,11 +62,16 @@ export function mountApp(container: HTMLElement): void {
 
   const createWorker = (): SearchWorker => {
     const raw = new ZoneSearchWorker() as SearchWorker;
+    // Workers that do the likely jobs of its search ahead, ended with it: the same layout, sooner.
+    const helpers = addHelpers(raw as unknown as RoleWorker, () => new ZoneSearchWorker());
     let messageHandler: SearchWorker['onmessage'] = null;
     let errorHandler: SearchWorker['onerror'] = null;
     return {
       postMessage: (request) => raw.postMessage(request),
-      terminate: () => raw.terminate(),
+      terminate: () => {
+        raw.terminate();
+        for (const helper of helpers) helper.terminate();
+      },
       get onmessage() {
         return messageHandler;
       },

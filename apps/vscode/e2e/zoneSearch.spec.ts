@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { largeDiagram } from '../src/editor/__tests__/largeDiagram';
+import { helpersFor } from '../src/editor/searchHelpers';
 import { chosen, openWebview, sendDsl } from './helpers';
 
 /** A diagram with links long enough that the zones are searched for a better place. */
@@ -44,6 +45,14 @@ function placesOf(page: Page): Promise<Record<string, string>> {
   );
 }
 
+/**
+ * How many workers the page makes for one search worker: it, and the helper it is given where the
+ * machine has a core besides its own (`helpersFor` in `searchHelpers.ts`).
+ */
+async function searchWorkers(page: Page): Promise<number> {
+  return 1 + helpersFor(await page.evaluate(() => navigator.hardwareConcurrency));
+}
+
 /** Serves the page under the policy the extension gives its webview, with or without workers. */
 async function underWebviewPolicy(page: Page, workers: boolean): Promise<void> {
   const policy = [
@@ -76,7 +85,8 @@ test.describe('searching for where the zones go', () => {
     const longer = SEARCHED_DSL.replace('dav 1', 'dav 1\nnode audit "Audit log" [icon: storage]');
     await openWebview(page, longer);
     await expect(page.locator('.dav-node')).toHaveCount(10);
-    expect(workers).toBe(1);
+    const made = await searchWorkers(page);
+    expect(workers).toBe(made);
 
     // A change to the structure is searched again, and the cursor arrives before the answer
     // does. The line that went moved every step up: in the text still shown, the offset lies in
@@ -90,10 +100,10 @@ test.describe('searching for where the zones go', () => {
     );
     await expect(page.locator('.dav-node')).toHaveCount(9);
     await expect(chosen(page, 'select-step')).toHaveAttribute('data-value', '1');
-    expect(workers).toBe(1);
+    expect(workers).toBe(made);
   });
 
-  test('runs a large diagram deterministically in a single worker across runs', async ({
+  test('runs a large diagram deterministically in a single search worker across runs', async ({
     browser,
   }) => {
     const drawnOnce = async () => {
@@ -103,6 +113,7 @@ test.describe('searching for where the zones go', () => {
       await underWebviewPolicy(page, true);
       await openWebview(page, largeDiagram());
       await expect(page.locator('.dav-node')).toHaveCount(40);
+      const made = await searchWorkers(page);
       const where = await page.locator('.dav-node').evaluateAll((nodes) =>
         nodes.map((node) => {
           const box = node.getBoundingClientRect();
@@ -110,25 +121,26 @@ test.describe('searching for where the zones go', () => {
         }),
       );
       await page.close();
-      return { workers, where };
+      return { workers, made, where };
     };
     const first = await drawnOnce();
     const second = await drawnOnce();
-    expect(first.workers).toBe(1);
-    expect(second.workers).toBe(1);
+    expect(first.workers).toBe(first.made);
+    expect(second.workers).toBe(second.made);
     expect(new Set(first.where).size).toBe(40);
     expect(first.where).toEqual(second.where);
   });
 
-  test('reuses the single worker across large diagrams', async ({ page }) => {
+  test('reuses the single search worker across large diagrams', async ({ page }) => {
     await underWebviewPolicy(page, true);
     await openWebview(page, largeDiagram());
     await expect(page.locator('.dav-node')).toHaveCount(40);
-    expect(page.workers()).toHaveLength(1);
+    const made = await searchWorkers(page);
+    expect(page.workers()).toHaveLength(made);
 
     await sendDsl(page, largeDiagram('node more'), 'file:///other.dav');
     await expect(page.locator('.dav-node')).toHaveCount(41);
-    expect(page.workers()).toHaveLength(1);
+    expect(page.workers()).toHaveLength(made);
   });
 
   test('lays a diagram edited in the preview out as it is laid out when opened', async ({

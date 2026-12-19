@@ -60,13 +60,47 @@ function listen(name: string): { said: string[]; close: () => void } {
 }
 
 /**
+ * A thread that takes every job of a search it is handed, as the thread it is, and then answers as
+ * `answer` says: `nothing`, or that each failed.
+ */
+function strayHelper(name: string, answer: 'nothing' | 'failed'): URL {
+  const file = join(dir, `${name}.mjs`);
+  writeFileSync(
+    file,
+    `import { BroadcastChannel, workerData } from 'node:worker_threads';
+const { port, signal, index } = workerData.davThreads;
+const said = new BroadcastChannel('${name}');
+port.on('message', ({ search, jobs, claims }) => {
+  if (!jobs) return;
+  for (let i = 0; i < jobs.length; i++) {
+    if (Atomics.compareExchange(claims, i, 0, index + 1) !== 0) continue;
+    said.postMessage('took');
+    if (${JSON.stringify(answer)} === 'failed') {
+      port.postMessage({ search, key: jobs[i].key, done: undefined });
+      Atomics.add(new Int32Array(signal), 0, 1);
+      Atomics.notify(new Int32Array(signal), 0);
+    }
+  }
+});
+port.postMessage({ up: true });
+Atomics.add(new Int32Array(signal), 0, 1);
+Atomics.notify(new Int32Array(signal), 0);
+said.postMessage('ready');
+`,
+  );
+  return pathToFileURL(file);
+}
+
+/**
  * The fixture laid out and exported with modules loaded afresh, so that nothing is remembered
  * from before; with `entry`, the other pictures are handed to two threads running it, at any
- * size. `before` runs first, with the threads registered. `routed`: how many times the layout routed rails on this thread.
+ * size, or with `search`, the jobs of the search are. `before` runs first, with the threads
+ * registered. `routed`: how many times the layout routed rails on this thread.
  */
 async function exported(
   entry?: URL,
   before?: (planAgain: () => void, drawnElsewhere: () => number) => Promise<void>,
+  search = false,
 ) {
   vi.resetModules();
   let routed = 0;
@@ -82,20 +116,28 @@ async function exported(
   });
   const { Threads } = await import('../threads');
   const { registerRailsElsewhere } = await import('../../layout/routerHook');
+  const { registerSearch } = await import('../../layout/flow/searchHere');
   const { computeLayout } = await import('../../layout');
   const { computeFlowLayout } = await import('../../layout/flow2d');
   const { parse } = await import('../../dsl');
   const { exportSvg } = await import('../svg');
   const { exportHtml } = await import('../export');
   const threads = entry ? new Threads(entry, 2, 0) : undefined;
-  registerRailsElsewhere(threads && ((doc, layouts, flow) => threads.handOver(doc, layouts, flow)));
+  if (search) registerSearch(threads && ((doer, steps) => threads.search(doer, steps)));
+  else
+    registerRailsElsewhere(
+      threads && ((doc, layouts, flow) => threads.handOver(doc, layouts, flow)),
+    );
+  const elsewhere = () => (search ? threads?.doneElsewhere : threads?.drawnElsewhere) ?? 0;
+  const waitedOut = () => threads?.waitedOut ?? 0;
   try {
     await before?.(
       // not by `planLayout`, which remembers what it arranged
       () => computeFlowLayout(parse(TEXT).document),
-      () => threads?.drawnElsewhere ?? 0,
+      elsewhere,
     );
-    const counted = threads?.drawnElsewhere ?? 0;
+    const counted = elsewhere();
+    const waited = waitedOut();
     const doc = parse(TEXT).document;
     routed = 0;
     const layout = JSON.stringify(computeLayout(doc));
@@ -105,10 +147,12 @@ async function exported(
       svg: exportSvg(doc),
       still: exportSvg(doc, { animate: false }),
       html: await exportHtml(TEXT),
-      drawnElsewhere: (threads?.drawnElsewhere ?? 0) - counted,
+      drawnElsewhere: elsewhere() - counted,
+      waitedOut: waitedOut() - waited,
     };
   } finally {
     registerRailsElsewhere(undefined);
+    registerSearch(undefined);
     vi.doUnmock('../../scene/route');
   }
 }
@@ -190,6 +234,77 @@ describe('the other pictures of a layout, drawn on other threads', () => {
         expect(heard.said).toContain('took');
         expect(elsewhere.drawnElsewhere).toBe(0);
         expect(elsewhere).toEqual(here);
+      } finally {
+        heard.close();
+      }
+    },
+    60_000,
+  );
+});
+
+describe('the jobs of a search, done ahead on other threads', () => {
+  it('give the same layout and the same exported files as done on this thread', async () => {
+    const here = await exported();
+    const elsewhere = await until(
+      () =>
+        exported(
+          BUILT,
+          async (planAgain, doneElsewhere) => {
+            // The threads start with the first search handed to them; until they are up this
+            // thread does every job itself.
+            for (let i = 0; i < 100 && doneElsewhere() === 0; i++) {
+              planAgain();
+              await sleep(20);
+            }
+          },
+          true,
+        ),
+      (result) => result.drawnElsewhere > 0,
+    );
+    expect(elsewhere.drawnElsewhere).toBeGreaterThan(0);
+    expect(elsewhere.layout).toBe(here.layout);
+    expect(elsewhere.svg).toBe(here.svg);
+    expect(elsewhere.still).toBe(here.still);
+    expect(elsewhere.html).toBe(here.html);
+  }, 60_000);
+
+  it.each([
+    ['never answers', 'nothing'],
+    ['answers that it failed', 'failed'],
+  ] as const)(
+    'are done here where the thread that took one %s',
+    async (_, answer) => {
+      const name = `stray-search-${answer}`;
+      const heard = listen(name);
+      try {
+        const here = await exported();
+        const elsewhere = await until(
+          async () => {
+            heard.said.length = 0;
+            const result = await exported(
+              strayHelper(name, answer),
+              async (planAgain) => {
+                planAgain();
+                for (let i = 0; i < 500 && !heard.said.includes('ready'); i++) await sleep(10);
+                heard.said.length = 0;
+              },
+              true,
+            );
+            await sleep(100);
+            return result;
+          },
+          () => heard.said.includes('took'),
+        );
+        expect(heard.said).toContain('took');
+        expect(elsewhere.drawnElsewhere).toBe(0);
+        // Each of the two threads that never answer is waited for once at most, and then set aside.
+        if (answer === 'nothing') expect(elsewhere.waitedOut).toBeGreaterThan(0);
+        expect(elsewhere.waitedOut).toBeLessThanOrEqual(2);
+        expect({ ...elsewhere, routed: 0, waitedOut: 0 }).toEqual({
+          ...here,
+          routed: 0,
+          waitedOut: 0,
+        });
       } finally {
         heard.close();
       }

@@ -1,6 +1,14 @@
 import { synthesizedConnections } from '../model/connections';
 import type { DavDocument } from '../model/types';
-import { type Arranged, arrangeFlow, type FlowParams, finishFlow, unnamed } from './flow2d';
+import type { SearchAsync } from './flow/searchHere';
+import {
+  type Arranged,
+  arrangeFlow,
+  arrangeFlowAsync,
+  type FlowParams,
+  finishFlow,
+  unnamed,
+} from './flow2d';
 import { bareLayout, type Layout, lineLabelGap, nodeWidth } from './metrics';
 
 export { countCrossings } from './links';
@@ -143,6 +151,19 @@ let arranged: { key: string; flow: Arranged } | undefined;
 export function planLayout(doc: DavDocument): Layout {
   const key = layoutKey(unnamed(doc));
   if (arranged?.key !== key) arranged = { key, flow: arrangeFlow(doc, trialParams()) };
+  return finishFlow(arranged.flow, doc);
+}
+
+/**
+ * `planLayout`, with the search of the arrangement done by `search`, which lets this thread go on
+ * meanwhile, as other threads help (`searchAhead`): the same layout.
+ */
+export async function planLayoutAsync(doc: DavDocument, search: SearchAsync): Promise<Layout> {
+  const key = layoutKey(unnamed(doc));
+  if (arranged?.key !== key) {
+    const flow = await arrangeFlowAsync(doc, trialParams(), undefined, search);
+    arranged = { key, flow };
+  }
   return finishFlow(arranged.flow, doc);
 }
 

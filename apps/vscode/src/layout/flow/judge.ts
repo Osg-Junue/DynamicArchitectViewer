@@ -3,9 +3,9 @@ import { type Layout, type Rect, STATION_SIZE } from '../metrics';
 import type { RailMeasure } from '../routerHook';
 import type { Engine } from './engine';
 import { estimate } from './estimate';
+import type { Settled } from './jobs';
 import type { Model } from './model';
 import type { FlowParams } from './params';
-import type { Settled } from './settle';
 
 /**
  * What is counted on a picture: its drawn lines, its flow against the natural way (px), its size against
