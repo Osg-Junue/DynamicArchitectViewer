@@ -19,8 +19,9 @@ A VS Code extension and a command line (`dav`) that draw architecture diagrams w
 | `skills/` | agent skills (`dav-diagrams`, `dav-reading`, `dav-cli`); their scripts are generated |
 | `docs/reference/specification.md` | the language |
 | `docs/layout/README.md`, `docs/layout/rules.md` | how diagrams are laid out, and the exact rules |
-| `tools/layout-eval/` | drawing the gallery with two versions, to judge a layout change |
-| `docs/maintainers/` | evaluating a layout change, and releasing |
+| `tools/layout-eval/` | drawing the gallery with two versions, to judge a layout change; timing two versions |
+| `docs/maintainers/` | evaluating a layout or speed change, improving them on your own, and releasing |
+| `.claude/agents/`, `.agents/agents/` | the blind judge of pictures, for Claude Code and for Antigravity |
 
 ## Commands
 
@@ -33,6 +34,7 @@ npm run build
 npm run package       # the VSIX
 cd apps/vscode && npx playwright test    # e2e
 npm run eval:layout -- compare develop .  # a layout change against develop
+npm run eval:layout -- speed develop .    # a speed change: the same pictures, and the time
 ```
 
 ## Making a change
@@ -71,3 +73,8 @@ show where to look. Follow [Evaluating a layout change](docs/maintainers/layout-
 Tests hold pictures to none of their defects, not to fixed counts: do not add limits on crossings,
 bends or proportions. In a pull request, give counts as drawn (a trunk as one line), and say so where a
 number is the engine's own count.
+
+A speed change leaves every picture the same to the byte and is slower at no size of diagram; follow
+[Evaluating a speed change](docs/maintainers/speed-evaluation.md). Asked to improve the layout or its
+speed on your own, follow [Improving the layout and its speed](docs/maintainers/improving.md): what to
+look for, how to decide what to keep, and what the maintainer has decided before.

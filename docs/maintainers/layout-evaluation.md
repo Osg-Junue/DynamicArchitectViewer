@@ -81,7 +81,9 @@ All counts are read from the drawn still SVG, so versions compare alike whatever
    - no line over a station or a name, and no lines that read as a connection that is not written;
    - short lines and few crossings, as they look, not as they count.
 4. **A blind second look.** Give the pairs in `blind/` to a judge who is not told which version is new
-   (for Claude Code, the `picture-judge` agent in `.claude/agents/`), and keep its verdicts as
+   (for Claude Code, the `picture-judge` agent in `.claude/agents/`; for Antigravity, the one in
+   `.agents/agents/`, which replies with its verdicts for the caller to save unchanged), and keep its
+   verdicts as
    `verdicts/<judge>.json` with `"blind": true`.
 5. **Build the page** (`page`) and show it to the owner, who decides from the pictures.
 6. **In the pull request**, give the counts as drawn (say so where a number is the engine's own count),
