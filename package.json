@@ -21,7 +21,7 @@
     "eval:layout": "node tools/layout-eval/eval.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10"
+    "@biomejs/biome": "2.6.11"
   },
   "overrides": {
     "@vscode/vsce": {
