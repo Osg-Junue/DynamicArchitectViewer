@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { parse } from '../../dsl';
 import { KnownCosts } from '../flow/known';
+import { buildModel, DEFAULT_FLOW_PARAMS, Engine } from '../flow2d';
 
 // The costs the search knows of the arrangements it tried (`Search.evaluateKnown`), by key: a key
 // is told apart from every other by all of its numbers, also where their hashes are the same, and
@@ -48,5 +50,29 @@ describe('the costs known of arrangements tried', () => {
     for (let i = 0; i < 2000; i++) expect(known.cost(known.find(long(i), 300, i & 15))).toBe(i);
     known.clear();
     expect(known.find(long(5), 300, 5)).toBe(-1);
+  });
+});
+
+// `Search.knownFor` compares the costs of the search one by one, which is quicker than reading them
+// as keys: a cost it left out would keep what was worked out with the costs of another start.
+describe('the costs known of the search', () => {
+  it('are forgotten where any cost of the search changes', () => {
+    const doc = parse('node a "A"\nnode b "B"\na --> b\n').document;
+    const prm = { ...DEFAULT_FLOW_PARAMS };
+    const search = new Engine(buildModel(doc, prm), prm) as unknown as {
+      prm: Record<string, unknown>;
+      knownPrm: Record<string, unknown> | undefined;
+      knownFor(): void;
+    };
+    search.knownFor();
+    for (const name of Object.keys(DEFAULT_FLOW_PARAMS)) {
+      const was = search.prm[name];
+      const other = Symbol(name);
+      search.prm[name] = other;
+      search.knownFor();
+      expect(search.knownPrm?.[name], name).toBe(other);
+      search.prm[name] = was;
+      search.knownFor();
+    }
   });
 });
