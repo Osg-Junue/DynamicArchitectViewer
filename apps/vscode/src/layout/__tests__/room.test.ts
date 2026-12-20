@@ -109,6 +109,129 @@ describe('the room a node has', () => {
   }, 75_000);
 });
 
+describe('a column of nodes, where a text asks for room', () => {
+  /** The middles of these stations across. */
+  const across = (layout: Layout, ...ids: string[]): number[] =>
+    ids.map((id) => centre(layout, id));
+  const long = 'Authorization server';
+
+  it('stays in one line when one of its nodes has a longer name, beside the border of their zone', () => {
+    expect(nodeWidth(long)).toBeGreaterThan(NODE_SIZE.width + 16);
+    // nodes that no line joins, piled in their zone
+    const pile = computeLayout(
+      docOf(`
+node a "A"
+node b "B"
+group data "Data stores" {
+  node s1 "s1"
+  node s2 "s2"
+  node s3 "s3"
+  node s4 "s4"
+  node s5 "${long}"
+}
+step "S" {
+  animate a --> b
+}
+`),
+    );
+    expect(new Set(across(pile, 's1', 's2', 's3', 's4', 's5')).size).toBe(1);
+    // the zone is no wider for it than the longer name asks
+    expect(pile.groups.data?.width).toBe(nodeWidth(long) + 16);
+    // the first column of a zone that a node outside leads to
+    const fan = computeLayout(
+      docOf(`
+node api "API"
+group stores "Stores" {
+  node orders "Orders"
+  node auth "${long}"
+  node cache "Cache"
+}
+step "S" {
+  animate api --> orders
+  animate api --> auth
+  animate api --> cache
+}
+`),
+    );
+    expect(new Set(across(fan, 'orders', 'auth', 'cache')).size).toBe(1);
+    expect(fan.groups.stores?.width).toBe(nodeWidth(long) + 16);
+  });
+
+  it('stays in one line when one of its nodes has a longer name, beside the column before it', () => {
+    const layout = computeLayout(
+      docOf(`
+node user "User"
+group app "App" {
+  node web "Web"
+  node api "API"
+  node jobs "Background jobs runner"
+  node mail "Mail"
+}
+step "S" {
+  animate user --> web
+  animate web --> api
+  animate web --> jobs
+  animate web --> mail
+}
+`),
+    );
+    const [api, jobs, mail] = across(layout, 'api', 'jobs', 'mail');
+    // the longer name asks for more than the gap of two columns
+    expect((jobs as number) - centre(layout, 'web')).toBeGreaterThan(PITCH);
+    expect(api).toBe(jobs);
+    expect(mail).toBe(jobs);
+  });
+
+  it('stays in one line when the label of the line to one of its nodes asks for room', () => {
+    const label = 'INSERT orders';
+    expect(lineLabelGap(label)).toBeGreaterThan(36);
+    const layout = computeLayout(
+      docOf(`
+node api "API"
+node a "A"
+node b "B"
+node c "C"
+step "S" {
+  animate api --> a : "x"
+  animate api --> b : "${label}"
+  animate api --> c : "y"
+}
+`),
+    );
+    const [a, b, c] = across(layout, 'a', 'b', 'c');
+    expect((b as number) - centre(layout, 'api')).toBe(NODE_SIZE.width + lineLabelGap(label));
+    expect(a).toBe(b);
+    expect(c).toBe(b);
+  });
+
+  it('comes to the node of it that stands straight above the other end of a line', () => {
+    // The longer name sets the topic further in from the border of its zone, and Locations stands
+    // straight above it: Trips comes into line with Locations, and the line down stays straight.
+    const layout = computeLayout(
+      docOf(`
+node gw "Gateway"
+group top "Services" {
+  node p "Trips"
+  node q "Locations"
+}
+group low "Events" {
+  node r "Driver locations topic"
+}
+step "S" {
+  animate gw --> p
+  animate gw --> q
+  static q ..> r
+}
+`),
+    );
+    const [p, q, r] = across(layout, 'p', 'q', 'r');
+    expect(q).toBe(r);
+    expect(p).toBe(q);
+    // the zones stand where they stood: both begin at one place across
+    expect(layout.groups.top?.x).toBe(layout.groups.low?.x);
+  });
+});
+
 describe('what a line pulls', () => {
   it('leaves nodes one above the other in line, though two lines lead on to one side of one of them', () => {
     const layout = computeLayout(
