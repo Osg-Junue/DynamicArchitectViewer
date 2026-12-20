@@ -5,6 +5,7 @@ import { escapeJsonForHtml } from '../../model/text';
 import runtimeScript from '../../runtime/generated/player.js?raw';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { ICON_SHAPES } from '../../scene/icons';
+import { inlineScript } from '../export';
 import { collectUsedIcons } from '../icons';
 import { EXPORT_DATA_ELEMENT_ID, exportHtml, importContent } from '../index';
 
@@ -43,6 +44,23 @@ describe('exportHtml', () => {
     const style = extract(html, /<style>([\s\S]*?)<\/style>/);
     expect(csp).toContain(`'sha256-${await sha256Base64(script)}'`);
     expect(csp).toContain(`'sha256-${await sha256Base64(style)}'`);
+  });
+
+  it('holds no character that the HTML parser reads as another, so the browser hashes the same script', async () => {
+    // U+0000 is parsed as U+FFFD and a carriage return as a line feed, in a script and a style alike.
+    expect(await exportHtml(SAMPLE)).not.toMatch(/[\0\r]/);
+    expect(await exportHtml(SAMPLE.replace(/\n/g, '\r\n'))).not.toMatch(/[\0\r]/);
+  });
+
+  it('writes a script that a minifier left such characters in as JavaScript reads it all the same', () => {
+    // As a minifier may write `a + '\0' + b`, a key of two names, and a line end of Windows.
+    const script =
+      "const key = `a\0b` + '\0' + '1';\r\nconst lines = `x\r\ny`;\rreturn [key, lines];";
+    const inline = inlineScript(script);
+    expect(inline).not.toMatch(/[\0\r]/);
+    expect(new Function(inline)()).toEqual(['a\0b\x001', 'x\ny']);
+    expect(new Function(inline)()).toEqual(new Function(script)());
+    expect(inlineScript('var a = 1;\nvar b = "\\0";')).toBe('var a = 1;\nvar b = "\\0";');
   });
 
   it('works out the hashes of the player and its styles once, not for every export', async () => {
