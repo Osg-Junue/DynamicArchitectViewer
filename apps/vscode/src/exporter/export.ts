@@ -32,6 +32,19 @@ export interface ExportPayload {
   showLabels?: boolean;
 }
 
+/**
+ * A script as a page can carry it inline. A browser hashes the script it has parsed, and the HTML
+ * parser reads U+0000 as U+FFFD and a carriage return as a line feed: a script that holds either is
+ * another text in the browser than the one hashed here, and the page's own policy blocks it. A
+ * minifier may write the `\0` of a string as the character itself, so both are written here as
+ * JavaScript reads them all the same: `\x00`, which no digit after it turns into another escape,
+ * and the line feed that a carriage return is in a template and between statements.
+ */
+export function inlineScript(script: string): string {
+  return script.replace(/\0/g, '\\x00').replace(/\r\n?/g, '\n');
+}
+
+const PLAYER_SCRIPT = inlineScript(runtimeScript);
 // Vite leaves a build marker comment at the end of the extracted CSS.
 const PLAYER_CSS = playerStyles.replace(/\/\*[\s\S]*?\*\//g, '').trim();
 const PAGE_STYLES = `html,body{margin:0;height:100%;background:var(--dav-bg);overflow:hidden}${PLAYER_CSS}`;
@@ -68,9 +81,9 @@ export async function exportHtml(dsl: string, options: ExportOptions = {}): Prom
     ...(options.labels ? { showLabels: true } : {}),
   };
 
-  assertSafeInline(runtimeScript, 'runtime script');
+  assertSafeInline(PLAYER_SCRIPT, 'runtime script');
   assertSafeInline(PAGE_STYLES, 'styles');
-  const [scriptHash, styleHash] = await pageHashes(runtimeScript, PAGE_STYLES);
+  const [scriptHash, styleHash] = await pageHashes(PLAYER_SCRIPT, PAGE_STYLES);
   const csp = [
     "default-src 'none'",
     `script-src 'sha256-${scriptHash}'`,
@@ -94,7 +107,7 @@ export async function exportHtml(dsl: string, options: ExportOptions = {}): Prom
     '</head>',
     '<body>',
     `<script type="application/json" id="${EXPORT_DATA_ELEMENT_ID}">${escapeJsonForHtml(JSON.stringify(payload))}</script>`,
-    `<script>${runtimeScript}</script>`,
+    `<script>${PLAYER_SCRIPT}</script>`,
     '</body>',
     '</html>',
     '',
@@ -104,6 +117,10 @@ export async function exportHtml(dsl: string, options: ExportOptions = {}): Prom
 function assertSafeInline(content: string, what: string): void {
   if (/<\/(script|style)/i.test(content) || content.includes('<!--')) {
     throw new Error(`Inline ${what} contains a sequence that would break out of its element`);
+  }
+  // The browser would hash another text than the page's policy names, and block it.
+  if (/[\0\r]/.test(content)) {
+    throw new Error(`Inline ${what} contains a character that the HTML parser reads as another`);
   }
 }
 
