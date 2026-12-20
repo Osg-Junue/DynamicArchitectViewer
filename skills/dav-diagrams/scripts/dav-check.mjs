@@ -12719,19 +12719,23 @@ function Pp(e, t) {
 	let n = [...new Set(e)].sort((e, t) => e - t), [r = 0] = n, i = n[n.length - 1] ?? r;
 	return n.length === 1 ? `${t} ${r}` : i - r + 1 === n.length ? `${t}s ${r} to ${i}` : `${t}s ${n.slice(0, -1).join(", ")} and ${i}`;
 }
-function Fp(e) {
+var Fp = (e) => ({
+	x: Math.round(e.x + e.width / 2),
+	y: Math.round(e.y)
+});
+function Ip(e) {
 	return [...new Set(e.map(Math.round))].sort((e, t) => e - t);
 }
-function Ip(e, t, n, r, i) {
+function Lp(e, t, n, r, i) {
 	if (e.length === 0 || t.length === 0) return "";
 	let a = e.flatMap((e) => n[t.indexOf(e)] ?? []);
 	if (a.length === e.length) return `, ${i} its ${Pp(a, r)}`;
 	let [o] = e, s = o === void 0 || e.length > 1 ? -1 : t.findIndex((e) => e > o);
 	return s > 0 ? `, between its ${r}s ${n[s - 1]} and ${n[s]}` : "";
 }
-var Lp = (e, t) => e.length === 1 && t.length === 1 && e[0] === t[0], Rp = (e, t, n, r) => Math.min(e + t, n + r) - Math.max(e, n) >= Math.min(t, r) / 2, zp = (e, t) => Rp(e.y, e.height, t.y, t.height), Bp = (e, t) => Rp(e.x, e.width, t.x, t.width);
-function Vp(e, t) {
-	let { rect: n } = e, r = t.filter((t) => t !== e), i = (e, t) => [...e].sort((e, n) => t(e.rect) - t(n.rect))[0], a = r.filter((e) => zp(n, e.rect)), o = r.filter((e) => Bp(n, e.rect)), s = i(a.filter((e) => e.rect.x + e.rect.width <= n.x + Mp), (e) => n.x - (e.x + e.width)), c = i(a.filter((e) => e.rect.x >= n.x + n.width - Mp), (e) => e.x - (n.x + n.width)), l = i(o.filter((e) => e.rect.y + e.rect.height <= n.y + Mp), (e) => n.y - (e.y + e.height)), u = i(o.filter((e) => e.rect.y >= n.y + n.height - Mp), (e) => e.y - (n.y + n.height)), d = (t, n) => t.grid ? `${n} ${t.name}${Ip(e.ys, t.grid.ys, t.grid.rows, "row", "level with")}` : `${n} ${t.name}${Lp(e.ys, t.ys) ? ", level" : ""}`, f = (t, n, r) => t.grid ? `${n} ${t.name}${Ip(e.xs, t.grid.xs, t.grid.columns, "column", r)}` : `${Lp(e.xs, t.xs) ? "straight " : ""}${n} ${t.name}`, p = [
+var Rp = (e, t) => e.length === 1 && t.length === 1 && e[0] === t[0], zp = (e, t, n, r) => Math.min(e + t, n + r) - Math.max(e, n) >= Math.min(t, r) / 2, Bp = (e, t) => zp(e.y, e.height, t.y, t.height), Vp = (e, t) => zp(e.x, e.width, t.x, t.width);
+function Hp(e, t) {
+	let { rect: n } = e, r = t.filter((t) => t !== e), i = (e, t) => [...e].sort((e, n) => t(e.rect) - t(n.rect))[0], a = r.filter((e) => Bp(n, e.rect)), o = r.filter((e) => Vp(n, e.rect)), s = i(a.filter((e) => e.rect.x + e.rect.width <= n.x + Mp), (e) => n.x - (e.x + e.width)), c = i(a.filter((e) => e.rect.x >= n.x + n.width - Mp), (e) => e.x - (n.x + n.width)), l = i(o.filter((e) => e.rect.y + e.rect.height <= n.y + Mp), (e) => n.y - (e.y + e.height)), u = i(o.filter((e) => e.rect.y >= n.y + n.height - Mp), (e) => e.y - (n.y + n.height)), d = (t, n) => t.grid ? `${n} ${t.name}${Lp(e.ys, t.grid.ys, t.grid.rows, "row", "level with")}` : `${n} ${t.name}${Rp(e.ys, t.ys) ? ", level" : ""}`, f = (t, n, r) => t.grid ? `${n} ${t.name}${Lp(e.xs, t.grid.xs, t.grid.columns, "column", r)}` : `${Rp(e.xs, t.xs) ? "straight " : ""}${n} ${t.name}`, p = [
 		s && d(s, "right of"),
 		c && d(c, "left of"),
 		l && f(l, "below", "under"),
@@ -12746,15 +12750,14 @@ function Vp(e, t) {
 	let _ = m(g.rect);
 	return `${h.y < _.y ? "above" : "below"} and ${h.x < _.x ? "left" : "right"} of ${g.name}`;
 }
-function Hp(e, t, n) {
+function Up(e, t, n) {
 	let r = e.flatMap((e) => {
 		let n = t[e.id];
 		return n ? [{
 			node: e,
-			x: Math.round(n.x),
-			y: Math.round(n.y)
+			...Fp(n)
 		}] : [];
-	}), i = Fp(r.map((e) => e.x)), a = Fp(r.map((e) => e.y)), o = i.map((e) => n.xs.indexOf(e) + 1), s = a.map((e) => n.ys.indexOf(e) + 1), c = new Map(r.map((e) => [e.node.id, o[i.indexOf(e.x)] ?? 0])), l = new Map(r.map((e) => [e.node.id, s[a.indexOf(e.y)] ?? 0])), u = a.map((e) => i.map((t) => {
+	}), i = Ip(r.map((e) => e.x)), a = Ip(r.map((e) => e.y)), o = i.map((e) => n.xs.indexOf(e) + 1), s = a.map((e) => n.ys.indexOf(e) + 1), c = new Map(r.map((e) => [e.node.id, o[i.indexOf(e.x)] ?? 0])), l = new Map(r.map((e) => [e.node.id, s[a.indexOf(e.y)] ?? 0])), u = a.map((e) => i.map((t) => {
 		let n = r.find((n) => n.x === t && n.y === e);
 		return n ? `${n.node.id}${n.node.visible ? "" : " (hidden)"}` : "-";
 	})), d = [["column", ...o.map(String)], ...u.map((e, t) => [`row ${s[t]}`, ...e])], f = d[0]?.map((e, t) => Math.max(...d.map((e) => e[t]?.length ?? 0))), p = d.map((e) => e.map((e, t) => e.padEnd(f?.[t] ?? 0)).join(" | ").trimEnd());
@@ -12769,22 +12772,22 @@ function Hp(e, t, n) {
 		rowOf: l
 	};
 }
-function Up(e) {
+function Wp(e) {
 	if (!Zi(e)) return [];
 	let t = Da(e);
 	if (t.length <= 1) return t;
 	let n = new Map(e.groups.map((e, t) => [e.id, t])), r = (e) => Math.min(...e.members.map((e) => n.get(e) ?? 2 ** 53 - 1));
 	return [...t].sort((e, t) => r(e) - r(t));
 }
-function Wp(e, t) {
+function Gp(e, t) {
 	if (!e.isParallelSiblings) return "template";
 	let n = e.members.map((e) => t.groups[e]).filter((e) => e !== void 0), r = n[0];
 	if (!r || n.length !== e.members.length || n.some((e, t) => n.some((n, r) => t < r && On(e, n)))) return "unaligned";
 	let i = (e, t) => Math.abs(e - t) <= Mp;
 	return n.every((e) => i(e.y, r.y) && i(e.height, r.height)) ? "aligned row" : n.every((e) => i(e.x, r.x) && i(e.width, r.width)) ? "aligned column" : "unaligned";
 }
-function Gp(e, t) {
-	let n = Up(e);
+function Kp(e, t) {
+	let n = Wp(e);
 	if (n.length === 0) return [];
 	let r = [], i = (e, t) => t.nodeSlots.map((t) => e.members.map((e) => t.memberNodes.get(e) ?? "(empty)").join(" = ")).join(", "), a = (e, t, n) => {
 		let o = "  ".repeat(n);
@@ -12794,26 +12797,26 @@ function Gp(e, t) {
 		}
 	};
 	for (let e of n) {
-		let n = Wp(e, t), o = i(e, e.mapping.rootSlot), s = e.mapping.rootSlot.childGroupSlots.length > 0, c = `like (${e.members.join(", ")}) [${n}]`;
+		let n = Gp(e, t), o = i(e, e.mapping.rootSlot), s = e.mapping.rootSlot.childGroupSlots.length > 0, c = `like (${e.members.join(", ")}) [${n}]`;
 		r.push(o ? `${c}: ${o}` : s ? `${c}:` : `${c}: (empty)`), a(e, e.mapping.rootSlot, 1);
 	}
 	return r;
 }
-function Kp(e) {
+function qp(e) {
 	if (e.nodes.length === 0) return [];
-	let t = Es(e), n = [], r = Ut(e.groups), i = (e) => `"${e.label || e.id}"`, a = e.nodes.flatMap((e) => t.nodes[e.id] ?? []), o = {
-		xs: Fp(a.map((e) => e.x)),
-		ys: Fp(a.map((e) => e.y))
+	let t = Es(e), n = [], r = Ut(e.groups), i = (e) => `"${e.label || e.id}"`, a = e.nodes.flatMap((e) => t.nodes[e.id] ?? []).map(Fp), o = {
+		xs: Ip(a.map((e) => e.x)),
+		ys: Ip(a.map((e) => e.y))
 	};
 	if (r.length === 0) {
-		let r = Hp(e.nodes, t.nodes, o);
+		let r = Up(e.nodes, t.nodes, o);
 		n.push(`no zones, ${r.size}`, ...r.lines.map((e) => `  ${e}`));
 	} else {
 		n.push(`${Np(o.xs.length, "column")} x ${Np(o.ys.length, "row")} in all, numbered from the left and from the top across the whole diagram`);
 		let a = Ht(e.groups), s = (t) => e.nodes.filter((e) => Kt(a, e.parentId).includes(t)), c = [...r.flatMap((e) => {
 			let n = t.groups[e.id];
 			if (!n) return [];
-			let r = s(e.id), a = r.length > 0 ? Hp(r, t.nodes, o) : void 0, c = `zone ${i(e)} (${e.id})`;
+			let r = s(e.id), a = r.length > 0 ? Up(r, t.nodes, o) : void 0, c = `zone ${i(e)} (${e.id})`;
 			return [{
 				id: e.id,
 				title: c,
@@ -12827,7 +12830,7 @@ function Kp(e) {
 		}), ...e.nodes.filter((e) => e.parentId === void 0).flatMap((e) => {
 			let n = t.nodes[e.id];
 			if (!n) return [];
-			let [r, i] = [Math.round(n.x), Math.round(n.y)], a = `node ${e.id}, outside every zone, column ${o.xs.indexOf(r) + 1}, row ${o.ys.indexOf(i) + 1}`;
+			let { x: r, y: i } = Fp(n), a = `node ${e.id}, outside every zone, column ${o.xs.indexOf(r) + 1}, row ${o.ys.indexOf(i) + 1}`;
 			return [{
 				id: e.id,
 				title: a,
@@ -12838,7 +12841,7 @@ function Kp(e) {
 			}];
 		})].sort((e, t) => e.rect.x - t.rect.x || e.rect.y - t.rect.y);
 		for (let e of c) {
-			let t = Vp(e, c);
+			let t = Hp(e, c);
 			n.push(`${e.title}${e.grid ? `, ${e.grid.size}` : ""}${t ? `: ${t}` : ""}`);
 		}
 		for (let t of c) {
@@ -12870,11 +12873,11 @@ function Kp(e) {
 		let _ = f === m ? "" : h && g ? `, from ${h} into ${g}` : g ? `, into ${g}` : `, out of ${h}`;
 		n.push(`${r.from} ${Ap(r)} ${r.to}: ${d}${_}`);
 	}
-	return n.push(...Gp(e, t)), n;
+	return n.push(...Kp(e, t)), n;
 }
 // src/skill/layoutReport.ts
-var qp = 4, Jp = 1.5, Yp = 3, Xp = 10, Zp = (e) => new Set(e.map(Math.round)).size, Qp = (e) => Zp(e.map((e) => e.x)), $p = (e) => Zp(e.map((e) => e.y)), em = (e) => `${Qp(e)} x ${$p(e)}`, tm = (e, t) => e >= t ? `${(e / t).toFixed(1)} : 1` : `1 : ${(t / e).toFixed(1)}`;
-function nm(e, t) {
+var Jp = 4, Yp = 1.5, Xp = 3, Zp = 10, Qp = (e) => new Set(e).size, $p = (e) => Qp(e.map((e) => Fp(e).x)), em = (e) => Qp(e.map((e) => Fp(e).y)), tm = (e) => `${$p(e)} x ${em(e)}`, nm = (e, t) => e >= t ? `${(e / t).toFixed(1)} : 1` : `1 : ${(t / e).toFixed(1)}`;
+function rm(e, t) {
 	let n = Gt(e), r = Wt(e.groups), i = Ut(e.groups), a = new Map([...i.map((e, t) => [e.id, t]), ...e.nodes.map((e, t) => [e.id, i.length + t])]), o = (e) => a.get(e) ?? 0, s = new Map(i.map((e) => [e.id, `"${e.label || e.id}"`])), c = (e) => s.get(e) ?? e, l = (e) => {
 		let t = (e) => n.get(e) ?? r.get(e) ?? e, [i = "", a = ""] = [t(e.from), t(e.to)].sort((e, t) => o(e) - o(t));
 		return {
@@ -12894,11 +12897,11 @@ function nm(e, t) {
 	}
 	return [...u.values()].sort((e, t) => t.count - e.count);
 }
-function rm(e, t, n) {
-	let r = e.find((e) => e.from === t.from && e.to === t.to || e.from === t.to && e.to === t.from), i = r ? Ap(r) : "-->";
-	return `${t.from} ${i} ${t.to} points back: it closes the loop ${t.loop.join(" → ")}, which the lines before it set out, so it does not set where the two stand. ${t.from} stands in column ${n(t.from)}, and ${t.to} in column ${n(t.to)}.`;
+function im(e, t, n) {
+	let r = (t, n) => e.find((e) => e.from === t && e.to === n || e.from === n && e.to === t), i = (e, t) => r(e, t)?.animated === !1, a = r(t.from, t.to), o = a ? Ap(a) : "-->", s = t.loop.slice(1).map((e, n) => i(t.loop[n] ?? "", e)), c = s.every((e) => !e) ? "the animate connections set out, wherever they are written: a static connection gives way to them" : s.every((e) => e) ? "the static connections before it set out" : "the animate connections, wherever they are written, and the static connections before it set out: a static connection gives way to the flow", l = i(t.from, t.to) ? c : "the lines before it set out";
+	return `${t.from} ${o} ${t.to} points back: it closes the loop ${t.loop.join(" → ")}, which ${l}, so it does not set where the two stand. ${t.from} stands in column ${n(t.from)}, and ${t.to} in column ${n(t.to)}.`;
 }
-function im(e) {
+function am(e) {
 	let t = 0, n = 0, r = 0, i = (a, o) => {
 		o || r++;
 		for (let r of a.nodeSlots) t++, r.memberNodes.size < e.members.length && n++;
@@ -12910,7 +12913,7 @@ function im(e) {
 		subgroups: r
 	};
 }
-function am(e) {
+function om(e) {
 	if (e.nodes.length === 0) return {
 		summary: [],
 		notes: []
@@ -12921,103 +12924,106 @@ function am(e) {
 	}, i = e.nodes.flatMap((e) => r(e.id)), a = kn([...i, ...Object.values(t.groups)]), o = Math.round(a.width), s = Math.round(a.height), c = _s(gs(e), t), l = c.flatMap((e, t) => c.slice(t + 1).filter((t) => !ys(e, t) && bs(e, t)).map((t) => [e, t])), u = (e) => {
 		let t = n.find((t) => t.from === e.from && t.to === e.to);
 		return `${e.from} ${t ? Ap(t) : "-->"} ${e.to}`;
-	}, d = l.map(([e, t]) => `${u(e)} and ${u(t)}`), f = d.length, p = [`layout: ${o} x ${s} (${tm(o, s)}), ${Qp(i)} columns x ${$p(i)} rows of nodes, ${f} ${f === 1 ? "crossing" : "crossings"}`], m = Ht(e.groups), h = (t) => e.nodes.filter((e) => Kt(m, e.parentId).includes(t)), g = Ut(e.groups).map((e) => ({
+	}, d = l.map(([e, t]) => `${u(e)} and ${u(t)}`), f = d.length, p = [`layout: ${o} x ${s} (${nm(o, s)}), ${$p(i)} columns x ${em(i)} rows of nodes, ${f} ${f === 1 ? "crossing" : "crossings"}`], m = Ht(e.groups), h = (t) => e.nodes.filter((e) => Kt(m, e.parentId).includes(t)), g = Ut(e.groups).map((e) => ({
 		g: e,
 		rects: h(e.id).flatMap((e) => r(e.id))
 	})).filter(({ rects: e }) => e.length > 0);
-	g.length > 0 && p.push(`layout: zones, as columns x rows of nodes: ${g.map(({ g: e, rects: t }) => `"${e.label || e.id}" ${em(t)}`).join(", ")}`);
-	let _ = Up(e);
+	g.length > 0 && p.push(`layout: zones, as columns x rows of nodes: ${g.map(({ g: e, rects: t }) => `"${e.label || e.id}" ${tm(t)}`).join(", ")}`);
+	let _ = Wp(e);
 	if (_.length > 0) {
 		let e = _.map((e) => {
-			let n = im(e), r = Wp(e, t), i = n.subgroups > 0 ? ` across ${n.subgroups} ${n.subgroups === 1 ? "subgroup" : "subgroups"}` : "", a = n.empty > 0 ? ` (${n.empty} empty)` : "";
+			let n = am(e), r = Gp(e, t), i = n.subgroups > 0 ? ` across ${n.subgroups} ${n.subgroups === 1 ? "subgroup" : "subgroups"}` : "", a = n.empty > 0 ? ` (${n.empty} empty)` : "";
 			return `(${e.members.join(", ")}): ${n.nodes} ${n.nodes === 1 ? "slot" : "slots"}${i}${a}, ${r}`;
 		});
 		p.push(`layout: like ${e.join("; ")}`);
 	}
 	if (g.length > 0 && f > 0) {
-		let t = nm(e, l), n = t.slice(Xp), r = n.reduce((e, { count: t }) => e + t, 0), i = `${t.slice(0, Xp).map(({ zones: e, count: t }) => `${e} ${t}`).join(", ")}${n.length > 0 ? `, and ${r} more in ${n.length} other pairs` : ""}`;
+		let t = rm(e, l), n = t.slice(Zp), r = n.reduce((e, { count: t }) => e + t, 0), i = `${t.slice(0, Zp).map(({ zones: e, count: t }) => `${e} ${t}`).join(", ")}${n.length > 0 ? `, and ${r} more in ${n.length} other pairs` : ""}`;
 		p.push(`layout: crossings by the zones the two connections join, "A" for one inside a zone and "A"–"B" for one between two: ${i}`);
 	}
 	let v = [];
-	s > o * Jp && v.push({
+	s > o * Yp && v.push({
 		code: "tall-diagram",
 		message: `The diagram is ${(s / o).toFixed(1)} times as tall as it is wide. Nodes that stand at the same place in the flow are stacked in one column: where one of them really feeds another, write that connection in the step where it happens, and it moves to the right.`
 	});
 	for (let t of e.groups) {
-		let n = e.nodes.filter((e) => e.parentId === t.id).flatMap((e) => r(e.id));
-		n.length >= qp && Qp(n) === 1 && v.push({
+		let i = new Set(e.nodes.filter((e) => e.parentId === t.id).map((e) => e.id)), a = [...i].flatMap((e) => r(e)), o = n.some((e) => e.from !== e.to && i.has(e.from) && i.has(e.to));
+		a.length >= Jp && $p(a) === 1 && !o && v.push({
 			code: "stacked-zone",
-			message: `Zone "${t.label || t.id}" stacks its ${n.length} nodes in one column, because no connection runs between them. That is right for peers, such as replicas, separate stores, outside services or people, and the note can then be left. If one of them feeds another, write that connection in the step where it happens, and they spread to the right.`
+			message: `Zone "${t.label || t.id}" stacks its ${a.length} nodes in one column, because no connection runs between them. That is right for peers, such as replicas, separate stores, outside services or people, and the note can then be left. If one of them feeds another, write that connection in the step where it happens, and they spread to the right.`
 		});
 	}
-	let y = [...new Set(i.map((e) => Math.round(e.x)))].sort((e, t) => e - t), b = (e) => y.indexOf(Math.round(t.nodes[e]?.x ?? NaN)) + 1;
+	let y = [...new Set(i.map((e) => Fp(e).x))].sort((e, t) => e - t), b = (e) => {
+		let n = t.nodes[e];
+		return n ? y.indexOf(Fp(n).x) + 1 : 0;
+	};
 	for (let r of is(e)) t.nodes[r.from] && t.nodes[r.to] && v.push({
 		code: "back-edge",
-		message: rm(n, r, b)
+		message: im(n, r, b)
 	});
 	return f > 0 && v.push({
 		code: "crossings",
-		message: `${f === 1 ? "One pair of connections crosses" : `${f} pairs of connections cross`}, counted on straight lines between the nodes: ${d.slice(0, Yp).join("; ")}${f > Yp ? "; and more" : ""}. The layout has weighed them against the length of the lines, so there is nothing to rewrite for them: see only whether one of those connections is written the wrong way round.`
+		message: `${f === 1 ? "One pair of connections crosses" : `${f} pairs of connections cross`}, counted on straight lines between the nodes: ${d.slice(0, Xp).join("; ")}${f > Xp ? "; and more" : ""}. The layout has weighed them against the length of the lines, so there is nothing to rewrite for them: see only whether one of those connections is written the wrong way round.`
 	}), {
 		summary: p,
 		notes: v
 	};
 }
 // src/scene/calloutMeasure.ts
-var om = b, sm = 14, cm = 16, lm = 414, um = 180, dm = 2, fm = 4, pm = 4, mm = 202, hm = {
+var sm = b, cm = 14, lm = 16, um = 414, dm = 180, fm = 2, pm = 4, mm = 4, hm = 202, gm = {
 	withLabel: 54,
 	bare: 26
-}, gm = 18, _m = 15, vm = 12.5, ym = 440, bm = 15;
-function xm(e) {
+}, _m = 18, vm = 15, ym = 12.5, bm = 440, xm = 15;
+function Sm(e) {
 	let t = O(e.body, { stripAllOuterBlankLines: !0 });
 	if (!t) return;
-	let n = t.split("\n"), r = (n.length > 10 ? [...n.slice(0, 9), "…"] : n).map((e) => Ws(e, vm, ym, "mono", om)), i = e.lang?.trim() ?? "", a = e.title?.trim() ?? "", o = i && a ? `${i} · ${a}` : i || a, s = o ? Ws(o, vm, 412, "mono", om) : "", c = s ? 30 : 0, l = (e) => om(e, vm, "mono");
+	let n = t.split("\n"), r = (n.length > 10 ? [...n.slice(0, 9), "…"] : n).map((e) => Ws(e, ym, bm, "mono", sm)), i = e.lang?.trim() ?? "", a = e.title?.trim() ?? "", o = i && a ? `${i} · ${a}` : i || a, s = o ? Ws(o, ym, 412, "mono", sm) : "", c = s ? 30 : 0, l = (e) => sm(e, ym, "mono");
 	return {
 		header: s,
 		headerHeight: c,
 		lines: r,
-		minBoxW: Math.max(s ? l(`{ } ${s}`) : 0, ...r.map(l)) + fm + 26,
-		height: c + 21 + (r.length - 1) * 19 + bm
+		minBoxW: Math.max(s ? l(`{ } ${s}`) : 0, ...r.map(l)) + pm + 26,
+		height: c + 21 + (r.length - 1) * 19 + xm
 	};
 }
-function Sm(e, t, n) {
-	let r = Gs(e, 14, t, pm, "normal", om), i = r.length;
+function Cm(e, t, n) {
+	let r = Gs(e, 14, t, mm, "normal", sm), i = r.length;
 	if (e.includes("\n") || i < 2 || qs(e, r) || n >= t) return r;
 	let a = r, o = n, s = t;
 	for (let t = 0; t < 8; t++) {
-		let t = (o + s) / 2, n = Gs(e, 14, t, pm, "normal", om);
+		let t = (o + s) / 2, n = Gs(e, 14, t, mm, "normal", sm);
 		n.length <= i && !qs(e, n) ? (a = n, s = t) : o = t;
 	}
 	return a;
 }
-var Cm = .25;
-function wm(e, t) {
-	let n = Gs(e, 14, t, pm, "normal", om);
+var wm = .25;
+function Tm(e, t) {
+	let n = Gs(e, 14, t, mm, "normal", sm);
 	if (n.length < 2 || e.includes("\n")) return n;
-	let r = (e) => om(e[e.length - 1] ?? "", 14, "normal") < Cm * t;
+	let r = (e) => sm(e[e.length - 1] ?? "", 14, "normal") < wm * t;
 	if (!r(n)) return n;
-	for (let i = t - 6; i >= Math.max(mm, t * .55); i -= 6) {
-		let t = Gs(e, 14, i, pm, "normal", om);
+	for (let i = t - 6; i >= Math.max(hm, t * .55); i -= 6) {
+		let t = Gs(e, 14, i, mm, "normal", sm);
 		if (t.length !== n.length || qs(e, t)) break;
 		if (!r(t)) return t;
 	}
 	return n;
 }
-var Tm = (e) => e.reduce((e, t) => Math.max(e, om(t, 14, "normal")), 0);
-function Em(e, t, n) {
-	let r = t > 0 ? (e ? hm.withLabel : hm.bare) + (t - 1) * 22 : e ? 27 : void 0;
+var Em = (e) => e.reduce((e, t) => Math.max(e, sm(t, 14, "normal")), 0);
+function Dm(e, t, n) {
+	let r = t > 0 ? (e ? gm.withLabel : gm.bare) + (t - 1) * 22 : e ? 27 : void 0;
 	if (n === void 0) return {
 		offsetY: 0,
-		height: t === 0 ? 36 : (r ?? 0) + gm
+		height: t === 0 ? 36 : (r ?? 0) + _m
 	};
-	let i = r === void 0 ? cm : r + _m;
+	let i = r === void 0 ? lm : r + vm;
 	return {
 		offsetY: i,
-		height: i + n + cm
+		height: i + n + lm
 	};
 }
-function Dm(e) {
-	let t = Om(e), n = e.code ? O(e.code.body, { stripAllOuterBlankLines: !0 }).split("\n") : [], r = t?.code?.lines ?? [], i = n.length > 10;
+function Om(e) {
+	let t = km(e), n = e.code ? O(e.code.body, { stripAllOuterBlankLines: !0 }).split("\n") : [], r = t?.code?.lines ?? [], i = n.length > 10;
 	return {
 		label: !!e.label && t?.label !== e.label,
 		description: qs(e.description ?? "", t?.descLines ?? []),
@@ -13025,12 +13031,12 @@ function Dm(e) {
 		wideCodeLines: n.flatMap((e, t) => t < r.length - +!!i && r[t] !== e ? [t + 1] : [])
 	};
 }
-function Om(e) {
-	let t = e.stopLabel !== void 0, n = km.get(e);
-	if (n && n.by === om && n.label === e.label && n.description === e.description && n.code === e.code && n.numbered === t) return n.card;
-	let r = Am(e);
-	return km.set(e, {
-		by: om,
+function km(e) {
+	let t = e.stopLabel !== void 0, n = Am.get(e);
+	if (n && n.by === sm && n.label === e.label && n.description === e.description && n.code === e.code && n.numbered === t) return n.card;
+	let r = jm(e);
+	return Am.set(e, {
+		by: sm,
 		label: e.label,
 		description: e.description,
 		code: e.code,
@@ -13038,15 +13044,15 @@ function Om(e) {
 		card: r
 	}), r;
 }
-var km = /* @__PURE__ */ new WeakMap();
-function Am(e) {
-	let t = e.code ? xm(e.code) : void 0, n = e.label ? Ws(e.label, 15, lm, "bold", om) : "", r = n ? om(n, 15, "bold") : 0, i = e.stopLabel === void 0 ? 0 : 28, a = n ? 0 : i, o = n ? i + r + dm : 0, s = Math.max(o, t ? t.minBoxW : 0), c = e.description || t !== void 0 ? 16 : sm, l = (e) => Math.max(t ? um : e.length > 0 ? 210 : 60, Math.ceil(Math.max(s, e.length > 0 ? Tm(e) + dm : 0) + c * 2)) + a, u = [];
+var Am = /* @__PURE__ */ new WeakMap();
+function jm(e) {
+	let t = e.code ? Sm(e.code) : void 0, n = e.label ? Ws(e.label, 15, um, "bold", sm) : "", r = n ? sm(n, 15, "bold") : 0, i = e.stopLabel === void 0 ? 0 : 28, a = n ? 0 : i, o = n ? i + r + fm : 0, s = Math.max(o, t ? t.minBoxW : 0), c = e.description || t !== void 0 ? 16 : cm, l = (e) => Math.max(t ? dm : e.length > 0 ? 210 : 60, Math.ceil(Math.max(s, e.length > 0 ? Em(e) + fm : 0) + c * 2)) + a, u = [];
 	if (e.description) {
-		let t = Math.max(lm, s - dm);
-		u = Sm(e.description, t, mm), u = wm(e.description, Math.max(s - dm, Tm(u)));
+		let t = Math.max(um, s - fm);
+		u = Cm(e.description, t, hm), u = Tm(e.description, Math.max(s - fm, Em(u)));
 	}
 	if (!n && u.length === 0 && !t) return null;
-	let { offsetY: d, height: f } = Em(n !== "", u.length, t?.height), p = l(u), m = {
+	let { offsetY: d, height: f } = Dm(n !== "", u.length, t?.height), p = l(u), m = {
 		halfW: p / 2,
 		height: f,
 		padX: c,
@@ -13065,18 +13071,18 @@ function Am(e) {
 	}), m;
 }
 // src/scene/textCuts.ts
-var jm = (e, t, n, r) => Ws(e, t, n, r) !== e;
-function Mm(e, t) {
+var Mm = (e, t, n, r) => Ws(e, t, n, r) !== e;
+function Nm(e, t) {
 	let n = [];
 	for (let t of e.nodes) Ks(t.label, 14, 176, 2, "bold") && n.push({
 		kind: "node-label",
 		node: t.id,
 		text: t.label
-	}), t.sub && jm(t.sub, 11.5, 176) && n.push({
+	}), t.sub && Mm(t.sub, 11.5, 176) && n.push({
 		kind: "node-sub",
 		node: t.id,
 		text: t.sub
-	}), t.badge && jm(t.badge, 11, 120, "bold") && n.push({
+	}), t.badge && Mm(t.badge, 11, 120, "bold") && n.push({
 		kind: "node-badge",
 		node: t.id,
 		text: t.badge
@@ -13091,13 +13097,13 @@ function Mm(e, t) {
 	}
 	for (let t of e.steps) {
 		let { overrides: r, shown: i } = Sp(e, t);
-		for (let [e, { badge: a }] of r) a && i.has(e) && jm(a, 11, 120, "bold") && n.push({
+		for (let [e, { badge: a }] of r) a && i.has(e) && Mm(a, 11, 120, "bold") && n.push({
 			kind: "state-badge",
 			step: t.index,
 			target: e,
 			text: a
 		});
-		for (let e of t.statics) e.label && jm(e.label, 11.5, 188) && n.push({
+		for (let e of t.statics) e.label && Mm(e.label, 11.5, 188) && n.push({
 			kind: "static-label",
 			step: t.index,
 			from: e.from,
@@ -13110,7 +13116,7 @@ function Mm(e, t) {
 				step: t.index,
 				from: r.from,
 				to: r.to
-			}, o = a[e], s = Dm(o === void 0 ? r : {
+			}, o = a[e], s = Om(o === void 0 ? r : {
 				...r,
 				stopLabel: o
 			});
@@ -13137,9 +13143,9 @@ function Mm(e, t) {
 	return n;
 }
 // src/skill/review.ts
-var Nm = 3, Pm = (e) => `step ${e.index + 1} "${e.title}"`, Fm = (e) => `animate ${jp(e)}`;
-function Im(e, t) {
-	let n = "step" in e ? t.steps[e.step] : void 0, r = n ? `${Pm(n)}: ` : "";
+var Pm = 3, Fm = (e) => `step ${e.index + 1} "${e.title}"`, Im = (e) => `animate ${jp(e)}`;
+function Lm(e, t) {
+	let n = "step" in e ? t.steps[e.step] : void 0, r = n ? `${Fm(n)}: ` : "";
 	switch (e.kind) {
 		case "node-label": return `The label of node ${e.node} is too long for its place and is cut off: "${e.text}". Shorten it, and move detail into sub.`;
 		case "zone-label": return `The label of group ${e.group} is too long for its zone and is cut off: "${e.text}". Shorten it.`;
@@ -13156,7 +13162,7 @@ function Im(e, t) {
 		case "code-width": return `${r}line ${e.line} of the code of the packet from ${e.from} to ${e.to} is too wide and is cut off. Break it, or shorten it to about 55 characters, or 35 Japanese ones.`;
 	}
 }
-function Lm(e) {
+function Rm(e) {
 	let t = [], n = (e, n) => {
 		t.push({
 			code: e,
@@ -13164,18 +13170,18 @@ function Lm(e) {
 		});
 	};
 	for (let t of e.steps) {
-		t.description.trim() || n("step-without-desc", `${Pm(t)} has no desc. Add one or two sentences that say what happens in it and why.`), t.animations.length === 0 && t.statics.length === 0 && t.states.length === 0 && t.focus.length === 0 && n("empty-step", `${Pm(t)} shows nothing: it has no animate, static, state or focus.`);
-		for (let e of t.animations) e.label || n("animate-without-label", `${Pm(t)}: ${Fm(e)} has no label. Name what is sent, such as : "POST /orders".`), e.description?.trim() || n("animate-without-desc", `${Pm(t)}: ${Fm(e)} has no desc. Add [desc: "..."] that says what this message does or decides.`);
+		t.description.trim() || n("step-without-desc", `${Fm(t)} has no desc. Add one or two sentences that say what happens in it and why.`), t.animations.length === 0 && t.statics.length === 0 && t.states.length === 0 && t.focus.length === 0 && n("empty-step", `${Fm(t)} shows nothing: it has no animate, static, state or focus.`);
+		for (let e of t.animations) e.label || n("animate-without-label", `${Fm(t)}: ${Im(e)} has no label. Name what is sent, such as : "POST /orders".`), e.description?.trim() || n("animate-without-desc", `${Fm(t)}: ${Im(e)} has no desc. Add [desc: "..."] that says what this message does or decides.`);
 	}
 	let r = e.steps.flatMap((e) => e.animations);
-	r.length >= Nm && !r.some((e) => e.code?.body.trim()) && n("no-code", "No animate shows a code block. Attach the request, query, event or response that matters most to one to three of them.");
+	r.length >= Pm && !r.some((e) => e.code?.body.trim()) && n("no-code", "No animate shows a code block. Attach the request, query, event or response that matters most to one to three of them.");
 	let i = e.groups.length > 0 ? Es(e) : void 0;
-	for (let t of Mm(e, i)) n("text-cut", Im(t, e));
+	for (let t of Nm(e, i)) n("text-cut", Lm(t, e));
 	return t;
 }
 // src/skill/check.ts
-var Rm = "Usage: node dav-check.mjs [--write] [--detail] [--map] [--] <file.dav>...", zm = 0, Bm = 1, Vm = 2;
-function Hm(e, n, r, i) {
+var zm = "Usage: node dav-check.mjs [--write] [--detail] [--map] [--] <file.dav>...", Bm = 0, Vm = 1, Hm = 2;
+function Um(e, n, r, i) {
 	let a = wp(e);
 	if (n) {
 		let n = It(a);
@@ -13183,21 +13189,21 @@ function Hm(e, n, r, i) {
 	}
 	let { document: o, diagnostics: s } = St(a), c = (e) => console.log(Dp(e));
 	for (let t of s) c(kp(e, a, t));
-	let l = r && s.length === 0 ? Lm(o) : [];
+	let l = r && s.length === 0 ? Rm(o) : [];
 	for (let t of l) c(`${e}: hint ${t.code}: ${t.message}`);
 	if (r && s.length === 0) {
-		let { summary: t, notes: n } = am(o);
+		let { summary: t, notes: n } = om(o);
 		for (let n of t) c(`${e}: ${n}`);
 		for (let t of n) c(`${e}: note ${t.code}: ${t.message}`);
 	}
-	if (i && s.length === 0) for (let t of Kp(o)) c(`${e}: map: ${t}`);
+	if (i && s.length === 0) for (let t of qp(o)) c(`${e}: map: ${t}`);
 	if (s.length === 0 && l.length === 0) {
 		let { nodes: t, steps: n } = o, r = Zt(o);
 		c(`${e}: ok (${t.length} nodes, ${r.length} edges, ${n.length} steps)`);
 	}
 	return s.length === 0 && l.length === 0;
 }
-function Um(e, t = Rm, r = t, i = (e) => e) {
+function Wm(e, t = zm, r = t, i = (e) => e) {
 	let { values: a, positionals: o } = n({
 		args: [...e],
 		allowPositionals: !0,
@@ -13211,17 +13217,17 @@ function Um(e, t = Rm, r = t, i = (e) => e) {
 			}
 		}
 	});
-	if (a.help) return console.log(r), zm;
+	if (a.help) return console.log(r), Bm;
 	let s = i(o);
-	if (s.length === 0) return console.error(t), Vm;
+	if (s.length === 0) return console.error(t), Hm;
 	let c = !0, l = !1;
 	for (let e of s) try {
 		let { write: t = !1, detail: n = !1, map: r = !1 } = a;
-		Hm(e, t, n, r) || (c = !1);
+		Um(e, t, n, r) || (c = !1);
 	} catch (t) {
 		console.error(`${e}: ${t instanceof Error ? t.message : String(t)}`), l = !0;
 	}
-	return l ? Vm : c ? zm : Bm;
+	return l ? Hm : c ? Bm : Vm;
 }
 // src/skill/checkEntry.ts
-Ep(Rm, () => Um(process.argv.slice(2)));
+Ep(zm, () => Wm(process.argv.slice(2)));

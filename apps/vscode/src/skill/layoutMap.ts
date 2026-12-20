@@ -47,6 +47,17 @@ function listed(numbers: readonly number[], unit: string): string {
   return `${unit}s ${sorted.slice(0, -1).join(', ')} and ${last}`;
 }
 
+/**
+ * Where a node stands, as its column and its row are counted: at the middle of its station across,
+ * and at the top of its cell down. The cell of a node with a longer name is wider about the same
+ * middle (`nodeWidth`), so its left edge is not where the node is drawn: counted by that edge, a
+ * node straight below another stood in a column of its own. Every cell is as high as another.
+ */
+export const standsAt = (rect: Rect): { x: number; y: number } => ({
+  x: Math.round(rect.x + rect.width / 2),
+  y: Math.round(rect.y),
+});
+
 /** The distinct values of a coordinate, in order: the columns or the rows of a grid. */
 function places(values: readonly number[]): number[] {
   return [...new Set(values.map(Math.round))].sort((a, b) => a - b);
@@ -184,7 +195,7 @@ function gridOf(
 ): Grid {
   const placed = nodes.flatMap((node) => {
     const rect = rects[node.id];
-    return rect ? [{ node, x: Math.round(rect.x), y: Math.round(rect.y) }] : [];
+    return rect ? [{ node, ...standsAt(rect) }] : [];
   });
   const xs = places(placed.map((p) => p.x));
   const ys = places(placed.map((p) => p.y));
@@ -291,10 +302,10 @@ export function layoutMap(doc: DavDocument): string[] {
   const lines: string[] = [];
   const zones = topLevelGroups(doc.groups);
   const called = (g: DavGroup) => `"${g.label || g.id}"`;
-  const everywhere = doc.nodes.flatMap((n) => layout.nodes[n.id] ?? []);
+  const everywhere = doc.nodes.flatMap((n) => layout.nodes[n.id] ?? []).map(standsAt);
   const whole: Whole = {
-    xs: places(everywhere.map((rect) => rect.x)),
-    ys: places(everywhere.map((rect) => rect.y)),
+    xs: places(everywhere.map((at) => at.x)),
+    ys: places(everywhere.map((at) => at.y)),
   };
 
   if (zones.length === 0) {
@@ -332,7 +343,7 @@ export function layoutMap(doc: DavDocument): string[] {
         .flatMap((n) => {
           const rect = layout.nodes[n.id];
           if (!rect) return [];
-          const [x, y] = [Math.round(rect.x), Math.round(rect.y)];
+          const { x, y } = standsAt(rect);
           const title = `node ${n.id}, outside every zone, column ${whole.xs.indexOf(x) + 1}, row ${whole.ys.indexOf(y) + 1}`;
           return [{ id: n.id, title, name: n.id, rect, xs: [x], ys: [y] }];
         }),
