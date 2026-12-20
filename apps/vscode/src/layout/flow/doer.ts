@@ -10,10 +10,11 @@ import {
   type RailMeasure,
   type RailsHandedOver,
 } from '../routerHook';
+import type { Kept } from './arrangement';
 import { goerSteps } from './drawn';
 import { Engine, type EngineOptions } from './engine';
 import type { Count, Done, Job, Plain, Way } from './jobs';
-import { asksOf, byRules, type Picture, pictureOf, type Shape } from './judge';
+import { asksOf, byRules, type Picture, pictureOf, rulesOf, type Shape, shapeOf } from './judge';
 import { buildModel, type Model } from './model';
 import type { FlowParams } from './params';
 import type { Move } from './search';
@@ -83,9 +84,12 @@ export const doerOf = ({ bare, prm, fold, options }: Given): Doer =>
 /** So many boxes, over all the pictures a `Doer` keeps finished, at most (`Doer.finish`). */
 const FINISHED_BOXES = 100_000;
 
+/** A finished picture paired with its immutable arrangement snapshot once kept. */
+type KeptPicture = Picture & { kept?: Kept };
+
 /** A picture on its way in an engine (`Doer.goOn`). */
 interface Going {
-  picture: Picture;
+  picture: KeptPicture;
   asks: number;
   tried: Set<number>;
   ended: boolean;
@@ -164,16 +168,19 @@ export class Doer {
   }
 
   /** A picture finished, as it is handed over; `origin`: the start it came from. */
-  handOver(picture: Picture, origin = 0, asks = this.foretold(picture), print?: number): Plain {
+  handOver(picture: KeptPicture, origin = 0, asks = this.foretold(picture), print?: number): Plain {
     const { layout, over, tracks, turned, down, unlike, stats, eng } = picture;
-    picture.restore();
-    const kept = eng.kept();
+    let { kept } = picture;
+    if (!kept) {
+      picture.restore();
+      kept = eng.kept();
+    }
     const shape = { over, tracks, turned, down, unlike };
     return { layout, ...shape, stats, kept, asks, print: print ?? printOf(layout), origin };
   }
 
   /** A picture handed over, as one finished in the engine. */
-  pictureOf(picture: Plain): Picture {
+  pictureOf(picture: Plain): KeptPicture {
     const { layout, over, tracks, turned, down, unlike, stats, kept } = picture;
     const { eng } = this;
     return {
@@ -185,6 +192,7 @@ export class Doer {
       unlike,
       stats,
       eng,
+      kept,
       restore: () => eng.take(kept),
     };
   }
@@ -204,27 +212,47 @@ export class Doer {
   }
 
   /**
-   * The picture of the arrangement the engine holds, and what is told of it. Two arrangements with one
-   * signature are finished as the same picture (`Engine.signature`): one is finished and foretold once,
-   * while the `finishedMost` finished after it do not crowd it out. Finishing counts no work
-   * (`Engine.evals` counts the costs of the search alone), so neither does what it spares.
+   * What is told of the arrangement the engine holds, without snapshotting the arrangement yet. Two
+   * arrangements with one signature are finished as the same picture (`Engine.signature`): one is
+   * finished and foretold once, while the `finishedMost` finished after it do not crowd it out.
+   * Finishing counts no work (`Engine.evals` counts the costs of the search alone), so neither does
+   * what it spares.
    */
-  private finish(): { picture: Picture; told: Finished } {
-    const { eng, finished } = this;
+  private finishTold(): Finished {
+    const { eng, finished, prm } = this;
     const text = eng.signature();
     const told = finished.get(text);
-    if (told) {
-      const { layout, over, tracks, turned, down, unlike, stats } = told;
-      const shape = { over, tracks, turned, down, unlike };
-      return { picture: { layout, ...shape, stats, eng, restore: eng.keep() }, told };
-    }
-    const picture = pictureOf(eng, this.prm);
-    const { layout, over, tracks, turned, down, unlike, stats } = picture;
-    const shape = { over, tracks, turned, down, unlike };
-    const fresh: Finished = { layout, ...shape, stats, asks: this.foretold(picture) };
+    if (told) return told;
+    const layout = eng.finish();
+    const shape = { ...shapeOf(eng.m, layout, prm), unlike: eng.unlike };
+    const fresh: Finished = {
+      layout,
+      ...shape,
+      stats: rulesOf(eng),
+      asks: this.foretold({ layout, ...shape }),
+    };
     if (finished.size >= this.finishedMost) finished.delete(finished.keys().next().value as string);
     finished.set(text, fresh);
-    return { picture, told: fresh };
+    return fresh;
+  }
+
+  /** Snapshots the arrangement currently in `eng` for a picture that is accepted or kept. */
+  private keepTold(told: Finished): KeptPicture {
+    const { eng } = this;
+    const kept = eng.kept();
+    const { layout, over, tracks, turned, down, unlike, stats } = told;
+    return {
+      layout,
+      over,
+      tracks,
+      turned,
+      down,
+      unlike,
+      stats,
+      eng,
+      kept,
+      restore: () => eng.take(kept),
+    };
   }
 
   /**
@@ -282,10 +310,10 @@ export class Doer {
       count.tried++;
       const { eng, stats } = way.picture;
       move.apply();
-      const { picture, told } = this.finish();
+      const told = this.finishTold();
       const rules = byRules(told.stats, stats);
       if (rules < 0 || (rules === 0 && told.asks < way.asks - prm.settleGain)) {
-        way.picture = picture;
+        way.picture = this.keepTold(told);
         way.asks = told.asks;
         way.ended = false;
         if (move.stages !== undefined) set.add(move.stages);
@@ -313,12 +341,13 @@ export class Doer {
     now.restore();
     const known = new Set(seen);
     const tried = new Set(before);
-    const next: Array<{ picture: Picture; asks: number; print: number }> = [];
+    const limit = prm.settleDraw;
+    const next: Array<{ picture: KeptPicture; asks: number; print: number }> = [];
     const looked: number[] = [];
     for (const move of eng.moves(prm.settleTries, prm.settlePlaces, tried)) {
       count.tried++;
       move.apply();
-      const { picture, told } = this.finish();
+      const told = this.finishTold();
       // Of the pictures that keep the rules as well, those not drawn before.
       const keeps = byRules(told.stats, now.stats) <= 0;
       if (keeps) told.print ??= printOf(told.layout);
@@ -326,15 +355,20 @@ export class Doer {
       if (print !== undefined) looked.push(print);
       if (print !== undefined && !known.has(print)) {
         known.add(print);
-        next.push({ picture, asks: told.asks, print });
+        if (limit > 0 && (next.length < limit || told.asks < (next[limit - 1]?.asks as number))) {
+          const entry = { picture: this.keepTold(told), asks: told.asks, print };
+          let at = next.length;
+          while (at > 0 && entry.asks < (next[at - 1]?.asks as number)) at--;
+          next.splice(at, 0, entry);
+          if (next.length > limit) next.length = limit;
+        }
       } else tried.add(move.more);
       now.restore();
     }
-    next.sort((a, b) => a.asks - b.asks);
     return {
-      next: next
-        .slice(0, prm.settleDraw)
-        .map(({ picture, asks, print }) => this.handOver(picture, from.origin, asks, print)),
+      next: next.map(({ picture, asks, print }) =>
+        this.handOver(picture, from.origin, asks, print),
+      ),
       tried: [...tried],
       looked,
     };
@@ -372,7 +406,8 @@ export class Doer {
       apply();
       shaken.push(part);
     }
-    const { picture: start, told } = this.finish();
+    const told = this.finishTold();
+    const start = this.keepTold(told);
     const way: Going = { picture: start, asks: told.asks, tried: new Set(), ended: false };
     count.tried++;
     const around = eng.around(shaken);

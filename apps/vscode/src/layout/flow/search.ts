@@ -48,7 +48,7 @@ export class Search extends Costs {
    */
   private readonly known: KnownCosts;
   /** The costs of `prm` the known ones were worked out with: another start switches them (`Start`). */
-  private knownPrm: Partial<FlowParams> = {};
+  private knownPrm: FlowParams | undefined;
   /** The key of `knownKey`, and its hash. */
   private readonly keyBuf: Uint16Array;
   private keyHash = 0;
@@ -165,13 +165,62 @@ export class Search extends Costs {
 
   /** Forgets the known costs where the costs of `prm` are no longer those they were worked out with. */
   private knownFor(): void {
-    const prm = this.prm as unknown as Record<string, unknown>;
-    const was = this.knownPrm as Record<string, unknown>;
-    let same = true;
-    for (const key in prm) if (prm[key] !== was[key]) same = false;
-    if (same) return;
+    const p = this.prm;
+    const w = this.knownPrm;
+    if (
+      w !== undefined &&
+      p.ahead === w.ahead &&
+      p.aheadFix === w.aheadFix &&
+      p.upFix === w.upFix &&
+      p.upPer === w.upPer &&
+      p.mu === w.mu &&
+      p.block === w.block &&
+      p.cross === w.cross &&
+      p.flowTurn === w.flowTurn &&
+      p.gapFlowX === w.gapFlowX &&
+      p.gapPeerY === w.gapPeerY &&
+      p.gapFlowY === w.gapFlowY &&
+      p.gapPeerX === w.gapPeerX &&
+      p.gapBox === w.gapBox &&
+      p.gapLinked === w.gapLinked &&
+      p.mainAlign === w.mainAlign &&
+      p.staticDir === w.staticDir &&
+      p.leftFix === w.leftFix &&
+      p.leftPer === w.leftPer &&
+      p.aheadPer === w.aheadPer &&
+      p.aheadStatic === w.aheadStatic &&
+      p.area === w.area &&
+      p.dead === w.dead &&
+      p.strip === w.strip &&
+      p.wide === w.wide &&
+      p.tall === w.tall &&
+      p.fitW === w.fitW &&
+      p.fitH === w.fitH &&
+      p.fold === w.fold &&
+      p.fit === w.fit &&
+      p.likeStack === w.likeStack &&
+      p.round === w.round &&
+      p.wFlow === w.wFlow &&
+      p.wBack === w.wBack &&
+      p.wStatic === w.wStatic &&
+      p.rounds === w.rounds &&
+      p.fullSearchKids === w.fullSearchKids &&
+      p.drawMost === w.drawMost &&
+      p.settle === w.settle &&
+      p.settleTries === w.settleTries &&
+      p.settlePlaces === w.settlePlaces &&
+      p.settleGain === w.settleGain &&
+      p.settleDraw === w.settleDraw &&
+      p.drawnOn === w.drawnOn &&
+      p.effort === w.effort &&
+      p.shake === w.shake &&
+      p.starts === w.starts &&
+      p.strict === w.strict &&
+      p.estimate === w.estimate
+    )
+      return;
     this.known.clear();
-    this.knownPrm = { ...this.prm };
+    this.knownPrm = { ...p };
   }
 
   /** `verifyCaches`: what was known of an arrangement, against its cost worked out anew. */

@@ -82,9 +82,12 @@ export class Packing extends Rules {
   private readonly xW: Float64Array;
   private readonly xRel: Float64Array;
   private readonly xHasIn: Uint8Array;
-  private readonly xEdgeH: Array<Int32Array | undefined>;
-  private readonly xEdgeL: Array<Float64Array | undefined>;
-  private readonly vOwner: Int32Array;
+  /** Contiguous arena for intra-group X constraints (`vStart[v]..vEnd[v]`), avoiding per-vertex group indirection. */
+  private xArenaH: Int32Array;
+  private xArenaL: Float64Array;
+  private readonly xGroupBase: Int32Array;
+  private readonly xGroupCap: Int32Array;
+  private xArenaUsed = 0;
   private readonly vStart: Int32Array;
   private readonly vEnd: Int32Array;
   protected readonly listBuf: Int32Array;
@@ -176,19 +179,13 @@ export class Packing extends Rules {
     this.xW = new Float64Array(n);
     this.xRel = new Float64Array(n);
     this.xHasIn = new Uint8Array(n);
-    this.xEdgeH = new Array(n).fill(undefined);
-    this.xEdgeL = new Array(n).fill(undefined);
-    this.vOwner = new Int32Array(nv);
+    const initArena = Math.min(65536, Math.max(64, 8 * n));
+    this.xArenaH = new Int32Array(initArena);
+    this.xArenaL = new Float64Array(initArena);
+    this.xGroupBase = new Int32Array(n);
+    this.xGroupCap = new Int32Array(n);
     this.vStart = new Int32Array(nv);
     this.vEnd = new Int32Array(nv);
-    for (let b = 0; b < n; b++) {
-      if (m.isGroup[b]) {
-        this.vOwner[2 * b] = b;
-        if (b > 0) this.vOwner[2 * b + 1] = m.parent[b] as number;
-      } else {
-        this.vOwner[2 * b] = m.parent[b] as number;
-      }
-    }
     this.listBuf = new Int32Array(n);
     this.boxSt = new Int32Array(n);
     this.emptyBuf = new Int32Array(n);
@@ -198,7 +195,7 @@ export class Packing extends Rules {
     this.stillBuf = new Int32Array(maxE);
     this.rxX = new Float64Array(nv);
     this.rxMark = new Int32Array(nv);
-    this.rxSt = new Int32Array(nv);
+    this.rxSt = new Int32Array(nv + 1);
     this.rxInSt = new Int32Array(nv);
     this.rxExtraHead = new Int32Array(nv);
     this.rxExtraMark = new Int32Array(nv);
@@ -221,18 +218,34 @@ export class Packing extends Rules {
     this.nodeXHi = new Int32Array(n);
   }
 
-  private ensureXCap(g: number, need: number): void {
-    const cur = this.xEdgeH[g];
-    if (cur && cur.length >= need) return;
-    let cap = cur ? cur.length * 2 : 16;
-    while (cap < need) cap *= 2;
-    this.xEdgeH[g] = new Int32Array(cap);
-    this.xEdgeL[g] = new Float64Array(cap);
+  /** Ensures group `g` has a slice of at least `need` slots in `xArenaH`/`xArenaL`; returns its start. */
+  private ensureXSlice(g: number, need: number): number {
+    const cur = this.xGroupCap[g] as number;
+    if (cur >= need) return this.xGroupBase[g] as number;
+    const maxK = (this.m.kids[g] as number[]).length;
+    const maxNeed = maxK === 0 ? 1 : Math.floor((maxK * (maxK - 1)) / 2) + 2 * maxK;
+    const alloc = maxNeed <= 262144 ? Math.max(need, maxNeed) : Math.max(need, 2 * cur, 16);
+    const base = this.xArenaUsed;
+    const end = base + alloc;
+    if (end > this.xArenaH.length) {
+      let cap = this.xArenaH.length * 2;
+      while (cap < end) cap *= 2;
+      const nextH = new Int32Array(cap);
+      nextH.set(this.xArenaH.subarray(0, base));
+      this.xArenaH = nextH;
+      const nextL = new Float64Array(cap);
+      nextL.set(this.xArenaL.subarray(0, base));
+      this.xArenaL = nextL;
+    }
+    this.xGroupBase[g] = base;
+    this.xGroupCap[g] = alloc;
+    this.xArenaUsed = end;
+    return base;
   }
 
   /**
    * Computes relative child lefts, total width, and Hasse-reduced intra-group X constraints for group g,
-   * stored directly in per-vertex contiguous slices (vStart[v]..vEnd[v] into xEdgeH[g]/xEdgeL[g]).
+   * stored directly in per-vertex contiguous slices (`vStart[v]..vEnd[v]` into `xArenaH`/`xArenaL`).
    */
   private updateX(g: number): void {
     const m = this.m;
@@ -255,22 +268,23 @@ export class Packing extends Rules {
     if (nk === 0) {
       const w = g === 0 ? 0 : EMPTY_GROUP_CONTENT.width + 2 * PAD;
       xW[g] = w;
-      vStart[g2] = 0;
       if (w > 0) {
-        this.ensureXCap(g, 1);
-        (this.xEdgeH[g] as Int32Array)[0] = g2r;
-        (this.xEdgeL[g] as Float64Array)[0] = w;
-        vEnd[g2] = 1;
+        const base = this.ensureXSlice(g, 1);
+        this.xArenaH[base] = g2r;
+        this.xArenaL[base] = w;
+        vStart[g2] = base;
+        vEnd[g2] = base + 1;
       } else {
+        vStart[g2] = 0;
         vEnd[g2] = 0;
       }
       dirty[g] = 0;
       return;
     }
-    this.ensureXCap(g, ((nk * (nk - 1)) >> 1) + 2 * nk);
-    const eh = this.xEdgeH[g] as Int32Array;
-    const el = this.xEdgeL[g] as Float64Array;
-    let ec = 0;
+    const base = this.ensureXSlice(g, Math.floor((nk * (nk - 1)) / 2) + 2 * nk);
+    const eh = this.xArenaH;
+    const el = this.xArenaL;
+    let ec = base;
     const rx = this.xRel;
     const hasIn = this.xHasIn;
     for (let i = 0; i < nk; i++) {
@@ -622,18 +636,18 @@ export class Packing extends Rules {
    * `from` to `to`. x is packed under all of them: what leads to `to` stands no further on than it.
    */
   private leadsTo(from: number, to: number, s: number, stamp: number): boolean {
-    const { rxX: x, rxMark: mark, rxSt: st, xEdgeH, vOwner, vStart, vEnd } = this;
+    const { rxX: x, rxMark: mark, rxSt: st, xArenaH: heads, vStart, vEnd } = this;
     const { rxExtraHead, rxExtraMark, rxExtraTo, rxExtraNext } = this;
     const seen = ++this.rxReachStamp;
     const limit = x[to] as number;
+    const stop = 2 * s + 1;
     let top = 0;
     st[top++] = from;
     mark[from] = seen;
     while (top > 0) {
       const v = st[--top] as number;
-      if (v !== 2 * s + 1) {
+      if (v !== stop) {
         const end = vEnd[v] as number;
-        const heads = xEdgeH[vOwner[v] as number] as Int32Array;
         for (let k = vStart[v] as number; k < end; k++) {
           const h = heads[k] as number;
           if (h === to) return true;
@@ -656,25 +670,28 @@ export class Packing extends Rules {
 
   /**
    * Sets on what variable `v0`, just set further on, pushes by the rules across of the subtree of s
-   * and the extra ones of `stamp`. Returns the steps left of `steps`: below 0 where they ran out.
+   * and the extra ones of `stamp`, in breadth-first FIFO order so diamond joins relax downstream
+   * subgraphs in waves rather than DFS cascades. Returns the steps left of `steps`: below 0 where
+   * they ran out.
    */
   private raise(v0: number, s: number, stamp: number, steps = Number.POSITIVE_INFINITY): number {
-    const { rxX: x, rxSt: st, rxInSt: waits, xEdgeH, xEdgeL, vOwner, vStart, vEnd } = this;
+    const { rxX: x, rxSt: q, rxInSt: waits, xArenaH: heads, xArenaL: lens, vStart, vEnd } = this;
     const { rxExtraHead, rxExtraMark, rxExtraTo, rxExtraLen, rxExtraNext } = this;
+    const cap = q.length;
+    const stop = 2 * s + 1;
     const now = ++this.rxRaiseStamp;
     let left = steps;
-    let top = 0;
-    st[top++] = v0;
+    let qHead = 0;
+    let qTail = 1;
+    q[0] = v0;
     waits[v0] = now;
-    while (top > 0) {
+    while (qHead !== qTail) {
       if (--left < 0) return left;
-      const v = st[--top] as number;
+      const v = q[qHead] as number;
+      if (++qHead === cap) qHead = 0;
       waits[v] = 0;
       const xv = x[v] as number;
-      if (v !== 2 * s + 1) {
-        const own = vOwner[v] as number;
-        const heads = xEdgeH[own] as Int32Array;
-        const lens = xEdgeL[own] as Float64Array;
+      if (v !== stop) {
         const end = vEnd[v] as number;
         for (let k = vStart[v] as number; k < end; k++) {
           const h = heads[k] as number;
@@ -683,7 +700,8 @@ export class Packing extends Rules {
           x[h] = least;
           if (waits[h] === now) continue;
           waits[h] = now;
-          st[top++] = h;
+          q[qTail] = h;
+          if (++qTail === cap) qTail = 0;
         }
       }
       if (rxExtraMark[v] !== stamp) continue;
@@ -694,7 +712,8 @@ export class Packing extends Rules {
         x[h] = least;
         if (waits[h] === now) continue;
         waits[h] = now;
-        st[top++] = h;
+        q[qTail] = h;
+        if (++qTail === cap) qTail = 0;
       }
     }
     return left;
