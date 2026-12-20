@@ -24,6 +24,8 @@ const BUNDLE_WIDTH = 30;
  * has room for at `GAP`: a rail's width and one more, so that they stay lines of their own.
  */
 const MIN_GAP = RAIL_WIDTH + 1;
+/** `MIN_GAP` with a tenth of a unit for rounded coordinates, so drawn rails stay 4 units apart. */
+const CLEAR_GAP = MIN_GAP + 0.1;
 /**
  * The most a group may take up where it meets a station, to keep its rails this near: further
  * out a rail would miss the station, which is 44 across.
@@ -678,10 +680,12 @@ function spread(
     let shift = 0;
     if (!bias) {
       // how far the lanes may reach either way: `soft` keeps the room the grid keeps round nodes,
-      // names and zone borders; `hard` keeps only off stations, names and walls, for a track with
-      // too little room for the first
+      // names and zone borders; `firm` yields only the extra air beside borders and above stations
+      // so crowded corridors still stay `CLEAR_GAP` apart; `hard` keeps only off stations, names
+      // and walls, for a track with too little room even for `TIGHT_GAP`
       const soft = { min: -room, max: room };
       const far = Math.max(room, maxTrack * GAP);
+      const firm = { min: -far, max: far };
       const hard = { min: -far, max: far };
       let gLo = Number.POSITIVE_INFINITY;
       let gHi = Number.NEGATIVE_INFINITY;
@@ -709,12 +713,23 @@ function spread(
         if (nd.groupBorder) continue;
         clampBox(soft, nd.area, 1.5, NODE_BOTTOM_CLEAR);
         if (nd.labelArea) clampBox(soft, nd.labelArea, 1.5, NODE_BOTTOM_CLEAR);
+        clampBox(firm, nd.station, HARD_CLEAR);
+        if (nd.labelArea) clampBox(firm, nd.labelArea, HARD_CLEAR, NODE_BOTTOM_CLEAR);
+        if (!up && gHi > nd.area.x && gLo < nd.area.x + nd.area.width) {
+          const areaBottom = nd.area.y + nd.area.height;
+          if (areaBottom <= fx) firm.min = Math.max(firm.min, areaBottom + NODE_BOTTOM_CLEAR - fx);
+        }
         clampBox(hard, nd.station, HARD_CLEAR);
         if (nd.labelArea) clampBox(hard, nd.labelArea, HARD_CLEAR);
       }
       const clampB = (b: number) => {
-        if (b < fx) soft.min = Math.max(soft.min, b + BORDER_KEEP_OUT - fx);
-        else if (b > fx) soft.max = Math.min(soft.max, b - BORDER_KEEP_OUT - fx);
+        if (b < fx) {
+          soft.min = Math.max(soft.min, b + BORDER_KEEP_OUT - fx);
+          firm.min = Math.max(firm.min, b + HARD_CLEAR - fx);
+        } else if (b > fx) {
+          soft.max = Math.min(soft.max, b - BORDER_KEEP_OUT - fx);
+          firm.max = Math.min(firm.max, b - HARD_CLEAR - fx);
+        }
       };
       for (const { rect } of groups) {
         const par0 = up ? rect.y : rect.x;
@@ -725,6 +740,7 @@ function spread(
       }
       for (const w of walls) {
         clampBox(soft, w, 2);
+        clampBox(firm, w, HARD_CLEAR);
         clampBox(hard, w, 2);
       }
       if (port && bottomSpan === undefined) {
@@ -737,7 +753,7 @@ function spread(
           const p0 = (up ? nd.station.x : nd.station.y) + 2;
           const p1 = (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
           if (fx >= p0 - 1 && fx <= p1 + 1) {
-            for (const b of [soft, hard]) {
+            for (const b of [soft, firm, hard]) {
               b.min = Math.max(b.min, p0 - fx);
               b.max = Math.min(b.max, p1 - fx);
             }
@@ -749,13 +765,30 @@ function spread(
           if (s.ae) clampStation(nodes[s.e.to], s);
         }
       }
-      const fits = (b: { min: number; max: number }) =>
+      const fitsClear = (b: { min: number; max: number }) => b.max - b.min >= maxTrack * CLEAR_GAP;
+      const fitsTight = (b: { min: number; max: number }) =>
         b.max - b.min >= maxTrack * (TIGHT_GAP + 0.05);
-      const within = fits(soft) ? soft : fits(hard) ? hard : undefined;
+      const softTight = fitsTight(soft);
+      const softClear = softTight && fitsClear(soft) && gap >= CLEAR_GAP;
+      const firmClear = softTight && !softClear && fitsClear(firm);
+      const within = softClear
+        ? soft
+        : firmClear
+          ? firm
+          : softTight
+            ? soft
+            : fitsTight(hard)
+              ? hard
+              : undefined;
       if (within) {
-        gap = Math.max(TIGHT_GAP, Math.min(gap, (within.max - within.min) / maxTrack));
+        const avail = (within.max - within.min) / maxTrack;
+        gap = firmClear ? CLEAR_GAP : Math.max(TIGHT_GAP, Math.min(gap, avail));
         const half = (maxTrack * gap) / 2;
-        if (-half < within.min) shift = within.min + half;
+        if (firmClear && soft.min <= soft.max) {
+          const want = -half < soft.min ? soft.min + half : half > soft.max ? soft.max - half : 0;
+          const mid = 2 * half > soft.max - soft.min ? (soft.min + soft.max) / 2 : want;
+          shift = Math.min(within.max - half, Math.max(within.min + half, mid));
+        } else if (-half < within.min) shift = within.min + half;
         else if (half > within.max) shift = within.max - half;
       }
     }

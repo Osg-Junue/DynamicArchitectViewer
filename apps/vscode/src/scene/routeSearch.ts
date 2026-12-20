@@ -22,6 +22,8 @@ const BEND = 300;
 const THROUGH = 3;
 /** Progressive cost for crowding multiple rails onto the same side of a node. */
 const PORT_CROWD_COSTS = [0, 0, 0, 0, 0, 80, 150] as const;
+/** Progressive cost on a 20px loop-halved port face (`UP` or `RIGHT` of a self-loop station). */
+const LOOP_HALF_PORT_CROWD_COSTS = [0, 0, 0, 0, 0, 80, 420, 800] as const;
 /** Mild cost for mixing incoming and outgoing rails on an already busy side of a node. */
 const PORT_MIX_COST = 6;
 /**
@@ -512,7 +514,9 @@ export class RouteSearch {
           if ((effectiveFree & (1 << side)) === 0) {
             const slot = k * 4 + side;
             const used = this.#sideUse[slot] ?? 0;
-            extra += PORT_CROWD_COSTS[Math.min(PORT_CROWD_COSTS.length - 1, used)] ?? 0;
+            const half = Boolean(node.hasLoop) && (side === UP || side === RIGHT);
+            const table = half ? LOOP_HALF_PORT_CROWD_COSTS : PORT_CROWD_COSTS;
+            extra += table[Math.min(table.length - 1, used)] ?? 0;
             const oppUsed = incoming ? (this.#sideOutUse[slot] ?? 0) : (this.#sideInUse[slot] ?? 0);
             if (oppUsed > 0 && used >= 3) extra += PORT_MIX_COST;
           }
