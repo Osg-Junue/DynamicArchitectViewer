@@ -54,6 +54,9 @@ const COUNTS = 6;
 /** The most numbers kept of the pictures counted before (`Forecast.recall`), some megabytes. */
 const KEEP = 1 << 20;
 
+/** The most neighbor way ids kept from the first pass of `count`, to spare laying unchanged lines again. */
+const PASS0_CAP = 65536;
+
 /**
  * The forecast for the pictures of one diagram, one after another.
  *
@@ -83,6 +86,13 @@ class Forecast {
   /** The left and top of each box; for a node, the middle of its station is at a fixed distance. */
   private readonly left: Float64Array;
   private readonly top: Float64Array;
+  private readonly centerX: Float64Array;
+  private readonly centerY: Float64Array;
+  private readonly nodeDownLo: Int32Array;
+  private readonly nodeDownHi: Int32Array;
+  private readonly nodeAcrossLo: Int32Array;
+  private readonly nodeAcrossHi: Int32Array;
+  private bandsValid = false;
 
   // The lines: their ends, (ax, ay) to (bx, by), whether they are of the flow, and their ways.
   private readonly u: Int32Array;
@@ -110,9 +120,25 @@ class Forecast {
   private readonly y1: Float64Array;
   private readonly x2: Float64Array;
   private readonly y2: Float64Array;
-  /** The lines that can come near the one being laid (`nNear` of them). */
-  private readonly near: Int32Array;
+  /**
+   * The active pieces of the lines laid so far that can interact with any way of the line being laid
+   * (`nNear` lines), with each neighbor's tight active-piece box, way id, and shared-end flag.
+   */
+  private readonly nearWay: Int32Array;
+  private readonly nearShared: Uint8Array;
+  private readonly nearX1: Float64Array;
+  private readonly nearY1: Float64Array;
+  private readonly nearX2: Float64Array;
+  private readonly nearY2: Float64Array;
+  private readonly nearFrom: Int32Array;
+  private readonly nearTo: Int32Array;
+  private readonly nearPiece: Float64Array;
   private nNear = 0;
+  /** The active neighbor way ids of each line in the first pass of `count` (-1 where not kept). */
+  private readonly pass0Start: Int32Array;
+  private readonly pass0Len: Int32Array;
+  private readonly pass0Ways: Int32Array;
+  private pass0Used = 0;
 
   // The ways: what their length and turns cost, the nodes they meet (-1 until they are counted), and
   // the box around them.
@@ -178,6 +204,12 @@ class Forecast {
     this.acrossY = boxes();
     this.left = boxes();
     this.top = boxes();
+    this.centerX = boxes();
+    this.centerY = boxes();
+    this.nodeDownLo = new Int32Array(n);
+    this.nodeDownHi = new Int32Array(n);
+    this.nodeAcrossLo = new Int32Array(n);
+    this.nodeAcrossHi = new Int32Array(n);
     this.u = new Int32Array(lines);
     this.v = new Int32Array(lines);
     this.flow = new Uint8Array(lines);
@@ -196,7 +228,20 @@ class Forecast {
     this.y1 = perLine();
     this.x2 = perLine();
     this.y2 = perLine();
-    this.near = new Int32Array(lines);
+    this.nearWay = new Int32Array(lines);
+    this.nearShared = new Uint8Array(lines);
+    this.nearX1 = perLine();
+    this.nearY1 = perLine();
+    this.nearX2 = perLine();
+    this.nearY2 = perLine();
+    this.nearFrom = new Int32Array(lines);
+    this.nearTo = new Int32Array(lines);
+    this.nearPiece = new Float64Array(SIDES * PIECES * lines);
+    this.pass0Start = new Int32Array(lines);
+    this.pass0Len = new Int32Array(lines);
+    this.pass0Ways = new Int32Array(
+      Math.min(PASS0_CAP, Math.max(1, Math.floor((lines * (lines - 1)) / 2))),
+    );
     this.cost = perWay();
     this.length = perWay();
     this.met = new Int32Array(ways);
@@ -312,7 +357,8 @@ class Forecast {
     this.setNodes();
     const lines = this.setLines();
     let length = this.spans;
-    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < lines; i++) this.lay(i, lines);
+    this.pass0Used = 0;
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < lines; i++) this.lay(i, lines, pass);
 
     const { laid, comesIn, leadsOn, x1, y1, x2, y2 } = this;
     let turns = 0;
@@ -371,15 +417,37 @@ class Forecast {
     c[at + 5] = flowTurns;
   }
 
-  /** Notes where the nodes stand, in both orders. */
+  /** Notes where the nodes stand, in both orders, and the stretches of each order around their stations. */
   private setNodes(): void {
-    const { m, place, left, top, down, downX, downY, across, acrossX, acrossY } = this;
+    const {
+      m,
+      place,
+      left,
+      top,
+      centerX,
+      centerY,
+      down,
+      downX,
+      downY,
+      across,
+      acrossX,
+      acrossY,
+      nodeDownLo,
+      nodeDownHi,
+      nodeAcrossLo,
+      nodeAcrossHi,
+    } = this;
     let n = 0;
     for (let b = 1; b < m.n; b++) {
       const k = BOX * b;
       if (m.isGroup[b] || !place[k]) continue;
-      left[b] = (place[k + 1] as number) + ((place[k + 3] as number) - NW) / 2;
-      top[b] = place[k + 2] as number;
+      const px = place[k + 1] as number;
+      const py = place[k + 2] as number;
+      const pw = place[k + 3] as number;
+      left[b] = px + (pw - NW) / 2;
+      top[b] = py;
+      centerX[b] = px + pw / 2;
+      centerY[b] = py + CY;
       down[n] = b;
       across[n++] = b;
     }
@@ -394,6 +462,50 @@ class Forecast {
       acrossY[i] = top[a] as number;
     }
     this.nNodes = n;
+    let valid = true;
+    let loY = 0;
+    let hiY = 0;
+    let prevCY = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < n; i++) {
+      const d = down[i] as number;
+      const cy = centerY[d] as number;
+      if (!(cy >= prevCY)) {
+        valid = false;
+        break;
+      }
+      if (cy !== prevCY) {
+        prevCY = cy;
+        const yFrom = cy - CY - 44;
+        const yTo = cy - CY + 44;
+        while (loY < n && (downY[loY] as number) <= yFrom) loY++;
+        while (hiY < n && (downY[hiY] as number) < yTo) hiY++;
+      }
+      nodeDownLo[d] = loY;
+      nodeDownHi[d] = hiY;
+    }
+    if (valid) {
+      let loX = 0;
+      let hiX = 0;
+      let prevCX = Number.NEGATIVE_INFINITY;
+      for (let i = 0; i < n; i++) {
+        const a = across[i] as number;
+        const cx = centerX[a] as number;
+        if (!(cx >= prevCX)) {
+          valid = false;
+          break;
+        }
+        if (cx !== prevCX) {
+          prevCX = cx;
+          const xFrom = cx - NW / 2 - 40;
+          const xTo = cx - NW / 2 + 40;
+          while (loX < n && (acrossX[loX] as number) <= xFrom) loX++;
+          while (hiX < n && (acrossX[hiX] as number) < xTo) hiX++;
+        }
+        nodeAcrossLo[a] = loX;
+        nodeAcrossHi[a] = hiX;
+      }
+    }
+    this.bandsValid = valid;
   }
 
   /**
@@ -609,12 +721,34 @@ class Forecast {
   }
 
   /** Lays line i by the way that costs least beside the lines laid so far. */
-  private lay(i: number, lines: number): void {
+  private lay(i: number, lines: number, pass: number): void {
     // In the first pass the lines after i are not laid yet: they come near none.
-    this.setNear(i, (this.laid[i] as number) < 0 ? i : lines);
-    if ((this.laid[i] as number) < 0) {
+    this.setNear(i, pass === 0 ? i : lines);
+    const nNear = this.nNear;
+    if (pass === 0) {
+      if (this.pass0Used + nNear <= this.pass0Ways.length) {
+        const base = this.pass0Used;
+        this.pass0Start[i] = base;
+        this.pass0Len[i] = nNear;
+        for (let k = 0; k < nNear; k++) this.pass0Ways[base + k] = this.nearWay[k] as number;
+        this.pass0Used = base + nNear;
+      } else {
+        this.pass0Start[i] = -1;
+      }
       this.waysOf(i, 0);
       this.laid[i] = this.inOrder[this.kindAt[KINDS * i] as number] as number;
+    } else {
+      const base = this.pass0Start[i] as number;
+      if (base >= 0 && this.pass0Len[i] === nNear) {
+        let same = true;
+        for (let k = 0; k < nNear; k++) {
+          if (this.pass0Ways[base + k] !== this.nearWay[k]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return;
+      }
     }
     const { cost, inOrder, kindAt, kindSize } = this;
     const simple = (CHOOSE.length * (this.span[i] as number)) / UNIT;
@@ -646,11 +780,31 @@ class Forecast {
   }
 
   /**
-   * Lists the lines before `upTo` laid so far that any way of line i can come near: none leads further
-   * than `ASIDE` past its ends.
+   * Lists the lines before `upTo` laid so far whose pieces can interact with any way of line i:
+   * none leads further than `ASIDE` past its ends, so pieces outside that box cannot cross or run
+   * beside any way of i.
    */
   private setNear(i: number, upTo: number): void {
-    const { near, x1, y1, x2, y2 } = this;
+    const {
+      x1,
+      y1,
+      x2,
+      y2,
+      laid,
+      u,
+      v,
+      pieces,
+      piece,
+      nearWay,
+      nearShared,
+      nearX1,
+      nearY1,
+      nearX2,
+      nearY2,
+      nearFrom,
+      nearTo,
+      nearPiece,
+    } = this;
     const ax = this.ax[i] as number;
     const ay = this.ay[i] as number;
     const bx = this.bx[i] as number;
@@ -659,27 +813,82 @@ class Forecast {
     const right = Math.max(ax, bx) + ASIDE;
     const top = Math.min(ay, by) - ASIDE;
     const bottom = Math.max(ay, by) + ASIDE;
+    const ui = u[i] as number;
+    const vi = v[i] as number;
     let n = 0;
+    let pAt = 0;
     for (let j = 0; j < upTo; j++) {
-      // without a branch: j is written in any case, and kept where its line comes near
-      near[n] = j;
-      const apart =
-        Number((x1[j] as number) >= right) |
-        Number((x2[j] as number) <= left) |
-        Number((y1[j] as number) >= bottom) |
-        Number((y2[j] as number) <= top) |
-        Number(j === i);
-      n += apart ^ 1;
+      if (
+        j === i ||
+        !((x1[j] as number) < right && (x2[j] as number) > left) ||
+        !((y1[j] as number) < bottom && (y2[j] as number) > top)
+      )
+        continue;
+      const other = laid[j] as number;
+      const uj = u[j] as number;
+      const vj = v[j] as number;
+      const shared = ui === uj || ui === vj || vi === uj || vi === vj ? 1 : 0;
+      const pad = shared ? 0 : BESIDE;
+      const from = SIDES * PIECES * other;
+      const to = from + SIDES * (pieces[other] as number);
+      const pStart = pAt;
+      let nx1 = Number.POSITIVE_INFINITY;
+      let ny1 = Number.POSITIVE_INFINITY;
+      let nx2 = Number.NEGATIVE_INFINITY;
+      let ny2 = Number.NEGATIVE_INFINITY;
+      for (let b = from; b < to; b += SIDES) {
+        const b1 = piece[b + 2] as number;
+        const b2 = piece[b + 3] as number;
+        if (!(b2 - b1 > 4)) continue;
+        const bLevel = piece[b] as number;
+        const bAt = piece[b + 1] as number;
+        let px1: number;
+        let py1: number;
+        let px2: number;
+        let py2: number;
+        if (bLevel === 1) {
+          px1 = b1 + 2;
+          px2 = b2 - 2;
+          py1 = bAt - pad;
+          py2 = bAt + pad;
+        } else {
+          px1 = bAt - pad;
+          px2 = bAt + pad;
+          py1 = b1 + 2;
+          py2 = b2 - 2;
+        }
+        if (!(px1 < right && px2 > left && py1 < bottom && py2 > top)) continue;
+        if (px1 < nx1) nx1 = px1;
+        if (py1 < ny1) ny1 = py1;
+        if (px2 > nx2) nx2 = px2;
+        if (py2 > ny2) ny2 = py2;
+        nearPiece[pAt] = bLevel;
+        nearPiece[pAt + 1] = bAt;
+        nearPiece[pAt + 2] = b1;
+        nearPiece[pAt + 3] = b2;
+        pAt += SIDES;
+      }
+      if (pAt === pStart) continue;
+      nearWay[n] = other;
+      nearShared[n] = shared;
+      nearX1[n] = nx1;
+      nearY1[n] = ny1;
+      nearX2[n] = nx2;
+      nearY2[n] = ny2;
+      nearFrom[n] = pStart;
+      nearTo[n] = pAt;
+      n++;
     }
     this.nNear = n;
   }
 
   /** What a way of line i costs beside the lines laid so far; worked out to the end only where it is below `least`. */
   private costOf(i: number, way: number, least: number): number {
-    const { near, nNear, x1, y1, x2, y2, laid } = this;
+    const { nNear, nearShared, nearX1, nearY1, nearX2, nearY2, nearFrom, nearTo } = this;
     if ((this.met[way] as number) < 0)
       this.met[way] = this.meets(way, this.u[i] as number, this.v[i] as number);
     let cost = (this.cost[way] as number) + CHOOSE.met * (this.met[way] as number);
+    if (cost >= least || nNear === 0) return cost;
     const left = this.wx1[way] as number;
     const top = this.wy1[way] as number;
     const right = this.wx2[way] as number;
@@ -687,21 +896,80 @@ class Forecast {
     const from = SIDES * PIECES * way;
     const to = from + SIDES * (this.pieces[way] as number);
     for (let k = 0; k < nNear && cost < least; k++) {
-      const j = near[k] as number;
-      const jLeft = x1[j] as number;
-      const jRight = x2[j] as number;
+      const jLeft = nearX1[k] as number;
+      const jRight = nearX2[k] as number;
       if (jLeft >= right || jRight <= left) continue;
-      const jTop = y1[j] as number;
-      const jBottom = y2[j] as number;
+      const jTop = nearY1[k] as number;
+      const jBottom = nearY2[k] as number;
       if (jTop >= bottom || jBottom <= top) continue;
-      const common = this.common(from, to, laid[j] as number, jLeft, jTop, jRight, jBottom);
+      const shared = nearShared[k] as number;
+      const common = this.commonNear(
+        from,
+        to,
+        nearFrom[k] as number,
+        nearTo[k] as number,
+        shared,
+        jLeft,
+        jTop,
+        jRight,
+        jBottom,
+      );
       if (common === 0) continue;
       const crossed = common >> SHIFT;
-      cost += this.share(i, j)
+      cost += shared
         ? CHOOSE.shared * crossed
         : CHOOSE.crossed * crossed + CHOOSE.beside * (common & BESIDES);
     }
     return cost;
+  }
+
+  /** As `common`, against the filtered active pieces `bFrom..bTo` of a neighbor in `nearPiece`. */
+  private commonNear(
+    start: number,
+    end: number,
+    bFrom: number,
+    bTo: number,
+    shared: number,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): number {
+    const { piece, nearPiece } = this;
+    let crossed = 0;
+    let beside = 0;
+    for (let a = start; a < end; a += SIDES) {
+      const aLevel = piece[a] as number;
+      const aAt = piece[a + 1] as number;
+      const a1 = piece[a + 2] as number;
+      const a2 = piece[a + 3] as number;
+      if (aLevel === 1) {
+        if (aAt <= top || aAt >= bottom || a1 >= right || a2 <= left) continue;
+      } else if (aAt <= left || aAt >= right || a1 >= bottom || a2 <= top) continue;
+      if (shared) {
+        for (let b = bFrom; b < bTo; b += SIDES) {
+          if (aLevel === nearPiece[b]) continue;
+          const bAt = nearPiece[b + 1] as number;
+          if (bAt <= a1 + 2 || bAt >= a2 - 2) continue;
+          if (aAt > (nearPiece[b + 2] as number) + 2 && aAt < (nearPiece[b + 3] as number) - 2)
+            crossed++;
+        }
+      } else {
+        for (let b = bFrom; b < bTo; b += SIDES) {
+          const bAt = nearPiece[b + 1] as number;
+          if (aLevel !== nearPiece[b]) {
+            if (bAt <= a1 + 2 || bAt >= a2 - 2) continue;
+            if (aAt > (nearPiece[b + 2] as number) + 2 && aAt < (nearPiece[b + 3] as number) - 2)
+              crossed++;
+          } else if (aAt - bAt < BESIDE && bAt - aAt < BESIDE) {
+            const b1 = nearPiece[b + 2] as number;
+            const b2 = nearPiece[b + 3] as number;
+            if ((a2 < b2 ? a2 : b2) - (a1 > b1 ? a1 : b1) > 12) beside++;
+          }
+        }
+      }
+    }
+    return (crossed << SHIFT) | beside;
   }
 
   /**
@@ -749,7 +1017,23 @@ class Forecast {
 
   /** The nodes other than the ends of its line, u and v, that a way runs over. */
   private meets(way: number, u: number, v: number): number {
-    const { down, downX, downY, across, acrossX, acrossY, piece } = this;
+    const {
+      down,
+      downX,
+      downY,
+      across,
+      acrossX,
+      acrossY,
+      centerX,
+      centerY,
+      nodeDownLo,
+      nodeDownHi,
+      nodeAcrossLo,
+      nodeAcrossHi,
+      bandsValid,
+      nNodes,
+      piece,
+    } = this;
     const end = SIDES * (PIECES * way + (this.pieces[way] as number));
     let n = 0;
     for (let k = SIDES * PIECES * way; k < end; k += SIDES) {
@@ -757,16 +1041,34 @@ class Forecast {
       const lo = piece[k + 2] as number;
       const hi = piece[k + 3] as number;
       if (piece[k]) {
-        for (let i = firstAbove(downY, this.nNodes, at - CY - 44); i < this.nNodes; i++) {
-          if ((downY[i] as number) >= at - CY + 44) break;
-          const left = downX[i] as number;
-          if (left + NW > lo + 8 && left < hi - 8 && down[i] !== u && down[i] !== v) n++;
+        const match = bandsValid ? (at === centerY[u] ? u : at === centerY[v] ? v : -1) : -1;
+        if (match >= 0) {
+          const to = nodeDownHi[match] as number;
+          for (let i = nodeDownLo[match] as number; i < to; i++) {
+            const left = downX[i] as number;
+            if (left + NW > lo + 8 && left < hi - 8 && down[i] !== u && down[i] !== v) n++;
+          }
+        } else {
+          for (let i = firstAbove(downY, nNodes, at - CY - 44); i < nNodes; i++) {
+            if ((downY[i] as number) >= at - CY + 44) break;
+            const left = downX[i] as number;
+            if (left + NW > lo + 8 && left < hi - 8 && down[i] !== u && down[i] !== v) n++;
+          }
         }
       } else {
-        for (let i = firstAbove(acrossX, this.nNodes, at - NW / 2 - 40); i < this.nNodes; i++) {
-          if ((acrossX[i] as number) >= at - NW / 2 + 40) break;
-          const top = acrossY[i] as number;
-          if (top + 100 > lo + 8 && top < hi - 8 && across[i] !== u && across[i] !== v) n++;
+        const match = bandsValid ? (at === centerX[u] ? u : at === centerX[v] ? v : -1) : -1;
+        if (match >= 0) {
+          const to = nodeAcrossHi[match] as number;
+          for (let i = nodeAcrossLo[match] as number; i < to; i++) {
+            const top = acrossY[i] as number;
+            if (top + 100 > lo + 8 && top < hi - 8 && across[i] !== u && across[i] !== v) n++;
+          }
+        } else {
+          for (let i = firstAbove(acrossX, nNodes, at - NW / 2 - 40); i < nNodes; i++) {
+            if ((acrossX[i] as number) >= at - NW / 2 + 40) break;
+            const top = acrossY[i] as number;
+            if (top + 100 > lo + 8 && top < hi - 8 && across[i] !== u && across[i] !== v) n++;
+          }
         }
       }
     }

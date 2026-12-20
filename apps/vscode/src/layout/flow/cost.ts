@@ -154,7 +154,10 @@ export class Costs extends Packing {
       ways.crossings =
         prm.cross > 0 ? this.crossings(s, lines.across, most(prm.cross, cutoff - blocked)) : 0;
       if (blocked + prm.cross * ways.crossings > cutoff) return this.giveUp(s, cutoff);
-      ways.back = lines.back > 0 ? this.roundabout(lines.back, lines.across) : 0;
+      ways.back =
+        lines.back > 0
+          ? this.roundabout(lines.back, lines.across, prm.cross > 0 && lines.across >= 2)
+          : 0;
     }
     this.lastCostValid = this.lastSolveFast && !this.curHasSweepTurn;
     this.lastCostS = s;
@@ -422,11 +425,19 @@ export class Costs extends Packing {
       }
       // Where two share an end, one of the products is 0.
       const cA = pC[oi] as number;
+      const fast = this.lastSolveFast;
       for (let oj = oi + 1; oj < ns; oj++) {
         const cx = pMinX[oj] as number;
         if (cx >= amaxx) break;
+        if (fast && cx === ax && pMaxX[oj] === amaxx) {
+          if ((ay - (pAy[oj] as number)) * (by - (pBy[oj] as number)) < 0) crossings++;
+          continue;
+        }
         if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
-        const d1 = abx * (pAy[oj] as number) - aby * cx + cA;
+        const d1 =
+          fast && cx === ax
+            ? abx * ((pAy[oj] as number) - ay)
+            : abx * (pAy[oj] as number) - aby * cx + cA;
         const d2 = abx * (pBy[oj] as number) - aby * (pMaxX[oj] as number) + cA;
         if (d1 * d2 >= 0) continue;
         const cdx = pDx[oj] as number;
@@ -449,12 +460,27 @@ export class Costs extends Packing {
    * drawn round them. So it is judged the way that costs least: straight or with one turn, over
    * the upper of its ends, or under the lower.
    */
-  private roundabout(nBack: number, ns: number): number {
-    const { m, prm, gx, gy, segMinX, segAy, segBy, segMaxX } = this;
+  private roundabout(nBack: number, ns: number, sorted: boolean): number {
+    const { m, prm, gx, gy, segMinX, segAy, segBy, segMaxX, pMinX, pMaxX, pMinY, pMaxY, pAy, pBy } =
+      this;
     const py = NH + prm.gapFlowY;
     /** The lines of the flow and the static ones that a stretch across at height y crosses. */
     const across = (y: number, x0: number, x1: number): number => {
       let c = 0;
+      if (sorted) {
+        for (let i = 0; i < ns; i++) {
+          const ax = pMinX[i] as number;
+          if (ax >= x1) break;
+          const bx = pMaxX[i] as number;
+          if (bx < x0) continue;
+          const ay = pAy[i] as number;
+          const by = pBy[i] as number;
+          if ((ay - y) * (by - y) >= 0) continue;
+          const x = ax + ((y - ay) / (by - ay)) * (bx - ax);
+          if (x > x0 && x < x1) c++;
+        }
+        return c;
+      }
       for (let i = 0; i < ns; i++) {
         const ay = segAy[i] as number;
         const by = segBy[i] as number;
@@ -471,6 +497,18 @@ export class Costs extends Packing {
       const y0 = Math.min(ya, yb);
       const y1 = Math.max(ya, yb);
       let c = 0;
+      if (sorted) {
+        for (let i = 0; i < ns; i++) {
+          const ax = pMinX[i] as number;
+          if (ax >= x) break;
+          const bx = pMaxX[i] as number;
+          if (bx <= x || (pMaxY[i] as number) < y0 || (pMinY[i] as number) > y1) continue;
+          const ay = pAy[i] as number;
+          const y = ay + ((x - ax) / (bx - ax)) * ((pBy[i] as number) - ay);
+          if (y > y0 && y < y1) c++;
+        }
+        return c;
+      }
       for (let i = 0; i < ns; i++) {
         const ax = segMinX[i] as number;
         const bx = segMaxX[i] as number;

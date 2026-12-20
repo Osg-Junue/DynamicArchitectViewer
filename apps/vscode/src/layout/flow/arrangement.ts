@@ -15,7 +15,8 @@
  * direction, the sides of its border nodes) is followed by `reindex` before the next `solve`, directly
  * or through `setLayered` and `setVariant`: `reindex` marks the box and those around it
  * (`dirtyYGroup`). `usePiece` and `Search.arrangeFree` mark them themselves, and `take` (and so the
- * function `keep` returns) marks every box. Without that, places that no longer hold stay in use.
+ * function `keep` returns) marks the boxes that changed. Without that, places that no longer hold stay
+ * in use.
  */
 import { topPieces } from './alike';
 import type { Model, Names } from './model';
@@ -124,6 +125,10 @@ export class Arrangement {
   /** The search packs each pile as one column, and the final coordinates make its variables one, wherever it stands as a column (`liveColumns`). */
   protected readonly columns: Column[];
   private readonly columnPairs: Array<[number, number]>;
+  /** All of the arrangement that the final coordinates are worked out from (`finish`), and with `rowsOfGroups` (`kept`). */
+  private readonly placedArrays: ReadonlyArray<Int32Array | Uint8Array | Int8Array>;
+  private readonly keptArrays: ReadonlyArray<Int32Array | Uint8Array | Int8Array>;
+  private readonly sigUnits: Uint16Array | undefined;
 
   constructor(m: Model, prm: FlowParams) {
     this.m = m;
@@ -158,6 +163,18 @@ export class Arrangement {
     this.columnPairs = piles.columnPairs;
     this.columnLive = new Uint8Array(this.columns.length);
     this.pinSide = new Int8Array(n).fill(-1);
+    this.placedArrays = [
+      this.pp,
+      this.pm,
+      this.layered,
+      this.orient,
+      this.pinSide,
+      this.bandOf,
+      this.rowHead,
+      this.rowTail,
+    ];
+    this.keptArrays = [...this.placedArrays, this.rowsOfGroups];
+    this.sigUnits = n < 0xd000 ? new Uint16Array(this.placedArrays.length * n) : undefined;
     this.pinsOf = new Array(n).fill(undefined);
     this.placeOnBorders();
     this.rootIso = new Uint8Array(n);
@@ -374,25 +391,22 @@ export class Arrangement {
     }
   }
 
-  /** All of the arrangement that the final coordinates are worked out from (`finish`). */
-  private get asPlaced(): Array<Int32Array | Uint8Array | Int8Array> {
-    const { pp, pm, layered, orient, pinSide, bandOf, rowHead, rowTail } = this;
-    return [pp, pm, layered, orient, pinSide, bandOf, rowHead, rowTail];
-  }
-
   /**
    * The arrangement as a text: two with the same one are finished as the same picture. Each number
-   * of `asPlaced`, one more than it is (a box on no border stands on side -1), is one UTF-16 unit:
-   * every one is below the number of boxes or 256, so none is read as half of a pair of units, and
-   * every array is as long as there are boxes. Far quicker than writing the numbers out.
+   * of `placedArrays`, one more than it is (a box on no border stands on side -1), is one UTF-16
+   * unit: every one is below the number of boxes or 256, so none is read as half of a pair of units,
+   * and every array is as long as there are boxes. Far quicker than writing the numbers out.
    */
   signature(): string {
-    const arrays = this.asPlaced;
+    const arrays = this.placedArrays;
     const n = this.m.n;
-    if (n >= 0xd000) return arrays.map((a) => a.join()).join(';');
-    const units = new Uint16Array(arrays.length * n);
+    const units = this.sigUnits;
+    if (!units) return arrays.map((a) => a.join()).join(';');
     let k = 0;
-    for (const a of arrays) for (let b = 0; b < n; b++) units[k++] = (a[b] as number) + 1;
+    for (let i = 0; i < arrays.length; i++) {
+      const a = arrays[i] as Int32Array | Uint8Array | Int8Array;
+      for (let b = 0; b < n; b++) units[k++] = (a[b] as number) + 1;
+    }
     return asText.decode(units);
   }
 
@@ -405,12 +419,12 @@ export class Arrangement {
   /** The arrangement as it stands, in plain arrays: what one thread can hand to another. */
   kept(): Kept {
     const lists = (from: number[][]): number[][] => from.map((a) => a.slice());
-    const placed = [...this.asPlaced, this.rowsOfGroups];
+    const placed = this.keptArrays;
     const n = this.m.n;
     const arrays = new Int32Array(placed.length * n);
-    placed.forEach((a, i) => {
-      arrays.set(a, i * n);
-    });
+    for (let i = 0; i < placed.length; i++) {
+      arrays.set(placed[i] as Int32Array | Uint8Array | Int8Array, i * n);
+    }
     return {
       P: lists(this.P),
       M: lists(this.M),
@@ -430,20 +444,40 @@ export class Arrangement {
       const q = M[g] as number[];
       const stages = ranks[g] as number[][];
       const alone = iso[g];
-      if (!sameList(this.P[g] as number[], p)) this.P[g] = p.slice();
-      if (!sameList(this.M[g] as number[], q)) this.M[g] = q.slice();
-      if (!sameStages(this.ranks[g] as number[][], stages))
+      let changed = false;
+      if (!sameList(this.P[g] as number[], p)) {
+        this.P[g] = p.slice();
+        changed = true;
+      }
+      if (!sameList(this.M[g] as number[], q)) {
+        this.M[g] = q.slice();
+        changed = true;
+      }
+      if (!sameStages(this.ranks[g] as number[][], stages)) {
         this.ranks[g] = stages.map((a) => a.slice());
+        changed = true;
+      }
       const now = this.isoOf[g];
-      if (alone === undefined || now === undefined ? alone !== now : !sameList(now, alone))
+      if (alone === undefined || now === undefined ? alone !== now : !sameList(now, alone)) {
         this.isoOf[g] = alone?.slice();
+        changed = true;
+      }
+      if (changed) this.dirtyYGroup(g);
     }
-    const n = this.m.n;
+    const { m, keptArrays } = this;
+    const { n, parent, isGroup } = m;
     let k = 0;
-    for (const a of [...this.asPlaced, this.rowsOfGroups])
-      for (let b = 0; b < n; b++) a[b] = arrays[k++] as number;
-    this.yDirty.fill(1);
-    this.xDirty.fill(1);
+    for (let i = 0; i < keptArrays.length; i++) {
+      const a = keptArrays[i] as Int32Array | Uint8Array | Int8Array;
+      for (let b = 0; b < n; b++) {
+        const next = arrays[k++] as number;
+        if (a[b] !== next) {
+          a[b] = next;
+          if (isGroup[b]) this.dirtyYGroup(b);
+          else if ((parent[b] as number) >= 0) this.dirtyYGroup(parent[b] as number);
+        }
+      }
+    }
   }
 
   /** How sibling a stands to sibling b. */

@@ -8,9 +8,14 @@ interface Net {
   head: Int32Array;
   len: Float64Array;
   weight: Float64Array;
-  /** The edges at node v are `inc[start[v]]` up to `inc[start[v + 1]]`. */
-  start: Int32Array;
-  inc: Int32Array;
+  /** Outgoing edges at node v: `outEdge[k]` to `outHead[k]` for `k` in `outStart[v]..outStart[v + 1]`. */
+  outStart: Int32Array;
+  outEdge: Int32Array;
+  outHead: Int32Array;
+  /** Incoming edges at node v: `inEdge[k]` from `inTail[k]` for `k` in `inStart[v]..inStart[v + 1]`. */
+  inStart: Int32Array;
+  inEdge: Int32Array;
+  inTail: Int32Array;
 }
 
 /**
@@ -21,9 +26,14 @@ interface Net {
  * calls itself again.
  */
 class Room {
-  readonly start: Int32Array;
-  readonly inc: Int32Array;
-  readonly fill: Int32Array;
+  readonly outStart: Int32Array;
+  readonly outEdge: Int32Array;
+  readonly outHead: Int32Array;
+  readonly inStart: Int32Array;
+  readonly inEdge: Int32Array;
+  readonly inTail: Int32Array;
+  readonly fillOut: Int32Array;
+  readonly fillIn: Int32Array;
   readonly indeg: Int32Array;
   readonly queue: Int32Array;
   readonly taken: Uint8Array;
@@ -45,9 +55,14 @@ class Room {
     readonly nodes: number,
     readonly edges: number,
   ) {
-    this.start = new Int32Array(nodes + 1);
-    this.inc = new Int32Array(2 * edges);
-    this.fill = new Int32Array(nodes);
+    this.outStart = new Int32Array(nodes + 1);
+    this.outEdge = new Int32Array(edges);
+    this.outHead = new Int32Array(edges);
+    this.inStart = new Int32Array(nodes + 1);
+    this.inEdge = new Int32Array(edges);
+    this.inTail = new Int32Array(edges);
+    this.fillOut = new Int32Array(nodes);
+    this.fillIn = new Int32Array(nodes);
     this.indeg = new Int32Array(nodes);
     this.queue = new Int32Array(nodes);
     this.taken = new Uint8Array(nodes);
@@ -109,30 +124,46 @@ function netOf(
   heads: ArrayLike<number>,
   lens: ArrayLike<number>,
   weights: ArrayLike<number>,
-  { start, inc, fill }: Room,
+  { outStart, outEdge, outHead, inStart, inEdge, inTail, fillOut, fillIn, indeg }: Room,
 ): Net {
   const m = tails.length;
   // read over and over below: typed arrays are read faster. They are only read: those given are used.
   const tail = tails instanceof Int32Array ? tails : Int32Array.from(tails);
   const head = heads instanceof Int32Array ? heads : Int32Array.from(heads);
-  start.fill(0, 0, nv + 1);
+  outStart.fill(0, 0, nv + 1);
+  inStart.fill(0, 0, nv + 1);
   for (let e = 0; e < m; e++) {
-    start[(tail[e] as number) + 1] = (start[(tail[e] as number) + 1] as number) + 1;
-    start[(head[e] as number) + 1] = (start[(head[e] as number) + 1] as number) + 1;
+    const tNext = (tail[e] as number) + 1;
+    const hNext = (head[e] as number) + 1;
+    outStart[tNext] = (outStart[tNext] as number) + 1;
+    inStart[hNext] = (inStart[hNext] as number) + 1;
   }
-  for (let i = 0; i < nv; i++) start[i + 1] = (start[i + 1] as number) + (start[i] as number);
-  for (let i = 0; i < nv; i++) fill[i] = start[i] as number;
+  for (let i = 0; i < nv; i++) {
+    const oBase = outStart[i] as number;
+    const iBase = inStart[i] as number;
+    const od = outStart[i + 1] as number;
+    const id = inStart[i + 1] as number;
+    indeg[i] = id;
+    fillOut[i] = oBase;
+    fillIn[i] = iBase;
+    outStart[i + 1] = oBase + od;
+    inStart[i + 1] = iBase + id;
+  }
   for (let e = 0; e < m; e++) {
     const t = tail[e] as number;
     const h = head[e] as number;
-    inc[fill[t] as number] = e;
-    fill[t] = (fill[t] as number) + 1;
-    inc[fill[h] as number] = e;
-    fill[h] = (fill[h] as number) + 1;
+    const fo = fillOut[t] as number;
+    outEdge[fo] = e;
+    outHead[fo] = h;
+    fillOut[t] = fo + 1;
+    const fi = fillIn[h] as number;
+    inEdge[fi] = e;
+    inTail[fi] = t;
+    fillIn[h] = fi + 1;
   }
   const len = lens instanceof Float64Array ? lens : Float64Array.from(lens);
   const weight = weights instanceof Float64Array ? weights : Float64Array.from(weights);
-  return { nv, m, tail, head, len, weight, start, inc };
+  return { nv, m, tail, head, len, weight, outStart, outEdge, outHead, inStart, inEdge, inTail };
 }
 
 /** A feasible start: each node as near as the rules let it. Nothing where they cannot hold together. */
@@ -141,23 +172,23 @@ function longestPaths(
   forbidCycle: boolean,
   { indeg, queue: q }: Room,
 ): Float64Array | null {
-  const { nv, m, tail, head, len, start, inc } = net;
+  const { nv, m, tail, head, len, outStart, outEdge, outHead } = net;
   const x = new Float64Array(nv);
-  indeg.fill(0, 0, nv);
-  for (let e = 0; e < m; e++) indeg[head[e] as number] = (indeg[head[e] as number] as number) + 1;
   let count = 0;
   for (let i = 0; i < nv; i++) if (indeg[i] === 0) q[count++] = i;
   const free = count;
   for (let hq = 0; hq < count; hq++) {
     const v = q[hq] as number;
-    for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
-      const e = inc[k] as number;
-      if (tail[e] !== v) continue;
-      const h = head[e] as number;
-      const cand = (x[v] as number) + (len[e] as number);
+    const xv = x[v] as number;
+    const end = outStart[v + 1] as number;
+    for (let k = outStart[v] as number; k < end; k++) {
+      const e = outEdge[k] as number;
+      const h = outHead[k] as number;
+      const cand = xv + (len[e] as number);
       if (cand > (x[h] as number)) x[h] = cand;
-      indeg[h] = (indeg[h] as number) - 1;
-      if (indeg[h] === 0) q[count++] = h;
+      const rem = (indeg[h] as number) - 1;
+      indeg[h] = rem;
+      if (rem === 0) q[count++] = h;
     }
   }
   if (count < nv) {
@@ -182,11 +213,15 @@ function longestPaths(
   // fewer steps.
   for (let i = 0; i < free; i++) {
     const v = q[i] as number;
-    if (v === 0 || start[v] === start[v + 1]) continue;
+    const from = outStart[v] as number;
+    const to = outStart[v + 1] as number;
+    if (v === 0 || from === to) continue;
     let least = Number.POSITIVE_INFINITY;
-    for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
-      const e = inc[k] as number;
-      least = Math.min(least, (x[head[e] as number] as number) - (len[e] as number));
+    for (let k = from; k < to; k++) {
+      least = Math.min(
+        least,
+        (x[outHead[k] as number] as number) - (len[outEdge[k] as number] as number),
+      );
     }
     x[v] = least;
   }
@@ -206,10 +241,8 @@ function longestPaths(
  * nothing).
  */
 function tightTree(net: Net, x: Float64Array, work: Room): boolean {
-  const { nv, tail, head, len, start, inc } = net;
-  const slack = (e: number): number =>
-    (x[head[e] as number] as number) - (x[tail[e] as number] as number) - (len[e] as number);
-  const { taken, members, par, parEdge, front, seedMark, walked } = work;
+  const { nv, tail, head, len, outStart, outEdge, outHead, inStart, inEdge, inTail } = net;
+  const { taken, members, par, parEdge, front, seedMark, walked, list: st, queue: seeds } = work;
   taken.fill(0, 0, nv);
   seedMark.fill(0, 0, nv);
   /** Nodes that have put their leaving edges in `front`: each does once, when first walked. */
@@ -218,22 +251,43 @@ function tightTree(net: Net, x: Float64Array, work: Room): boolean {
   let size = 1;
   taken[0] = 1;
   members[0] = 0;
-  const st: number[] = [0];
+  let top = 0;
+  st[top++] = 0;
   for (let round = 1; ; round++) {
-    while (st.length > 0) {
-      const v = st.pop() as number;
+    while (top > 0) {
+      const v = st[--top] as number;
       const fresh = !walked[v];
       walked[v] = 1;
-      for (let k = start[v] as number; k < (start[v + 1] as number); k++) {
-        const e = inc[k] as number;
-        const o = tail[e] === v ? (head[e] as number) : (tail[e] as number);
-        if (taken[o]) continue;
-        if (slack(e) === 0) {
+      const xv = x[v] as number;
+      let ko = outStart[v] as number;
+      const koEnd = outStart[v + 1] as number;
+      let ki = inStart[v] as number;
+      const kiEnd = inStart[v + 1] as number;
+      while (ko < koEnd || ki < kiEnd) {
+        const takeOut =
+          ko < koEnd && (ki >= kiEnd || (outEdge[ko] as number) <= (inEdge[ki] as number));
+        let e: number;
+        let o: number;
+        let s: number;
+        if (takeOut) {
+          e = outEdge[ko] as number;
+          o = outHead[ko] as number;
+          ko++;
+          if (taken[o]) continue;
+          s = (x[o] as number) - xv - (len[e] as number);
+        } else {
+          e = inEdge[ki] as number;
+          o = inTail[ki] as number;
+          ki++;
+          if (taken[o]) continue;
+          s = xv - (x[o] as number) - (len[e] as number);
+        }
+        if (s === 0) {
           taken[o] = 1;
           par[o] = v;
           parEdge[o] = e;
           members[size++] = o;
-          st.push(o);
+          st[top++] = o;
         } else if (fresh) {
           front[nFront++] = e;
         }
@@ -245,9 +299,11 @@ function tightTree(net: Net, x: Float64Array, work: Room): boolean {
     let kept = 0;
     for (let i = 0; i < nFront; i++) {
       const e = front[i] as number;
-      if (taken[tail[e] as number] === taken[head[e] as number]) continue;
+      const t = tail[e] as number;
+      const h = head[e] as number;
+      if (taken[t] === taken[h]) continue;
       front[kept++] = e;
-      const s = slack(e);
+      const s = (x[h] as number) - (x[t] as number) - (len[e] as number);
       if (s < bestSlack || (s === bestSlack && e < best)) {
         bestSlack = s;
         best = e;
@@ -261,17 +317,23 @@ function tightTree(net: Net, x: Float64Array, work: Room): boolean {
       x[v] = (x[v] as number) + delta;
     }
     // The walk of the next round starts from each node of the tree with a tight edge leaving it.
-    const seeds: number[] = [];
+    let nSeeds = 0;
     for (let i = 0; i < nFront; i++) {
       const e = front[i] as number;
-      if (slack(e) !== 0) continue;
-      const v = taken[tail[e] as number] ? (tail[e] as number) : (head[e] as number);
+      const t = tail[e] as number;
+      const h = head[e] as number;
+      if ((x[h] as number) - (x[t] as number) - (len[e] as number) !== 0) continue;
+      const v = taken[t] ? t : h;
       if (seedMark[v] === round) continue;
       seedMark[v] = round;
-      seeds.push(v);
+      let j = nSeeds++;
+      while (j > 0 && (seeds[j - 1] as number) > v) {
+        seeds[j] = seeds[j - 1] as number;
+        j--;
+      }
+      seeds[j] = v;
     }
-    seeds.sort((a, b) => a - b);
-    for (const v of seeds) st.push(v);
+    for (let i = 0; i < nSeeds; i++) st[top++] = seeds[i] as number;
   }
 }
 
@@ -328,7 +390,7 @@ class Tree {
    * number, in whatever order the nodes are looked at.
    */
   private hang(members: Int32Array): void {
-    const { tail, head, weight, start, inc, nv } = this.net;
+    const { tail, weight, outStart, outEdge, outHead, inStart, inEdge, inTail, nv } = this.net;
     const { par, parEdge, cut } = this;
     for (let i = 1; i < nv; i++) {
       const o = members[i] as number;
@@ -340,13 +402,30 @@ class Tree {
       const te = parEdge[c] as number;
       const childIsTail = tail[te] === c;
       let cv = weight[te] as number;
-      for (let k = start[c] as number; k < (start[c + 1] as number); k++) {
-        const e = inc[k] as number;
+      let ko = outStart[c] as number;
+      const koEnd = outStart[c + 1] as number;
+      let ki = inStart[c] as number;
+      const kiEnd = inStart[c + 1] as number;
+      while (ko < koEnd || ki < kiEnd) {
+        const takeOut =
+          ko < koEnd && (ki >= kiEnd || (outEdge[ko] as number) <= (inEdge[ki] as number));
+        let e: number;
+        let o: number;
+        let isOut: boolean;
+        if (takeOut) {
+          e = outEdge[ko] as number;
+          o = outHead[ko] as number;
+          ko++;
+          isOut = true;
+        } else {
+          e = inEdge[ki] as number;
+          o = inTail[ki] as number;
+          ki++;
+          isOut = o === c;
+        }
         if (e === te) continue;
-        const isOut = tail[e] === c;
         const pointsToHead = isOut === childIsTail;
         cv += pointsToHead ? (weight[e] as number) : -(weight[e] as number);
-        const o = isOut ? (head[e] as number) : (tail[e] as number);
         if (par[o] === c && parEdge[o] === e) {
           const oc = cut[e] as number;
           cv += pointsToHead ? -oc : oc;
@@ -398,7 +477,7 @@ class Tree {
 
   /** Pivots while an edge of the tree has a negative cut value, at most `most` times. */
   improve(most: number): void {
-    const { nv, tail, head, len, start, inc } = this.net;
+    const { nv, tail, head, len, outStart, outEdge, outHead, inStart, inEdge, inTail } = this.net;
     const { x, par, parEdge, depth, cut, list, mark } = this;
     /** No edge above a node before this one has a negative cut value. */
     let from = 1;
@@ -412,24 +491,75 @@ class Tree {
       for (let i = 0; i < inside; i++) mark[list[i] as number] = pivot;
       // The edge that enters goes from the side of the head of `te` to the side of its tail, of
       // least slack, the first of those written where several have it. The edges across the cut are
-      // found from the smaller side.
+      // found from the smaller side, reading only the direction that leaves that side for the other.
       const headBelow = head[te] === leave;
       const fromInside = 2 * inside <= nv;
       let enter = -1;
       let least = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < (fromInside ? inside : nv); i++) {
-        const u = fromInside ? (list[i] as number) : i;
-        if (!fromInside && mark[u] === pivot) continue;
-        for (let k = start[u] as number; k < (start[u + 1] as number); k++) {
-          const e = inc[k] as number;
-          const t = tail[e] as number;
-          const h = head[e] as number;
-          const tailBelow = mark[t] === pivot;
-          if (tailBelow !== headBelow || tailBelow === (mark[h] === pivot)) continue;
-          const slack = (x[h] as number) - (x[t] as number) - (len[e] as number);
-          if (slack < least || (slack === least && e < enter)) {
-            least = slack;
-            enter = e;
+      if (fromInside) {
+        if (headBelow) {
+          for (let i = 0; i < inside; i++) {
+            const u = list[i] as number;
+            const xu = x[u] as number;
+            const end = outStart[u + 1] as number;
+            for (let k = outStart[u] as number; k < end; k++) {
+              const h = outHead[k] as number;
+              if (mark[h] === pivot) continue;
+              const e = outEdge[k] as number;
+              const slack = (x[h] as number) - xu - (len[e] as number);
+              if (slack < least || (slack === least && e < enter)) {
+                least = slack;
+                enter = e;
+              }
+            }
+          }
+        } else {
+          for (let i = 0; i < inside; i++) {
+            const u = list[i] as number;
+            const xu = x[u] as number;
+            const end = inStart[u + 1] as number;
+            for (let k = inStart[u] as number; k < end; k++) {
+              const t = inTail[k] as number;
+              if (mark[t] === pivot) continue;
+              const e = inEdge[k] as number;
+              const slack = xu - (x[t] as number) - (len[e] as number);
+              if (slack < least || (slack === least && e < enter)) {
+                least = slack;
+                enter = e;
+              }
+            }
+          }
+        }
+      } else if (!headBelow) {
+        for (let u = 0; u < nv; u++) {
+          if (mark[u] === pivot) continue;
+          const xu = x[u] as number;
+          const end = outStart[u + 1] as number;
+          for (let k = outStart[u] as number; k < end; k++) {
+            const h = outHead[k] as number;
+            if (mark[h] !== pivot) continue;
+            const e = outEdge[k] as number;
+            const slack = (x[h] as number) - xu - (len[e] as number);
+            if (slack < least || (slack === least && e < enter)) {
+              least = slack;
+              enter = e;
+            }
+          }
+        }
+      } else {
+        for (let u = 0; u < nv; u++) {
+          if (mark[u] === pivot) continue;
+          const xu = x[u] as number;
+          const end = inStart[u + 1] as number;
+          for (let k = inStart[u] as number; k < end; k++) {
+            const t = inTail[k] as number;
+            if (mark[t] !== pivot) continue;
+            const e = inEdge[k] as number;
+            const slack = xu - (x[t] as number) - (len[e] as number);
+            if (slack < least || (slack === least && e < enter)) {
+              least = slack;
+              enter = e;
+            }
           }
         }
       }
@@ -450,12 +580,33 @@ class Tree {
       }
       cut[enter] = -value;
       cut[te] = 0;
-      this.rehang(root, over, enter, leave);
+      this.rehang(root, over, enter, leave, inside);
     }
   }
 
   /** Hangs the part of the tree below `leave` from its node `root` instead, by edge `e` below `over`. */
-  private rehang(root: number, over: number, e: number, leave: number): void {
+  private rehang(root: number, over: number, e: number, leave: number, inside: number): void {
+    if (root === leave) {
+      const oldX = this.x[leave] as number;
+      const oldD = this.depth[leave] as number;
+      this.detach(leave);
+      this.attach(leave, over, e);
+      this.place(leave);
+      if (Object.is(this.x[leave], oldX)) {
+        const dd = (this.depth[leave] as number) - oldD;
+        if (dd !== 0) {
+          const { list, depth } = this;
+          for (let i = 1; i < inside; i++) {
+            const c = list[i] as number;
+            depth[c] = (depth[c] as number) + dd;
+          }
+        }
+      } else {
+        const { list } = this;
+        for (let i = 1; i < inside; i++) this.place(list[i] as number);
+      }
+      return;
+    }
     let v = root;
     let above = over;
     let by = e;
