@@ -32,6 +32,9 @@ weighed:
 | A hard rule, or a penalty, against upward flow in one diagram | crossings +4% to +16% | turned down | neither fixed the diagram cleanly, and both cost every other one |
 | Exact speed-ups (#175) | same pictures, 0.745 of the time | taken | small exact gains add up; each is wanted |
 | Search on two threads in the preview (#176) | same pictures, 0.66–0.79 of the wait | taken | at most two threads: more gained little and take the machine's cores |
+| More exact speed-ups, found by an agent on its own (#179) | same pictures, 0.945 of the time | taken | as #175 |
+| A cost in the forecast against lines that run back up or left | crossings +5.3%, starts low 111 → 114 | turned down | it fixed some pictures and broke others (06-airline-large, logistics-medium); fan-outs paid twice |
+| Keep rails 4.1 apart at loops and in narrow tracks (#180) | lines on one track 14 → 0, in 4 of 840 diagrams | taken | seven rails that read as one band became lines that can be followed; nothing else moved |
 
 From these:
 
