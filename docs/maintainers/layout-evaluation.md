@@ -64,7 +64,11 @@ All counts are read from the drawn still SVG, so versions compare alike whatever
 - **defects** (a correct picture has none): `stations` (two stations overlap), `through` (a line over a
   station that is not one of its ends), `overName` (a line over the name of a node that is not one of its
   ends; names are measured from their text, so this is an estimate), `outside` (a station out of its
-  zone), `zones` (two zone frames overlap, neither holding the other).
+  zone), `zones` (two zone frames overlap, neither holding the other), `misread` (a way the drawn
+  lines lead from a node to an arrowhead with no connection written between the two: the reader of
+  `lib/reader.mjs` follows a line straight on and round its corners, and once turns onto a line drawn
+  alike that crosses it with no gap, or off a straight line into a line that came along it from
+  ahead).
 
 ## How a change is evaluated
 

@@ -1419,6 +1419,109 @@ describe('orthogonal crossing gaps in buildScene', () => {
     expect(trunkPaths.some((p) => String(p.attrs.d).includes('L 100 94 M 100 106'))).toBe(false);
   });
 
+  // Two rails drawn alike that cross with no gap read as joined: a reader turns from one onto the other.
+  it('cuts the gap in the other rail where the one that should pass under has its corner there', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // turns down at (100, 87): its upright begins at y 96, and the level rail crosses it at 100
+        makeEdge('v1->v2', [
+          { x: 200, y: 87 },
+          { x: 100, y: 87 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'v1->v2')).toBe('M 200 87 L 109 87 Q 100 87 100 96 L 100 200');
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
+  });
+
+  it('cuts a level rail where it runs through the rounded corner of a rail drawn alike', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // its corner runs from (109, 95) round to (100, 104): the level rail passes through it
+        makeEdge('v1->v2', [
+          { x: 200, y: 95 },
+          { x: 100, y: 95 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'v1->v2')).toBe('M 200 95 L 109 95 Q 100 95 100 104 L 100 200');
+    expect(railPathById(scene, 'h1->h2')).toMatch(
+      /^M 0 100 L 94(\.\d+)? 100 M 106(\.\d+)? 100 L 200 100$/,
+    );
+  });
+
+  it('cuts a rail where another drawn alike begins on it', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // leaves a node whose name ends at the level rail: its first unit lies on that rail
+        makeEdge('p->q', [
+          { x: 100, y: 101 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'p->q')).toBe('M 100 101 L 100 200');
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
+  });
+
+  it('cuts a gap at the four-way junction of a trunk that would join a pair with no connection', () => {
+    // b forks to x and y; a's rail to x runs level through the place where b's rail to x turns off:
+    // drawn as one junction, it leads from a down to y
+    const junction = [
+      makeEdge('a->x', [
+        { x: 0, y: 100 },
+        { x: 200, y: 100 },
+      ]),
+      makeEdge('b->y', [
+        { x: 100, y: 0 },
+        { x: 100, y: 200 },
+      ]),
+      makeEdge('b->x', [
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+        { x: 200, y: 100 },
+      ]),
+    ];
+    const pathsOf = (scene: VElement): string[] => {
+      const trunk = findAll(scene, (e) => String(e.attrs.class).includes('dav-edge-trunk'))[0];
+      return trunk
+        ? findAll(trunk, (e) => e.attrs.class === 'dav-rail').map((p) => String(p.attrs.d))
+        : [];
+    };
+    const cut = pathsOf(buildScene(emptyView(junction)));
+    // the upright passes under the level rail, below the place where b's rail to x turns off it
+    expect(cut.some((d) => d.includes('L 100 94 M 100 106 L 100 200'))).toBe(true);
+    expect(cut.some((d) => d.includes('Q 100 100 109 100'))).toBe(true);
+    // with a --> y drawn too, every way through the junction is a connection: it stays whole
+    const whole = pathsOf(
+      buildScene(
+        emptyView([
+          ...junction,
+          makeEdge('a->y', [
+            { x: 0, y: 400 },
+            { x: 200, y: 400 },
+          ]),
+        ]),
+      ),
+    );
+    expect(whole.length).toBeGreaterThan(0);
+    expect(whole.some((d) => d.includes('M 100 106'))).toBe(false);
+  });
+
   it('keeps dashed resting rails unsplit and aligns dashed active flows via stroke-dashoffset', () => {
     const simpleDoc = parse(
       [

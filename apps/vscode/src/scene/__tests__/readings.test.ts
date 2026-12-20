@@ -163,11 +163,82 @@ describe('what a drawing says beyond what is written', () => {
       ],
       { bothWays: true },
     );
-    expect(unwrittenReadings([into, both])).toEqual([]);
+    // with a --> b written too, the line says nothing that is not
+    const written = rail('a', 'b', [
+      [0, 400],
+      [150, 400],
+    ]);
+    expect(unwrittenReadings([into, both, written])).toEqual([]);
     // one-way, the same drawing puts the arrowhead of a -> h on a line that h -> b leaves by
-    expect(unwrittenReadings([into, { ...both, bothWays: false }])).toEqual([
+    expect(unwrittenReadings([into, { ...both, bothWays: false }, written])).toEqual([
       'a->h and h->b, heading against each other, lie on line h0.0',
     ]);
+    // without it, the line from a leads on to where the other rail turns off to its arrowhead at b
+    expect(unwrittenReadings([into, both])).toEqual([
+      'a --> b is not written: a->h comes onto line h0.0 and h->b, coming the other way, turns off it further on',
+    ]);
+  });
+
+  it('is a connection where a rail comes onto a line and one that came along it the other way turns off', () => {
+    // t leads down the column to the store s and, on the way, turns off to its database d; o comes
+    // up the same column and turns off to s where t does: one unbroken upright from o to t, which
+    // read from below leads on past the store to the turn into d
+    const upright = [
+      rail('t', 'd', [
+        [0, 0],
+        [100, 0],
+        [100, 150],
+        [300, 150],
+      ]),
+      rail('t', 's', [
+        [0, 0],
+        [100, 0],
+        [100, 400],
+        [300, 400],
+      ]),
+      rail('o', 's', [
+        [0, 800],
+        [100, 800],
+        [100, 400],
+        [300, 400],
+      ]),
+    ];
+    expect(unwrittenReadings(upright)).toEqual([
+      'o --> d is not written: o->s comes onto line v100.0 and t->d, coming the other way, turns off it further on',
+    ]);
+    // o's rail on a column of its own: the two join the trunk into s side by side, and nothing leads on
+    expect(
+      unwrittenReadings([
+        ...upright.slice(0, 2),
+        rail('o', 's', [
+          [0, 800],
+          [130, 800],
+          [130, 400],
+          [300, 400],
+        ]),
+      ]),
+    ).toEqual([]);
+    // two rails that only come onto their trunk from both sides lead nowhere else
+    expect(unwrittenReadings(upright.slice(1))).toEqual([]);
+  });
+
+  it('follows no line through two unrelated rails that turn off at one place to two sides', () => {
+    // a turns up to x where c, which came the other way, turns down to y: two corners back to back,
+    // no line from a on to y
+    expect(
+      unwrittenReadings([
+        rail('a', 'x', [
+          [0, 0],
+          [200, 0],
+          [200, -300],
+        ]),
+        rail('c', 'y', [
+          [500, 0],
+          [200, 0],
+          [200, 300],
+        ]),
+      ]).filter((r) => r.includes('the other way')),
+    ).toEqual([]);
   });
 
   it('is nothing where two rails of one node turn onto their trunk from two sides', () => {

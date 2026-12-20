@@ -51,8 +51,19 @@ const BORDER_KEEP_OUT = 5;
  * a shared run disagree, and the far end has its way.
  */
 const WEAK = 0.5;
+/**
+ * The least the tracks of a line stand apart for a rail into a node and one out of the same side of
+ * it to be set two tracks apart (`passesBy`): an arrowhead's width between the two. With less room
+ * the line keeps the tracks it had.
+ */
+const APART_AT_LEAST = 7;
 /** Two stretches run beside each other where they overlap by more than this. */
 const BESIDE = 6;
+/**
+ * The shares of the room they ask that `separate` tries to set rails apart by, where the stations, names
+ * and walls beside them leave less: the largest that fits is taken.
+ */
+const SEPARATE_SHARES = [1, 0.875, 0.75, 0.625, 0.5, 0.41];
 /** How often `separate` looks again for rails that moving others has brought too near. */
 const SEPARATE_ROUNDS = 4;
 
@@ -238,6 +249,40 @@ function keepBundles(units: readonly TrunkUnit[], pref: Float64Array, n: number)
     pref[i * n + j] = w;
     pref[j * n + i] = -w;
   }
+}
+
+/**
+ * Whether a rail of one unit ends at a node in an arrowhead and a rail of the other, drawn alike,
+ * begins on the same side of that node with none. A track apart, the second starts beside the
+ * arrowhead of the first and runs on alongside it, and the two read as one line that passes the
+ * node, or as one line with the arrowhead of both. So they are set two tracks apart: an
+ * arrowhead's width and more.
+ */
+function passesBy(a: TrunkUnit, b: TrunkUnit): boolean {
+  for (const [ins, outs] of [
+    [a.st, b.st],
+    [b.st, a.st],
+  ] as const) {
+    for (const s of ins) {
+      const into = s.e;
+      if (!into) continue;
+      // the ends of the stretch that are arrowheads at a node: the rail's end, and the start of a two-way one
+      for (const atEnd of [true, false]) {
+        if (atEnd ? !s.ae : !(s.as && into.bothWays)) continue;
+        const node = atEnd ? into.to : into.from;
+        const head = (s.td === 1) === atEnd ? s.hi : s.lo;
+        for (const t of outs) {
+          const out = t.e;
+          if (!out || !t.as || out.bothWays || out.style !== into.style) continue;
+          if (out.from !== node || t.r === s.r) continue;
+          // there and back between two nodes is no third connection
+          if (out.to === (atEnd ? into.from : into.to)) continue;
+          if (Math.abs((t.td === 1 ? t.lo : t.hi) - head) <= PORT_WIDTH_AT_MOST) return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function noArrowCollision(a: Stretch, b: Stretch): boolean {
@@ -544,7 +589,9 @@ function spread(
   allocTrunkId: () => number,
 ): void {
   const { up, fx } = line;
-  const settle = (group: Stretch[]) => {
+  // `apart`: a rail into a node and one out of the same side of it are set two tracks apart
+  // (`passesBy`); where the line has no room for that, it is settled again with the tracks it had.
+  const settle = (group: Stretch[], apart = true): void => {
     const m = group.length;
     if (m < 2) return;
     for (let i = 0; i < m; i++) (group[i] as Stretch).gi = i;
@@ -651,6 +698,7 @@ function spread(
     const tracks = new Int32Array(n);
     let maxTrack = 0;
     let port = false;
+    let set = false;
     for (let i = 0; i < n; i++) {
       const ui = sortedUnits[i] as TrunkUnit;
       if (ui.pt) port = true;
@@ -658,7 +706,9 @@ function spread(
       for (let j = 0; j < i; j++) {
         const uj = sortedUnits[j] as TrunkUnit;
         if (Math.min(ui.hi, uj.hi) - Math.max(ui.lo, uj.lo) > -0.5) {
-          t = Math.max(t, (tracks[j] as number) + 1);
+          const by = apart && passesBy(ui, uj) ? 2 : 1;
+          if (by === 2 && (tracks[j] as number) + 2 > t) set = true;
+          t = Math.max(t, (tracks[j] as number) + by);
         }
       }
       tracks[i] = t;
@@ -678,6 +728,7 @@ function spread(
           : Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
     let gap = Math.min(GAP, room / maxTrack);
     let shift = 0;
+    let roomy = false;
     if (!bias) {
       // how far the lanes may reach either way: `soft` keeps the room the grid keeps round nodes,
       // names and zone borders; `firm` yields only the extra air beside borders and above stations
@@ -770,6 +821,7 @@ function spread(
         b.max - b.min >= maxTrack * (TIGHT_GAP + 0.05);
       const softTight = fitsTight(soft);
       const softClear = softTight && fitsClear(soft) && gap >= CLEAR_GAP;
+      roomy = softClear && Math.min(gap, (soft.max - soft.min) / maxTrack) >= APART_AT_LEAST;
       const firmClear = softTight && !softClear && fitsClear(firm);
       const within = softClear
         ? soft
@@ -791,6 +843,10 @@ function spread(
         } else if (-half < within.min) shift = within.min + half;
         else if (half > within.max) shift = within.max - half;
       }
+    }
+    if (set && !roomy) {
+      settle(group, false);
+      return;
     }
     for (let i = 0; i < n; i++) {
       const k = tracks[i] as number;
@@ -927,7 +983,45 @@ function sharesRoute(a: SepItem, b: SepItem): boolean {
   return false;
 }
 
-function separate(lines: readonly LineEntry[]): void {
+/**
+ * How far an item of `separate` standing at `at` may be moved either way before it would stand over
+ * a station, the name of a node or a wall beside its run: `HARD_CLEAR` off them, as the lanes of
+ * `spread` keep where their track has no more room, or as near as it stands to them already. What the
+ * item already stands over does not hold it.
+ */
+function freeBetween(
+  item: SepItem,
+  at: number,
+  up: boolean,
+  nodes: readonly RouteNode[],
+  walls: readonly Rect[],
+): [min: number, max: number] {
+  let min = Number.NEGATIVE_INFINITY;
+  let max = Number.POSITIVE_INFINITY;
+  const from = item.lo + 1;
+  const to = item.hi - 1;
+  const beside = (box: Rect): void => {
+    const par0 = up ? box.y : box.x;
+    if (to <= par0 || from >= par0 + (up ? box.height : box.width)) return;
+    const perp0 = up ? box.x : box.y;
+    const perp1 = perp0 + (up ? box.width : box.height);
+    if (perp1 <= at) min = Math.max(min, Math.min(at, perp1 + HARD_CLEAR));
+    else if (perp0 >= at) max = Math.min(max, Math.max(at, perp0 - HARD_CLEAR));
+  };
+  for (const nd of nodes) {
+    if (nd.groupBorder) continue;
+    beside(nd.station);
+    if (nd.labelArea) beside(nd.labelArea);
+  }
+  for (const w of walls) beside(w);
+  return [min, max];
+}
+
+function separate(
+  lines: readonly LineEntry[],
+  nodes: readonly RouteNode[],
+  walls: readonly Rect[],
+): void {
   const turnItems = (a: SepItem, aAt: number, b: SepItem, bAt: number): number => {
     let vote = 0;
     for (const sa of a.st) for (const sb of b.st) vote += sideToTurnOff(sa, aAt, sb, bAt);
@@ -999,7 +1093,46 @@ function separate(lines: readonly LineEntry[]): void {
           const b = items[list[k + 1] as number] as SepItem;
           return a.fx === b.fx ? (wanted[k + 1] as number) - (wanted[k] as number) : GAP;
         });
-        keepApart(wanted, gaps).forEach((position, k) => {
+        // apart within the room the stations, names and walls beside each rail leave: one that
+        // would be pushed over the name of a node stays clear of it, and the others give way. Where
+        // that room is less than the rails ask, they stand nearer in it, down to `CLEAR_GAP`; with no
+        // room even for that, they are set apart around where they stood
+        const free = list.map((i, k) =>
+          freeBetween(items[i] as SepItem, wanted[k] as number, up, nodes, walls),
+        );
+        const around = keepApart(wanted, gaps);
+        let placed = around;
+        for (const share of SEPARATE_SHARES) {
+          const apart = gaps.map((gap) => Math.max(Math.min(gap, CLEAR_GAP), gap * share));
+          const within = around.map((position, k) => {
+            const [min, max] = free[k] as [number, number];
+            return Math.min(max, Math.max(min, position));
+          });
+          for (let k = 1; k < within.length; k++) {
+            const least = (within[k - 1] as number) + (apart[k - 1] as number);
+            within[k] = Math.min(
+              (free[k] as [number, number])[1],
+              Math.max(within[k] as number, least),
+            );
+          }
+          for (let k = within.length - 2; k >= 0; k--) {
+            const most = (within[k + 1] as number) - (apart[k] as number);
+            within[k] = Math.max(
+              (free[k] as [number, number])[0],
+              Math.min(within[k] as number, most),
+            );
+          }
+          if (
+            within.every(
+              (position, k) =>
+                k === 0 || position - (within[k - 1] as number) >= (apart[k - 1] as number) - 0.01,
+            )
+          ) {
+            placed = within;
+            break;
+          }
+        }
+        placed.forEach((position, k) => {
           const item = items[list[k] as number] as SepItem;
           const nextOffset = position - item.fx;
           for (const s of item.st) {
@@ -1567,7 +1700,7 @@ function finishSpread(
   for (const line of linesList) {
     spread(line, rawBeside, nodes, loopNodes, drawn, stride, groups, walls, allocTrunkId);
   }
-  separate(linesList);
+  separate(linesList, nodes, walls);
   widen(linesList, nodes, groups, walls);
 
   const routes = new Map<string, RoutedRail>();

@@ -68,6 +68,60 @@ describe('rails that share a line', () => {
   });
 });
 
+describe('a rail into a node and a rail out of the same side of it', () => {
+  // `a` leads down into `n`, and `n` leads up out of its top again and over to `b`: a track apart,
+  // the rail to `b` starts beside the arrowhead of the rail from `a` and runs on alongside it, and
+  // the two read as one line from `a` to `b` that passes `n`.
+  const nodes = [node(3, 0), node(3, 6), node(8, 2)];
+  const paths = new Map([
+    ['an', run([3, 0], [3, 6])],
+    ['nb', run([3, 6], [3, 2], [8, 2])],
+  ]);
+  const endsAt = (rails: ReturnType<typeof spreadPaths>) => {
+    const into = rails.get('an')?.points.at(-1)?.x as number;
+    const out = rails.get('nb')?.points[0]?.x as number;
+    return Math.abs(into - out);
+  };
+
+  it('stand two tracks apart, so that the arrowhead of the first stands clear of the second', () => {
+    const rails = spreadPaths(paths, grid, [edge('an', 0, 1), edge('nb', 1, 2)], nodes);
+    expect(endsAt(rails)).toBeCloseTo(20, 5);
+  });
+
+  it('stand a track apart where they are drawn unlike, or where the second has an arrowhead there too', () => {
+    const dashed = spreadPaths(
+      paths,
+      grid,
+      [edge('an', 0, 1), edge('nb', 1, 2, { style: 'dashed' })],
+      nodes,
+    );
+    expect(endsAt(dashed)).toBeCloseTo(10, 5);
+    const both = spreadPaths(
+      paths,
+      grid,
+      [edge('an', 0, 1, { style: 'solid' }), edge('nb', 1, 2, { style: 'solid', bothWays: true })],
+      nodes,
+    );
+    expect(endsAt(both)).toBeCloseTo(10, 5);
+  });
+
+  it('stand a track apart where both lead into the node', () => {
+    // two arrowheads side by side read as two lines that arrive
+    const rails = spreadPaths(
+      new Map([
+        ['an', run([3, 0], [3, 6])],
+        ['bn', run([8, 2], [3, 2], [3, 6])],
+      ]),
+      grid,
+      [edge('an', 0, 1, { style: 'solid' }), edge('bn', 2, 1, { style: 'dashed' })],
+      nodes,
+    );
+    const a = rails.get('an')?.points.at(-1)?.x as number;
+    const b = rails.get('bn')?.points.at(-1)?.x as number;
+    expect(Math.abs(a - b)).toBeCloseTo(10, 5);
+  });
+});
+
 describe('rails on two lines close together', () => {
   // As `grid`, with one more row 0.7 below the fourth: rows through two stations can stand
   // that near, and the rails on each are moved apart afterwards.
@@ -114,6 +168,26 @@ describe('rails on two lines close together', () => {
     const yU = rails.get('u')?.points[0]?.y as number;
     expect(Math.abs(yD1 - yD2)).toBeLessThan(0.001);
     expect(Math.abs(yU - yD1)).toBeGreaterThanOrEqual(7 - 0.01);
+  });
+
+  it('moves them apart away from the name of a node beside them, not over it', () => {
+    // Two unrelated rails on the two rows, and the name of a node that begins 4 below the upper row.
+    // Set 10 apart around where they stood, the lower rail would run 1.35 inside the name.
+    const named: RouteNode = {
+      ...node(5, 6),
+      labelArea: { x: 440, y: 304, width: 120, height: 30 },
+    };
+    const nodes = [node(0, 3), node(9, 3), node(0, 4), node(9, 4), named];
+    const edges = [edge('a', 0, 1, { style: 'solid' }), edge('b', 2, 3, { style: 'dashed' })];
+    const paths = new Map([
+      ['a', run([0, 3], [9, 3])],
+      ['b', run([0, 4], [9, 4])],
+    ]);
+    const rails = spreadPaths(paths, near, edges, nodes);
+    const ys = ['a', 'b'].map((id) => rails.get(id)?.points[0]?.y as number);
+    // both stay 2 or more above the name, and 10 apart
+    expect(Math.max(...ys)).toBeLessThanOrEqual(302 + 0.001);
+    expect(Math.abs((ys[0] as number) - (ys[1] as number))).toBeGreaterThanOrEqual(10 - 0.01);
   });
 });
 
