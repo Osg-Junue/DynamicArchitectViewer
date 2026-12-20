@@ -265,13 +265,13 @@ function withOtherPieces(
   const rules = { unstacked: 0, astray: 0 };
   const finish = (e: Engine): Layout => {
     e.names = names;
-    const layout = e.finish();
+    const layout = e.finish(false, true);
     const { unstacked, astray } = rulesOf(e);
     rules.unstacked += unstacked;
     rules.astray += astray;
     // Nodes on borders are put right only here: a diagram without such a defect is never laid out
     // under more rules.
-    return e.amiss > 0 ? e.finish(true) : layout;
+    return e.amiss > 0 ? e.finish(true, true) : layout;
   };
   const mainFirst = eng.pieceLined[0] === true;
   const main = mainFirst ? finish(eng) : { nodes: rectRecord(), groups: rectRecord() };
