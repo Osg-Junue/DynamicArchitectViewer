@@ -57,6 +57,10 @@ const WEAK = 0.5;
  * the line keeps the tracks it had.
  */
 const APART_AT_LEAST = 7;
+/** An arrowhead's width (`buildDefs`). */
+const HEAD_WIDTH = 14;
+/** How many tracks apart an arrowhead and the end beside it on its node are set (`headBeside`). */
+const HEAD_TRACKS = HEAD_WIDTH / GAP;
 /** Two stretches run beside each other where they overlap by more than this. */
 const BESIDE = 6;
 /**
@@ -278,6 +282,38 @@ function passesBy(a: TrunkUnit, b: TrunkUnit): boolean {
           // there and back between two nodes is no third connection
           if (out.to === (atEnd ? into.from : into.to)) continue;
           if (Math.abs((t.td === 1 ? t.lo : t.hi) - head) <= PORT_WIDTH_AT_MOST) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a rail of one unit ends in an arrowhead at a node and a rail of the other meets the same
+ * side of that node, with an arrowhead or none. A track apart, the arrowhead (`HEAD_WIDTH` wide)
+ * lies over the other arrowhead, or against the line beside it, and which of the lines end there in
+ * an arrowhead cannot be told. So they are set an arrowhead's width apart.
+ */
+function headBeside(a: { st: readonly Stretch[] }, b: { st: readonly Stretch[] }): boolean {
+  for (const s of a.st) {
+    const es = s.e;
+    if (!es || !s.pt) continue;
+    for (const t of b.st) {
+      const et = t.e;
+      if (!et || !t.pt || t.r === s.r) continue;
+      // each end of the one at a node against each end of the other at that node, on the same side
+      for (const sEnd of [true, false]) {
+        if (sEnd ? !s.ae : !s.as) continue;
+        const sNode = sEnd ? es.to : es.from;
+        const sAt = (s.td === 1) === sEnd ? s.hi : s.lo;
+        const sHead = sEnd || Boolean(es.bothWays);
+        for (const tEnd of [true, false]) {
+          if (tEnd ? !t.ae : !t.as) continue;
+          if ((tEnd ? et.to : et.from) !== sNode) continue;
+          if (!sHead && !(tEnd || et.bothWays)) continue;
+          const tAt = (t.td === 1) === tEnd ? t.hi : t.lo;
+          if (Math.abs(tAt - sAt) <= PORT_WIDTH_AT_MOST) return true;
         }
       }
     }
@@ -589,9 +625,12 @@ function spread(
   allocTrunkId: () => number,
 ): void {
   const { up, fx } = line;
-  // `apart`: a rail into a node and one out of the same side of it are set two tracks apart
-  // (`passesBy`); where the line has no room for that, it is settled again with the tracks it had.
-  const settle = (group: Stretch[], apart = true): void => {
+  // `apart`: what is set more than a track apart. 3: an arrowhead and the end beside it on its node
+  // (`headBeside`), and a rail into a node and one drawn alike out of the same side two tracks
+  // (`passesBy`); 2: every end beside an arrowhead alike; 1: only the rail out beside the rail in, as
+  // before arrowheads were told apart; 0: nothing. Where the line has no room for one, it is settled
+  // again with the next.
+  const settle = (group: Stretch[], apart: 0 | 1 | 2 | 3 = 3): void => {
     const m = group.length;
     if (m < 2) return;
     for (let i = 0; i < m; i++) (group[i] as Stretch).gi = i;
@@ -695,7 +734,7 @@ function spread(
     }
 
     const sortedUnits = ordered.map((i) => units[i] as TrunkUnit);
-    const tracks = new Int32Array(n);
+    const tracks = new Float64Array(n);
     let maxTrack = 0;
     let port = false;
     let set = false;
@@ -706,8 +745,15 @@ function spread(
       for (let j = 0; j < i; j++) {
         const uj = sortedUnits[j] as TrunkUnit;
         if (Math.min(ui.hi, uj.hi) - Math.max(ui.lo, uj.lo) > -0.5) {
-          const by = apart && passesBy(ui, uj) ? 2 : 1;
-          if (by === 2 && (tracks[j] as number) + 2 > t) set = true;
+          const by =
+            apart === 0 || !ui.pt || !uj.pt
+              ? 1
+              : apart !== 2 && passesBy(ui, uj)
+                ? 2
+                : apart !== 1 && headBeside(ui, uj)
+                  ? HEAD_TRACKS
+                  : 1;
+          if (by > 1 && (tracks[j] as number) + by > t) set = true;
           t = Math.max(t, (tracks[j] as number) + by);
         }
       }
@@ -728,7 +774,8 @@ function spread(
           : Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
     let gap = Math.min(GAP, room / maxTrack);
     let shift = 0;
-    let roomy = false;
+    // whether the tracks stand far enough apart for those set more than a track apart to be told apart
+    let roomy = bias !== undefined && gap >= APART_AT_LEAST;
     if (!bias) {
       // how far the lanes may reach either way: `soft` keeps the room the grid keeps round nodes,
       // names and zone borders; `firm` yields only the extra air beside borders and above stations
@@ -845,7 +892,7 @@ function spread(
       }
     }
     if (set && !roomy) {
-      settle(group, false);
+      settle(group, (apart - 1) as 0 | 1 | 2);
       return;
     }
     for (let i = 0; i < n; i++) {
@@ -974,6 +1021,8 @@ function sepItems(lines: readonly LineEntry[], up: boolean): SepItem[] {
   return items;
 }
 
+const pinnedItem = (item: SepItem) => item.st.some((s) => s.pt);
+
 /** Whether two items carry a route in common. */
 function sharesRoute(a: SepItem, b: SepItem): boolean {
   if (!a.rs && !b.rs) return a.r === b.r;
@@ -1014,6 +1063,23 @@ function freeBetween(
     if (nd.labelArea) beside(nd.labelArea);
   }
   for (const w of walls) beside(w);
+  // a rail that meets a node on its line stays on the side of its station, as in `spread`
+  for (const s of item.st) {
+    if (!s.pt || !s.e) continue;
+    for (const k of [...(s.as ? [s.e.from] : []), ...(s.ae ? [s.e.to] : [])]) {
+      const nd = nodes[k];
+      if (!nd || nd.groupBorder) continue;
+      if (up) {
+        // one that leaves downward begins below the node's name, where it has more room
+        const cy = nd.station.y + nd.station.height / 2;
+        if (Math.abs(s.lo - cy) < 1 && s.hi > cy + 0.5) continue;
+      }
+      const p0 = (up ? nd.station.x : nd.station.y) + HARD_CLEAR;
+      const p1 = (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
+      min = Math.max(min, Math.min(at, p0));
+      max = Math.min(max, Math.max(at, p1));
+    }
+  }
   return [min, max];
 }
 
@@ -1032,6 +1098,9 @@ function separate(
     const len = items.length;
     if (len < 2) continue;
     const at = (item: SepItem) => item.fx + (item.st[0] as Stretch).o;
+    // an arrowhead and the end beside it on its node stand an arrowhead's width apart, as in `spread`
+    const apartOf = (a: SepItem, b: SepItem) =>
+      pinnedItem(a) && pinnedItem(b) && headBeside(a, b) ? HEAD_WIDTH : GAP;
     const cluster = new Int32Array(len);
     const root = (i: number): number => {
       let r = i;
@@ -1049,10 +1118,12 @@ function separate(
         for (let j = i + 1; j < len; j++) {
           const b = items[j] as SepItem;
           const dist = at(b) - aAt;
-          if (dist > GAP + 0.01) break;
+          if (dist > HEAD_WIDTH + 0.01) break;
           if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) <= BESIDE || sharesRoute(a, b)) continue;
+          const need = apartOf(a, b);
+          if (dist > need + 0.01) continue;
           cluster[root(j)] = root(i);
-          if (a.fx !== b.fx && dist < GAP - 0.01) tooNear.push(i);
+          if (a.fx !== b.fx && dist < need - 0.01) tooNear.push(i);
         }
       }
       if (tooNear.length === 0) break;
@@ -1066,6 +1137,17 @@ function separate(
         else members.set(r, [i]);
       }
       for (const list of members.values()) {
+        // the room each rail has where it stands: a rail is not put before one it cannot stand before
+        const roomOf = new Map<number, [number, number]>();
+        const room = (i: number): [number, number] => {
+          let r = roomOf.get(i);
+          if (!r) {
+            const item = items[i] as SepItem;
+            r = freeBetween(item, at(item), up, nodes, walls);
+            roomOf.set(i, r);
+          }
+          return r;
+        };
         for (let pass = 0; pass < list.length; pass++) {
           let moved = false;
           for (let k = 1; k < list.length; k++) {
@@ -1075,6 +1157,7 @@ function separate(
             for (let j = k - 1; j >= 0; j--) {
               const a = items[list[j] as number] as SepItem;
               if (a.fx === b.fx) break;
+              if (room(bIdx)[0] > room(list[j] as number)[1] - CLEAR_GAP) break;
               const pref = turnItems(a, at(a), b, at(b));
               if (pref < 0) break;
               if (pref > 0) target = j;
@@ -1091,15 +1174,13 @@ function separate(
         const gaps = list.slice(0, -1).map((i, k) => {
           const a = items[i] as SepItem;
           const b = items[list[k + 1] as number] as SepItem;
-          return a.fx === b.fx ? (wanted[k + 1] as number) - (wanted[k] as number) : GAP;
+          return a.fx === b.fx ? (wanted[k + 1] as number) - (wanted[k] as number) : apartOf(a, b);
         });
         // apart within the room the stations, names and walls beside each rail leave: one that
         // would be pushed over the name of a node stays clear of it, and the others give way. Where
         // that room is less than the rails ask, they stand nearer in it, down to `CLEAR_GAP`; with no
         // room even for that, they are set apart around where they stood
-        const free = list.map((i, k) =>
-          freeBetween(items[i] as SepItem, wanted[k] as number, up, nodes, walls),
-        );
+        const free = list.map(room);
         const around = keepApart(wanted, gaps);
         let placed = around;
         for (const share of SEPARATE_SHARES) {
@@ -1168,8 +1249,14 @@ const LEG_BESIDE_AT_MOST = 20;
  * its middle only. On a zone's border, how far off the line the router met it on.
  */
 const END_SLIDE_AT_MOST = 10;
-/** An arrowhead's width (`buildDefs`): how far a slid end keeps from another end on its station. */
-const HEAD_WIDTH = 14;
+/** A rail this near a zone's border lies on it: the two are drawn as one line. */
+const ON_BORDER = 0.5;
+/** A rail nearer a zone's border than this runs right beside it (`BORDER_KEEP_OUT`, and a little). */
+const BESIDE_BORDER = 6;
+/** How far a rail runs on a border, or beside it, to be moved off it. */
+const ON_BORDER_AT_LEAST = 30;
+/** The least a rail that is moved off a border must then stand from it, or it stays. */
+const OFF_BORDER_AT_LEAST = 8;
 /** How near a moved rail may come to a node, a zone's border and a wall: as near as the grid's lines. */
 const NODE_CLEAR = 8;
 const ZONE_CLEAR = 12;
@@ -1313,7 +1400,9 @@ function widen(
      * from the least to the most, the first one starting where it stands. With `slide`, its ends
      * at nodes slide along their stations.
      */
-    const room = (near: Near, d: number, slide = false): Moves => {
+    const room = (near: Near, d: number, slide = false, off?: number): Moves => {
+      // `off`: the rail leaves a zone's border it lies on or beside, this far from it (`offBorders`)
+      const leaving = off !== undefined;
       const {
         item,
         span: [l0, l1],
@@ -1370,7 +1459,10 @@ function widen(
         // the nearest side ahead: of a zone the rail runs in (or the box), the far one
         const p0 = ahead(up ? r.x : r.y);
         const p1 = ahead(up ? r.x + r.width : r.y + r.height);
-        const nearSide = Math.min(p0, p1);
+        // the border a rail stands on, and leaves (`offBorders`), is behind it
+        if (leaving && zone && Math.abs(Math.max(p0, p1)) <= ON_BORDER) continue;
+        const nearSide =
+          leaving && zone && Math.abs(Math.min(p0, p1)) <= ON_BORDER ? -1 : Math.min(p0, p1);
         // a node, its name or a wall the rail already runs over, where `spread` had too little
         // room between them to keep it out: it moves no further in, nor out (a node it meets on
         // its line holds the rail's end, which slides along its station)
@@ -1398,7 +1490,13 @@ function widen(
           crossed.push(nearSide);
           side = Math.max(p0, p1);
         }
-        if (side >= 0) most = Math.min(most, side - clear);
+        // (a rail that leaves a border comes no nearer the next one than it then stands from the first)
+        if (side >= 0) {
+          most = Math.min(
+            most,
+            zone && off !== undefined ? Math.max(side - clear, (side - off) / 2) : side - clear,
+          );
+        }
       }
       // its legs into nodes keep their corners, and arrowheads
       for (const s of item.st) {
@@ -1422,7 +1520,10 @@ function widen(
         const dist = ahead(at(other.item));
         const over = Math.min(l1, other.span[1]) - Math.max(l0, other.span[0]);
         if (dist > 0.01 && over > 0) {
-          most = Math.min(most, dist - (beside(near, other, over) ? WIDE_GAP : GAP));
+          // (a rail that only leaves a border comes no nearer one beside it as long than two tracks:
+          // nearer, the two read as one double line)
+          const wide = leaving ? DOUBLE_LINE : WIDE_GAP;
+          most = Math.min(most, dist - (beside(near, other, over) ? wide : GAP));
           // and a slid end clear of another end at its node
           if (ends.length > 0 && endsOf(other.item).some((k) => ends.includes(k))) {
             most = Math.min(most, dist - HEAD_WIDTH);
@@ -1436,6 +1537,19 @@ function widen(
         const t1 = ahead(t.hi + (t.a1?.o ?? 0));
         const far = Math.max(t0, t1);
         const near = Math.min(t0, t1);
+        // a rail of another route that ends on this one's line (at the border both stand on) is not
+        // crossed yet, and a move towards it would cross it; not one that ends at a node this rail
+        // meets too: the two meet in its station
+        if (
+          leaving &&
+          far > 0.01 &&
+          Math.abs(near) <= ON_BORDER &&
+          !item.st.some((mine) => mine.a0 === t || mine.a1 === t) &&
+          !(t.e && ((t.as && own.includes(t.e.from)) || (t.ae && own.includes(t.e.to))))
+        ) {
+          most = Math.min(most, 0);
+          continue;
+        }
         if (far > 0.01) most = Math.min(most, (near < 0.01 ? far : near) - LEG_LEAST);
       }
       // its legs behind it grow by the move, from where it stands: none may come to run beside
@@ -1524,7 +1638,74 @@ function widen(
       for (const s of low.item.st) s.o -= moveLow;
       for (const s of high.item.st) s.o += moveHigh;
     }
+    // a rail that lies on the border of a zone, or right beside it, along `ON_BORDER_AT_LEAST` or more
+    // cannot be told from the frame, least of all dotted on dashed: it is moved a track off the border,
+    // where it has that room
+    if (groups.length === 0) continue;
+    for (const near of items) {
+      const p = at(near.item);
+      const [l0, l1] = near.span;
+      let border: number | undefined;
+      let zone: Rect | undefined;
+      for (const { rect } of groups) {
+        const a0 = up ? rect.y : rect.x;
+        const a1 = a0 + (up ? rect.height : rect.width);
+        if (Math.min(l1, a1) - Math.max(l0, a0) < ON_BORDER_AT_LEAST) continue;
+        const b0 = up ? rect.x : rect.y;
+        for (const b of [b0, b0 + (up ? rect.width : rect.height)]) {
+          if (
+            Math.abs(p - b) < BESIDE_BORDER &&
+            (border === undefined || Math.abs(p - b) < Math.abs(p - border))
+          ) {
+            border = b;
+            zone = rect;
+          }
+        }
+      }
+      if (border === undefined || !zone) continue;
+      const slide = pinned(near.item);
+      const need = GAP - Math.abs(p - border);
+      // off the border the way it stands beside it; on it, the way its legs and ends lead, and else
+      // out of the zone
+      const ways =
+        Math.abs(p - border) > ON_BORDER
+          ? [Math.sign(p - border)]
+          : (() => {
+              const lead = leadOf(near.item, border as number, up, nodes);
+              const mid = up ? zone.x + zone.width / 2 : zone.y + zone.height / 2;
+              const first = lead !== 0 ? lead : Math.sign(border - mid) || 1;
+              return [first, -first];
+            })();
+      for (const way of ways) {
+        const most = (
+          room(near, way, slide, Math.abs(p - border))[0] as readonly [number, number, number]
+        )[1];
+        const move = Math.min(need, most);
+        if (Math.abs(p - border) + move < OFF_BORDER_AT_LEAST) continue;
+        for (const s of near.item.st) s.o += way * move;
+        break;
+      }
+    }
   }
+}
+
+/**
+ * The side of the line at `border` that a rail lying on it leads to: where its legs turn off to, and
+ * else where the ends of its connections stand (1 right or down, -1 left or up, 0 neither).
+ */
+function leadOf(item: SepItem, border: number, up: boolean, nodes: readonly RouteNode[]): number {
+  let legs = 0;
+  let ends = 0;
+  for (const s of item.st) {
+    legs += s.ln;
+    if (!s.e) continue;
+    for (const k of [s.e.from, s.e.to]) {
+      const { station } = nodes[k] as RouteNode;
+      const c = up ? station.x + station.width / 2 : station.y + station.height / 2;
+      if (Math.abs(c - border) > 1) ends += Math.sign(c - border);
+    }
+  }
+  return Math.sign(legs) || Math.sign(ends);
 }
 
 /**
