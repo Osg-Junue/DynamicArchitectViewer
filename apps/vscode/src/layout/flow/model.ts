@@ -320,11 +320,23 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   // the steps: first by the lines that move the work on (`-->`), then by the round trips, which may
   // run either way, then by the responses. So a round trip never makes a line of work close a loop,
   // and a response sets an order only where the others have set none: neither turns the work round,
-  // whichever step it is written in. A pair written `<->` in one step and `-->` in another is a round
-  // trip: the one line drawn for it has an arrowhead at both ends.
+  // whichever step it is written in.
+  //
+  // A pair written `<->` in one step and `-->` in another is a round trip: the one line drawn for it
+  // has an arrowhead at both ends, and it may run either way. Its `-->` still has its say in which
+  // box stands first: it is read in its place among the lines of work, so that a line written after
+  // it that leads back closes a loop (`registry --> deployer`, and in a later step the pull
+  // `deployer <-> registry`: were the pair left to the round trips, the registry's line would be out
+  // of the order, and a way back from the deployer to the developer, written after it, would turn
+  // the flow round). Two things are left to the round trips as before: a `-->` that would close a
+  // loop, as a round trip never does; and one that only runs against the way the pair is first
+  // written, such as a push `api --> app` after the call `app <-> api`, which runs back along the
+  // line of the call as a second `-->` runs back along the first.
   const lines = new Map<number, (() => void) | undefined>();
-  const onward: Array<[from: number, to: number]> = [];
+  const onward: Array<[from: number, to: number, trip: boolean]> = [];
   const trips = new Set<number>();
+  /** The box each pair is first written from, by `-->` or `<->`. */
+  const firstFrom = new Map<number, number>();
   const responses: Array<[asker: number, sender: number]> = [];
   for (const st of doc.steps) {
     for (const a of st.animations) {
@@ -337,17 +349,23 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
         responses.push([v, u]);
         continue;
       }
-      onward.push([u, v]);
-      if (a.direction === 'bidirectional') trips.add(pair);
+      const trip = a.direction === 'bidirectional';
+      onward.push([u, v, trip]);
+      if (trip) trips.add(pair);
+      if (!firstFrom.has(pair)) firstFrom.set(pair, u);
     }
   }
-  for (const [u, v] of onward) {
+  for (const [u, v, trip] of onward) {
     const pair = pairOf(u, v);
-    if (trips.has(pair) || lines.get(pair)) continue;
+    if (trip || lines.get(pair)) continue;
+    const roundTrip = trips.has(pair);
+    // against the way a round trip is first written: back along it, with no say
+    if (roundTrip && firstFrom.get(pair) !== u) continue;
     if (!reach(v, u)) {
-      lines.set(pair, () => add(u, v, 0, { work: true }));
+      // a round trip stands in the order here, and is held to no arrow
+      lines.set(pair, () => add(u, v, 0, { work: !roundTrip }));
       (dag[u] as number[]).push(v);
-    } else {
+    } else if (!roundTrip) {
       closing.push({ u, v, way: wayFrom(v, u) });
       lines.set(pair, () => add(u, v, 1));
     }
