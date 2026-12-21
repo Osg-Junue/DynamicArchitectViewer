@@ -429,6 +429,61 @@ function markBorders(grid: Grid, groups: readonly RouteGroup[]): void {
   }
 }
 
+/** A line of the grid this near a zone's border lies on it. */
+const ON_BORDER = 0.5;
+/** How far off a side of its zone's frame the middle of a node mounted on that side may stand. */
+const MOUNT_REACH = 1.5;
+
+/**
+ * Closes the stretches that lie on the border of a zone that is an end of a connection: that border is
+ * a line of the grid for the doors by which the zone's rails leave it, and no track. A rail led along
+ * it is drawn on the frame, and it passes, or turns at, the very crossings where the zone's own rails
+ * begin: there no gap can be cut, and the two read as joined. Other rails cross the border, and the
+ * zone's own rails leave it at a right angle.
+ *
+ * A side that a node is mounted on stays open: its rails may leave along it (`MOUNT_BORDER_PORT_COST`),
+ * and are moved off the frame once they are led (`widen` in `routeSpread.ts`).
+ */
+function closeDoorLines(grid: Grid, nodes: readonly RouteNode[]): void {
+  const { xs, ys, W } = grid;
+  const mounted = nodes.flatMap((n) =>
+    n.mountedAxis && !n.groupBorder ? [{ axis: n.mountedAxis, c: stationCenter(n) }] : [],
+  );
+  const closeSide = (upright: boolean, at: number, lo: number, hi: number): void => {
+    if (
+      mounted.some(
+        ({ axis, c }) =>
+          (axis === 'x') === upright &&
+          Math.abs((upright ? c.x : c.y) - at) <= MOUNT_REACH &&
+          (upright ? c.y : c.x) > lo &&
+          (upright ? c.y : c.x) < hi,
+      )
+    ) {
+      return;
+    }
+    const across = upright ? xs : ys;
+    const along = upright ? ys : xs;
+    const block = (upright ? grid.upright : grid.level).block;
+    const first = Math.max(0, firstAbove(along, lo) - 1);
+    for (let i = firstAbove(across, at - ON_BORDER); i < across.length; i++) {
+      if ((across[i] as number) >= at + ON_BORDER) break;
+      for (let k = first; k + 1 < along.length; k++) {
+        if ((along[k] as number) >= hi) break;
+        if ((along[k + 1] as number) > lo) block[upright ? k * W + i : i * W + k] = -2;
+      }
+    }
+  };
+  for (const { groupBorder: rect } of nodes) {
+    if (!rect) continue;
+    const right = rect.x + rect.width;
+    const bottom = rect.y + rect.height;
+    closeSide(true, rect.x, rect.y, bottom);
+    closeSide(true, right, rect.y, bottom);
+    closeSide(false, rect.y, rect.x, right);
+    closeSide(false, bottom, rect.x, right);
+  }
+}
+
 const lane = (size: number): Lane => ({
   block: new Int32Array(size).fill(-1),
   door: new Uint8Array(size),
@@ -641,6 +696,7 @@ export function buildGrid(
       stationLines,
     );
   }
+  closeDoorLines(grid, nodes);
   markZones(grid, groups);
   markBadges(grid, nodes);
   markBorders(grid, groups);

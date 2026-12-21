@@ -210,6 +210,78 @@ describe('arrowheads on one side of a node', () => {
     expect(Math.abs(a - c)).toBeGreaterThanOrEqual(11);
     expect(Math.min(Math.abs(out - a), Math.abs(out - c))).toBeGreaterThanOrEqual(14);
   });
+
+  describe('beside a shoulder of the station', () => {
+    // Three arrowheads on top of `n`, and a wall beside their line on the left that leaves them 6 units
+    // there: they stand from 6 left of the middle to 20 right of it, where the station (44 wide) ends.
+    // And three arrowheads on its right side, the uppermost 14 above the middle: the one on top at 20
+    // crosses it before either reaches the station (20 * 20 + 14 * 14 > 22 * 22).
+    const beside = { x: 242, y: 250, width: 50, height: 300 };
+    const all = [...nodes, node(8, 6), node(9, 9), node(9, 8)];
+    const paths = new Map([
+      ['an', run([3, 0], [3, 6])],
+      ['bn', run([8, 2], [3, 2], [3, 6])],
+      ['cn', run([0, 1], [3, 1], [3, 6])],
+      ['en', run([8, 6], [3, 6])],
+      ['fn', run([9, 9], [5, 9], [5, 6], [3, 6])],
+      ['gn', run([9, 8], [6, 8], [6, 6], [3, 6])],
+    ]);
+    const ends = (right: 'solid' | 'dashed', walls = [beside]) => {
+      const two = (id: string, from: number, style: 'solid' | 'dashed') =>
+        edge(id, from, 1, { style, bothWays: true });
+      const rails = spreadPaths(
+        paths,
+        grid,
+        [
+          two('an', 0, 'solid'),
+          two('bn', 2, 'solid'),
+          two('cn', 5, 'solid'),
+          two('en', 6, right),
+          two('fn', 7, right),
+          two('gn', 8, right),
+        ],
+        all,
+        [],
+        walls,
+      );
+      const top = into(rails, ['an', 'bn', 'cn']).map((x) => x - 300) as [number, number, number];
+      const side = ['en', 'fn', 'gn']
+        .map((id) => (rails.get(id)?.points.at(-1)?.y as number) - 600)
+        .sort((a, b) => a - b) as [number, number, number];
+      const a = top[2];
+      const b = -side[0];
+      return { top, side, crossed: b > 0 && a * a + b * b > 22 * 22 };
+    };
+
+    it('cross no end of the next side drawn alike: that end gives way down its side, as far apart from the others as it stood', () => {
+      // no gap can be cut so near their ends, and the two would read as joined
+      const { top, side, crossed } = ends('solid');
+      expect(crossed).toBe(false);
+      expect(top[0]).toBeCloseTo(-6, 5);
+      expect(top[2]).toBeCloseTo(20, 5);
+      expect(side[0]).toBeGreaterThan(-9);
+      expect(side[1] - side[0]).toBeCloseTo(14, 5);
+      expect(side[2] - side[1]).toBeCloseTo(14, 5);
+    });
+
+    it('stay as they were, crossing, where no way leaves every end as far from the one beside it as it stood', () => {
+      // a wall under the line of the right side: its ends have no room further down, and within the
+      // shoulder an arrowhead would come to lie on the line beside it, and read as that line's
+      const under = { x: 330, y: 616, width: 500, height: 40 };
+      const { top, side, crossed } = ends('solid', [beside, under]);
+      expect(crossed).toBe(true);
+      expect(top[2]).toBeCloseTo(20, 5);
+      expect(top[2] - top[1]).toBeCloseTo(13, 5);
+      expect(side[0]).toBeCloseTo(-14, 5);
+      expect(side[2]).toBeCloseTo(14, 5);
+    });
+
+    it('stay as they were where the ends of the next side are drawn otherwise', () => {
+      const { top, side } = ends('dashed');
+      expect(top[2]).toBeCloseTo(20, 5);
+      expect(side[0]).toBeCloseTo(-14, 5);
+    });
+  });
 });
 
 describe('rails on two lines close together', () => {
@@ -872,6 +944,59 @@ describe('a rail on the border of a zone', () => {
       [{ rect: zone, depth: 0 }],
     );
     expect(levelOf(rails, 'pq').x).toBeCloseTo(310, 5);
+  });
+});
+
+describe('rails side by side right beside the border of a zone', () => {
+  // Two rails share the row y = 400, 10 below the bottom border of a zone (y = 390): a track apart
+  // around their line, the upper one stands 5 off the border, and reads as part of the frame.
+  const nodes = [node(2, 2), node(7, 6), node(1, 1), node(8, 7)];
+  const zone = { rect: { x: 150, y: 190, width: 700, height: 200 }, depth: 0 };
+  const paths = new Map([
+    ['ab', run([2, 2], [2, 4], [7, 4], [7, 6])],
+    ['cd', run([1, 1], [1, 4], [8, 4], [8, 7])],
+  ]);
+  const edges = [edge('ab', 0, 1, { style: 'solid' }), edge('cd', 2, 3, { style: 'dashed' })];
+  const levels = (rails: ReturnType<typeof spreadPaths>) =>
+    ['ab', 'cd'].map((id) => rails.get(id)?.points[1]?.y as number).sort((a, b) => a - b);
+
+  it('stand a track off it where they have room, as far apart as they were', () => {
+    const [upper, lower] = levels(spreadPaths(paths, grid, edges, nodes, [zone])) as [
+      number,
+      number,
+    ];
+    expect(upper).toBeCloseTo(400, 5);
+    expect(lower).toBeCloseTo(410, 5);
+    // with no zone they stand around their line
+    expect(levels(spreadPaths(paths, grid, edges, nodes))).toEqual([395, 405]);
+  });
+
+  it('stay where a second border leaves them no room to stand off both', () => {
+    // the top border of another zone 22 below the first: 8 off each, they would stand 6 apart
+    const below = { rect: { x: 150, y: 412, width: 700, height: 200 }, depth: 0 };
+    expect(levels(spreadPaths(paths, grid, edges, nodes, [zone, below]))).toEqual([395, 405]);
+  });
+
+  it('stay where a rail of another line runs beside them within two tracks', () => {
+    // moved towards it, they would come to change sides with it
+    const rows = {
+      W,
+      xs: Array.from({ length: W }, (_, i) => i * 100),
+      ys: [0, 100, 200, 300, 400, 420, 600, 700, 800, 900],
+    } as unknown as Grid;
+    const at5 = (x: number): RouteNode => ({
+      station: { x: x * 100 - 22, y: 420 - 22, width: 44, height: 44 },
+      area: { x: x * 100 - 22, y: 420 - 22, width: 44, height: 44 },
+      badge: { x: x * 100 - 22, y: 420 - 50, width: 44, height: 20 },
+    });
+    const rails = spreadPaths(
+      new Map([...paths, ['ef', run([3, 5], [6, 5])]]),
+      rows,
+      [...edges, edge('ef', 4, 5, { style: 'solid' })],
+      [...nodes, at5(3), at5(6)],
+      [zone],
+    );
+    expect(levels(rails)).toEqual([395, 405]);
   });
 });
 

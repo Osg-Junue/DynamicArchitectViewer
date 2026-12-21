@@ -421,7 +421,8 @@ Two lines of one style that cannot share a track, and still run close side by si
 - **Double lines.** Two lines that run side by side for a long way, such as two answers that both run back over the top.
 - **Ends slid along a node.** Two lines that run into one side of a node, or leave it, a few units apart read as two hooks. Their ends slide a little along the side of the node, so that each arrowhead stands clear.
 - **Arrowheads side by side.** A line that ends in an arrowhead stands an arrowhead's width from every other line on its side of the node: two or three arrowheads into one side do not lie over each other, and none lies against the line beside it. A side with no room for that, such as one that four lines meet, is shared as evenly as before.
-- **Off the frames.** A line that would lie on the border of a zone, as one that leaves a node standing on that border along it, or right beside the border for some way, is moved a little off it where there is room: on a frame, a line cannot be told from the frame.
+- **Off the shoulders.** A line that meets the top of a node far to one side and a line drawn alike that meets that side high up would cross right before the node, where no gap can be cut, and read as joined. The ends of one of the two sides then move along it, away from that shoulder, as far apart as they stood; where neither side has the room, they stay.
+- **Off the frames.** A line that would lie on the border of a zone, as one that leaves a node standing on that border along it, or right beside the border for some way, is moved a little off it where there is room: on a frame, a line cannot be told from the frame. So are lines that run side by side, where all of them have that room. And no line is led along the border of a zone that is itself an end of a connection: it would run across the places where the zone's own lines begin.
 
 ### Crossing gaps
 

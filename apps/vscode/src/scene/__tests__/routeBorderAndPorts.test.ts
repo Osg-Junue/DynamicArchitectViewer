@@ -760,4 +760,67 @@ describe('routing border clearance, port spacing, framing, and dimmed callout av
       }
     }
   });
+
+  describe('the border of a zone that is an end of a connection', () => {
+    // A zone 200 wide between two nodes that stand level with its top border, and a node above it that
+    // the zone itself leads to: the border is a line of the grid, for the zone's doors.
+    const zone = { x: 300, y: 200, width: 200, height: 200 };
+    const zoneEnd: RouteNode = { station: zone, area: zone, badge: zone, groupBorder: zone };
+    const groups: RouteGroup[] = [{ rect: zone, depth: 0 }];
+    /** The level pieces of a rail above or below the zone's top border, by how far off it they run. */
+    const besideTopBorder = (points: readonly Point[]): number[] => {
+      const off: number[] = [];
+      for (let i = 0; i + 1 < points.length; i++) {
+        const a = points[i] as Point;
+        const b = points[i + 1] as Point;
+        if (Math.abs(a.y - b.y) > 0.5) continue;
+        if (
+          Math.min(Math.max(a.x, b.x), zone.x + zone.width) > Math.max(Math.min(a.x, b.x), zone.x)
+        ) {
+          off.push(Math.abs(a.y - zone.y));
+        }
+      }
+      return off;
+    };
+
+    it('is no track for the rails of other connections', () => {
+      // straight on from one node to the other is along the zone's top border, across the door by which
+      // the zone's own rail leaves it: led there, the rail was moved a track off the frame and crossed
+      // that rail 8 units after its start, where no gap can be cut
+      const nodes: RouteNode[] = [
+        makeNode(100, 200),
+        makeNode(700, 200),
+        makeNode(400, 40),
+        zoneEnd,
+      ];
+      const edges: RouteEdge[] = [makeEdge('across', 0, 1), makeEdge('own', 3, 2)];
+      const routed = routeEdges(nodes, groups, [], edges);
+      const across = must(routed.get('across'), 'across').points;
+      expect(across.length).toBeGreaterThan(2);
+      for (const off of besideTopBorder(across)) expect(off).toBeGreaterThanOrEqual(12);
+      // the zone's own rail leaves it at a right angle
+      const own = must(routed.get('own'), 'own').points;
+      expect((own[0] as Point).y).toBe(zone.y - 2);
+      expect((own[0] as Point).x).toBe((own[1] as Point).x);
+    });
+
+    it('is one for a rail where the zone is an end of none, and the rail is moved off the frame', () => {
+      const nodes: RouteNode[] = [makeNode(100, 200), makeNode(700, 200)];
+      const routed = routeEdges(nodes, groups, [], [makeEdge('across', 0, 1)]);
+      const across = must(routed.get('across'), 'across').points;
+      expect(across.length).toBe(2);
+      expect(besideTopBorder(across)).toEqual([10]);
+    });
+
+    it('stays open on a side that a node is mounted on, whose rails may leave along it', () => {
+      const mounted: RouteNode = { ...makeNode(400, 200), mountedAxis: 'y' };
+      const nodes: RouteNode[] = [mounted, makeNode(700, 200), makeNode(400, 560), zoneEnd];
+      const edges: RouteEdge[] = [makeEdge('along', 0, 1), makeEdge('own', 3, 2)];
+      const routed = routeEdges(nodes, groups, [], edges);
+      // level from the mounted node to the node beside the zone, with no turn (and moved off the frame)
+      const along = must(routed.get('along'), 'along').points;
+      expect(along.length).toBe(2);
+      expect((along[0] as Point).y).toBe((along[1] as Point).y);
+    });
+  });
 });

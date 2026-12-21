@@ -71,6 +71,55 @@ const SEPARATE_SHARES = [1, 0.875, 0.75, 0.625, 0.5, 0.41];
 /** How often `separate` looks again for rails that moving others has brought too near. */
 const SEPARATE_ROUNDS = 4;
 
+/**
+ * How far off the middle of a station two ends drawn alike, of two of its sides, may stand towards the
+ * shoulder at which they would cross (`shouldersCrossed`), where both give way: 15 off the middle on
+ * both sides, the two reach the station (44 wide) side by side.
+ */
+const SHOULDER = 15;
+/**
+ * How much nearer the middle than where the two would just meet an end stands, where its side gives way
+ * alone: half an arrowhead's width, so that an arrowhead stands clear of the other line, and else a unit.
+ */
+const SHOULDER_CLEAR = [HEAD_WIDTH / 2, 1] as const;
+/** How often shoulders found crossed are noted, the rails being set again each time. */
+const SHOULDER_ROUNDS = 2;
+/**
+ * For a node, how far off the middle the ends may stand towards its two upper shoulders: on top towards
+ * the left and towards the right, then on the left side and on the right side towards the top.
+ */
+type ShoulderRoom = readonly [topLeft: number, topRight: number, left: number, right: number];
+type Shoulders = ReadonlyMap<RouteNode, ShoulderRoom>;
+
+/**
+ * The side of its node that a stretch meets, at its start (`atStart`) or at its end: the top, the left
+ * or the right. None below the node: there a rail begins under the name, off the station.
+ */
+function sideMet(s: Stretch, atStart: boolean, up: boolean): 'top' | 'left' | 'right' | undefined {
+  const away = atStart ? s.td : -s.td;
+  if (up) return away === -1 ? 'top' : undefined;
+  return away === 1 ? 'right' : 'left';
+}
+
+/**
+ * The part of a side of a station that the ends of rails may stand on: `HARD_CLEAR` within its ends, and
+ * no further off its middle towards a shoulder than `tight` says.
+ */
+function sideRoom(
+  nd: RouteNode,
+  up: boolean,
+  side: 'top' | 'left' | 'right',
+  tight: Shoulders,
+): [number, number] {
+  const lo = (up ? nd.station.x : nd.station.y) + HARD_CLEAR;
+  const hi = (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - HARD_CLEAR;
+  const room = tight.get(nd);
+  if (!room) return [lo, hi];
+  const mid = (lo + hi) / 2;
+  if (side !== 'top') return [Math.max(lo, mid - room[side === 'left' ? 2 : 3]), hi];
+  return [Math.max(lo, mid - room[0]), Math.min(hi, mid + room[1])];
+}
+
 const turnCode = (out: number, facing: number): number =>
   out < 0 || out === facing ? 0 : out === ((facing + 3) & 3) ? -1 : 1;
 
@@ -623,6 +672,8 @@ function spread(
   groups: readonly RouteGroup[],
   walls: readonly Rect[],
   allocTrunkId: () => number,
+  tight: Shoulders,
+  lines: readonly LineEntry[],
 ): void {
   const { up, fx } = line;
   // `apart`: what is set more than a track apart. 3: an arrowhead and the end beside it on its node
@@ -765,8 +816,17 @@ function spread(
     const bias = loopNodes.length > 0 ? loopBias(group, up, fx, loopNodes) : undefined;
     const bottomSpan = port && !bias ? bottomPortSpan(group, up, fx, nodes) : undefined;
     const maxR = bottomSpan !== undefined ? Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan) : 0;
+    // (above a station with a loop the rails keep to the left half: within its shoulder, where it is tight)
+    let loopSide = LOOP_SIDE_WIDTH_AT_MOST;
+    if (bias === 'negative' && tight.size > 0) {
+      for (const n of loopNodes) {
+        if (Math.abs(fx - (n.station.x + n.station.width / 2)) < 1) {
+          loopSide = Math.min(loopSide, tight.get(n)?.[0] ?? loopSide);
+        }
+      }
+    }
     const room = bias
-      ? Math.min(LOOP_SIDE_WIDTH_AT_MOST, Math.max(LOOP_SIDE_WIDTH, maxTrack * MIN_GAP))
+      ? Math.min(loopSide, Math.max(LOOP_SIDE_WIDTH, maxTrack * MIN_GAP))
       : bottomSpan !== undefined
         ? Math.min(maxR, Math.max(Math.min(BOTTOM_PORT_WIDTH, maxR), maxTrack * MIN_GAP))
         : port
@@ -785,6 +845,9 @@ function spread(
       const far = Math.max(room, maxTrack * GAP);
       const firm = { min: -far, max: far };
       const hard = { min: -far, max: far };
+      // the nearest zone border on each side of the line, and the nearest node, name or wall: how far off
+      const borderAt = { min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY };
+      const solidAt = { min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY };
       let gLo = Number.POSITIVE_INFINITY;
       let gHi = Number.NEGATIVE_INFINITY;
       for (const s of group) {
@@ -810,7 +873,11 @@ function spread(
       for (const nd of nodes) {
         if (nd.groupBorder) continue;
         clampBox(soft, nd.area, 1.5, NODE_BOTTOM_CLEAR);
-        if (nd.labelArea) clampBox(soft, nd.labelArea, 1.5, NODE_BOTTOM_CLEAR);
+        clampBox(solidAt, nd.area, 0);
+        if (nd.labelArea) {
+          clampBox(soft, nd.labelArea, 1.5, NODE_BOTTOM_CLEAR);
+          clampBox(solidAt, nd.labelArea, 0);
+        }
         clampBox(firm, nd.station, HARD_CLEAR);
         if (nd.labelArea) clampBox(firm, nd.labelArea, HARD_CLEAR, NODE_BOTTOM_CLEAR);
         if (!up && gHi > nd.area.x && gLo < nd.area.x + nd.area.width) {
@@ -824,9 +891,11 @@ function spread(
         if (b < fx) {
           soft.min = Math.max(soft.min, b + BORDER_KEEP_OUT - fx);
           firm.min = Math.max(firm.min, b + HARD_CLEAR - fx);
+          borderAt.min = Math.max(borderAt.min, b - fx);
         } else if (b > fx) {
           soft.max = Math.min(soft.max, b - BORDER_KEEP_OUT - fx);
           firm.max = Math.min(firm.max, b - HARD_CLEAR - fx);
+          borderAt.max = Math.min(borderAt.max, b - fx);
         }
       };
       for (const { rect } of groups) {
@@ -840,17 +909,20 @@ function spread(
         clampBox(soft, w, 2);
         clampBox(firm, w, HARD_CLEAR);
         clampBox(hard, w, 2);
+        clampBox(solidAt, w, 0);
       }
       if (port && bottomSpan === undefined) {
-        const clampStation = (nd: RouteNode | undefined, s: Stretch) => {
+        const clampStation = (nd: RouteNode | undefined, s: Stretch, atStart: boolean) => {
           if (!nd || nd.groupBorder) return;
           if (up) {
             const cy = nd.station.y + nd.station.height / 2;
             if (Math.abs(s.lo - cy) < 1 && s.hi > cy + 0.5) return;
           }
-          const p0 = (up ? nd.station.x : nd.station.y) + 2;
-          const p1 = (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
-          if (fx >= p0 - 1 && fx <= p1 + 1) {
+          const [p0, p1] = sideRoom(nd, up, sideMet(s, atStart, up) ?? 'top', tight);
+          if (
+            fx >= (up ? nd.station.x : nd.station.y) + 1 &&
+            fx <= (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 1
+          ) {
             for (const b of [soft, firm, hard]) {
               b.min = Math.max(b.min, p0 - fx);
               b.max = Math.min(b.max, p1 - fx);
@@ -859,8 +931,8 @@ function spread(
         };
         for (const s of group) {
           if (!s.pt || !s.e) continue;
-          if (s.as) clampStation(nodes[s.e.from], s);
-          if (s.ae) clampStation(nodes[s.e.to], s);
+          if (s.as) clampStation(nodes[s.e.from], s, true);
+          if (s.ae) clampStation(nodes[s.e.to], s, false);
         }
       }
       const fitsClear = (b: { min: number; max: number }) => b.max - b.min >= maxTrack * CLEAR_GAP;
@@ -889,6 +961,39 @@ function spread(
           shift = Math.min(within.max - half, Math.max(within.min + half, mid));
         } else if (-half < within.min) shift = within.min + half;
         else if (half > within.max) shift = within.max - half;
+        // Rails right beside a zone's border (`BESIDE_BORDER`) read as part of its frame: where they
+        // have room, apart as they are, they stand off it, a track and else `OFF_BORDER_AT_LEAST`, and
+        // no nearer than that to the node, name or wall on their other side. Not where one of them
+        // meets a node on the line, whose side they share out; nor where rails of another line of the
+        // grid run beside them within two tracks: moved towards those, they would change sides with them
+        if (
+          softClear &&
+          !port &&
+          (shift - half < borderAt.min + BESIDE_BORDER ||
+            shift + half > borderAt.max - BESIDE_BORDER)
+        ) {
+          for (const off of [GAP, OFF_BORDER_AT_LEAST]) {
+            const lo = Math.max(soft.min, borderAt.min + off, solidAt.min + off);
+            const hi = Math.min(soft.max, borderAt.max - off, solidAt.max - off);
+            if (hi - lo < 2 * half - 0.01) continue;
+            const to = Math.min(hi - half, Math.max(lo + half, shift));
+            const from = fx + Math.min(shift, to) - half - 2 * GAP;
+            const till = fx + Math.max(shift, to) + half + 2 * GAP;
+            if (
+              !lines.some(
+                (l) =>
+                  l !== line &&
+                  l.up === up &&
+                  l.fx > from &&
+                  l.fx < till &&
+                  l.st.some((s) => s.hi > gLo && s.lo < gHi),
+              )
+            ) {
+              shift = to;
+            }
+            break;
+          }
+        }
       }
     }
     if (set && !roomy) {
@@ -1044,6 +1149,7 @@ function freeBetween(
   up: boolean,
   nodes: readonly RouteNode[],
   walls: readonly Rect[],
+  tight: Shoulders,
 ): [min: number, max: number] {
   let min = Number.NEGATIVE_INFINITY;
   let max = Number.POSITIVE_INFINITY;
@@ -1066,16 +1172,16 @@ function freeBetween(
   // a rail that meets a node on its line stays on the side of its station, as in `spread`
   for (const s of item.st) {
     if (!s.pt || !s.e) continue;
-    for (const k of [...(s.as ? [s.e.from] : []), ...(s.ae ? [s.e.to] : [])]) {
-      const nd = nodes[k];
+    for (const atStart of [true, false]) {
+      if (atStart ? !s.as : !s.ae) continue;
+      const nd = nodes[atStart ? s.e.from : s.e.to];
       if (!nd || nd.groupBorder) continue;
       if (up) {
         // one that leaves downward begins below the node's name, where it has more room
         const cy = nd.station.y + nd.station.height / 2;
         if (Math.abs(s.lo - cy) < 1 && s.hi > cy + 0.5) continue;
       }
-      const p0 = (up ? nd.station.x : nd.station.y) + HARD_CLEAR;
-      const p1 = (up ? nd.station.x + nd.station.width : nd.station.y + nd.station.height) - 2;
+      const [p0, p1] = sideRoom(nd, up, sideMet(s, atStart, up) ?? 'top', tight);
       min = Math.max(min, Math.min(at, p0));
       max = Math.min(max, Math.max(at, p1));
     }
@@ -1087,6 +1193,7 @@ function separate(
   lines: readonly LineEntry[],
   nodes: readonly RouteNode[],
   walls: readonly Rect[],
+  tight: Shoulders,
 ): void {
   const turnItems = (a: SepItem, aAt: number, b: SepItem, bAt: number): number => {
     let vote = 0;
@@ -1143,7 +1250,7 @@ function separate(
           let r = roomOf.get(i);
           if (!r) {
             const item = items[i] as SepItem;
-            r = freeBetween(item, at(item), up, nodes, walls);
+            r = freeBetween(item, at(item), up, nodes, walls, tight);
             roomOf.set(i, r);
           }
           return r;
@@ -1855,6 +1962,102 @@ function linkAdj(own: readonly Stretch[]): void {
   }
 }
 
+/** An end of a rail at a station: how far off the middle of its side, how it is drawn, and which end of which rail. */
+type End = [off: number, style: RouteEdge['style'], id: number];
+/** The ends on the top, the left and the right side of each round station, as the rails stand. */
+type Ends = Map<RouteNode, { top: End[]; left: End[]; right: End[] }>;
+
+function endsAtStations(
+  cornersArr: readonly Point[][],
+  byRoute: readonly Stretch[][],
+  edgeArr: ReadonlyArray<RouteEdge | undefined>,
+  nodes: readonly RouteNode[],
+): Ends {
+  const ends: Ends = new Map();
+  const meet = (k: number, s: Stretch | undefined, id: number, p: Point, q: Point): void => {
+    const nd = nodes[k];
+    if (!s || !nd || nd.groupBorder || nd.station.width !== nd.station.height) return;
+    const up = p.x === q.x;
+    const side = sideMet(s, (id & 1) === 0, up);
+    if (!side) return;
+    let at = ends.get(nd);
+    if (!at) {
+      at = { top: [], left: [], right: [] };
+      ends.set(nd, at);
+    }
+    const middle = up ? nd.station.x + nd.station.width / 2 : nd.station.y + nd.station.height / 2;
+    at[side].push([(up ? p.x : p.y) + s.o - middle, s.e?.style, id]);
+  };
+  cornersArr.forEach((points, r) => {
+    const edge = edgeArr[r];
+    const own = byRoute[r] as Stretch[];
+    const last = points.length - 1;
+    if (!edge || own.length === 0 || last < 1) return;
+    meet(edge.from, own[0], 2 * r, points[0] as Point, points[1] as Point);
+    meet(edge.to, own[own.length - 1], 2 * r + 1, points[last] as Point, points[last - 1] as Point);
+  });
+  return ends;
+}
+
+/**
+ * The shoulders of a station at which two ends drawn alike cross as the rails stand: one on top of the
+ * station, `a` off its middle towards a side, and one on that side, `b` above its middle, reach a round
+ * station of radius `r` only after they have crossed where `a * a + b * b` is more than `r * r`. No gap
+ * can be cut so near their ends, and two lines drawn alike that cross with none read as joined. For the
+ * left and for the right shoulder: the furthest out such an end stands on top, and on the side; 0 where
+ * none does.
+ */
+function shouldersCrossed(
+  nd: RouteNode,
+  at: { top: End[]; left: End[]; right: End[] },
+): [left: [top: number, side: number], right: [top: number, side: number]] {
+  const r2 = (nd.station.width / 2) ** 2;
+  const out: [[number, number], [number, number]] = [
+    [0, 0],
+    [0, 0],
+  ];
+  for (const [off, style] of at.top) {
+    for (const k of [0, 1] as const) {
+      const a = k === 0 ? -off : off;
+      if (a <= 0) continue;
+      for (const [under, other] of k === 0 ? at.left : at.right) {
+        const b = -under;
+        if (b <= 0 || other !== style || a * a + b * b <= r2) continue;
+        out[k][0] = Math.max(out[k][0], a);
+        out[k][1] = Math.max(out[k][1], b);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether two ends on one side of a station have come to stand nearer each other than they stood
+ * (`before`), and nearer than an arrowhead's width: an arrowhead then lies on the line beside it, and
+ * reads as that line's.
+ */
+function endsNearer(
+  before: { top: End[]; left: End[]; right: End[] } | undefined,
+  after: { top: End[]; left: End[]; right: End[] } | undefined,
+): boolean {
+  if (!before || !after) return false;
+  for (const side of ['top', 'left', 'right'] as const) {
+    const was = new Map(before[side].map(([off, , id]) => [id, off]));
+    const now = after[side];
+    for (let i = 0; i < now.length; i++) {
+      for (let j = i + 1; j < now.length; j++) {
+        const [a, , ia] = now[i] as End;
+        const [b, , ib] = now[j] as End;
+        const wa = was.get(ia);
+        const wb = was.get(ib);
+        if (wa === undefined || wb === undefined) continue;
+        if (Math.abs(a - b) < Math.min(Math.abs(wa - wb), HEAD_WIDTH) - 0.01) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function finishSpread(
   ids: readonly string[],
   cornersArr: readonly Point[][],
@@ -1878,11 +2081,95 @@ function finishSpread(
   }
   let nextTrunkId = 1;
   const allocTrunkId = () => nextTrunkId++;
-  for (const line of linesList) {
-    spread(line, rawBeside, nodes, loopNodes, drawn, stride, groups, walls, allocTrunkId);
+  // Where two ends drawn alike, of two sides of a station, come to cross at its shoulder, the rails are
+  // set again with room made at that shoulder: first the ends of the side alone give way, down the
+  // side, till the two no longer cross (below the middle a side shares no shoulder), by
+  // `SHOULDER_CLEAR` and where the side has no room for that by a unit; then those on top alone,
+  // towards the other shoulder, alike; then both stand within `SHOULDER`. A way that leaves two ends
+  // of the node crossing there, or sets an end nearer the end beside it than it stood and nearer than
+  // an arrowhead's width, is no room: the next is tried, and after the last the ends stay as they were,
+  // crossing
+  const tight = new Map<RouteNode, ShoulderRoom>();
+  // for each node, the way its left and its right shoulder are dealt with: 0 not; 1, 2 the side gives
+  // way; 3, 4 the top; 5 both; 6 no room. And where an end on top, and one on the side, would just
+  // meet the furthest end of the other
+  type Stages = { stage: [number, number]; top: [number, number]; side: [number, number] };
+  const NO_ROOM = 6;
+  const stages = new Map<RouteNode, Stages>();
+  let fresh = new Set<RouteNode>();
+  let before: Ends | undefined;
+  const setRoom = (nd: RouteNode): void => {
+    const { stage, top, side } = stages.get(nd) as Stages;
+    const of = (k: 0 | 1, first: number, meets: number) =>
+      stage[k] === 5
+        ? SHOULDER
+        : stage[k] === first || stage[k] === first + 1
+          ? meets - (SHOULDER_CLEAR[stage[k] - first] as number)
+          : Number.POSITIVE_INFINITY;
+    tight.set(nd, [of(0, 3, top[0]), of(1, 3, top[1]), of(0, 1, side[0]), of(1, 1, side[1])]);
+  };
+  for (let round = 0; ; round++) {
+    for (const line of linesList) {
+      spread(
+        line,
+        rawBeside,
+        nodes,
+        loopNodes,
+        drawn,
+        stride,
+        groups,
+        walls,
+        allocTrunkId,
+        tight,
+        linesList,
+      );
+    }
+    separate(linesList, nodes, walls, tight);
+    widen(linesList, nodes, groups, walls);
+    const ends = endsAtStations(cornersArr, byRoute, edgeArr, nodes);
+    before ??= ends;
+    let again = false;
+    const next = new Set<RouteNode>();
+    for (const [nd, at] of ends) {
+      const crossed = shouldersCrossed(nd, at);
+      let state = stages.get(nd);
+      if (fresh.has(nd) && state) {
+        // the way tried last: on to the next where it made no room
+        const nearer = endsNearer(before.get(nd), at);
+        for (const k of [0, 1] as const) {
+          if (state.stage[k] < 1 || state.stage[k] >= NO_ROOM) continue;
+          if (!nearer && crossed[k][0] === 0) continue;
+          state.stage[k]++;
+          if (state.stage[k] < NO_ROOM) next.add(nd);
+          again = true;
+        }
+        setRoom(nd);
+      }
+      if (round < SHOULDER_ROUNDS) {
+        for (const k of [0, 1] as const) {
+          if (crossed[k][0] === 0 || (state && state.stage[k] !== 0)) continue;
+          state ??= { stage: [0, 0], top: [0, 0], side: [0, 0] };
+          stages.set(nd, state);
+          state.stage[k] = 1;
+          const r2 = (nd.station.width / 2) ** 2;
+          state.side[k] = Math.sqrt(Math.max(r2 - crossed[k][0] ** 2, 0));
+          state.top[k] = Math.sqrt(Math.max(r2 - crossed[k][1] ** 2, 0));
+          setRoom(nd);
+          next.add(nd);
+          again = true;
+        }
+      }
+    }
+    fresh = next;
+    if (!again) break;
+    for (const own of byRoute) {
+      for (const s of own) {
+        s.o = 0;
+        s.sh = false;
+        s.tk = 0;
+      }
+    }
   }
-  separate(linesList, nodes, walls);
-  widen(linesList, nodes, groups, walls);
 
   const routes = new Map<string, RoutedRail>();
   for (let r = 0; r < ids.length; r++) {
