@@ -51,11 +51,11 @@ step "Traffic" {
 }
 `;
 
-  // Known gap: the entry now stands at the top left, and its line down to the second zone runs
-  // past the left of the bus. Held straight, it keeps the zones where they are, and the final
-  // coordinates leave the nodes of the bus 41 units right of those they have lines with. The test
-  // is marked as failing so that it speaks up when the gap is closed.
-  it.fails('stands between them, its nodes in one row under and over the nodes they have lines with', () => {
+  // The entry stands at the top left, and its line down to the second zone runs past the left of
+  // the bus, whose name asks for more room than those of the zones. The three zones are one pile,
+  // in line on both sides, and each node of the bus stands straight between the two it has lines
+  // with (`inLine` in `layout/flow/alignment.ts`).
+  it('stands between them, its nodes in one row under and over the nodes they have lines with', () => {
     const layout = layoutOf(twoZonesAndBus);
     const a = layout.groups.az_a;
     const b = layout.groups.az_b;

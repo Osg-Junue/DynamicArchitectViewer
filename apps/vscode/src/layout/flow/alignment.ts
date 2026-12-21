@@ -6,7 +6,7 @@
  * Each border of a box is a variable, as in `Cons`: `2 * b` its left or top one, `2 * b + 1` its right
  * or bottom one.
  */
-import { GROUP_HEADER, STATION_SIZE } from '../metrics';
+import { GROUP_HEADER } from '../metrics';
 import type { TwinPair } from './alike';
 import { networkSimplex } from './networkSimplex';
 import * as P from './params';
@@ -175,257 +175,124 @@ function insideOf(eng: Rules, { a, b }: TwinPair): Pick<Pair, 'root' | 'parts'> 
 }
 
 /**
- * The final coordinates of the boxes of `list`. The nodes on the sides of `repairGroups` are set in one
- * line each from the start (`Engine.finish`). With `inLine`, nodes that the room of a text set a
- * little out of their line down are set in line again (`keptInLine`), where `inLine` takes the
- * places that come of it for those worked out without.
+ * The final coordinates of the boxes of `list`: the one way a picture is finished, the pictures that
+ * are compared and the one that is shown alike.
+ *
+ * Every node has the same place, so that columns stand over columns and a line between two of them
+ * runs straight; only texts ask for more: a longer name beside the border of its group or beside
+ * another node, the name of a group past which a line comes down or that is wider than the group, a
+ * label on a line. Asked of the one node or group it is written at, such room would set that node a
+ * few units aside of the others of its column, which reads as one column with a jog and puts two
+ * bends into a line that runs down it, and that group's side a few units aside of the groups it is
+ * piled with.
+ *
+ * So the places are worked out in two steps. First with no room for any text: what stands in one
+ * line down there is one from then on (`inLine`). Then with the texts, each such line one variable
+ * across: a text makes room for the whole column it is written in, and every frame is as wide as
+ * that takes. The picture with its texts is the picture without them, stretched.
+ *
+ * The nodes on the sides of `repairGroups` are set in one line each from the start (`Engine.finish`).
  */
 export function align(
   eng: Rules,
   list: number[],
   kinship: Kinship,
   repairGroups?: ReadonlySet<number>,
-  inLine?: Taken,
 ): Places {
   eng.withLabels = true;
   eng.copyMaps = kinship.copyMaps;
   // Columns that `liveColumns` lets through and whose rules turn in a circle all the same would
   // leave every box at the origin with no size: drawn without the columns instead.
-  const solve: Solve = (lines, held) => {
+  const solve = (lines?: Int32Array, acrossOnly = false): Places | undefined => {
     for (const columns of [true, false]) {
-      const alignment = new Alignment(eng, list, kinship, repairGroups, columns, lines, held);
-      const places = alignment.solve(inLine !== undefined);
-      if (places) return { places, solved: alignment.solved ?? places };
+      const alignment = new Alignment(eng, list, kinship, repairGroups, columns, lines, acrossOnly);
+      const places = alignment.solve();
+      if (places) return places;
     }
     return undefined;
   };
-  const free = solve() as Solution;
-  const places = (inLine && keptInLine(eng, list, free, solve, inLine)) || free.places;
+  const written = eng.names;
+  const none = new Float64Array(eng.m.n);
+  // no name of a group either, which would take a second line where its group is narrow
+  const unnamed: string[] = new Array(eng.m.n).fill('');
+  eng.names = {
+    ...written,
+    labels: unnamed,
+    over: none,
+    minW: none,
+    titleEnd: none,
+    labelNeed: NO_LABELS,
+  };
+  // Only where groups are made alike do the places across hang on those down (`Alignment.tie`).
+  const bare = solve(undefined, kinship.pairs.length === 0);
+  eng.names = written;
+  const lines = bare && inLine(eng, list, bare);
+  // Lines that cannot hold together with the room the texts ask for give way to the texts.
+  const places = (lines && solve(lines)) || (solve() as Places);
   eng.copyMaps = undefined;
   eng.withLabels = false;
   return places;
 }
 
-/**
- * Works the places out: as the lines pull alone, or with everything where `held` has it but for the
- * nodes made one variable across in `lines` (for the left of each box, the variable it stands as),
- * which stand where the lines pull them. Nothing where that cannot hold together with the rules.
- */
-type Solve = (lines?: Int32Array, held?: Places) => Solution | undefined;
-
-/** Whether the places `kept`, with nodes set in line, may be taken for `free`, those worked out without. */
-export type Taken = (free: Places, kept: Places) => boolean;
+/** No label on any line. */
+const NO_LABELS: Map<number, number> = new Map();
 
 /**
- * Places, and the same as they were worked out (`solved`), before the sides of groups that carry
- * nodes were drawn further in, through their stations (`Alignment.drawBorders`).
- */
-interface Solution {
-  places: Places;
-  solved: Places;
-}
-
-/**
- * As far off the middle of a station as a line may meet it and still be drawn straight
- * (`PORT_REACH` in `scene/routeGrid.ts`).
- */
-const STRAIGHT = 12;
-
-/**
- * The places with the nodes set in line again that the room of a text has set a little out of their
- * line down. Every node has the same place so that columns stand over columns, and only texts ask
- * for more: a longer name beside the border of its group or beside another node, the name of a
- * group past which a line comes down, a label on a line. Each moves the one node it is written at
- * by a few units and leaves the others of its column where they were, which reads as one column
- * with a jog, and puts two bends into a line that would run straight down it.
+ * What stands in one line down at the places `bare`, worked out with no room for any text, as the
+ * variables across that are one (each that of the first of its line); nothing where no two stand so.
  *
- * So the places are worked out once with no room for any text, and the nodes that stand in one line
- * there, and near it but not in it with the texts (`nodesInLine`), are set in one line. Nothing else
- * is to change for it: every frame and every other node stays where it is (`Alignment.hold`), so no
- * zone is made wider, which would open other ways to the lines, and nothing moves that stands well.
+ * In one line stand:
+ * - the nodes that one box holds directly at one place across, a column;
+ * - two nodes that a line joins and that stand at one place across, whatever boxes they are in: the
+ *   line between them runs straight, and a column that moved without the other end of such a line
+ *   would bend it;
+ * - the left sides of the groups that one box holds directly at one place across, and their right
+ *   sides: groups piled with their frames in line.
  *
- * And no line is to pay for it. A node that stands straight above or below the other end of one of
- * its lines stays there, and the others of its line of nodes come to it (`standing`); a line of
- * nodes without such a node is one variable across, and stands where the lines pull it. No line that
- * runs straight down in `free`, or near enough to be drawn so (`STRAIGHT`), may come further off.
- * Where the lines of nodes cannot all be set so, for want of room between what stands beside them,
- * for a line they bend, or as the places that come of them are not `taken`, they are tried one
- * after another, and one that cannot be set with those before it is given up: its nodes stay as the
- * texts set them.
- *
- * Nothing where no node is set in line.
+ * Lines that share a node are one. A node on a border is in none, nor is the side of a group that
+ * carries nodes: they stand where that side is drawn (`Alignment.drawBorders`).
  */
-function keptInLine(
-  eng: Rules,
-  list: readonly number[],
-  free: Solution,
-  solve: Solve,
-  taken: Taken,
-): Places | undefined {
+function inLine(eng: Rules, list: readonly number[], bare: Places): Int32Array | undefined {
   const { m } = eng;
-  const lineOf = nodesInLine(eng, list, free.places, solve);
-  if (!lineOf) return undefined;
-  const stands = standing(eng, lineOf, free.places);
-  /** The lines that run straight, with how far off each is. */
-  const straight: Array<[number, number]> = [];
-  for (let ei = 0; ei < m.edges.length; ei++) {
-    const off = offStraight(eng, ei, free.places);
-    if (off <= STRAIGHT) straight.push([ei, off]);
-  }
-  /** The places with these lines of nodes set (all of them where none is named), where that can be. */
-  const setIn = (lines?: ReadonlySet<number>): Places | undefined => {
-    const held = { ...free.solved, left: free.solved.left.slice() };
-    const first = new Map<number, number>();
-    const one = loose(2 * m.n);
-    let pulled = false;
-    let moved = false;
-    for (let k = 0; k < m.n; k++) {
-      const line = lineOf[k] as number;
-      if (line < 0 || (lines && !lines.has(line))) continue;
-      const x = stands[line] as number;
-      const head = first.get(line);
-      if (!Number.isNaN(x)) {
-        moved ||= Math.abs((held.left[k] as number) - x) >= 0.5;
-        held.left[k] = x;
-      } else if (head === undefined) first.set(line, k);
-      else {
-        one[2 * k] = 2 * head;
-        pulled = true;
-      }
-    }
-    if (!pulled && !moved) return undefined;
-    const places = solve(pulled ? one : undefined, held)?.places;
-    if (!places || !taken(free.places, places)) return undefined;
-    for (const [ei, off] of straight)
-      if (offStraight(eng, ei, places) > off + 0.5) return undefined;
-    return places;
+  const one = loose(2 * m.n);
+  const head = (v0: number): number => {
+    let v = v0;
+    while (one[v] !== v) v = one[v] as number;
+    return v;
   };
-  const all = setIn();
-  if (all) return all;
-  const kept = new Set<number>();
-  let best: Places | undefined;
-  for (const line of new Set(lineOf)) {
-    if (line < 0) continue;
-    kept.add(line);
-    const places = setIn(kept);
-    if (places) best = places;
-    else kept.delete(line);
-  }
-  return best;
-}
-
-/**
- * For each line of nodes (`nodesInLine`), where it is to stand across: at the node of it that stands
- * straight above or below the other end of one of its lines, a node outside the line of nodes; NaN
- * where there is no such node. A second such node of one line of nodes, straight over an end that
- * stands elsewhere, is let out of the line of nodes (`lineOf`): it stands aside for its own line.
- * Two lines of nodes joined by a line that runs straight from a node of the one to a node of the
- * other are made one, as they can only move together.
- */
-function standing(eng: Rules, lineOf: Int32Array, { left }: Places): Float64Array {
-  const { m } = eng;
-  const stands = new Float64Array(m.n).fill(Number.NaN);
-  const upright = m.edges.filter(
-    ({ u, v }) =>
-      u !== v &&
-      eng.has(u) &&
-      eng.has(v) &&
-      !m.isGroup[u] &&
-      !m.isGroup[v] &&
-      Math.abs((left[u] as number) - (left[v] as number)) < 0.5,
-  );
-  for (const { u, v } of upright) {
-    const a = lineOf[u] as number;
-    const b = lineOf[v] as number;
-    if (a < 0 || b < 0 || a === b) continue;
-    for (let k = 0; k < m.n; k++) if (lineOf[k] === b) lineOf[k] = a;
-  }
-  for (const { u, v } of upright) {
-    if ((lineOf[u] as number) >= 0 === (lineOf[v] as number) >= 0) continue;
-    const k = (lineOf[u] as number) >= 0 ? u : v;
-    const line = lineOf[k] as number;
-    if (Number.isNaN(stands[line] as number)) stands[line] = left[k] as number;
-    else if (Math.abs((stands[line] as number) - (left[k] as number)) >= 0.5) lineOf[k] = -1;
-  }
-  return stands;
-}
-
-/**
- * For each node that the room of a text has set out of its line down, and each node of that line,
- * the line: a number of its own for each, -1 for every other node. Nothing where there is none.
- *
- * A line is made of nodes that one box holds directly (none on its border) and that stand at one
- * place across where no text asks for room; with the texts (`free`), each of them less than a
- * station's width from the next, and not all at one place. Such nodes read as one column with a
- * jog, and each stands in the way of a line down from the other already. A node that stands further
- * off was not moved by the room of a text alone: with its box wider for the texts, a line has drawn
- * the node along its way, and set in line again it could stand in the way of another.
- */
-function nodesInLine(
-  eng: Rules,
-  list: readonly number[],
-  free: Places,
-  solve: Solve,
-): Int32Array | undefined {
-  const { m } = eng;
-  const written = eng.names;
-  const none = new Float64Array(m.n);
-  eng.names = { ...written, over: none, minW: none, titleEnd: none, labelNeed: new Map() };
-  const bare = solve()?.places;
-  eng.names = written;
-  if (!bare) return undefined;
-  const lineOf = new Int32Array(m.n).fill(-1);
-  let lines = 0;
-  const at = new Map<number, number[]>();
+  let any = false;
+  const join = (a: number, b: number): void => {
+    const p = head(a);
+    const q = head(b);
+    if (p === q) return;
+    one[Math.max(p, q)] = Math.min(p, q);
+    any = true;
+  };
+  const node = (k: number): boolean =>
+    !m.isGroup[k] && eng.has(k) && (eng.pinSide[k] as number) < 0;
+  const at = (x: Float64Array, k: number): number => Math.round((x[k] as number) * 64);
+  /** The first variable found at each place across: of the nodes, and of each side of the groups. */
+  const first = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>()];
+  const stands = (found: Map<number, number>, x: number, v: number): void => {
+    const mate = found.get(x);
+    if (mate === undefined) found.set(x, v);
+    else join(mate, v);
+  };
   for (const g of list) {
     if (!m.isGroup[g]) continue;
-    at.clear();
+    for (const found of first) found.clear();
     for (const k of m.kids[g] as number[]) {
-      if (m.isGroup[k] || !eng.has(k) || (eng.pinSide[k] as number) >= 0) continue;
-      const x = Math.round((bare.left[k] as number) * 64);
-      const line = at.get(x);
-      if (line) line.push(k);
-      else at.set(x, [k]);
-    }
-    for (const line of at.values()) {
-      if (line.length < 2) continue;
-      line.sort((p, q) => (free.left[p] as number) - (free.left[q] as number));
-      // each run of nodes less than a station's width from the next, where not all stand at one place
-      for (let from = 0, to = 1; to <= line.length; to++) {
-        const next = to < line.length ? (free.left[line[to] as number] as number) : Infinity;
-        if (next - (free.left[line[to - 1] as number] as number) < STATION_SIZE) continue;
-        const spread =
-          (free.left[line[to - 1] as number] as number) -
-          (free.left[line[from] as number] as number);
-        if (spread >= 0.5) {
-          for (let i = from; i < to; i++) lineOf[line[i] as number] = lines;
-          lines++;
-        }
-        from = to;
-      }
+      if (node(k)) stands(first[0] as Map<number, number>, at(bare.left, k), 2 * k);
+      if (!m.isGroup[k] || !eng.has(k)) continue;
+      if (!eng.hasPin(k, 0)) stands(first[1] as Map<number, number>, at(bare.left, k), 2 * k);
+      if (!eng.hasPin(k, 1)) stands(first[2] as Map<number, number>, at(bare.right, k), 2 * k + 1);
     }
   }
-  return lines > 0 ? lineOf : undefined;
-}
-
-/**
- * How far a line is from running straight down at these places: between two nodes, how far the one
- * stands aside of the other; between a node and a group it is not in, how far the node stands
- * outside the corners of the group, as far in as a line to the group may end (`Alignment.pulls`).
- * Infinity for any other line.
- */
-function offStraight(eng: Rules, ei: number, { left, right }: Places): number {
-  const { m } = eng;
-  const { u, v } = m.edges[ei] as { u: number; v: number };
-  if (!eng.has(u) || !eng.has(v) || u === v) return Number.POSITIVE_INFINITY;
-  if (!m.isGroup[u] && !m.isGroup[v]) return Math.abs((left[u] as number) - (left[v] as number));
-  if (m.isGroup[u] && m.isGroup[v]) return Number.POSITIVE_INFINITY;
-  const [g, node] = m.isGroup[u] ? [u, v] : [v, u];
-  if (g === 0 || eng.inside(node, g)) return Number.POSITIVE_INFINITY;
-  const x = (left[node] as number) + NW / 2;
-  const from = (left[g] as number) + CORNER + (eng.hasPin(g, 0) ? PIN_INSET : 0);
-  const to = (right[g] as number) - CORNER - (eng.hasPin(g, 1) ? PIN_INSET : 0);
-  return Math.max(0, from - x, x - to);
+  for (const { u, v } of m.edges)
+    if (u !== v && node(u) && node(v) && at(bare.left, u) === at(bare.left, v)) join(2 * u, 2 * v);
+  if (!any) return undefined;
+  for (let v = 0; v < one.length; v++) one[v] = head(v);
+  return one;
 }
 
 /**
@@ -530,7 +397,8 @@ class Alignment {
   /** The soft rules given up for groups drawn alike. */
   private readonly dropped: Uint8Array;
   private readonly pullsAcross: Pulls;
-  private readonly pullsDown: Pulls;
+  /** What pulls down: nothing where only the places across are asked for (`acrossOnly`). */
+  private readonly pullsDown: Pulls | undefined;
   /** Boxes folded into rows. */
   private readonly folded = new Set<number>();
   /**
@@ -541,13 +409,10 @@ class Alignment {
   private rulesDown: { widths: Float64Array; rules: Cons } | undefined;
   /** The columns made one turn the rules across in a circle. */
   private readonly circle: boolean;
-  /** Whether variables across are one from the start: a pile as its column, or nodes in their line. */
+  /** Whether variables across are one from the start: a pile as its column, or what stands in one line. */
   private readonly tied: boolean;
-  /** The places as `solve` worked them out, where it was asked to note them. */
-  solved: Places | undefined;
-  /** Whether boxes are held where they were (`hold`), and whether all of them could be set there. */
-  private readonly holds: boolean;
-  private readonly held: boolean;
+  /** Whether what stands in one line down is one (`inLine`). */
+  private readonly lined: boolean;
 
   constructor(
     private readonly eng: Rules,
@@ -556,7 +421,11 @@ class Alignment {
     repairGroups: ReadonlySet<number> | undefined,
     private readonly columns: boolean,
     lines?: Int32Array,
-    held?: Places,
+    /**
+     * Only the places across are asked for: those down are not worked out. The places across are
+     * the same, as nothing but the ties of groups made alike reads those down (`tie`).
+     */
+    acrossOnly = false,
   ) {
     const { m } = eng;
     this.n = m.n;
@@ -568,51 +437,25 @@ class Alignment {
         this.folded.add(g);
     }
     // Each pile that stands as one column is one: its variables across are one from the start.
-    // So are the nodes kept in one line down (`keptInLine`): never one on a border.
+    // So are the nodes that stand in one line down (`inLine`): never one on a border.
     const pins = this.pinsInLine(repairGroups, lines);
     const one = columns ? eng.columnRep(pins) : pins;
     this.columns = one !== pins;
-    this.tied = this.columns || lines !== undefined;
+    this.lined = lines !== undefined;
+    this.tied = this.columns || this.lined;
     this.across = new Ties(one ? one.slice() : loose(2 * m.n));
     this.down = new Ties(loose(2 * m.n));
-    this.holds = held !== undefined;
-    this.held = !held || this.hold(held, lines);
     const { cons, circle } = eng.rulesX(0, list, repairGroups, one);
     this.circle = circle === true;
     this.rules = cons;
     this.dropped = new Uint8Array(cons.tail.length);
     this.pullsAcross = this.pulls(false);
-    this.pullsDown = this.pulls(true);
-  }
-
-  /**
-   * Sets everything where `held` has it, across and down, but for the nodes made one variable in
-   * `lines`, across: they alone are left to move (`keptInLine`). Whether that could be done.
-   */
-  private hold({ left, right, top, bottom }: Places, lines: Int32Array | undefined): boolean {
-    const { m } = this.eng;
-    const inLine = new Uint8Array(this.n);
-    if (lines) {
-      for (let k = 0; k < this.n; k++) {
-        if (lines[2 * k] === 2 * k) continue;
-        inLine[k] = 1;
-        inLine[(lines[2 * k] as number) >> 1] = 1;
-      }
-    }
-    let done = true;
-    for (const b of this.list) {
-      done &&= this.down.tie(2 * b, 0, (top[b] as number) - (top[0] as number));
-      if (!inLine[b]) done &&= this.across.tie(2 * b, 0, (left[b] as number) - (left[0] as number));
-      if (!m.isGroup[b]) continue;
-      done &&= this.down.tie(2 * b + 1, 0, (bottom[b] as number) - (top[0] as number));
-      done &&= this.across.tie(2 * b + 1, 0, (right[b] as number) - (left[0] as number));
-    }
-    return done;
+    this.pullsDown = acrossOnly ? undefined : this.pulls(true);
   }
 
   /**
    * For the groups to repair: the nodes on the left side of each as one variable across, and those on
-   * the right; with the nodes kept in one line down (`lines`).
+   * the right; with the nodes that stand in one line down (`lines`).
    */
   private pinsInLine(
     groups: ReadonlySet<number> | undefined,
@@ -630,24 +473,12 @@ class Alignment {
     return one;
   }
 
-  /**
-   * The places, or nothing where the columns and lines made one, or what is held, cannot hold
-   * together with the rest. With `note`, the places are also kept as they were worked out (`solved`).
-   */
-  solve(note = false): Places | undefined {
-    if (!this.held || (this.tied && this.circle)) return undefined;
-    if (!this.settle(this.across, this.down) && (this.tied || this.holds)) return undefined;
+  /** The places, or nothing where the columns and lines made one cannot hold together with the rest. */
+  solve(): Places | undefined {
+    if (this.tied && this.circle) return undefined;
+    if (!this.settle(this.across, this.down) && this.tied) return undefined;
     if (this.holdIn()) this.settle(this.across, this.down);
     for (const pair of this.kinship.pairs) this.makeAlike(pair);
-    if (note) {
-      const { left, right, top, bottom } = this.places;
-      this.solved = {
-        left: left.slice(),
-        right: right.slice(),
-        top: top.slice(),
-        bottom: bottom.slice(),
-      };
-    }
     this.drawBorders();
     return this.places;
   }
@@ -735,7 +566,7 @@ class Alignment {
       }
     };
     look(this.pullsAcross, places.left, places.right, 2 * PAD);
-    look(this.pullsDown, places.top, places.bottom, 2 * PAD + GROUP_HEADER);
+    if (this.pullsDown) look(this.pullsDown, places.top, places.bottom, 2 * PAD + GROUP_HEADER);
     return any;
   }
 
@@ -806,8 +637,9 @@ class Alignment {
     for (let e = 0; e < m; e++) tail[e] = id(tail[e] as number);
     for (let e = 0; e < m; e++) head[e] = id(head[e] as number);
     // The rules must not turn in a circle once boxes are made rigid; groups written `like` are
-    // rigid, so rules may turn in a circle no longer than 0 there, and so they may round a node
-    // between boxes that are held where they were.
+    // rigid, so rules may turn in a circle no longer than 0 there. So they may where what stands in
+    // one line is one: such a line leads from one box made rigid into the next and on, and the rules
+    // between them come back to where they began.
     const x = networkSimplex(
       count,
       tail.subarray(0, m),
@@ -815,7 +647,7 @@ class Alignment {
       len.subarray(0, m),
       pull.subarray(0, m),
       4 * count + 200,
-      !yielded && !this.holds,
+      !yielded && !this.lined,
     );
     if (!x) return undefined;
     const out = new Float64Array(bound);
@@ -839,6 +671,11 @@ class Alignment {
     for (const b of list) {
       left[b] = x[2 * b] as number;
       right[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
+    }
+    if (!this.pullsDown) {
+      places.left.set(left);
+      places.right.set(right);
+      return true;
     }
     const widths = new Float64Array(list.length);
     for (let i = 0; i < list.length; i++) {
