@@ -1282,7 +1282,7 @@ step "Flow" {
 }
 `;
     expect(broken(dsl)).toEqual(NONE);
-  }, 25_000);
+  }, 80_000);
 
   /**
    * `az2` is written like `az1`, and Region B like Region A: `az1` is in two classes. It lacks the

@@ -11,7 +11,7 @@ import {
   type RailsHandedOver,
 } from '../routerHook';
 import type { Kept } from './arrangement';
-import { goerSteps } from './drawn';
+import { descentSteps } from './drawn';
 import { Engine, type EngineOptions } from './engine';
 import type { Count, Done, Job, Plain, Way } from './jobs';
 import { asksOf, byRules, type Picture, pictureOf, rulesOf, type Shape, shapeOf } from './judge';
@@ -108,9 +108,9 @@ export class Doer {
   /** The pictures finished last, by their arrangement (`Engine.signature`), the oldest first. */
   private readonly finished = new Map<string, Finished>();
   private readonly finishedMost: number;
-  /** The moves of the picture shaken last, and what working them out took. */
-  private shaken: { base: string; moves: ReturnType<Engine['moves']>; evals: number } | undefined;
-  private count: Count = { tried: 0, taken: 0, evals: 0 };
+  /** The moves of the picture shaken last. */
+  private shaken: { base: string; moves: ReturnType<Engine['moves']> } | undefined;
+  private count: Count = { tried: 0, taken: 0 };
 
   /**
    * `bare`: the diagram without names (`unnamed`); `prm`: the search's; `fold`: the engine's, as the
@@ -139,31 +139,21 @@ export class Doer {
 
   /** Does a job: what comes of it depends on the job alone. */
   do(job: Job): Done {
-    const count: Count = { tried: 0, taken: 0, evals: 0 };
+    const count: Count = { tried: 0, taken: 0 };
     this.count = count;
-    const { eng } = this;
-    const evals = eng.evals;
     switch (job.kind) {
       case 'start':
         return { picture: this.start(job.at, job.strict), count };
-      case 'on': {
-        const way = this.on(job.way);
-        count.evals = eng.evals - evals;
-        return { way, count };
-      }
+      case 'on':
+        return { way: this.on(job.way), count };
       case 'draw':
         return { lines: this.draw(job.picture.layout), count };
-      case 'moves': {
-        const done = this.moves(job.picture, job.tried, job.seen);
-        count.evals = eng.evals - evals;
-        return { ...done, count };
-      }
+      case 'moves':
+        return { ...this.moves(job.picture, job.tried, job.seen), count };
       case 'lot':
         return { ...this.lot(job.picture, job.at, job.seen, job.scope), count };
-      case 'goer': {
-        const gone = searchHere(this, goerSteps(job.from, this.prm));
-        return gone ? { gone, count } : { count };
-      }
+      case 'goer':
+        return { went: searchHere(this, descentSteps(job.from)), count };
     }
   }
 
@@ -215,8 +205,6 @@ export class Doer {
    * What is told of the arrangement the engine holds, without snapshotting the arrangement yet. Two
    * arrangements with one signature are finished as the same picture (`Engine.signature`): one is
    * finished and foretold once, while the `finishedMost` finished after it do not crowd it out.
-   * Finishing counts no work (`Engine.evals` counts the costs of the search alone), so neither does
-   * what it spares.
    */
   private finishTold(): Finished {
     const { eng, finished, prm } = this;
@@ -388,14 +376,10 @@ export class Doer {
     const { eng, prm, count } = this;
     const base = `${scope} ${from.print}`;
     eng.take(from.kept);
-    if (this.shaken?.base !== base) {
-      const evals = eng.evals;
-      const moves = eng.moves(prm.settleTries, prm.settlePlaces);
-      this.shaken = { base, moves, evals: eng.evals - evals };
-    }
-    const { moves, evals: moved } = this.shaken;
-    if (moves.length === 0) return { none: true, moved };
-    const evals = eng.evals;
+    if (this.shaken?.base !== base)
+      this.shaken = { base, moves: eng.moves(prm.settleTries, prm.settlePlaces) };
+    const { moves } = this.shaken;
+    if (moves.length === 0) return { none: true };
     const shaken: number[] = [];
     /** The boxes whose stages were set: a second move would undo the first. */
     const set = new Set<number>();
@@ -416,9 +400,8 @@ export class Doer {
     for (const b of others) around.add(b);
     way.ended = false;
     while (!way.ended) this.goOn(way, around);
-    count.evals = eng.evals - evals;
     const picture = this.handOver(way.picture, from.origin, way.asks);
     const drawn = !seen.includes(picture.print) && byRules(picture.stats, from.stats) <= 0;
-    return { picture, lines: drawn ? this.draw(picture.layout) : undefined, moved };
+    return { picture, lines: drawn ? this.draw(picture.layout) : undefined };
   }
 }

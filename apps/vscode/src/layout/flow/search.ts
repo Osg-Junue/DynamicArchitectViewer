@@ -212,7 +212,6 @@ export class Search extends Costs {
       p.settleGain === w.settleGain &&
       p.settleDraw === w.settleDraw &&
       p.drawnOn === w.drawnOn &&
-      p.effort === w.effort &&
       p.shake === w.shake &&
       p.starts === w.starts &&
       p.strict === w.strict &&

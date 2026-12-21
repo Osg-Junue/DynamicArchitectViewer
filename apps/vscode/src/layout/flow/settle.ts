@@ -12,21 +12,9 @@
  * wherever they are done.
  */
 import { settleDrawn } from './drawn';
-import {
-  distinct,
-  drawOf,
-  type Job,
-  type Plain,
-  type Settled,
-  type Steps,
-  type Way,
-  Work,
-} from './jobs';
+import { distinct, drawOf, type Job, type Plain, type Settled, type Steps, type Way } from './jobs';
 import { byRules, type Counted } from './judge';
 import type { FlowParams } from './params';
-
-/** No picture goes on after this many times `FlowParams.effort`. */
-const AT_MOST = 10;
 
 /** Which of two keeps the rules better, or as well and is foretold to ask less. */
 const better = (a: Plain, b: Plain): number => byRules(a.stats, b.stats) || a.asks - b.asks;
@@ -44,7 +32,8 @@ export interface Found {
 }
 
 /**
- * The search of a diagram from its first picture on; `size`: the lines `linesOf` counts its work by.
+ * The search of a diagram from its first picture on. It ends where nothing more comes of it: no clock
+ * stops it, so a large diagram is searched as far as a small one, and takes as much longer.
  *
  * 1. The diagram is arranged from each of the starts in `FlowParams.starts`.
  * 2. From each of these pictures and the first, one part after another is moved while the picture
@@ -52,16 +41,16 @@ export interface Found {
  *    arrows in all of them, the same is done from the starts in `FlowParams.strict`.
  * 3. The lines of those that promise most are drawn, and one is taken by them (`settleDrawn`).
  */
-export function* steps(first: Plain, prm: FlowParams, size: number): Steps<Found> {
+export function* steps(first: Plain, prm: FlowParams): Steps<Found> {
   const pictures = distinct([first, ...(yield* starts(prm.starts.length, false, [first]))]);
-  const told = yield* settle(pictures, first, prm, size);
+  const told = yield* settle(pictures, first, prm);
   let settled = told.pictures;
   if (settled[0]?.stats.astray && prm.strict.length > 0) {
     const strict = distinct(yield* starts(prm.strict.length, true, []));
-    const more = yield* settle(strict, first, prm, size);
+    const more = yield* settle(strict, first, prm);
     settled = distinct([...settled, ...more.pictures]).sort((a, b) => byRules(a.stats, b.stats));
   }
-  const drawn = yield* settleDrawn(first, settled, prm, size);
+  const drawn = yield* settleDrawn(first, settled, prm);
   const { picture, judged, shaken } = drawn;
   return {
     picture,
@@ -103,42 +92,37 @@ function* starts(n: number, strict: boolean, before: readonly Plain[]): Steps<Pl
 }
 
 /**
- * Moves one part after another in each of the pictures. They go on side by side, round by round: all
- * of them until `prm.effort` is used up, and after that the best foretold alone; but all of them
- * while even the best breaks a rule. Returns them all where they ended, the best foretold first.
- * `first` is only named: it is likely drawn afterwards.
+ * Moves one part after another in each of the pictures. They go on side by side, round by round, each
+ * until a round takes no move of it; after `prm.settle` rounds, or where no picture took a move, they
+ * have settled. Returns them all where they ended, the best foretold first. `first` is only named: it
+ * is likely drawn afterwards.
  */
 function* settle(
   pictures: readonly Plain[],
   first: Plain,
   prm: FlowParams,
-  size: number,
 ): Steps<{ pictures: Plain[]; settled: Settled }> {
   let ways = pictures.map(wayOf);
-  const work = new Work(size);
   const byPicture = (a: Way, b: Way): number => better(a.picture, b.picture);
   let rounds = 0;
-  for (let taken = -1; rounds < prm.settle && work.taken > taken; rounds++) {
-    ({ taken } = work);
+  let tried = 0;
+  let taken = 0;
+  for (let before = -1; rounds < prm.settle && taken > before; rounds++) {
+    before = taken;
     ways.sort(byPicture);
     // Two that have come to the same picture go on as one.
     const apart = new Set(distinct(ways.map(({ picture }) => picture)));
     ways = ways.filter(({ picture }) => apart.has(picture));
-    const [best] = ways as [Way, ...Way[]];
-    const { unstacked, astray } = best.picture.stats;
     for (const [i, way] of ways.entries()) {
-      const on = way === best || unstacked + astray > 0;
-      const most = on ? AT_MOST * prm.effort : prm.effort;
-      if (way.ended || work.done() >= most) continue;
-      // The others go on meanwhile while all go on (within `prm.effort`, or while the best breaks a
-      // rule), and their pictures are likely drawn next.
+      if (way.ended) continue;
+      // The others go on meanwhile, and their pictures are likely drawn next.
       const going = [...ways.slice(i + 1), ...ways.slice(0, i)].filter((w) => !w.ended);
       const drawn = [first, ...ways.filter((w) => w !== way).map((w) => w.picture)];
-      const all = work.done() < prm.effort || unstacked + astray > 0;
-      const likely = [...(all ? going.map(onOf) : []), ...distinct(drawn).map(drawOf)];
+      const likely = [...going.map(onOf), ...distinct(drawn).map(drawOf)];
       const done = yield { need: onOf(way), likely };
       const next = done.way as Way;
-      work.add(done.count);
+      tried += done.count.tried;
+      taken += done.count.taken;
       // A way that took no move keeps its picture as it was handed over.
       if (done.count.taken > 0) way.picture = next.picture;
       way.tried = next.tried;
@@ -147,6 +131,5 @@ function* settle(
     }
   }
   ways.sort(byPicture);
-  const { tried, taken } = work;
   return { pictures: ways.map((way) => way.picture), settled: { rounds, tried, taken } };
 }

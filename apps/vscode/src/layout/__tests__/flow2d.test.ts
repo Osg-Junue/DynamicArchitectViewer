@@ -361,7 +361,7 @@ step "Train" {
       expect(below?.y).toBeGreaterThanOrEqual((above?.y ?? 0) + (above?.height ?? 0));
       return below;
     }, upper);
-  }, 45_000);
+  }, 300_000);
 
   // Three groups written alike, of which the second only follows the first in the flow while the
   // third is fed on its own: not every two of them are stages of a pipeline, so all three stand

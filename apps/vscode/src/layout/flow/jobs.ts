@@ -9,65 +9,19 @@
 import type { Layout } from '../metrics';
 import type { RailMeasure } from '../routerHook';
 import type { Kept } from './arrangement';
-import type { Descent, GoerFrom, Gone } from './drawn';
-import type { Engine } from './engine';
+import type { Descent, GoerFrom } from './drawn';
 import type { Picture, Shape } from './judge';
-
-/** What a drawing takes, in pictures finished and foretold. */
-const DRAWING = 40;
 
 /** How many shakes of a picture are named ahead (`lotsAhead`). */
 export const AHEAD = 12;
 
-/** What a job counted: the moves tried and taken, and the costs worked out (`Engine.evals`). */
+/**
+ * What a job counted: the moves tried, and those taken. They are only noted (`Settled`): the search
+ * ends where nothing more comes of it, however much it has done.
+ */
 export interface Count {
   tried: number;
   taken: number;
-  evals: number;
-}
-
-/**
- * What was done since it was made, counted so that it stands for about the same time whatever the
- * size of the diagram: a cost of the search takes as long as there are lines, and a picture finished
- * and foretold as their square.
- */
-export class Work {
-  tried = 0;
-  taken = 0;
-  drawn = 0;
-  evals = 0;
-
-  /** `lines`: as `linesOf` counts them. */
-  constructor(private readonly lines: number) {}
-
-  /** Work that has done this much already. */
-  static of(lines: number, { tried, taken, drawn, evals }: WorkCounts): Work {
-    return Object.assign(new Work(lines), { tried, taken, drawn, evals });
-  }
-
-  counts(): WorkCounts {
-    const { tried, taken, drawn, evals } = this;
-    return { tried, taken, drawn, evals };
-  }
-
-  add({ tried, taken, evals }: Count): void {
-    this.tried += tried;
-    this.taken += taken;
-    this.evals += evals;
-  }
-
-  done(): number {
-    const tries = this.tried + DRAWING * this.drawn;
-    return (tries * this.lines + this.evals) * this.lines;
-  }
-}
-
-/**
- * The lines `Work` counts by: those of the piece being laid out, as the engine of its first picture
- * holds it (another piece beside it changes nothing of it), and ten.
- */
-export function linesOf(eng: Engine): number {
-  return eng.m.edges.filter(({ u, v }) => eng.has(u) && eng.has(v)).length + 10;
 }
 
 /** A picture as a job is handed it and gives it back: plain data, the same on any thread. */
@@ -82,7 +36,7 @@ export interface Plain extends Shape {
   print: number;
   /**
    * The start it was arranged from (0 the first, then those of `FlowParams.starts` and of
-   * `FlowParams.strict`): the moves of one start are counted apart (`settleDrawn`).
+   * `FlowParams.strict`): with the rounds it went, it tells its way from any other (`Job`).
    */
   origin: number;
 }
@@ -108,14 +62,6 @@ export interface Way {
   rounds: number;
 }
 
-/** The counts of `Work`, as they are handed over. */
-export interface WorkCounts {
-  tried: number;
-  taken: number;
-  drawn: number;
-  evals: number;
-}
-
 /**
  * A job of the search. Two jobs with one `key` are the same and give the same. The kinds:
  * - `start`: the diagram arranged with the costs of a start (`FlowParams.starts`, or `strict`);
@@ -124,9 +70,9 @@ export interface WorkCounts {
  * - `moves`: the moves of a picture finished, those to draw (`Doer.moves`), but none `seen`;
  * - `lot`: a picture shaken with the `at`th lots (`Doer.lot`); drawn unless it was `seen`. `scope`
  *   names the shake (`shake`);
- * - `goer`: a goer of `settleDrawn` from where it began (`goerSteps`): its descent, then its shake, the
- *   jobs they ask for done one after another by the same doer. Done ahead only, on another thread
- *   (here, the search goes it), which answers its descent (`descent <goer>`) as soon as it has it.
+ * - `goer`: the descent of a goer of `settleDrawn` from where it began (`descentSteps`), the jobs it
+ *   asks for done one after another by the same doer. Done ahead only, on another thread (here, the
+ *   search goes it).
  */
 export type Job =
   | { key: string; kind: 'start'; at: number; strict: boolean }
@@ -149,29 +95,22 @@ export interface Done {
   next?: Plain[];
   tried?: number[];
   looked?: number[];
-  /** Of `lot`: what working out the moves of the picture shaken took, counted once for each picture. */
-  moved?: number;
   /** Of `lot`: the picture has no move. */
   none?: boolean;
-  /** Of a `goer`: what came of its descent, answered first; and what came of it all. */
+  /** Of a `goer`: what came of its descent. */
   went?: Descent;
-  gone?: Gone;
-  /** Of a job asked `away`: it was handed to another thread. */
-  away?: boolean;
   count: Count;
 }
 
 /**
  * What the search asks for: a job, and the jobs it will most likely ask for after it; and, with
  * `instead`, answers of jobs named before (by their keys, the first wanted first) that it takes in
- * place of this one's, where one is in already. With `away`, the job is only to be handed to another
- * thread, where one is free: it is answered at once, `away` where it was handed, and is not done here.
+ * place of this one's, where one is in already.
  */
 export interface Ask {
   need: Job;
   likely: Job[];
   instead?: string[];
-  away?: boolean;
 }
 
 /**

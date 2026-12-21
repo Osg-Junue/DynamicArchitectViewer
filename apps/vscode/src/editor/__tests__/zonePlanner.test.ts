@@ -407,7 +407,7 @@ describe('ZonePlanner', () => {
   });
 });
 
-describe('ZonePlanner, on a large diagram', { timeout: 15_000 }, () => {
+describe('ZonePlanner, on a large diagram', { timeout: 60_000 }, () => {
   const large = (extra = ''): DavDocument => parse(largeDiagram(extra)).document;
   const setupLarge = (searches = false) => {
     const workers: FakeWorker[] = [];

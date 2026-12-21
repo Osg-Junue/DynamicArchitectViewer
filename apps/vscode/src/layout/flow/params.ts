@@ -141,12 +141,9 @@ export interface FlowParams {
    */
   drawnOn: number;
   /**
-   * All the pictures go on until this much work is done on them, and after that the best alone. It is
-   * counted so that it stands for about the same time whatever the size of the diagram (`Work`), and
-   * as much is spent again where the drawing decides.
+   * 1: where no single move makes the picture taken better, several parts of it are set elsewhere at
+   * once, again and again, until nothing comes of it (`shake` in `drawn.ts`). 0: it is not shaken.
    */
-  effort: number;
-  /** How much work is done on the picture taken by setting several parts elsewhere at once (`shake`). */
   shake: number;
   wFlow: number;
   /** Weight of the length of a line back: a response, or a line that closes a loop. */
@@ -213,8 +210,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   settleGain: 0.05,
   settleDraw: 6,
   drawnOn: 2,
-  effort: 1_000_000,
-  shake: 3_000_000,
+  shake: 1,
   wFlow: 1,
   wBack: 1,
   wStatic: 0.7,

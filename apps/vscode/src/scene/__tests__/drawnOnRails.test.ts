@@ -552,8 +552,8 @@ describe('edge labels', () => {
   // the two lines into that node slid apart, and the two labels into SCIM 受付 over each other.
   // Each took a place over text before one that crosses a line and some frames. What is drawn is
   // measured, the glyphs of the texts and the stations, not the room kept round them. Each lays out
-  // a diagram of 54 to 65 nodes, about 2 to 3 s on CI and more on a slow runner: 15 s, as for the
-  // other tests of large layouts.
+  // a diagram of 54 to 65 nodes, which is searched to its end: 22 and 42 s where this was written,
+  // and more on a slow runner.
   it.each([
     ['gallery h4-streaming-aws.like', 'h4-streaming-aws.like.dav'],
     ['gallery l2-saas-gcp without step 21', 'l2-saas-gcp-without-step-21.dav'],
@@ -581,7 +581,7 @@ describe('edge labels', () => {
         expect(under, id).toEqual([]);
       }
     },
-    15_000,
+    150_000,
   );
 });
 

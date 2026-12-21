@@ -40,12 +40,7 @@ export function searchHere<T>(doer: Doer, search: Steps<T>): T {
   try {
     for (let turn = search.next(); ; ) {
       if (turn.done) return turn.value;
-      const { need, likely, away } = turn.value;
-      if (away) {
-        // no other thread here
-        turn = search.next({ count: { tried: 0, taken: 0, evals: 0 } });
-        continue;
-      }
+      const { need, likely } = turn.value;
       if (need.kind !== 'draw') {
         drawn();
         turn = search.next(doer.do(need));
@@ -60,7 +55,7 @@ export function searchHere<T>(doer: Doer, search: Steps<T>): T {
         drawings = { keys: batch.map(({ key }) => key), handed: doer.drawAll(layouts) };
       }
       const lines = drawings.handed.take(drawings.keys.indexOf(need.key));
-      turn = search.next({ lines, count: { tried: 0, taken: 0, evals: 0 } });
+      turn = search.next({ lines, count: { tried: 0, taken: 0 } });
     }
   } finally {
     drawn();

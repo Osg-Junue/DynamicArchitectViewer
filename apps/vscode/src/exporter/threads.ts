@@ -21,7 +21,7 @@ import {
 } from 'node:worker_threads';
 import '../scene/registerLayoutEvaluator';
 import { type Doer, doerOf, type Given } from '../layout/flow/doer';
-import { goerSteps } from '../layout/flow/drawn';
+import { descentSteps } from '../layout/flow/drawn';
 import type { Done, Job, Steps } from '../layout/flow/jobs';
 import { registerSearch, searchHere } from '../layout/flow/searchHere';
 import type { Found } from '../layout/flow/settle';
@@ -253,7 +253,7 @@ export class Threads {
    * (`PATIENCE_MS`, and three times the longest job done here), is done here; a thread that was late
    * is handed nothing more in this search, nor waited for, nor taken into a search after it until it
    * answers again. A `goer` job is only done ahead: the
-   * search goes the goer itself where its answers are not in (`Ask.instead`).
+   * search goes the goer itself where its answer is not in (`Ask.instead`).
    *
    * Only threads that are up take part: one that has just started takes longer to come up, and runs
    * slower until it is warm, than a search of a small diagram takes. So, as for drawings, a diagram
@@ -307,12 +307,7 @@ export class Threads {
     try {
       for (let turn = steps.next(); ; ) {
         if (turn.done) return turn.value;
-        const { need, likely, instead, away } = turn.value;
-        if (away) {
-          // Not handed here: the search goes on as where no thread could take it.
-          turn = steps.next({ count: { tried: 0, taken: 0, evals: 0 } });
-          continue;
-        }
+        const { need, likely, instead } = turn.value;
         read();
         // One named before and not taken is named again with these: the threads take the last named.
         const named = new Set([need.key]);
@@ -331,7 +326,7 @@ export class Threads {
         }
         // An answer the search takes in place of the need's, where it is in: the search tells whether
         // it serves (`raced` in `drawn.ts`).
-        const ready = instead?.find((key) => answers.get(key)?.went ?? answers.get(key)?.gone);
+        const ready = instead?.find((key) => answers.get(key)?.went);
         if (ready !== undefined) {
           const done = answers.get(ready) as Done;
           answers.delete(ready);
@@ -520,21 +515,16 @@ export function serveThreads(
       take(got.message as Pictures | Searching | Named);
   };
   /**
-   * Does a job of the search: `undefined` where it failed. A goer is gone a job at a time: its descent is
-   * answered as soon as it is done, and it ends (`undefined`) where another search began meanwhile.
+   * Does a job of the search: `undefined` where it failed. A goer's descent is gone a job at a time:
+   * it ends (`undefined`) where another search began meanwhile.
    */
   const serve = (job: Job, of: NonNullable<typeof searching>): Done | undefined => {
     try {
       of.doer ??= doerOf(of.given);
       if (job.kind !== 'goer') return of.doer.do(job);
-      const none = { tried: 0, taken: 0, evals: 0 };
-      const steps = goerSteps(job.from, of.doer.prm, (went) => {
-        const key = `descent ${job.from.goer}`;
-        answered({ search: of.search, key, done: { went, count: none } } satisfies JobDone);
-      });
+      const steps = descentSteps(job.from);
       for (let turn = steps.next(); ; ) {
-        // a goer that left its shake to the search has nothing more to give
-        if (turn.done) return turn.value && { gone: turn.value, count: none };
+        if (turn.done) return { went: turn.value, count: { tried: 0, taken: 0 } };
         readAll();
         if (searching !== of) return undefined;
         turn = steps.next(of.doer.do(turn.value.need));

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeLayout } from '../../layout';
+import { adoptLayout, computeLayout, type Layout, NODE_SIZE, pendingLayout } from '../../layout';
 import { computeFlowLayout } from '../../layout/flow2d';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import {
@@ -507,8 +507,10 @@ describe("exportSvg with camera: 'whole'", () => {
   });
 
   it('fits every node of a >6400px wide diagram without clamping zoom or showing a minimap', () => {
-    // A line that branches is not folded into rows, and stays wider than the screen. (A single
-    // line of 80 nodes is folded, and drawn at the width it is folded to.)
+    // The camera is what is tested here, so the places are set by hand: 80 nodes in one row in their
+    // zone, 11,800 wide, and the branch under the first. Where the layout puts such a line is no
+    // matter of this test: it drew it as a staircase wider than 6400 once, and folds it to half of
+    // that now.
     const veryWide = [
       'group z "Zone" {',
       ...Array.from({ length: 80 }, (_, i) => `  node n${i} "Node ${i}"`),
@@ -522,28 +524,40 @@ describe("exportSvg with camera: 'whole'", () => {
     ].join('\n');
 
     const { document } = parse(veryWide);
-    const layout = computeLayout(document);
-    const { steps } = schedule(document, layout);
-    const first = steps[0];
-    if (!first) throw new Error('no step');
-    expect(wholeDiagramFrame(layout, first.view).rect.width).toBeGreaterThan(6400);
+    const pending = pendingLayout(document);
+    if (!pending) throw new Error('the layout of the diagram is known already');
+    const pitch = 148;
+    const row: Layout = { nodes: {}, groups: {} };
+    for (let i = 0; i < 80; i++) row.nodes[`n${i}`] = { x: 56 + i * pitch, y: 74, ...NODE_SIZE };
+    row.nodes.b = { x: 56, y: 236, ...NODE_SIZE };
+    row.groups.z = { x: 40, y: 40, width: 79 * pitch + NODE_SIZE.width + 32, height: 330 };
+    adoptLayout(pending.key, row);
+    try {
+      const layout = computeLayout(document);
+      const { steps } = schedule(document, layout);
+      const first = steps[0];
+      if (!first) throw new Error('no step');
+      expect(wholeDiagramFrame(layout, first.view).rect.width).toBeGreaterThan(6400);
 
-    for (const svg of [
-      exportSvg(veryWide, { camera: 'whole' }),
-      exportSvg(veryWide, { step: 0, animate: false }),
-    ]) {
-      expect(svg).not.toContain('class="dav-minimap-view"');
-      const [vx = 0, vy = 0, vw = 0, vh = 0] = (canvasOf(svg)?.viewBox ?? '')
-        .split(' ')
-        .map(Number);
-      for (const r of [...Object.values(layout.nodes), ...Object.values(layout.groups)]) {
-        expect(r.x).toBeGreaterThanOrEqual(vx);
-        expect(r.y).toBeGreaterThanOrEqual(vy);
-        expect(r.x + r.width).toBeLessThanOrEqual(vx + vw);
-        expect(r.y + r.height).toBeLessThanOrEqual(vy + vh);
+      for (const svg of [
+        exportSvg(veryWide, { camera: 'whole' }),
+        exportSvg(veryWide, { step: 0, animate: false }),
+      ]) {
+        expect(svg).not.toContain('class="dav-minimap-view"');
+        const [vx = 0, vy = 0, vw = 0, vh = 0] = (canvasOf(svg)?.viewBox ?? '')
+          .split(' ')
+          .map(Number);
+        for (const r of [...Object.values(layout.nodes), ...Object.values(layout.groups)]) {
+          expect(r.x).toBeGreaterThanOrEqual(vx);
+          expect(r.y).toBeGreaterThanOrEqual(vy);
+          expect(r.x + r.width).toBeLessThanOrEqual(vx + vw);
+          expect(r.y + r.height).toBeLessThanOrEqual(vy + vh);
+        }
       }
+    } finally {
+      adoptLayout('', undefined);
     }
-  }, 100_000);
+  });
 
   it('sizes the canvas to the diagram instead of a fixed 960 × 540', () => {
     const flat = exportSvg(STEPPED, { camera: 'whole' });

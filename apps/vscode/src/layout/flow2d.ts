@@ -11,7 +11,7 @@
 import type { DavDocument } from '../model/types';
 import { Doer } from './flow/doer';
 import { Engine, type EngineOptions } from './flow/engine';
-import { linesOf, type Steps } from './flow/jobs';
+import type { Steps } from './flow/jobs';
 import { byRules, type FlowLayoutStats, type Picture, pictureOf, rulesOf } from './flow/judge';
 import { buildModel, type Names } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
@@ -143,9 +143,8 @@ function begin(doc: DavDocument, params: Partial<FlowParams>, options?: EngineOp
   const noted: FlowLayoutStats = { evals, lines, copies: copies.length, alike: alike.length };
   const begun: Begun = { first, prm, options, noted };
   if (!pieceLined[0] || !getRailEvaluator()) return begun;
-  const size = linesOf(first.eng);
   const doer = new Doer(bare, prm, first.eng.prm.fold, options, model);
-  return { ...begun, search: { doer, steps: steps(doer.handOver(first), prm, size) } };
+  return { ...begun, search: { doer, steps: steps(doer.handOver(first), prm) } };
 }
 
 /** The arrangement taken: the first picture, or the one the search `found`. */

@@ -327,7 +327,7 @@ describe('DocumentSession', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 80_000);
   it('stops the search of a large diagram for another document, and starts that one at once', () => {
     vi.useFakeTimers();
     try {

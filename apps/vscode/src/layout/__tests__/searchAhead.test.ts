@@ -95,7 +95,6 @@ describe('the search with helpers that do its likely jobs ahead (searchAhead)', 
         expect(found(ahead), `${count} helpers`).toBe(here);
         // the helpers did some of the jobs, and the second goer's descent
         if (count > 0) expect(answered.length).toBeGreaterThan(0);
-        if (count > 0) expect(answered.map(({ key }) => key)).toContain('descent 1');
         if (count > 0) expect(answered.map(({ key }) => key)).toContain('goer 1');
       }
     },
@@ -109,17 +108,6 @@ describe('the search with helpers that do its likely jobs ahead (searchAhead)', 
     const ahead = await arrangeFlowAsync(doc, {}, undefined, searchAhead(helpers));
     expect(found(ahead)).toBe(here);
   }, 60_000);
-
-  it('hands the one helper the first goer where it only shakes, and finds the same picture', async () => {
-    // 70 nodes: the first drawings use up the moves of the first goer
-    const text = readFileSync(resolve(__dirname, 'fixtures/like-piles-traded.dav'), 'utf8');
-    const doc = parse(text).document;
-    const here = found(arrangeFlow(doc));
-    answered.length = 0;
-    const ahead = await arrangeFlowAsync(doc, {}, undefined, searchAhead([helper()]));
-    expect(found(ahead)).toBe(here);
-    expect(answered.map(({ key }) => key)).toContain('goer 0');
-  }, 120_000);
 
   it('finds it as well where a helper fails jobs, and answers that each failed', async () => {
     const doc = fixture('04-event-bus');
@@ -135,8 +123,11 @@ describe('the search with helpers that do its likely jobs ahead (searchAhead)', 
     expect(found(ahead)).toBe(here);
     const failed = answered.filter(({ done }) => done === undefined).length;
     expect(failed).toBeGreaterThan(0);
-    // A doer that failed a job may be left halfway: the next job has a new one.
-    expect(made() - before).toBeGreaterThan(failed);
+    // A doer that failed a job may be left halfway: the next job has a new one. The helper makes one
+    // for its first job, and one after each job that failed and was followed by another (the last job
+    // it is handed may be a shake that fails, and none follows it).
+    const followed = answered.slice(0, -1).filter(({ done }) => done === undefined).length;
+    expect(made() - before).toBeGreaterThan(followed);
   }, 60_000);
 });
 

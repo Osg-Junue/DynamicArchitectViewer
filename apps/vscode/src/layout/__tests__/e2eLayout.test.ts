@@ -2680,7 +2680,7 @@ describe('Tier 2 — Boundary & Corner-Case Tests', () => {
       expect(layoutAspect(l15)).toBeLessThanOrEqual(6.5);
       assertSkeletonContinuity(sharedStages14, l14, l15);
       assertStageOrderPreserved(stages15, l15);
-    });
+    }, 60_000);
 
     it('B2.3 keeps primary stage order intact when adding 15th zone as an auxiliary hub', () => {
       const base14 = makeMultiZoneStageDsl(14, 2);

@@ -6,8 +6,9 @@ always a change to `apps/vscode/src/layout/` or to the router in `scene/`.
 
 ## Exact first
 
-The search is budgeted in units of work (pictures tried, lines drawn, costs worked out), not in time.
-A step that does the same work faster leaves every picture as it was, to the byte. That is the kind of
+The search goes on until it ends by itself (where no move is seen to make the picture better, and
+nothing came of shaking it 40 times running), not for a time or an amount of work. A step that does the
+same work faster leaves every picture as it was, to the byte. That is the kind of
 speed-up this project takes without judging pictures, and it is wanted even when it is small: several
 small exact gains made the layout take three quarters of the time (#175).
 
@@ -15,7 +16,10 @@ A change that searches less (fewer tries, a smaller shake, an earlier stop) chan
 layout change, and is judged by its pictures as [Evaluating a layout change](layout-evaluation.md)
 says. Two such cuts were measured and turned down: stopping after 10 idle tries instead of 40 (a third
 of the time on small diagrams, crossings +0.2%), and half the shake (crossings +2.4%). Both lost the
-flow or the order of a few diagrams, which weighed more than the time.
+flow or the order of a few diagrams, which weighed more than the time. The amount of work the search
+was once stopped at, the same for every size of diagram, was such a cut too: from about 20 nodes it
+ended the search before it ended by itself, and the picture taken was where the search happened to
+stand.
 
 ## The tools
 
