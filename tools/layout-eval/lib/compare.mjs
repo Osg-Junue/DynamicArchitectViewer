@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { svgOf } from './draw.mjs';
 import { parseSvg } from './meter.mjs';
 
-export const DEFECTS = ['stations', 'through', 'overName', 'outside', 'zones'];
+export const DEFECTS = ['stations', 'through', 'overName', 'outside', 'zones', 'misread'];
 
 /** The diagrams every version drew without an error, of the given sets. */
 export function common(draws, sets) {
@@ -49,6 +49,7 @@ export function totals(draws, names) {
       crossings: sum('crossings'),
       noCrossing: names.filter((n) => r[n].crossings === 0).length,
       overlapping: sum('overlapping'),
+      beside: sum('beside'),
       bends: sum('bends'),
       upPct: work ? +((100 * sum('up')) / work).toFixed(1) : 0,
       leftPct: work ? +((100 * sum('left')) / work).toFixed(1) : 0,
@@ -129,6 +130,7 @@ export function table(rows) {
     ['crossings', 'crossings'],
     ['noCrossing', 'no crossing'],
     ['overlapping', 'on one track'],
+    ['beside', 'in beside out'],
     ['bends', 'bends'],
     ['upPct', 'work up %'],
     ['leftPct', 'work left %'],

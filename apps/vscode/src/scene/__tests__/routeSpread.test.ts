@@ -68,6 +68,150 @@ describe('rails that share a line', () => {
   });
 });
 
+describe('a rail into a node and a rail out of the same side of it', () => {
+  // `a` leads down into `n`, and `n` leads up out of its top again and over to `b`: a track apart,
+  // the rail to `b` starts beside the arrowhead of the rail from `a` and runs on alongside it, and
+  // the two read as one line from `a` to `b` that passes `n`.
+  const nodes = [node(3, 0), node(3, 6), node(8, 2)];
+  const paths = new Map([
+    ['an', run([3, 0], [3, 6])],
+    ['nb', run([3, 6], [3, 2], [8, 2])],
+  ]);
+  const endsAt = (rails: ReturnType<typeof spreadPaths>) => {
+    const into = rails.get('an')?.points.at(-1)?.x as number;
+    const out = rails.get('nb')?.points[0]?.x as number;
+    return Math.abs(into - out);
+  };
+
+  it('stand two tracks apart, so that the arrowhead of the first stands clear of the second', () => {
+    const rails = spreadPaths(paths, grid, [edge('an', 0, 1), edge('nb', 1, 2)], nodes);
+    expect(endsAt(rails)).toBeCloseTo(20, 5);
+  });
+
+  it("stand an arrowhead's width apart where they are drawn unlike, or where the second has an arrowhead there too", () => {
+    // they do not read as one line, but a track apart the arrowhead lies against the other line
+    const dashed = spreadPaths(
+      paths,
+      grid,
+      [edge('an', 0, 1), edge('nb', 1, 2, { style: 'dashed' })],
+      nodes,
+    );
+    expect(endsAt(dashed)).toBeCloseTo(14, 5);
+    const both = spreadPaths(
+      paths,
+      grid,
+      [edge('an', 0, 1, { style: 'solid' }), edge('nb', 1, 2, { style: 'solid', bothWays: true })],
+      nodes,
+    );
+    expect(endsAt(both)).toBeCloseTo(14, 5);
+  });
+});
+
+describe('arrowheads on one side of a node', () => {
+  // An arrowhead is 14 wide: a track (10) apart, two of them lie over each other, and one lies against
+  // the line beside it.
+  const nodes = [node(3, 0), node(3, 6), node(8, 2), node(8, 3), node(8, 4), node(0, 1)];
+  const into = (rails: ReturnType<typeof spreadPaths>, ids: string[]) =>
+    ids.map((id) => rails.get(id)?.points.at(-1)?.x as number).sort((a, b) => a - b);
+
+  it("stand an arrowhead's width apart, drawn alike or not", () => {
+    // (two one-way rails drawn alike into one node share a trunk, and one arrowhead)
+    for (const opts of [{ style: 'dashed' }, { style: 'solid', bothWays: true }] as const) {
+      const rails = spreadPaths(
+        new Map([
+          ['an', run([3, 0], [3, 6])],
+          ['bn', run([8, 2], [3, 2], [3, 6])],
+        ]),
+        grid,
+        [edge('an', 0, 1, { style: 'solid' }), edge('bn', 2, 1, opts)],
+        nodes,
+      );
+      const [a, b] = into(rails, ['an', 'bn']) as [number, number];
+      expect(b - a).toBeCloseTo(14, 5);
+    }
+  });
+
+  it('stand side by side on the side of the station where there are three', () => {
+    const rails = spreadPaths(
+      new Map([
+        ['an', run([3, 0], [3, 6])],
+        ['bn', run([8, 2], [3, 2], [3, 6])],
+        ['cn', run([0, 1], [3, 1], [3, 6])],
+      ]),
+      grid,
+      [
+        edge('an', 0, 1, { style: 'solid' }),
+        edge('bn', 2, 1, { style: 'dashed' }),
+        edge('cn', 5, 1, { style: 'solid', bothWays: true }),
+      ],
+      nodes,
+    );
+    const xs = into(rails, ['an', 'bn', 'cn']) as [number, number, number];
+    expect(xs[1] - xs[0]).toBeCloseTo(14, 5);
+    expect(xs[2] - xs[1]).toBeCloseTo(14, 5);
+    // each arrowhead within the station, which is 44 across
+    expect(xs[0] - 7).toBeGreaterThanOrEqual(300 - 22);
+    expect(xs[2] + 7).toBeLessThanOrEqual(300 + 22);
+  });
+
+  it('share the side evenly where it holds no more of them side by side', () => {
+    const rails = spreadPaths(
+      new Map([
+        ['an', run([3, 0], [3, 6])],
+        ['bn', run([8, 2], [3, 2], [3, 6])],
+        ['cn', run([0, 1], [3, 1], [3, 6])],
+        ['dn', run([8, 3], [3, 3], [3, 6])],
+      ]),
+      grid,
+      [
+        edge('an', 0, 1, { style: 'solid' }),
+        edge('bn', 2, 1, { style: 'dashed' }),
+        edge('cn', 5, 1, { style: 'solid', bothWays: true }),
+        edge('dn', 3, 1, { style: 'solid', bothWays: true }),
+      ],
+      nodes,
+    );
+    const xs = into(rails, ['an', 'bn', 'cn', 'dn']);
+    for (let i = 1; i < xs.length; i++) {
+      expect((xs[i] as number) - (xs[i - 1] as number)).toBeCloseTo(28 / 3, 5);
+    }
+  });
+
+  it('do not move two lines apart that only begin there', () => {
+    const rails = spreadPaths(
+      new Map([
+        ['na', run([3, 6], [3, 0])],
+        ['nb', run([3, 6], [3, 2], [8, 2])],
+      ]),
+      grid,
+      [edge('na', 1, 0, { style: 'solid' }), edge('nb', 1, 2, { style: 'dashed' })],
+      nodes,
+    );
+    const a = rails.get('na')?.points[0]?.x as number;
+    const b = rails.get('nb')?.points[0]?.x as number;
+    expect(Math.abs(a - b)).toBeCloseTo(10, 5);
+  });
+
+  it('keep a line that leaves beside two of them further off than they stand from each other', () => {
+    // two arrowheads and a line out of the same side: the line out keeps the most room (`passesBy`)
+    const rails = spreadPaths(
+      new Map([
+        ['an', run([3, 0], [3, 6])],
+        ['cn', run([0, 1], [3, 1], [3, 6])],
+        ['nb', run([3, 6], [3, 2], [8, 2])],
+      ]),
+      grid,
+      [edge('an', 0, 1), edge('cn', 5, 1), edge('nb', 1, 2)],
+      nodes,
+    );
+    const a = rails.get('an')?.points.at(-1)?.x as number;
+    const c = rails.get('cn')?.points.at(-1)?.x as number;
+    const out = rails.get('nb')?.points[0]?.x as number;
+    expect(Math.abs(a - c)).toBeGreaterThanOrEqual(11);
+    expect(Math.min(Math.abs(out - a), Math.abs(out - c))).toBeGreaterThanOrEqual(14);
+  });
+});
+
 describe('rails on two lines close together', () => {
   // As `grid`, with one more row 0.7 below the fourth: rows through two stations can stand
   // that near, and the rails on each are moved apart afterwards.
@@ -90,7 +234,33 @@ describe('rails on two lines close together', () => {
     const rails = spreadPaths(paths, near, edges, nodes);
     const levelAt = (id: string) => rails.get(id)?.points[1]?.y as number;
     expect(levelAt('b')).toBeLessThan(levelAt('a'));
-    expect(levelAt('a') - levelAt('b')).toBeGreaterThanOrEqual(7 - 0.01);
+    // and an arrowhead's width apart: both end at `t`
+    expect(levelAt('a') - levelAt('b')).toBeGreaterThanOrEqual(14 - 0.01);
+  });
+
+  it('does not put a rail before one it cannot stand before, nor through the station beside it', () => {
+    // `a` runs level on the upper row and turns down at its left end, inside the run of `b` on the
+    // row just below: to cross it nowhere else, `b` would stand above `a`. But a wall stands right
+    // above `b` and a station right below both. Put in that order all the same, the two had no room,
+    // and `a` was set 5 below where it stood: through the station.
+    const below: RouteNode = {
+      station: { x: 480, y: 302, width: 44, height: 44 },
+      area: { x: 480, y: 302, width: 44, height: 44 },
+      badge: { x: 480, y: 280, width: 44, height: 20 },
+    };
+    const nodes = [node(9, 3), node(2, 6), node(0, 4), node(9, 4), below];
+    const edges = [edge('a', 0, 1, { style: 'solid' }), edge('b', 2, 3, { style: 'dashed' })];
+    const paths = new Map([
+      ['a', run([9, 3], [2, 3], [2, 6])],
+      ['b', run([0, 4], [9, 4])],
+    ]);
+    const walls = [{ x: 20, y: 280, width: 100, height: 19.7 }];
+    const rails = spreadPaths(paths, near, edges, nodes, [], walls);
+    const a = rails.get('a')?.points[0]?.y as number;
+    const b = rails.get('b')?.points[0]?.y as number;
+    expect(a).toBeLessThanOrEqual(300 + 0.001);
+    expect(b).toBeLessThanOrEqual(300.7 + 0.001);
+    expect(b - a).toBeGreaterThanOrEqual(4.1 - 0.01);
   });
 
   it('keeps a collapsed trunk together as one atomic unit when separating nearby grid lines', () => {
@@ -114,6 +284,26 @@ describe('rails on two lines close together', () => {
     const yU = rails.get('u')?.points[0]?.y as number;
     expect(Math.abs(yD1 - yD2)).toBeLessThan(0.001);
     expect(Math.abs(yU - yD1)).toBeGreaterThanOrEqual(7 - 0.01);
+  });
+
+  it('moves them apart away from the name of a node beside them, not over it', () => {
+    // Two unrelated rails on the two rows, and the name of a node that begins 4 below the upper row.
+    // Set 10 apart around where they stood, the lower rail would run 1.35 inside the name.
+    const named: RouteNode = {
+      ...node(5, 6),
+      labelArea: { x: 440, y: 304, width: 120, height: 30 },
+    };
+    const nodes = [node(0, 3), node(9, 3), node(0, 4), node(9, 4), named];
+    const edges = [edge('a', 0, 1, { style: 'solid' }), edge('b', 2, 3, { style: 'dashed' })];
+    const paths = new Map([
+      ['a', run([0, 3], [9, 3])],
+      ['b', run([0, 4], [9, 4])],
+    ]);
+    const rails = spreadPaths(paths, near, edges, nodes);
+    const ys = ['a', 'b'].map((id) => rails.get(id)?.points[0]?.y as number);
+    // both stay 2 or more above the name, and 10 apart
+    expect(Math.max(...ys)).toBeLessThanOrEqual(302 + 0.001);
+    expect(Math.abs((ys[0] as number) - (ys[1] as number))).toBeGreaterThanOrEqual(10 - 0.01);
   });
 });
 
@@ -608,6 +798,80 @@ describe('rails on a track too narrow for the room kept round nodes', () => {
       expect(y, id).toBeGreaterThan(290);
       expect(y, id).toBeLessThan(310);
     }
+  });
+});
+
+describe('a rail on the border of a zone', () => {
+  // Drawn on a frame, a line cannot be told from it, least of all dotted on dashed.
+  const levelOf = (rails: ReturnType<typeof spreadPaths>, id: string, i = 0) =>
+    rails.get(id)?.points[i] as { x: number; y: number };
+
+  it('is moved a track off it, to the side it turns off to', () => {
+    // `a` stands on the bottom border of the zone (y = 300), and its rail to `b` leaves it level, along
+    // the border, before it turns down: moved 10 down, its end slides along the station of `a`.
+    const nodes = [node(1, 3), node(8, 5)];
+    const zone = { rect: { x: -50, y: 100, width: 300, height: 200 }, depth: 0 };
+    const paths = new Map([['ab', run([1, 3], [8, 3], [8, 5])]]);
+    const rails = spreadPaths(paths, grid, [edge('ab', 0, 1, { style: 'dashed' })], nodes, [zone]);
+    expect(levelOf(rails, 'ab', 0).y).toBeCloseTo(310, 5);
+    expect(levelOf(rails, 'ab', 1).y).toBeCloseTo(310, 5);
+    // with no zone it stays on the line through the station
+    const plain = spreadPaths(paths, grid, [edge('ab', 0, 1, { style: 'dashed' })], nodes);
+    expect(levelOf(plain, 'ab', 1).y).toBeCloseTo(300, 5);
+  });
+
+  it('is moved midway between that border and the next, where the two leave less than two tracks', () => {
+    // a row 4 below the bottom border of one zone (y = 300) and 12 above the top border of another
+    const rows = {
+      W,
+      xs: Array.from({ length: W }, (_, i) => i * 100),
+      ys: [0, 100, 200, 300, 304, 500, 600, 700, 800, 900],
+    } as unknown as Grid;
+    const at4 = (x: number): RouteNode => ({
+      station: { x: x * 100 - 22, y: 304 - 22, width: 44, height: 44 },
+      area: { x: x * 100 - 22, y: 304 - 22, width: 44, height: 44 },
+      badge: { x: x * 100 - 22, y: 304 - 50, width: 44, height: 20 },
+    });
+    const zones = [
+      { rect: { x: 200, y: 100, width: 500, height: 200 }, depth: 0 },
+      { rect: { x: 200, y: 316, width: 500, height: 200 }, depth: 0 },
+    ];
+    const rails = spreadPaths(
+      new Map([['ab', run([0, 4], [9, 4])]]),
+      rows,
+      [edge('ab', 0, 1)],
+      [at4(0), at4(9)],
+      zones,
+    );
+    expect(levelOf(rails, 'ab').y).toBeCloseTo(308, 5);
+  });
+
+  it('is not moved across a rail that ends on that border', () => {
+    // `pq` runs down the left border of the zone (x = 300); `nz` ends on that border from the left, at
+    // the zone itself. Out of the zone `pq` would cross it: so it moves into the zone.
+    const zone = { x: 300, y: 100, width: 400, height: 400 };
+    const nodes: RouteNode[] = [
+      node(3, 0),
+      node(3, 8),
+      node(0, 3),
+      {
+        station: zone,
+        area: zone,
+        badge: { x: 300, y: 80, width: 400, height: 20 },
+        groupBorder: zone,
+      },
+    ];
+    const rails = spreadPaths(
+      new Map([
+        ['pq', run([3, 0], [3, 8])],
+        ['nz', run([0, 3], [3, 3])],
+      ]),
+      grid,
+      [edge('pq', 0, 1, { style: 'solid' }), edge('nz', 2, 3, { style: 'solid' })],
+      nodes,
+      [{ rect: zone, depth: 0 }],
+    );
+    expect(levelOf(rails, 'pq').x).toBeCloseTo(310, 5);
   });
 });
 

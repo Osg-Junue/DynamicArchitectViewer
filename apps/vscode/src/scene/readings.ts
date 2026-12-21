@@ -61,6 +61,10 @@ function piecesOf(rail: DrawnRail): Piece[] {
   return out;
 }
 
+/** Two rails that leave or reach one node: where they meet end to end, they are a fork or a join. */
+const sharesNode = (a: DrawnRail, b: DrawnRail): boolean =>
+  a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to;
+
 /** The ends of a rail as it is followed along its piece the way `sign` says, if it may be. */
 function followed(piece: Piece, sign: number): { from: string; to: string } | undefined {
   if (sign === piece.sign) return { from: piece.rail.from, to: piece.rail.to };
@@ -72,9 +76,12 @@ function followed(piece: Piece, sign: number): { from: string; to: string } | un
  * another ends or before, are one line to the eye: followed the way its rails run, it leads from
  * where any of them comes onto it to wherever a later one leaves it. Each such way has to be a
  * connection that is written, in that style (rails of one node that only meet end to end are a
- * fork, and are not followed from one into the other). Returned: one sentence for each way that is not, and
- * for each two rails that lie on top of each other and cannot be followed the same way at all (two
- * styles, or two one-way rails heading against each other).
+ * fork, and are not followed from one into the other). And the eye sees no way along a line, only
+ * the arrowheads at its ends: on an unbroken stretch, a rail that comes onto it also leads on to
+ * where a rail that came along it the other way turns off to its arrowhead, which has to be written
+ * as well. Returned: one sentence for each way that is not, and for each two rails that lie on top
+ * of each other and cannot be followed the same way at all (two styles, or two one-way rails
+ * heading against each other).
  */
 export function unwrittenReadings(rails: readonly DrawnRail[]): string[] {
   return [...new Set(readingsOf(rails).map(({ says }) => says))].sort();
@@ -125,6 +132,31 @@ export function readingsOf(rails: readonly DrawnRail[]): Reading[] {
         lineOf.set(piece, i);
       }
     }
+    // which stretch of line each piece is part of to an eye that follows it without knowing which
+    // way its rails run: pieces that lie on top of one another, and pieces that meet end to end
+    // where two rails of one node turn off, or come on, together (two corners that meet head-on, as
+    // where two rails join their trunk from both sides: the line reads straight on through them)
+    const stretchOf = new Map<Piece, number>();
+    const openOf = new Map<string, { end: number; stretch: number; atEnd: Piece[] }>();
+    for (const [i, piece] of pieces.entries()) {
+      const open = openOf.get(piece.rail.style);
+      if (
+        open &&
+        (piece.lo < open.end - BESIDE ||
+          (piece.lo <= open.end + EPS && open.atEnd.some((q) => sharesNode(q.rail, piece.rail))))
+      ) {
+        stretchOf.set(piece, open.stretch);
+        if (piece.hi > open.end + EPS) {
+          open.end = piece.hi;
+          open.atEnd = [piece];
+        } else if (piece.hi >= open.end - EPS) {
+          open.atEnd.push(piece);
+        }
+      } else {
+        openOf.set(piece.rail.style, { end: piece.hi, stretch: i, atEnd: [piece] });
+        stretchOf.set(piece, i);
+      }
+    }
     for (let i = 0; i < pieces.length; i++) {
       const a = pieces[i] as Piece;
       for (let j = i + 1; j < pieces.length; j++) {
@@ -138,12 +170,7 @@ export function readingsOf(rails: readonly DrawnRail[]): Reading[] {
         if (lineOf.get(a) !== lineOf.get(b)) continue;
         // two rails of one node that meet end to end are a fork or a join at their trunk, which
         // they turn onto from two sides
-        const fork =
-          a.rail.from === b.rail.from ||
-          a.rail.from === b.rail.to ||
-          a.rail.to === b.rail.from ||
-          a.rail.to === b.rail.to;
-        if (fork && !onTop) continue;
+        if (sharesNode(a.rail, b.rail) && !onTop) continue;
         let sameWay = false;
         for (const sign of [1, -1]) {
           for (const [first, later] of [
@@ -172,6 +199,30 @@ export function readingsOf(rails: readonly DrawnRail[]): Reading[] {
             a,
             b,
           );
+        }
+        // the eye sees no way along a line, only the arrowheads at its ends: one that comes onto
+        // an unbroken stretch follows it on, past where its own rail turns off, to where a rail
+        // that came along it the other way turns off to its arrowhead
+        if (stretchOf.get(a) !== stretchOf.get(b)) continue;
+        for (const sign of [1, -1]) {
+          for (const [first, later] of [
+            [a, b],
+            [b, a],
+          ] as const) {
+            const come = followed(first, sign);
+            const go = followed(later, -sign);
+            if (!come || !go) continue;
+            const enter = sign === 1 ? first.lo : first.hi;
+            const leave = sign === 1 ? later.lo : later.hi;
+            if ((leave - enter) * sign <= BESIDE || come.from === go.to) continue;
+            if (!written.has(`${a.rail.style}|${come.from}>${go.to}`)) {
+              add(
+                `${come.from} --> ${go.to} is not written: ${first.rail.id} comes onto line ${key} and ${later.rail.id}, coming the other way, turns off it further on`,
+                first,
+                later,
+              );
+            }
+          }
         }
       }
     }

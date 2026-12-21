@@ -2,7 +2,7 @@
  * The rails of a scene: each edge's path with its arrowheads, a gap where it passes under another,
  * one path for rails that run on one trunk, and the flows that run along dashed rails.
  */
-import { type Point, type Route, round, routePieces, svgPath } from './geometry';
+import { type Point, type Route, type RoutePiece, round, routePieces, svgPath } from './geometry';
 import { paint, THEME_COLOR } from './paint';
 import { DEFAULT_FLOW_COLOR, type ResolvedEdge } from './resolve';
 import { h, type VElement } from './vnode';
@@ -45,10 +45,17 @@ const CROSSING_GAP_HALF = 6;
 const CROSSING_GAP_MERGE = 6;
 /** Minimum distance from a segment endpoint to count as an interior crossing (excludes T-junctions & corners). */
 const CROSSING_END_TOL = 1.5;
+/** A rail that ends this near beside another touches it with its round cap (half a rail's width). */
+const TOUCH = 1.5;
 /** Keep arrowheads, station ports, and rounded corners intact beside a crossing gap. */
 const CROSSING_ARROW_CLEAR = 11;
 const CROSSING_PORT_CLEAR = 3;
 const CROSSING_CORNER_CLEAR = 0.5;
+/**
+ * A solid piece between two gaps shorter than this reads as a dash, and the rail as a dashed one: three
+ * gaps' length.
+ */
+const DASH = 6 * CROSSING_GAP_HALF;
 /** How far back from its tip an arrowhead reaches along its rail (`buildDefs`). */
 const HEAD_LENGTH = 14;
 
@@ -77,6 +84,25 @@ function overPasses(
   if (aEmph !== bEmph) return aEmph;
   if (aStyle !== bStyle) return aStyle === 'solid';
   return aIsHoriz;
+}
+
+/**
+ * Whether the gap of a crossing at `c` can be cut in a straight stretch drawn from `lo` to `hi`: clear of
+ * its ends by their margins (a port, a corner, an arrowhead), and of what is kept whole on it (where a
+ * branch joins, the stem of an arrowhead).
+ */
+function gapFits(
+  c: number,
+  lo: number,
+  hi: number,
+  marginLo: number,
+  marginHi: number,
+  kept?: readonly Interval[],
+): boolean {
+  const a = c - CROSSING_GAP_HALF;
+  const b = c + CROSSING_GAP_HALF;
+  if (a < lo + marginLo || b > hi - marginHi) return false;
+  return !kept?.some(([pLo, pHi]) => a < pHi && b > pLo);
 }
 
 function emitStraightCmds(
@@ -108,11 +134,8 @@ function emitStraightCmds(
 
   const rawGaps: Array<[number, number]> = [];
   for (const c of crossings) {
-    const a = c - CROSSING_GAP_HALF;
-    const b = c + CROSSING_GAP_HALF;
-    if (a < lo + marginLo || b > hi - marginHi) continue;
-    if (protectedIntervals?.some(([pLo, pHi]) => a < pHi && b > pLo)) continue;
-    rawGaps.push([a, b]);
+    if (!gapFits(c, lo, hi, marginLo, marginHi, protectedIntervals)) continue;
+    rawGaps.push([c - CROSSING_GAP_HALF, c + CROSSING_GAP_HALF]);
   }
   if (rawGaps.length === 0) return [`L ${fmtPt(p1)}`];
 
@@ -146,6 +169,80 @@ function emitStraightCmds(
   return cmds;
 }
 
+/**
+ * A straight stretch of a rail as it is drawn, and where a crossing gap may be cut in it: no nearer
+ * its ends than their margins, and not over what is kept whole on it.
+ */
+interface Run {
+  /** The line it lies on: `h:` or `v:` and where, in tenths. */
+  line: string;
+  lo: number;
+  hi: number;
+  marginLo: number;
+  marginHi: number;
+  kept?: readonly Interval[] | undefined;
+}
+
+function runOf(
+  from: Point,
+  to: Point,
+  marginStart: number,
+  marginEnd: number,
+  kept?: readonly Interval[],
+): Run | undefined {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.hypot(dx, dy) <= 0.05) return undefined;
+  const level = Math.abs(dy) <= 0.05;
+  if (!level && Math.abs(dx) > 0.05) return undefined;
+  const start = level ? from.x : from.y;
+  const end = level ? to.x : to.y;
+  const ahead = end >= start;
+  return {
+    line: `${level ? 'h' : 'v'}:${Math.round((level ? from.y : from.x) * 10)}`,
+    lo: Math.min(start, end),
+    hi: Math.max(start, end),
+    marginLo: ahead ? marginStart : marginEnd,
+    marginHi: ahead ? marginEnd : marginStart,
+    kept,
+  };
+}
+
+/** How far a crossing gap keeps from the two ends of the `i`th piece of a route drawn on its own. */
+function routeMargins(
+  e: ResolvedEdge,
+  pieces: readonly RoutePiece[],
+  i: number,
+): [start: number, end: number] {
+  return [
+    i === 0
+      ? e.direction === 'bidirectional'
+        ? CROSSING_ARROW_CLEAR
+        : CROSSING_PORT_CLEAR
+      : pieces[i - 1]?.via
+        ? CROSSING_CORNER_CLEAR
+        : CROSSING_PORT_CLEAR,
+    i === pieces.length - 1
+      ? CROSSING_ARROW_CLEAR
+      : pieces[i + 1]?.via
+        ? CROSSING_CORNER_CLEAR
+        : CROSSING_PORT_CLEAR,
+  ];
+}
+
+/** The straight stretches of a route drawn on its own. */
+function routeRuns(e: ResolvedEdge): Run[] {
+  if (!('points' in e.path) || e.path.points.length < 2) return [];
+  const pieces = routePieces(e.path as Route);
+  const runs: Run[] = [];
+  pieces.forEach((piece, i) => {
+    if (piece.via) return;
+    const run = runOf(piece.from, piece.to, ...routeMargins(e, pieces, i));
+    if (run) runs.push(run);
+  });
+  return runs;
+}
+
 function formatOrthogonalRoute(e: ResolvedEdge, gapsByLine: CrossingGaps): string {
   if (!('points' in e.path) || e.path.points.length < 2) return svgPath(e.path);
   const route = e.path as Route;
@@ -160,20 +257,7 @@ function formatOrthogonalRoute(e: ResolvedEdge, gapsByLine: CrossingGaps): strin
       cmds.push(`Q ${fmtPt(piece.via)} ${fmtPt(piece.to)}`);
       continue;
     }
-    const marginStart =
-      i === 0
-        ? e.direction === 'bidirectional'
-          ? CROSSING_ARROW_CLEAR
-          : CROSSING_PORT_CLEAR
-        : pieces[i - 1]?.via
-          ? CROSSING_CORNER_CLEAR
-          : CROSSING_PORT_CLEAR;
-    const marginEnd =
-      i === pieces.length - 1
-        ? CROSSING_ARROW_CLEAR
-        : pieces[i + 1]?.via
-          ? CROSSING_CORNER_CLEAR
-          : CROSSING_PORT_CLEAR;
+    const [marginStart, marginEnd] = routeMargins(e, pieces, i);
     cmds.push(
       ...emitStraightCmds(
         piece.from,
@@ -273,6 +357,8 @@ interface MergedStraight {
   emphasized: boolean;
   hasCornerLo: boolean;
   hasCornerHi: boolean;
+  /** Where gaps are cut in it (`computeCrossingGaps`). */
+  cuts?: number[];
 }
 
 interface OrthogonalEdgeInfo {
@@ -415,15 +501,34 @@ function mergeComponentStraights(
   return out;
 }
 
+/** A connection as the rails say it: in a style, from one node to another. */
+const sayKey = (style: ResolvedEdge['style'], from: string, to: string): string =>
+  `${style}|${from}>${to}`;
+
 /**
  * Finds strict interior orthogonal crossings across all rail components (including perpendicular
  * passes across rounded `Q` corner arcs) and assigns each crossing's pass-under gap
  * deterministically (colored static rails over neutral; solid over dashed; horizontal over
  * vertical when both match). T-junctions and corner vertices are never broken.
+ *
+ * Two rails drawn alike (one style, both neutral or both coloured) that cross or touch with no gap
+ * read as joined there: a reader turns from the one onto the other, and takes the first to lead to
+ * where the second does. So between two such rails
+ * - the gap is cut in the other one where it cannot be cut in the one that should pass under (it
+ *   would reach a corner, a port, an arrowhead or the place where a branch joins: `runs`);
+ * - a straight rail gets a gap where it runs through the rounded corner of another, whichever of the
+ *   two should pass under, as a corner cannot be cut;
+ * - a rail that ends on the other, or within a rail's width of it, counts as crossing it;
+ * - two rails of one trunk that cross where a third turns from the one onto the other (a four-way
+ *   junction) get their gap like any two, the corner joining what is joined; only in a trunk every
+ *   one of whose rails' sources leads to every one of their targets (`drawn`) the junction stays
+ *   whole, as every way through it is a connection that is drawn.
  */
 function computeCrossingGaps(
   comps: ReadonlyMap<number, readonly OrthogonalEdgeInfo[]>,
   compStraights: ReadonlyMap<number, readonly MergedStraight[]>,
+  runs: ReadonlyMap<number, readonly Run[]>,
+  drawn: ReadonlySet<string>,
 ): CrossingGaps {
   const cornerViasByComp = new Map<number, Set<string>>();
   const allCorners: Array<CornerArc & { style: ResolvedEdge['style']; emphasized: boolean }> = [];
@@ -469,38 +574,89 @@ function computeCrossingGaps(
       }),
     );
 
-  const gaps = new Map<string, number[]>();
-  const addGap = (key: string, coord: number) => {
-    let list = gaps.get(key);
-    if (!list) {
-      list = [];
-      gaps.set(key, list);
-    }
-    list.push(coord);
+  /** Whether the gap of a crossing at `at` can be cut in a rail's straight stretch. */
+  const fits = (seg: MergedStraight, at: number): boolean => {
+    const line = `${seg.axis}:${seg.fixedKey}`;
+    return (runs.get(seg.compId) ?? []).some(
+      (r) => r.line === line && gapFits(at, r.lo, r.hi, r.marginLo, r.marginHi, r.kept),
+    );
   };
+  // Whether every way through a trunk is a connection that is drawn: from where each of its rails
+  // comes from to where each of them leads.
+  const wholeOf = new Map<number, boolean>();
+  const whole = (compId: number): boolean => {
+    let known = wholeOf.get(compId);
+    if (known === undefined) {
+      const infos = comps.get(compId) ?? [];
+      known = infos.every(({ edge: a }) =>
+        infos.every(({ edge: b }) => a.from === b.to || drawn.has(sayKey(a.style, a.from, b.to))),
+      );
+      wholeOf.set(compId, known);
+    }
+    return known;
+  };
+
+  const cut = (seg: MergedStraight, at: number) => {
+    seg.cuts ??= [];
+    seg.cuts.push(at);
+  };
+  // the crossings whose gap may be cut in either rail: the rail it is cut in and where, then the other
+  const free: Array<[MergedStraight, number, MergedStraight, number]> = [];
 
   for (const hSeg of horiz) {
     const cy = hSeg.fixedKey / 10;
     for (const vSeg of vert) {
       const cx = vSeg.fixedKey / 10;
       const hOver = overPasses(hSeg.style, hSeg.emphasized, vSeg.style, vSeg.emphasized, true);
-      const hLoTol = hOver && hSeg.hasCornerLo ? -0.05 : CROSSING_END_TOL;
-      const hHiTol = hOver && hSeg.hasCornerHi ? -0.05 : CROSSING_END_TOL;
-      const vLoTol = !hOver && vSeg.hasCornerLo ? -0.05 : CROSSING_END_TOL;
-      const vHiTol = !hOver && vSeg.hasCornerHi ? -0.05 : CROSSING_END_TOL;
-      if (cx <= hSeg.lo + hLoTol || cx >= hSeg.hi - hHiTol) continue;
-      if (cy <= vSeg.lo + vLoTol || cy >= vSeg.hi - vHiTol) continue;
+      const alike = hSeg.style === vSeg.style && hSeg.emphasized === vSeg.emphasized;
+      // a crossing right where the corner of a rail ends counts for the rail that passes over; between
+      // two rails drawn alike, so does one at any end of either (the gap goes to the one it can be
+      // cut in), and one where a rail only touches the other with the cap of its end
+      const endTol = (over: boolean, corner: boolean): number =>
+        corner ? (over || alike ? -0.05 : CROSSING_END_TOL) : alike ? -TOUCH : CROSSING_END_TOL;
+      if (
+        cx <= hSeg.lo + endTol(hOver, hSeg.hasCornerLo) ||
+        cx >= hSeg.hi - endTol(hOver, hSeg.hasCornerHi)
+      ) {
+        continue;
+      }
+      if (
+        cy <= vSeg.lo + endTol(!hOver, vSeg.hasCornerLo) ||
+        cy >= vSeg.hi - endTol(!hOver, vSeg.hasCornerHi)
+      ) {
+        continue;
+      }
       if (
         hSeg.compId === vSeg.compId &&
-        cornerViasByComp.get(hSeg.compId)?.has(`${vSeg.fixedKey},${hSeg.fixedKey}`)
+        cornerViasByComp.get(hSeg.compId)?.has(`${vSeg.fixedKey},${hSeg.fixedKey}`) &&
+        whole(hSeg.compId)
       ) {
         continue;
       }
       const vHead = headAt(vSeg.compId, true, cx, cy);
-      if (vHead !== headAt(hSeg.compId, false, cy, cx) ? !vHead : hOver) {
-        addGap(crossingGapKey(vSeg.emphasized, vSeg.style, 'v', vSeg.fixedKey), cy);
-      } else {
-        addGap(crossingGapKey(hSeg.emphasized, hSeg.style, 'h', hSeg.fixedKey), cx);
+      const hHead = headAt(hSeg.compId, false, cy, cx);
+      let cutV = vHead !== hHead ? !vHead : hOver;
+      if (
+        alike &&
+        !fits(cutV ? vSeg : hSeg, cutV ? cy : cx) &&
+        fits(cutV ? hSeg : vSeg, cutV ? cx : cy)
+      ) {
+        cutV = !cutV;
+      }
+      const pair: [MergedStraight, number, MergedStraight, number] = cutV
+        ? [vSeg, cy, hSeg, cx]
+        : [hSeg, cx, vSeg, cy];
+      cut(pair[0], pair[1]);
+      // between two rails drawn alike, neither of which ends there in an arrowhead, the gap may be cut
+      // in either where it fits both
+      if (
+        alike &&
+        vHead === hHead &&
+        hSeg.compId !== vSeg.compId &&
+        fits(vSeg, cy) &&
+        fits(hSeg, cx)
+      ) {
+        free.push(pair);
       }
     }
   }
@@ -524,26 +680,102 @@ function computeCrossingGaps(
       for (const vSeg of vert) {
         const cx = vSeg.fixedKey / 10;
         if (cx <= xMin + 0.05 || cx >= xMax - 0.05) continue;
-        if (!overPasses(c.style, c.emphasized, vSeg.style, vSeg.emphasized, true)) continue;
+        if (
+          !(c.style === vSeg.style && c.emphasized === vSeg.emphasized) &&
+          !overPasses(c.style, c.emphasized, vSeg.style, vSeg.emphasized, true)
+        ) {
+          continue;
+        }
         const u = 1 - Math.sqrt((cx - vx) / (hx - vx));
         const cy = vy + u * u * (vyEnd - vy);
         if (cy <= vSeg.lo + CROSSING_END_TOL || cy >= vSeg.hi - CROSSING_END_TOL) continue;
-        addGap(crossingGapKey(vSeg.emphasized, vSeg.style, 'v', vSeg.fixedKey), cy);
+        cut(vSeg, cy);
       }
     }
     if (yMax - yMin > 0.1) {
       for (const hSeg of horiz) {
         const cy = hSeg.fixedKey / 10;
         if (cy <= yMin + 0.05 || cy >= yMax - 0.05) continue;
-        if (!overPasses(c.style, c.emphasized, hSeg.style, hSeg.emphasized, false)) continue;
+        if (
+          !(c.style === hSeg.style && c.emphasized === hSeg.emphasized) &&
+          !overPasses(c.style, c.emphasized, hSeg.style, hSeg.emphasized, false)
+        ) {
+          continue;
+        }
         const u = Math.sqrt((cy - vy) / (vyEnd - vy));
         const cx = vx + (1 - u) * (1 - u) * (hx - vx);
         if (cx <= hSeg.lo + CROSSING_END_TOL || cx >= hSeg.hi - CROSSING_END_TOL) continue;
-        addGap(crossingGapKey(hSeg.emphasized, hSeg.style, 'h', hSeg.fixedKey), cx);
+        cut(hSeg, cx);
       }
     }
   }
+
+  // A solid rail cut by gaps a short way apart reads as a dashed one, which says another kind of
+  // connection. Where a gap stands a dash from the next one in its rail (not so near that the two are
+  // drawn as one gap), it is cut in the rail that crosses there instead, if that rail gets no dash by it.
+  const dashes = (seg: MergedStraight, at: number) =>
+    seg.style === 'solid' &&
+    seg.cuts?.some((g) => {
+      const apart = Math.abs(g - at) - 2 * CROSSING_GAP_HALF;
+      return apart > CROSSING_GAP_MERGE && apart < DASH;
+    });
+  for (let again = true; again; ) {
+    again = false;
+    for (const pair of free) {
+      const [from, at, to, there] = pair;
+      if (!dashes(from, at) || dashes(to, there)) continue;
+      from.cuts?.splice(from.cuts.indexOf(at), 1);
+      cut(to, there);
+      pair.splice(0, 4, to, there, from, at);
+      again = true;
+    }
+  }
+  const gaps = new Map<string, number[]>();
+  for (const seg of [...horiz, ...vert]) {
+    if (!seg.cuts) continue;
+    const key = crossingGapKey(seg.emphasized, seg.style, seg.axis, seg.fixedKey);
+    gaps.set(key, [...(gaps.get(key) ?? []), ...seg.cuts]);
+  }
   return gaps;
+}
+
+/**
+ * How far a crossing gap keeps from the two ends of the `i`th piece of a chain of a trunk, and what
+ * is kept whole on the piece.
+ */
+function chainMargins(
+  chain: DrawnChain,
+  i: number,
+  protectedByLine: ReadonlyMap<string, readonly Interval[]>,
+): [start: number, end: number, kept: readonly Interval[] | undefined] {
+  const seg = chain.segs[i] as DrawPrim;
+  const marginStart =
+    i === 0
+      ? chain.markerStart
+        ? CROSSING_ARROW_CLEAR
+        : CROSSING_PORT_CLEAR
+      : chain.segs[i - 1]?.via
+        ? CROSSING_CORNER_CLEAR
+        : CROSSING_PORT_CLEAR;
+  const marginEnd =
+    i === chain.segs.length - 1
+      ? chain.markerEnd
+        ? CROSSING_ARROW_CLEAR
+        : CROSSING_PORT_CLEAR
+      : chain.segs[i + 1]?.via
+        ? CROSSING_CORNER_CLEAR
+        : CROSSING_PORT_CLEAR;
+  const isH = Math.abs(seg.p1.y - seg.p0.y) <= 0.05;
+  const lineKey = `${isH ? 'h' : 'v'}:${Math.round((isH ? seg.p0.y : seg.p0.x) * 10)}`;
+  const segLo = isH ? Math.min(seg.p0.x, seg.p1.x) : Math.min(seg.p0.y, seg.p1.y);
+  const segHi = isH ? Math.max(seg.p0.x, seg.p1.x) : Math.max(seg.p0.y, seg.p1.y);
+  const lineProt = protectedByLine.get(lineKey);
+  const interiorProt = lineProt?.filter(([pLo, pHi]) => pHi > segLo + 0.5 && pLo < segHi - 0.5);
+  return [
+    marginStart,
+    marginEnd,
+    interiorProt && interiorProt.length > 0 ? interiorProt : undefined,
+  ];
 }
 
 function formatChainPath(
@@ -562,28 +794,7 @@ function formatChainPath(
       cmds.push(`Q ${fmtPt(seg.via)} ${fmtPt(seg.p1)}`);
       continue;
     }
-    const marginStart =
-      i === 0
-        ? chain.markerStart
-          ? CROSSING_ARROW_CLEAR
-          : CROSSING_PORT_CLEAR
-        : chain.segs[i - 1]?.via
-          ? CROSSING_CORNER_CLEAR
-          : CROSSING_PORT_CLEAR;
-    const marginEnd =
-      i === chain.segs.length - 1
-        ? chain.markerEnd
-          ? CROSSING_ARROW_CLEAR
-          : CROSSING_PORT_CLEAR
-        : chain.segs[i + 1]?.via
-          ? CROSSING_CORNER_CLEAR
-          : CROSSING_PORT_CLEAR;
-    const isH = Math.abs(seg.p1.y - seg.p0.y) <= 0.05;
-    const lineKey = `${isH ? 'h' : 'v'}:${Math.round((isH ? seg.p0.y : seg.p0.x) * 10)}`;
-    const segLo = isH ? Math.min(seg.p0.x, seg.p1.x) : Math.min(seg.p0.y, seg.p1.y);
-    const segHi = isH ? Math.max(seg.p0.x, seg.p1.x) : Math.max(seg.p0.y, seg.p1.y);
-    const lineProt = protectedByLine.get(lineKey);
-    const interiorProt = lineProt?.filter(([pLo, pHi]) => pHi > segLo + 0.5 && pLo < segHi - 0.5);
+    const [marginStart, marginEnd, kept] = chainMargins(chain, i, protectedByLine);
     cmds.push(
       ...emitStraightCmds(
         seg.p0,
@@ -593,7 +804,7 @@ function formatChainPath(
         marginStart,
         marginEnd,
         gapsByLine,
-        interiorProt && interiorProt.length > 0 ? interiorProt : undefined,
+        kept,
       ),
     );
   }
@@ -705,21 +916,23 @@ function emitDashedEdgeFlows(
   flush(true);
 }
 
+/** A trunk as it is drawn: its chains with their arrowheads, the arrowheads that end no chain, and what no gap may cut. */
+interface TrunkShape {
+  chains: DrawnChain[];
+  /** Arrowheads in the middle of a chain: each is drawn on a stub of its own. */
+  stubs: ArrowTip[];
+  protectedByLine: Map<string, Interval[]>;
+}
+
 /**
- * Renders a connected component of overlapping same-`(style, color)` rails with collinear trunk
- * segments, shared rounded corners, and coincident arrowheads deduplicated so dashed/dotted
+ * The shape of a connected component of overlapping same-`(style, color)` rails: collinear trunk
+ * segments merged, shared rounded corners and coincident arrowheads deduplicated, so dashed/dotted
  * trunks (`stroke-dasharray: 1 9`) stay evenly spaced with zero double-ink overlap.
  */
-function mergedTrunkElement(
+function trunkShape(
   infos: readonly OrthogonalEdgeInfo[],
   mergedStraights: readonly MergedStraight[],
-  gapsByLine: CrossingGaps,
-  flows: VElement[],
-): VElement {
-  const first = infos[0] as OrthogonalEdgeInfo;
-  const { style, color } = first.edge;
-  const dashed = style === 'dashed';
-  const activeDashed = dashed ? infos.filter((i) => i.edge.active) : [];
+): TrunkShape {
   const prims: DrawPrim[] = [];
   for (const { axis, fixedKey, lo, hi } of mergedStraights) {
     const fixed = fixedKey / 10;
@@ -848,7 +1061,7 @@ function mergedTrunkElement(
 
   // Deduplicate arrowheads and attach to matching chain endpoints.
   const seenArrows = new Set<string>();
-  const stubPaths: VElement[] = [];
+  const stubs: ArrowTip[] = [];
   const protectedByLine = new Map<string, Interval[]>();
   const addProtected = (lineKey: string, lo: number, hi: number) => {
     let list = protectedByLine.get(lineKey);
@@ -872,8 +1085,6 @@ function mergedTrunkElement(
       addProtected(lineKey, coord - CROSSING_CORNER_CLEAR, coord + CROSSING_CORNER_CLEAR);
     }
   }
-  const stroke = paint(color);
-  const emphasized = color !== THEME_COLOR.edge;
   for (const info of infos) {
     for (const a of info.arrows) {
       const aKey = `${a.tipKey}|${a.dir[0]},${a.dir[1]}`;
@@ -893,18 +1104,51 @@ function mergedTrunkElement(
         startMatch.markerStart = ARROW;
         continue;
       }
-      const tail: Point = { x: a.tip.x - a.dir[0] * 0.1, y: a.tip.y - a.dir[1] * 0.1 };
       const isH = a.dir[1] === 0;
       const lineKey = `${isH ? 'h' : 'v'}:${Math.round((isH ? a.tip.y : a.tip.x) * 10)}`;
       const tipCoord = isH ? a.tip.x : a.tip.y;
       const dirSign = isH ? a.dir[0] : a.dir[1];
       addProtected(lineKey, tipCoord - dirSign * CROSSING_ARROW_CLEAR, tipCoord);
-      const stubD = `M ${fmtPt(tail)} L ${fmtPt(a.tip)}`;
-      stubPaths.push(railPath(stubD, stroke, false, ARROW));
-      for (const act of activeDashed) {
-        if (act.arrows.some((ia) => ia.tipKey === a.tipKey && sameDir(ia.dir, a.dir))) {
-          flows.push(railPath(stubD, flowStroke(act.edge), false, ARROW, undefined, act.edge.id));
-        }
+      stubs.push(a);
+    }
+  }
+  return { chains, stubs, protectedByLine };
+}
+
+/** The straight stretches of a trunk as they are drawn. */
+function trunkRuns({ chains, protectedByLine }: TrunkShape): Run[] {
+  const runs: Run[] = [];
+  for (const chain of chains) {
+    chain.segs.forEach((seg, i) => {
+      if (seg.via) return;
+      const run = runOf(seg.p0, seg.p1, ...chainMargins(chain, i, protectedByLine));
+      if (run) runs.push(run);
+    });
+  }
+  return runs;
+}
+
+/** Renders a trunk (`trunkShape`) with the gaps of its crossings, and the flows along its dashed rails. */
+function mergedTrunkElement(
+  infos: readonly OrthogonalEdgeInfo[],
+  { chains, stubs, protectedByLine }: TrunkShape,
+  gapsByLine: CrossingGaps,
+  flows: VElement[],
+): VElement {
+  const first = infos[0] as OrthogonalEdgeInfo;
+  const { style, color } = first.edge;
+  const dashed = style === 'dashed';
+  const activeDashed = dashed ? infos.filter((i) => i.edge.active) : [];
+  const stroke = paint(color);
+  const emphasized = color !== THEME_COLOR.edge;
+  const stubPaths: VElement[] = [];
+  for (const a of stubs) {
+    const tail: Point = { x: a.tip.x - a.dir[0] * 0.1, y: a.tip.y - a.dir[1] * 0.1 };
+    const stubD = `M ${fmtPt(tail)} L ${fmtPt(a.tip)}`;
+    stubPaths.push(railPath(stubD, stroke, false, ARROW));
+    for (const act of activeDashed) {
+      if (act.arrows.some((ia) => ia.tipKey === a.tipKey && sameDir(ia.dir, a.dir))) {
+        flows.push(railPath(stubD, flowStroke(act.edge), false, ARROW, undefined, act.edge.id));
       }
     }
   }
@@ -1024,10 +1268,25 @@ export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
   }
 
   const compStraights = new Map<number, MergedStraight[]>();
+  const shapes = new Map<number, TrunkShape>();
+  const runs = new Map<number, Run[]>();
   for (const [root, comp] of comps) {
-    compStraights.set(root, mergeComponentStraights(root, comp));
+    const straights = mergeComponentStraights(root, comp);
+    compStraights.set(root, straights);
+    if (comp.length < 2) {
+      runs.set(root, routeRuns((comp[0] as OrthogonalEdgeInfo).edge));
+    } else {
+      const shape = trunkShape(comp, straights);
+      shapes.set(root, shape);
+      runs.set(root, trunkRuns(shape));
+    }
   }
-  const gapsByLine = computeCrossingGaps(comps, compStraights);
+  const drawn = new Set<string>();
+  for (const e of edges) {
+    drawn.add(sayKey(e.style, e.from, e.to));
+    if (e.direction === 'bidirectional') drawn.add(sayKey(e.style, e.to, e.from));
+  }
+  const gapsByLine = computeCrossingGaps(comps, compStraights, runs, drawn);
 
   const emitted = new Set<number>();
   const out: VElement[] = [];
@@ -1062,7 +1321,7 @@ export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
     }
     if (!emitted.has(r)) {
       emitted.add(r);
-      out.push(mergedTrunkElement(comp, compStraights.get(r) ?? [], gapsByLine, flows));
+      out.push(mergedTrunkElement(comp, shapes.get(r) as TrunkShape, gapsByLine, flows));
     }
     if (e.style !== 'dashed') pushFlow(e);
   });

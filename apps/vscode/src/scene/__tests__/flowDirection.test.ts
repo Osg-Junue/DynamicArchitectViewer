@@ -175,6 +175,127 @@ step "S" {
       ['b', 'c', 0, true],
     ]);
   });
+
+  /** The lines as the layout reads them: from, to, kind, and whether held to the rule of the arrows. */
+  const read = (text: string) => {
+    const m = buildModel(docOf(text), DEFAULT_FLOW_PARAMS);
+    return m.edges.map((e) => [m.ids[e.u], m.ids[e.v], e.kind, e.work]);
+  };
+  const closers = (text: string) => loopClosers(docOf(text)).map((l) => `${l.from} --> ${l.to}`);
+
+  it('reads the --> of such a pair in its place among the lines of work', () => {
+    // A pipeline, and in its last step a pull back along one of its lines, with a way back to the
+    // start. Were the pair left to the round trips, `registry --> deployer` would be out of the
+    // order when `chat --> dev` is read: that line would close no loop, the deployer would stand
+    // before the developer, and the flow would turn round.
+    const text = `
+node dev
+node repo
+node build
+node registry
+node deployer
+node prod
+node chat
+step "Build" {
+  animate dev --> repo
+  animate repo --> build
+  animate build --> registry
+}
+step "Deploy" {
+  animate registry --> deployer
+  animate deployer --> prod
+}
+step "Roll back" {
+  animate deployer <-> registry
+  animate deployer --> prod
+  animate deployer --> chat
+  animate chat --> dev
+}
+`;
+    // still a round trip, held to no arrow, from the registry to the deployer
+    expect(read(text)).toContainEqual(['registry', 'deployer', 0, false]);
+    expect(closers(text)).toEqual(['chat --> dev']);
+    const { document, layout } = laidOut(text);
+    expect(astray(document, layout)).toEqual([]);
+    const across = ['dev', 'repo', 'build', 'registry', 'deployer', 'prod'].map(
+      (id) => rect(layout, id).x,
+    );
+    expect(across).toEqual([...across].sort((a, b) => a - b));
+    expect(new Set(across).size).toBe(6);
+  });
+
+  it('reads it so whichever of the two is written first', () => {
+    const text = `
+node user
+node api
+node db
+node mail
+step "Read" {
+  animate api <-> db
+}
+step "Write" {
+  animate user --> api
+  animate api --> db
+  animate db --> mail
+  animate mail --> user
+}
+`;
+    expect(read(text)).toContainEqual(['api', 'db', 0, false]);
+    expect(closers(text)).toEqual(['mail --> user']);
+    const { layout } = laidOut(text);
+    const across = ['user', 'api', 'db', 'mail'].map((id) => rect(layout, id).x);
+    expect(across).toEqual([...across].sort((a, b) => a - b));
+  });
+
+  it('gives a --> no say where it only runs against the <-> its pair is first written with', () => {
+    // The app asks the API first; the push that the API sends later runs back along that line, and
+    // does not set the API before the app.
+    const text = `
+node user
+node app
+node api
+node db
+step "Ask" {
+  animate user --> app
+  animate app <-> api
+  animate api <-> db
+}
+step "Push" {
+  animate api --> app
+  animate app --> user
+}
+`;
+    expect(read(text)).toEqual([
+      ['user', 'app', 0, true],
+      ['app', 'api', 0, false],
+      ['api', 'db', 0, false],
+    ]);
+    const { layout } = laidOut(text);
+    const across = ['user', 'app', 'api', 'db'].map((id) => rect(layout, id).x);
+    expect(across).toEqual([...across].sort((a, b) => a - b));
+  });
+
+  it('lets the --> of such a pair close no loop', () => {
+    const text = `
+node a
+node b
+node c
+step "Go" {
+  animate a --> b
+  animate b --> c
+}
+step "Check" {
+  animate a <-> c
+  animate c --> a
+}
+`;
+    expect(read(text)).toEqual([
+      ['a', 'b', 0, true],
+      ['b', 'c', 0, true],
+      ['a', 'c', 0, false],
+    ]);
+    expect(closers(text)).toEqual([]);
+  });
 });
 
 describe('what a line pays for its direction', () => {

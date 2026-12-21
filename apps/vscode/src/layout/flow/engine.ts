@@ -1,6 +1,6 @@
 /** The final coordinates of an arrangement (`Engine.finish`). */
 import { type Layout, ORIGIN, type Rect, rectRecord, zoneNeededWidth } from '../metrics';
-import { align, type Kinship, kinshipOf, type Places } from './alignment';
+import { align, type Kinship, kinshipOf, type Places, type Taken } from './alignment';
 import { leadsAstray } from './judge';
 import { ABOVE, CY, NH, NW, PIN_CLEAR, PIN_CORNER } from './params';
 import { partsOfFollower } from './piles';
@@ -120,14 +120,25 @@ export class Engine extends Search {
    * it), the groups with such a node are laid out again with the nodes on their left and right sides
    * in one line each, and those on the top and bottom kept between those sides, clear of corners and
    * the name; and again while that leaves others.
+   *
+   * With `inLine` (asked of the picture taken as well, which alone is finished with its names), the
+   * nodes that the room of a text has set a little out of their line down are set in line again
+   * (`keptInLine` in `alignment.ts`), where that draws no fewer groups alike.
    */
-  finish(repairPins = false): Layout {
+  finish(repairPins = false, inLine = false): Layout {
     const { m } = this;
     const list = this.boxesOf(0);
     this.setMembers(list);
     const kinship = this.kinship[this.used] ?? kinshipOf(this);
     this.kinship[this.used] = kinship;
-    let places = align(this, list, kinship);
+    /** The groups not drawn alike at the places worked out without: counted once. */
+    let unlikeFree: [number, number] | undefined;
+    const asAlike: Taken = (free, kept) => {
+      unlikeFree ??= [this.misdrawnAlike(free), this.unlike];
+      return this.misdrawnAlike(kept) <= unlikeFree[0] && this.unlike <= unlikeFree[1];
+    };
+    const taken = inLine ? asAlike : undefined;
+    let places = align(this, list, kinship, undefined, taken);
     const repair = new Set<number>();
     /** A group, and those drawn like it: the same is asked of them all. */
     const add = (g: number): void => {
@@ -141,7 +152,8 @@ export class Engine extends Search {
       const before = repair.size;
       for (const g of this.bordersAmiss(list, places)) add(g);
       if (repair.size === before) break;
-      places = align(this, list, kinship, repair);
+      unlikeFree = undefined;
+      places = align(this, list, kinship, repair, taken);
     }
     this.amiss = this.bordersAmiss(list, places).length;
     this.misdrawn = this.misdrawnAlike(places);

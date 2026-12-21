@@ -33,6 +33,7 @@ export async function draw(
     .update(JSON.stringify(items.map((i) => [i.name, i.file])))
     .update(JSON.stringify(read))
     .update(readFileSync(resolve(TOOL, 'lib/meter.mjs')))
+    .update(readFileSync(resolve(TOOL, 'lib/reader.mjs')))
     .digest('hex')
     .slice(0, 12);
   if (v.id !== 'worktree' && existsSync(metrics)) {

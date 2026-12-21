@@ -161,13 +161,33 @@ describe('references/checker.md', () => {
 
 describe('the layout lines of the checker', () => {
   const fixtures = join(ROOT, 'apps/vscode/src/scene/__tests__/fixtures');
-  it.each(readdirSync(fixtures).sort())('%s: say what the zones take', (file) => {
-    const { document } = parse(readFileSync(join(fixtures, file), 'utf8'));
-    const { summary } = layoutReport(document);
-    expect(summary).toContainEqual(
-      expect.stringMatching('^layout: zones, as columns x rows of nodes: '),
-    );
-  });
+  it.each(readdirSync(fixtures).sort())(
+    '%s: say what the zones take, and call no column a stack that a line runs along',
+    (file) => {
+      const { document } = parse(readFileSync(join(fixtures, file), 'utf8'));
+      const { summary, notes } = layoutReport(document);
+      expect(summary).toContainEqual(
+        expect.stringMatching('^layout: zones, as columns x rows of nodes: '),
+      );
+
+      // The note `stacked-zone` says that no connection runs between the nodes of a zone, and to
+      // write one. It was given for every zone of one column: also for one whose nodes a flow joins
+      // from top to bottom, as the four of "フィードバック" in 06-cicd-feedback.
+      const stacked = notes.filter((note) => note.code === 'stacked-zone').map((n) => n.message);
+      for (const group of document.groups) {
+        const held = new Set(
+          document.nodes.filter((n) => n.parentId === group.id).map((n) => n.id),
+        );
+        const joined = document.steps
+          .flatMap((step) => [...step.animations, ...step.statics])
+          .some((line) => line.from !== line.to && held.has(line.from) && held.has(line.to));
+        if (!joined) continue;
+        expect(stacked, group.id).not.toContainEqual(
+          expect.stringContaining(`Zone "${group.label || group.id}" stacks its `),
+        );
+      }
+    },
+  );
 });
 
 describe('crossings by zone', () => {
@@ -501,6 +521,22 @@ describe('dav-check', () => {
         expect(status).toBe(0);
       });
 
+      it('notes a stacked zone one of whose nodes has a longer name', () => {
+        // The wider place of that node starts further left than the others, and its station is
+        // drawn straight below theirs. By the left edges of the places the zone took two columns,
+        // and the note was not given.
+        const stores = ['s1', 's2', 's3', 's4'].map((id) => `  node ${id} "${id}"`).join('\n');
+        const { stdout } = lines(
+          good(
+            `node a "A"\nnode b "B"\ngroup data "Data stores" {\n${stores}\n  node s5 "On-call engineer"\n}`,
+          ),
+        );
+        expect(stdout).toContain(
+          'note stacked-zone: Zone "Data stores" stacks its 5 nodes in one column',
+        );
+        expect(stdout).toContain('layout: zones, as columns x rows of nodes: "Data stores" 1 x 5');
+      });
+
       it('notes connections that cross', () => {
         const { stdout } = lines(
           good(
@@ -551,6 +587,57 @@ describe('dav-check', () => {
           'note back-edge: a --> b points back: it closes the loop b → c → a, which the lines before it set out, so it does not set where the two stand. a stands in column 4, and b in column 2.',
         );
         expect(status).toBe(0);
+      });
+
+      it('says of a static line that closes a loop that the animate lines set the loop out, wherever they are written', () => {
+        // A static line gives way to the flow whatever the order: this one is the first connection
+        // of the file, and the note said that "the lines before it" set its loop out.
+        const dsl =
+          'node bus "Event bus"\nnode metrics "Metrics"\nnode alerts "Alerting"\nnode oncall "On-call engineer"\nstep "Watch" {\n  desc "d"\n  static bus ..> metrics : "Lag"\n}\nstep "Repair" {\n  desc "d"\n  animate metrics --> alerts : "x" [desc: "d"] {\n    code text "x"\n  }\n  animate alerts --> oncall : "y" [desc: "d"]\n  animate oncall --> bus : "z" [desc: "d"]\n}\n';
+        const { status, stdout } = lines(dsl);
+        const note =
+          /note back-edge: bus \.\.> metrics points back: it closes the loop metrics → alerts → oncall → bus, which the animate connections set out, wherever they are written: a static connection gives way to them, so it does not set where the two stand\. bus stands in column (\d+), and metrics in column (\d+)\./.exec(
+            stdout,
+          );
+        expect(note).not.toBeNull();
+        expect(stdout).not.toContain('before it');
+        expect(status).toBe(0);
+
+        // The columns are those the stations stand in. "On-call engineer" has a wider place than the
+        // others, about the same middle: counted by the left edges of the places, it and a node
+        // drawn straight below it stood in two columns, and the note gave a column too many.
+        const { document } = parse(dsl);
+        const layout = computeLayout(document);
+        const middle = (id: string): number => {
+          const rect = layout.nodes[id];
+          return rect ? Math.round(rect.x + rect.width / 2) : Number.NaN;
+        };
+        const columnOf = (id: string): string =>
+          `${new Set(document.nodes.map((n) => middle(n.id)).filter((x) => x < middle(id))).size + 1}`;
+        expect(layout.nodes.oncall?.width).toBeGreaterThan(layout.nodes.bus?.width ?? 0);
+        expect(note?.slice(1)).toEqual([columnOf('bus'), columnOf('metrics')]);
+      });
+
+      it('says of a static line that closes a loop of static lines that those before it set the loop out', () => {
+        const { stdout } = lines(
+          good(
+            'node x "X"\nnode a "A"\nnode b "B"\nnode c "C"',
+            '  animate x --> a : "v" [desc: "d"] {\n    code text "x"\n  }\n  static a ..> b : "p"\n  static b ..> c : "q"\n  static c ..> a : "r"\n',
+          ),
+        );
+        expect(stdout).toContain(
+          'note back-edge: c ..> a points back: it closes the loop a → b → c, which the static connections before it set out, so it does not set where the two stand.',
+        );
+        // One line of the loop a packet travels, the other none does.
+        const { stdout: mixed } = lines(
+          good(
+            'node a "A"\nnode b "B"\nnode c "C"',
+            '  static c ..> a : "r"\n  static b ..> c : "q"\n  animate a --> b : "v" [desc: "d"] {\n    code text "x"\n  }\n',
+          ),
+        );
+        expect(mixed).toContain(
+          'note back-edge: b ..> c points back: it closes the loop c → a → b, which the animate connections, wherever they are written, and the static connections before it set out: a static connection gives way to the flow, so it does not set where the two stand.',
+        );
       });
 
       it('leaves out a request and its response, whichever of the two is written first', () => {
@@ -666,6 +753,30 @@ step "Flow" {
       ]);
     });
 
+    it('puts a node with a longer name in the column of the node it is drawn straight below', () => {
+      // A name of 16 letters or more widens the place of its node, about the same middle. Counted
+      // by the left edges of the places, c stood alone in a column left of a's: 3 columns told for
+      // the 2 drawn, beside a line that said `straight down`.
+      const file = fileWith(
+        'node a "A"\nnode b "B"\nnode c "Authorization server"\nstep "S" {\n  animate a --> b\n  animate a --> c\n}\n',
+      );
+      const { stdout } = check('--map', '--detail', file);
+      const lines = stdout
+        .split('\n')
+        .filter((line) => line.startsWith(`${file}: map: `))
+        .map((line) => line.slice(`${file}: map: `.length));
+
+      expect(lines).toEqual([
+        'no zones, 2 columns x 2 rows',
+        '  column | 1 | 2',
+        '  row 1  | a | b',
+        '  row 2  | c | -',
+        'a --> b: right, level',
+        'a --> c: straight down',
+      ]);
+      expect(stdout).toContain(', 2 columns x 2 rows of nodes, ');
+    });
+
     it('says a line between a group and what it holds runs inside the group, with no direction', () => {
       // From the middle of a group to a node in it is no way to read: it was `left, level`, which
       // the map says may be written the wrong way round.
@@ -752,7 +863,40 @@ step "S" {
     });
 
     it('numbers the columns and rows of every table across the whole diagram', () => {
-      for (const { id, dsl } of SAMPLE_TEMPLATES) {
+      // The names of the second are those of a web shop: five of them widen the place of their node.
+      const longNames = `node customer "Customer" [sub: "Web browser"]
+group cloud "Cloud region" {
+  node cdn "Content delivery network"
+  node lb "Load balancer"
+  group az_a "Zone A" {
+    node app_a "Shop application"
+    node worker_a "Order worker"
+    node db_a "Orders DB"
+  }
+  group az_b "Zone B" {
+    node app_b "Shop app"
+    node worker_b "Order worker" [sub: "Queue consumer, standby"]
+    node db_b "Orders DB replica"
+  }
+  node queue "Order queue"
+}
+node psp "Payment service provider"
+step "Order" {
+  animate customer --> cdn
+  animate cdn --> lb
+  animate lb --> app_a
+  animate lb --> app_b
+  animate app_a --> db_a
+  animate app_b --> db_a
+  animate app_a --> psp
+  animate app_a --> queue
+  animate queue --> worker_a
+  animate queue --> worker_b
+  animate worker_a --> db_a
+  static db_a ..> db_b
+}
+`;
+      for (const { id, dsl } of [...SAMPLE_TEMPLATES, { id: 'long names', dsl: longNames }]) {
         const { document } = parse(dsl);
         if (document.groups.length === 0) continue;
         const { lines } = map(dsl);
@@ -772,18 +916,32 @@ step "S" {
         }
         expect([...at.keys()].sort(), id).toEqual(document.nodes.map((n) => n.id).sort());
 
+        // A node stands where its station is drawn: at the middle of its place, which a longer
+        // name widens to both sides. The left edges of two places compare otherwise.
         const layout = computeLayout(document);
         const side = (d: number) => Math.sign(Math.round(d));
+        const middle = (rect: { x: number; width: number }) => rect.x + rect.width / 2;
         for (const a of document.nodes) {
           for (const b of document.nodes) {
             const [p, q] = [layout.nodes[a.id], layout.nodes[b.id]];
             const [m, n] = [at.get(a.id), at.get(b.id)];
             if (!p || !q || !m || !n) continue;
-            expect(side(n.column - m.column), `${id}: ${a.id}, ${b.id}`).toBe(side(q.x - p.x));
+            expect(side(n.column - m.column), `${id}: ${a.id}, ${b.id}`).toBe(
+              side(middle(q) - middle(p)),
+            );
             expect(side(n.row - m.row), `${id}: ${a.id}, ${b.id}`).toBe(side(q.y - p.y));
           }
         }
         expect(lines[0], id).toMatch(/^\d+ columns? x \d+ rows? in all, numbered /);
+        // As many columns as the stations take places across, in the map and in the layout line.
+        const across = new Set(
+          document.nodes.flatMap((n) => {
+            const rect = layout.nodes[n.id];
+            return rect ? [Math.round(middle(rect))] : [];
+          }),
+        ).size;
+        expect(lines[0], id).toMatch(new RegExp(`^${across} columns? x `));
+        expect(layoutReport(document).summary[0], id).toContain(`, ${across} columns x `);
       }
     });
 

@@ -1189,8 +1189,8 @@ describe('orthogonal crossing gaps in buildScene', () => {
           { x: 200, y: 94 },
         ]),
         makeEdge('h5->h6', [
-          { x: 0, y: 130 },
-          { x: 200, y: 130 },
+          { x: 0, y: 150 },
+          { x: 200, y: 150 },
         ]),
         makeEdge('v1->v2', [
           { x: 100, y: 0 },
@@ -1199,9 +1199,112 @@ describe('orthogonal crossing gaps in buildScene', () => {
       ]),
     );
     // Crossings at y=80 ([74,86]) and y=94 ([88,100]) are only 2 px apart -> merge into [74,100].
-    // Crossing at y=130 ([124,136]) leaves a clean 24 px solid stretch [100,124] before breaking.
+    // Crossing at y=150 ([144,156]) leaves a clean 44 px solid stretch [100,144] before breaking.
     expect(railPathById(scene, 'v1->v2')).toBe(
-      'M 100 0 L 100 74 M 100 100 L 100 124 M 100 136 L 100 220',
+      'M 100 0 L 100 74 M 100 100 L 100 144 M 100 156 L 100 220',
+    );
+  });
+
+  // A solid rail cut by gaps a short way apart reads as a dashed one, which says another kind of
+  // connection.
+  it('cuts the gap in the rail that crosses where the piece between two gaps would be a dash', () => {
+    const levels = [
+      makeEdge('h1->h2', [
+        { x: 0, y: 80 },
+        { x: 200, y: 80 },
+      ]),
+      makeEdge('h5->h6', [
+        { x: 0, y: 116 },
+        { x: 200, y: 116 },
+      ]),
+    ];
+    const scene = buildScene(
+      emptyView([
+        ...levels,
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    // gaps at y=80 and y=116 would leave 24 of rail between them: the upright rail keeps one gap, and
+    // the second level rail passes under it instead
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 0 L 100 110 M 100 122 L 100 220');
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 80 L 94 80 M 106 80 L 200 80');
+    expect(railPathById(scene, 'h5->h6')).toBe('M 0 116 L 200 116');
+    // not where the level rails are dotted: a solid rail passes over them, and a gap says nothing in dots
+    const dotted = buildScene(
+      emptyView([
+        ...levels.map((e) => ({ ...e, style: 'dashed' as const })),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    expect(railPathById(dotted, 'v1->v2')).toBe('M 100 0 L 100 220');
+  });
+
+  it('shares the gaps out where two rails cross two others close together', () => {
+    // Two upright rails 36 apart cross two level rails 36 apart: cut in the upright ones alone, or in the
+    // level ones alone, each of two rails would carry two gaps with 24 between. Each of the four keeps one.
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 80 },
+          { x: 240, y: 80 },
+        ]),
+        makeEdge('h5->h6', [
+          { x: 0, y: 116 },
+          { x: 240, y: 116 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+        makeEdge('v3->v4', [
+          { x: 136, y: 0 },
+          { x: 136, y: 220 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 80 L 94 80 M 106 80 L 240 80');
+    expect(railPathById(scene, 'h5->h6')).toBe('M 0 116 L 130 116 M 142 116 L 240 116');
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 0 L 100 110 M 100 122 L 100 220');
+    expect(railPathById(scene, 'v3->v4')).toBe('M 136 0 L 136 74 M 136 86 L 136 220');
+  });
+
+  it('keeps the gap where the rail that crosses would get a dash by it', () => {
+    // Each level rail already passes under an arrowhead 36 beside the upright rail: with a second gap
+    // there it would be the dashed one. The upright rail keeps its two gaps.
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 80 },
+          { x: 240, y: 80 },
+        ]),
+        makeEdge('h5->h6', [
+          { x: 0, y: 116 },
+          { x: 240, y: 116 },
+        ]),
+        makeEdge('w1->w2', [
+          { x: 136, y: 0 },
+          { x: 136, y: 88 },
+        ]),
+        makeEdge('u1->u2', [
+          { x: 136, y: 220 },
+          { x: 136, y: 108 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 80 L 130 80 M 142 80 L 240 80');
+    expect(railPathById(scene, 'h5->h6')).toBe('M 0 116 L 130 116 M 142 116 L 240 116');
+    expect(railPathById(scene, 'v1->v2')).toBe(
+      'M 100 0 L 100 74 M 100 86 L 100 110 M 100 122 L 100 220',
     );
   });
 
@@ -1417,6 +1520,109 @@ describe('orthogonal crossing gaps in buildScene', () => {
     expect(trunk).toBeDefined();
     const trunkPaths = trunk ? findAll(trunk, (e) => e.attrs.class === 'dav-rail') : [];
     expect(trunkPaths.some((p) => String(p.attrs.d).includes('L 100 94 M 100 106'))).toBe(false);
+  });
+
+  // Two rails drawn alike that cross with no gap read as joined: a reader turns from one onto the other.
+  it('cuts the gap in the other rail where the one that should pass under has its corner there', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // turns down at (100, 87): its upright begins at y 96, and the level rail crosses it at 100
+        makeEdge('v1->v2', [
+          { x: 200, y: 87 },
+          { x: 100, y: 87 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'v1->v2')).toBe('M 200 87 L 109 87 Q 100 87 100 96 L 100 200');
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
+  });
+
+  it('cuts a level rail where it runs through the rounded corner of a rail drawn alike', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // its corner runs from (109, 95) round to (100, 104): the level rail passes through it
+        makeEdge('v1->v2', [
+          { x: 200, y: 95 },
+          { x: 100, y: 95 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'v1->v2')).toBe('M 200 95 L 109 95 Q 100 95 100 104 L 100 200');
+    expect(railPathById(scene, 'h1->h2')).toMatch(
+      /^M 0 100 L 94(\.\d+)? 100 M 106(\.\d+)? 100 L 200 100$/,
+    );
+  });
+
+  it('cuts a rail where another drawn alike begins on it', () => {
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 100 },
+          { x: 200, y: 100 },
+        ]),
+        // leaves a node whose name ends at the level rail: its first unit lies on that rail
+        makeEdge('p->q', [
+          { x: 100, y: 101 },
+          { x: 100, y: 200 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'p->q')).toBe('M 100 101 L 100 200');
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 100 L 94 100 M 106 100 L 200 100');
+  });
+
+  it('cuts a gap at the four-way junction of a trunk that would join a pair with no connection', () => {
+    // b forks to x and y; a's rail to x runs level through the place where b's rail to x turns off:
+    // drawn as one junction, it leads from a down to y
+    const junction = [
+      makeEdge('a->x', [
+        { x: 0, y: 100 },
+        { x: 200, y: 100 },
+      ]),
+      makeEdge('b->y', [
+        { x: 100, y: 0 },
+        { x: 100, y: 200 },
+      ]),
+      makeEdge('b->x', [
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+        { x: 200, y: 100 },
+      ]),
+    ];
+    const pathsOf = (scene: VElement): string[] => {
+      const trunk = findAll(scene, (e) => String(e.attrs.class).includes('dav-edge-trunk'))[0];
+      return trunk
+        ? findAll(trunk, (e) => e.attrs.class === 'dav-rail').map((p) => String(p.attrs.d))
+        : [];
+    };
+    const cut = pathsOf(buildScene(emptyView(junction)));
+    // the upright passes under the level rail, below the place where b's rail to x turns off it
+    expect(cut.some((d) => d.includes('L 100 94 M 100 106 L 100 200'))).toBe(true);
+    expect(cut.some((d) => d.includes('Q 100 100 109 100'))).toBe(true);
+    // with a --> y drawn too, every way through the junction is a connection: it stays whole
+    const whole = pathsOf(
+      buildScene(
+        emptyView([
+          ...junction,
+          makeEdge('a->y', [
+            { x: 0, y: 400 },
+            { x: 200, y: 400 },
+          ]),
+        ]),
+      ),
+    );
+    expect(whole.length).toBeGreaterThan(0);
+    expect(whole.some((d) => d.includes('M 100 106'))).toBe(false);
   });
 
   it('keeps dashed resting rails unsplit and aligns dashed active flows via stroke-dashoffset', () => {

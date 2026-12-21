@@ -14,7 +14,7 @@ import {
   zoneOfGroups,
   zoneOfNodes,
 } from '../model/zones';
-import { likeAlignmentLabel, orderedLikeClasses } from './layoutMap';
+import { likeAlignmentLabel, orderedLikeClasses, standsAt } from './layoutMap';
 import { arrowOf } from './outline';
 import type { Hint } from './review';
 
@@ -40,11 +40,11 @@ export const NOTE_CODES = ['tall-diagram', 'stacked-zone', 'back-edge', 'crossin
 /** How many pairs of kinds of connections are given with their crossings; the rest are summed. */
 const KINDS_NAMED = 10;
 
-/** Nodes of a row or column share a coordinate exactly, up to rounding. */
-const distinct = (values: readonly number[]): number => new Set(values.map(Math.round)).size;
+/** Nodes of a row or column stand at one place across or down (`standsAt`), as `--map` counts them. */
+const distinct = (values: readonly number[]): number => new Set(values).size;
 
-const columns = (rects: readonly Rect[]): number => distinct(rects.map((r) => r.x));
-const rows = (rects: readonly Rect[]): number => distinct(rects.map((r) => r.y));
+const columns = (rects: readonly Rect[]): number => distinct(rects.map((r) => standsAt(r).x));
+const rows = (rects: readonly Rect[]): number => distinct(rects.map((r) => standsAt(r).y));
 const grid = (rects: readonly Rect[]): string => `${columns(rects)} x ${rows(rects)}`;
 
 const proportion = (width: number, height: number): string =>
@@ -99,17 +99,31 @@ export function crossingsByZone(
   return [...tally.values()].sort((a, b) => b.count - a.count);
 }
 
-/** What a line that closes a loop did to the layout. */
+/**
+ * What a line that closes a loop did to the layout. An animate line closes the loop that the lines
+ * written before it set out. A static line gives way to the flow wherever it is written (the layout
+ * reads the animate statements of all steps first, and the static ones after them), so the lines that
+ * set its loop out need not stand before it: they are the animate ones, and the static ones before it.
+ */
 function backEdgeNote(
   connections: readonly DavConnection[],
   edge: { from: string; to: string; loop: readonly string[] },
   columnOf: (id: string) => number,
 ): string {
-  const written = connections.find(
-    (e) => (e.from === edge.from && e.to === edge.to) || (e.from === edge.to && e.to === edge.from),
-  );
+  const joining = (a: string, b: string): DavConnection | undefined =>
+    connections.find((e) => (e.from === a && e.to === b) || (e.from === b && e.to === a));
+  const isStatic = (a: string, b: string): boolean => joining(a, b)?.animated === false;
+  const written = joining(edge.from, edge.to);
   const arrow = written ? arrowOf(written) : '-->';
-  return `${edge.from} ${arrow} ${edge.to} points back: it closes the loop ${edge.loop.join(' → ')}, which the lines before it set out, so it does not set where the two stand. ${edge.from} stands in column ${columnOf(edge.from)}, and ${edge.to} in column ${columnOf(edge.to)}.`;
+  // The lines of the loop, each static or not: the loop names the nodes they lead through.
+  const statics = edge.loop.slice(1).map((id, i) => isStatic(edge.loop[i] ?? '', id));
+  const byTheFlow = statics.every((s) => !s)
+    ? 'the animate connections set out, wherever they are written: a static connection gives way to them'
+    : statics.every((s) => s)
+      ? 'the static connections before it set out'
+      : 'the animate connections, wherever they are written, and the static connections before it set out: a static connection gives way to the flow';
+  const setOut = isStatic(edge.from, edge.to) ? byTheFlow : 'the lines before it set out';
+  return `${edge.from} ${arrow} ${edge.to} points back: it closes the loop ${edge.loop.join(' → ')}, which ${setOut}, so it does not set where the two stand. ${edge.from} stands in column ${columnOf(edge.from)}, and ${edge.to} in column ${columnOf(edge.to)}.`;
 }
 
 function countLikeSlots(cls: LikeClass): { nodes: number; empty: number; subgroups: number } {
@@ -208,8 +222,12 @@ export function layoutReport(doc: DavDocument): LayoutReport {
     });
   }
   for (const g of doc.groups) {
-    const own = doc.nodes.filter((n) => n.parentId === g.id).flatMap((n) => rectOf(n.id));
-    if (own.length >= STACK_FROM && columns(own) === 1) {
+    const held = new Set(doc.nodes.filter((n) => n.parentId === g.id).map((n) => n.id));
+    const own = [...held].flatMap((id) => rectOf(id));
+    // Nodes in one column with a line between two of them are a flow drawn downwards, not peers
+    // without a connection: the note would say that none runs between them, and to write one.
+    const joined = connections.some((e) => e.from !== e.to && held.has(e.from) && held.has(e.to));
+    if (own.length >= STACK_FROM && columns(own) === 1 && !joined) {
       notes.push({
         code: 'stacked-zone',
         message: `Zone "${g.label || g.id}" stacks its ${own.length} nodes in one column, because no connection runs between them. That is right for peers, such as replicas, separate stores, outside services or people, and the note can then be left. If one of them feeds another, write that connection in the step where it happens, and they spread to the right.`,
@@ -217,9 +235,11 @@ export function layoutReport(doc: DavDocument): LayoutReport {
     }
   }
   // The columns as `--map` numbers them: across the whole diagram, from the left.
-  const columnXs = [...new Set(nodeRects.map((r) => Math.round(r.x)))].sort((a, b) => a - b);
-  const columnOf = (id: string): number =>
-    columnXs.indexOf(Math.round(layout.nodes[id]?.x ?? Number.NaN)) + 1;
+  const columnXs = [...new Set(nodeRects.map((r) => standsAt(r).x))].sort((a, b) => a - b);
+  const columnOf = (id: string): number => {
+    const rect = layout.nodes[id];
+    return rect ? columnXs.indexOf(standsAt(rect).x) + 1 : 0;
+  };
   // Lines that end at a zone itself stand in no column: only those between two nodes are told.
   for (const edge of loopClosers(doc)) {
     if (!layout.nodes[edge.from] || !layout.nodes[edge.to]) continue;

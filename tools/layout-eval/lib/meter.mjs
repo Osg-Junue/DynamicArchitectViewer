@@ -1,6 +1,7 @@
 // One yardstick for the still SVG of every version since v2: it reads only what is drawn (stations,
 // names, zone frames, rail paths), so the counts do not depend on what each engine thought of itself.
 // A trunk (several lines drawn as one) counts as one line, as the eye sees it.
+import { readDrawing } from './reader.mjs';
 
 const unesc = (s) =>
   s
@@ -268,13 +269,18 @@ function hits(p, q, b, pad) {
  * The counts of one picture. `lines` are the diagram's lines as the working tree reads them
  * ({from, to, kind}), `parents` each node's enclosing group.
  *
- * Counts: crossings, overlaps (two lines on one track), bends, length, width, height, area;
+ * Counts: crossings, overlaps (two lines on one track), beside (a line that ends in an arrowhead at a
+ * node and a line drawn alike that begins on the same side of it within 14 with none, with no
+ * connection written from where the first comes from to where the second leads: `reader.mjs`),
+ * bends, length, width, height, area;
  * work (lines of work), up and left (those that lead up, or left), back (neither right nor down),
  * startY (where the starts of the work stand, 0 top to 1 bottom, averaged).
  * Defects (a correct picture has none): stations (two stations overlap), through (a line over a
  * station that is not one of its ends), overName (a line over the name of a node, its own ends'
  * included), outside (a station out of its zone), zones (two zone frames overlap, neither
- * holding the other). `where` names the first 20 defects found: the node, and the line or the zone.
+ * holding the other), misread (a way the drawn lines lead from a node to an arrowhead with no
+ * connection written between the two: `reader.mjs`). `where` names the first 20 defects found: the
+ * node, and the line or the zone; for a misreading the two nodes, its kind and the place.
  */
 export function measure(svg, { lines = [], parents = {} } = {}) {
   const { nodes, names, groups, edges } = parseSvg(svg);
@@ -334,6 +340,16 @@ export function measure(svg, { lines = [], parents = {} } = {}) {
       where.push({ defect: 'outside', node: id, zone: g });
     }
   }
+  const { readings: misread, beside } = readDrawing(svg);
+  for (const r of misread) {
+    where.push({
+      defect: 'misread',
+      node: r.from,
+      to: r.to,
+      kind: r.kind,
+      at: r.at.map(Math.round),
+    });
+  }
   const pts = [
     ...ids.flatMap((id) => [
       [nodes[id].x0, nodes[id].y0],
@@ -379,6 +395,7 @@ export function measure(svg, { lines = [], parents = {} } = {}) {
     nodes: ids.length,
     crossings,
     overlapping,
+    beside: beside.length,
     bends,
     length: Math.round(length),
     width: Math.round(width),
@@ -389,7 +406,7 @@ export function measure(svg, { lines = [], parents = {} } = {}) {
     up,
     left,
     startY,
-    defects: { stations, through, overName, outside, zones },
+    defects: { stations, through, overName, outside, zones, misread: misread.length },
     where: where.slice(0, 20),
   };
 }
