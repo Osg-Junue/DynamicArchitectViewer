@@ -204,6 +204,38 @@ step "S" {
     expect(c).toBe(b);
   });
 
+  it('makes its zone wider where it has no room inside it', () => {
+    // The label sets the firewall further from the router, and the router stands over the gateway
+    // with the longer name, which then asks the zone for more room on the right than it has.
+    const layout = computeLayout(
+      docOf(`
+node cloud "Cloud gateway"
+group edge "Network edge" {
+  node router "Edge router"
+  node fw "Firewall"
+  node vpn "VPN customer gateway"
+}
+node core "Core queue"
+step "S" {
+  animate cloud --> router
+  animate router --> fw : "Private VIF (BGP)"
+  animate fw --> core
+  static cloud ..> vpn
+  static vpn ..> fw
+}
+`),
+    );
+    const [router, vpn] = across(layout, 'router', 'vpn');
+    expect(router).toBe(vpn);
+    const edge = layout.groups.edge;
+    const name = layout.nodes.vpn;
+    expect(edge && name).toBeTruthy();
+    if (!edge || !name) return;
+    // the name keeps its room inside the frame
+    expect(name.x - edge.x).toBeGreaterThanOrEqual(8);
+    expect(edge.x + edge.width - name.x - name.width).toBeGreaterThanOrEqual(8);
+  });
+
   it('comes to the node of it that stands straight above the other end of a line', () => {
     // The longer name sets the topic further in from the border of its zone, and Locations stands
     // straight above it: Trips comes into line with Locations, and the line down stays straight.
@@ -227,8 +259,10 @@ step "S" {
     const [p, q, r] = across(layout, 'p', 'q', 'r');
     expect(q).toBe(r);
     expect(p).toBe(q);
-    // the zones stand where they stood: both begin at one place across
+    // the zones stand piled as they did, in line on both sides: the upper one is as wide as the
+    // longer name makes the lower one
     expect(layout.groups.top?.x).toBe(layout.groups.low?.x);
+    expect(layout.groups.top?.width).toBe(layout.groups.low?.width);
   });
 });
 
