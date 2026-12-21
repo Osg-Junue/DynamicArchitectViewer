@@ -425,7 +425,7 @@ Two lines of one style that cannot share a track, and still run close side by si
 
 ### Crossing gaps
 
-Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
+Where two lines cross, one passes under the other: it is cut by a small gap where the other crosses it, unless the gap would reach one of its corners, joins or arrowheads. Colored `static` lines stay whole over neutral ones, solid over dashed, and level over upright. A solid line that would be cut twice a short way apart would read as a dashed one: one of the two gaps is then cut in the line that crosses there, where that line is drawn alike and is not cut into dashes by it. The lit flow of a solid line in a step is never cut; that of a dashed line is cut with its line.
 
 ### Loops of a group, and labels
 

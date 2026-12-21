@@ -1189,8 +1189,8 @@ describe('orthogonal crossing gaps in buildScene', () => {
           { x: 200, y: 94 },
         ]),
         makeEdge('h5->h6', [
-          { x: 0, y: 130 },
-          { x: 200, y: 130 },
+          { x: 0, y: 150 },
+          { x: 200, y: 150 },
         ]),
         makeEdge('v1->v2', [
           { x: 100, y: 0 },
@@ -1199,9 +1199,112 @@ describe('orthogonal crossing gaps in buildScene', () => {
       ]),
     );
     // Crossings at y=80 ([74,86]) and y=94 ([88,100]) are only 2 px apart -> merge into [74,100].
-    // Crossing at y=130 ([124,136]) leaves a clean 24 px solid stretch [100,124] before breaking.
+    // Crossing at y=150 ([144,156]) leaves a clean 44 px solid stretch [100,144] before breaking.
     expect(railPathById(scene, 'v1->v2')).toBe(
-      'M 100 0 L 100 74 M 100 100 L 100 124 M 100 136 L 100 220',
+      'M 100 0 L 100 74 M 100 100 L 100 144 M 100 156 L 100 220',
+    );
+  });
+
+  // A solid rail cut by gaps a short way apart reads as a dashed one, which says another kind of
+  // connection.
+  it('cuts the gap in the rail that crosses where the piece between two gaps would be a dash', () => {
+    const levels = [
+      makeEdge('h1->h2', [
+        { x: 0, y: 80 },
+        { x: 200, y: 80 },
+      ]),
+      makeEdge('h5->h6', [
+        { x: 0, y: 116 },
+        { x: 200, y: 116 },
+      ]),
+    ];
+    const scene = buildScene(
+      emptyView([
+        ...levels,
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    // gaps at y=80 and y=116 would leave 24 of rail between them: the upright rail keeps one gap, and
+    // the second level rail passes under it instead
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 0 L 100 110 M 100 122 L 100 220');
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 80 L 94 80 M 106 80 L 200 80');
+    expect(railPathById(scene, 'h5->h6')).toBe('M 0 116 L 200 116');
+    // not where the level rails are dotted: a solid rail passes over them, and a gap says nothing in dots
+    const dotted = buildScene(
+      emptyView([
+        ...levels.map((e) => ({ ...e, style: 'dashed' as const })),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    expect(railPathById(dotted, 'v1->v2')).toBe('M 100 0 L 100 220');
+  });
+
+  it('shares the gaps out where two rails cross two others close together', () => {
+    // Two upright rails 36 apart cross two level rails 36 apart: cut in the upright ones alone, or in the
+    // level ones alone, each of two rails would carry two gaps with 24 between. Each of the four keeps one.
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 80 },
+          { x: 240, y: 80 },
+        ]),
+        makeEdge('h5->h6', [
+          { x: 0, y: 116 },
+          { x: 240, y: 116 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+        makeEdge('v3->v4', [
+          { x: 136, y: 0 },
+          { x: 136, y: 220 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 80 L 94 80 M 106 80 L 240 80');
+    expect(railPathById(scene, 'h5->h6')).toBe('M 0 116 L 130 116 M 142 116 L 240 116');
+    expect(railPathById(scene, 'v1->v2')).toBe('M 100 0 L 100 110 M 100 122 L 100 220');
+    expect(railPathById(scene, 'v3->v4')).toBe('M 136 0 L 136 74 M 136 86 L 136 220');
+  });
+
+  it('keeps the gap where the rail that crosses would get a dash by it', () => {
+    // Each level rail already passes under an arrowhead 36 beside the upright rail: with a second gap
+    // there it would be the dashed one. The upright rail keeps its two gaps.
+    const scene = buildScene(
+      emptyView([
+        makeEdge('h1->h2', [
+          { x: 0, y: 80 },
+          { x: 240, y: 80 },
+        ]),
+        makeEdge('h5->h6', [
+          { x: 0, y: 116 },
+          { x: 240, y: 116 },
+        ]),
+        makeEdge('w1->w2', [
+          { x: 136, y: 0 },
+          { x: 136, y: 88 },
+        ]),
+        makeEdge('u1->u2', [
+          { x: 136, y: 220 },
+          { x: 136, y: 108 },
+        ]),
+        makeEdge('v1->v2', [
+          { x: 100, y: 0 },
+          { x: 100, y: 220 },
+        ]),
+      ]),
+    );
+    expect(railPathById(scene, 'h1->h2')).toBe('M 0 80 L 130 80 M 142 80 L 240 80');
+    expect(railPathById(scene, 'h5->h6')).toBe('M 0 116 L 130 116 M 142 116 L 240 116');
+    expect(railPathById(scene, 'v1->v2')).toBe(
+      'M 100 0 L 100 74 M 100 86 L 100 110 M 100 122 L 100 220',
     );
   });
 

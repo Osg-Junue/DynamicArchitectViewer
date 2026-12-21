@@ -51,6 +51,11 @@ const TOUCH = 1.5;
 const CROSSING_ARROW_CLEAR = 11;
 const CROSSING_PORT_CLEAR = 3;
 const CROSSING_CORNER_CLEAR = 0.5;
+/**
+ * A solid piece between two gaps shorter than this reads as a dash, and the rail as a dashed one: three
+ * gaps' length.
+ */
+const DASH = 6 * CROSSING_GAP_HALF;
 /** How far back from its tip an arrowhead reaches along its rail (`buildDefs`). */
 const HEAD_LENGTH = 14;
 
@@ -352,6 +357,8 @@ interface MergedStraight {
   emphasized: boolean;
   hasCornerLo: boolean;
   hasCornerHi: boolean;
+  /** Where gaps are cut in it (`computeCrossingGaps`). */
+  cuts?: number[];
 }
 
 interface OrthogonalEdgeInfo {
@@ -589,15 +596,12 @@ function computeCrossingGaps(
     return known;
   };
 
-  const gaps = new Map<string, number[]>();
-  const addGap = (key: string, coord: number) => {
-    let list = gaps.get(key);
-    if (!list) {
-      list = [];
-      gaps.set(key, list);
-    }
-    list.push(coord);
+  const cut = (seg: MergedStraight, at: number) => {
+    seg.cuts ??= [];
+    seg.cuts.push(at);
   };
+  // the crossings whose gap may be cut in either rail: the rail it is cut in and where, then the other
+  const free: Array<[MergedStraight, number, MergedStraight, number]> = [];
 
   for (const hSeg of horiz) {
     const cy = hSeg.fixedKey / 10;
@@ -630,7 +634,8 @@ function computeCrossingGaps(
         continue;
       }
       const vHead = headAt(vSeg.compId, true, cx, cy);
-      let cutV = vHead !== headAt(hSeg.compId, false, cy, cx) ? !vHead : hOver;
+      const hHead = headAt(hSeg.compId, false, cy, cx);
+      let cutV = vHead !== hHead ? !vHead : hOver;
       if (
         alike &&
         !fits(cutV ? vSeg : hSeg, cutV ? cy : cx) &&
@@ -638,10 +643,20 @@ function computeCrossingGaps(
       ) {
         cutV = !cutV;
       }
-      if (cutV) {
-        addGap(crossingGapKey(vSeg.emphasized, vSeg.style, 'v', vSeg.fixedKey), cy);
-      } else {
-        addGap(crossingGapKey(hSeg.emphasized, hSeg.style, 'h', hSeg.fixedKey), cx);
+      const pair: [MergedStraight, number, MergedStraight, number] = cutV
+        ? [vSeg, cy, hSeg, cx]
+        : [hSeg, cx, vSeg, cy];
+      cut(pair[0], pair[1]);
+      // between two rails drawn alike, neither of which ends there in an arrowhead, the gap may be cut
+      // in either where it fits both
+      if (
+        alike &&
+        vHead === hHead &&
+        hSeg.compId !== vSeg.compId &&
+        fits(vSeg, cy) &&
+        fits(hSeg, cx)
+      ) {
+        free.push(pair);
       }
     }
   }
@@ -674,7 +689,7 @@ function computeCrossingGaps(
         const u = 1 - Math.sqrt((cx - vx) / (hx - vx));
         const cy = vy + u * u * (vyEnd - vy);
         if (cy <= vSeg.lo + CROSSING_END_TOL || cy >= vSeg.hi - CROSSING_END_TOL) continue;
-        addGap(crossingGapKey(vSeg.emphasized, vSeg.style, 'v', vSeg.fixedKey), cy);
+        cut(vSeg, cy);
       }
     }
     if (yMax - yMin > 0.1) {
@@ -690,9 +705,36 @@ function computeCrossingGaps(
         const u = Math.sqrt((cy - vy) / (vyEnd - vy));
         const cx = vx + (1 - u) * (1 - u) * (hx - vx);
         if (cx <= hSeg.lo + CROSSING_END_TOL || cx >= hSeg.hi - CROSSING_END_TOL) continue;
-        addGap(crossingGapKey(hSeg.emphasized, hSeg.style, 'h', hSeg.fixedKey), cx);
+        cut(hSeg, cx);
       }
     }
+  }
+
+  // A solid rail cut by gaps a short way apart reads as a dashed one, which says another kind of
+  // connection. Where a gap stands a dash from the next one in its rail (not so near that the two are
+  // drawn as one gap), it is cut in the rail that crosses there instead, if that rail gets no dash by it.
+  const dashes = (seg: MergedStraight, at: number) =>
+    seg.style === 'solid' &&
+    seg.cuts?.some((g) => {
+      const apart = Math.abs(g - at) - 2 * CROSSING_GAP_HALF;
+      return apart > CROSSING_GAP_MERGE && apart < DASH;
+    });
+  for (let again = true; again; ) {
+    again = false;
+    for (const pair of free) {
+      const [from, at, to, there] = pair;
+      if (!dashes(from, at) || dashes(to, there)) continue;
+      from.cuts?.splice(from.cuts.indexOf(at), 1);
+      cut(to, there);
+      pair.splice(0, 4, to, there, from, at);
+      again = true;
+    }
+  }
+  const gaps = new Map<string, number[]>();
+  for (const seg of [...horiz, ...vert]) {
+    if (!seg.cuts) continue;
+    const key = crossingGapKey(seg.emphasized, seg.style, seg.axis, seg.fixedKey);
+    gaps.set(key, [...(gaps.get(key) ?? []), ...seg.cuts]);
   }
   return gaps;
 }
