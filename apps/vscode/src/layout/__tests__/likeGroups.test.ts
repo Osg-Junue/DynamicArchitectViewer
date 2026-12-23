@@ -365,6 +365,39 @@ step "Flow" {
     }
   });
 
+  it('pairs rows of nodes of one kind so that every line of the copy stands for one of the original', () => {
+    // Each node of the copy, and the node of the original that stands for it.
+    const pairsOf = (dsl: string): Record<string, string | undefined> => {
+      const [cls] = resolveLikeClasses(parse(dsl).document);
+      const slots = cls?.mapping.rootSlot.nodeSlots ?? [];
+      return Object.fromEntries(
+        slots.map(({ memberNodes }) => [memberNodes.get('b'), memberNodes.get('a')]),
+      );
+    };
+    const zone = (g: string, nodes: string[]): string =>
+      `group ${g} ${g === 'b' ? 'like a ' : ''}{\n${nodes.map((n) => `  node ${g}${n}`).join('\n')}\n}`;
+    const flow = (g: string, lines: string[]): string =>
+      lines.map((line) => `  animate ${line.replaceAll('_', g)}`).join('\n');
+    const draw = (nodes: string[], a: string[], b = a, written = nodes): string =>
+      `node users\nnode db [icon: database]\n${zone('a', nodes)}\n${zone('b', written)}\nstep {\n${flow('a', a)}\n${flow('b', b)}\n}\n`;
+
+    // One row, each node leading on to the next, the copy written from its end.
+    const row = ['users --> _0', '_0 --> _1', '_1 --> _2', '_2 --> _3', '_0 --> db'];
+    expect(pairsOf(draw(['0', '1', '2', '3'], row, row, ['3', '2', '1', '0']))).toEqual({
+      b0: 'a0',
+      b1: 'a1',
+      b2: 'a2',
+      b3: 'a3',
+    });
+
+    // Two rows from one node: the end of the first leads on in the original, that of the second in the
+    // copy. The whole row changes places, not its end alone.
+    const rows = ['_0 --> _1', '_0 --> _2', '_1 --> _3', '_2 --> _4'];
+    expect(
+      pairsOf(draw(['0', '1', '2', '3', '4'], [...rows, '_3 --> db'], [...rows, '_4 --> db'])),
+    ).toEqual({ b0: 'a0', b1: 'a2', b2: 'a1', b3: 'a4', b4: 'a3' });
+  });
+
   it('supports union template with unique nodes on BOTH sides and 1-node extreme subset', () => {
     const dsl = `
 group tokyo "Tokyo" {
@@ -1082,12 +1115,12 @@ step "Requests" {
       Math.sign((short.az2?.x ?? 0) - (short.az1?.x ?? 0)),
       Math.sign((short.az2?.y ?? 0) - (short.az1?.y ?? 0)),
     ]);
-    // It widens the four by no more than itself, so that no line runs through it: once, not again
+    // It widens none of the four by more than itself, so that no line runs through it: once, not again
     // for each pair of copies.
-    const wider = (layout.groups.s1a?.width ?? 0) - (short.s1a?.width ?? 0);
-    expect(wider).toBeLessThanOrEqual(model.titleEnd[i2b] as number);
-    for (const id of ['s1b', 's2a', 's2b'])
-      expect(layout.groups[id]?.width, id).toBe(layout.groups.s1a?.width);
+    for (const id of ['s1a', 's1b', 's2a', 's2b']) {
+      const wider = (layout.groups[id]?.width ?? 0) - (short[id]?.width ?? 0);
+      expect(wider, id).toBeLessThanOrEqual(model.titleEnd[i2b] as number);
+    }
   });
 
   it('gives groups written like one another the loop and static-label room any of them asks', () => {

@@ -609,7 +609,8 @@ interface NodeBucket {
   readonly slots: readonly TemplateNodeSlot[];
   readonly nodes: readonly DavNode[];
   readonly slotLines: readonly SlotLines[];
-  readonly nodeLines: readonly NodeLines[];
+  /** What each node scores in each slot by itself (`scoreAlone`): by slot, then by node. */
+  readonly alone: ReadonlyArray<readonly number[]>;
 }
 
 function slotLines(build: TemplateBuild, slot: TemplateNodeSlot): SlotLines {
@@ -656,31 +657,18 @@ function nodeLines(idx: DocLikeIndex, scope: GroupScope, nid: string): NodeLines
 }
 
 /**
- * How well a node of the member would stand in a slot, by what the two are joined to. `assigned`
- * is where the other nodes of the member stand so far.
+ * How well a node of the member would stand in a slot by what the two are joined to, wherever the
+ * other nodes of the member stand.
  */
-function nodePairScore(
-  idx: DocLikeIndex,
-  scope: GroupScope,
-  assigned: ReadonlyMap<string, TemplateNodeSlot>,
-  slot: SlotLines,
-  nid: string,
-  node: NodeLines,
-): number {
+function scoreAlone(slot: SlotLines, node: NodeLines): number {
   let score = 0;
-  // 1. The same neighbours outside the members; more where the lines are animated alike.
+  // The same neighbours outside the members; more where the lines are animated alike.
   for (const [k, animated] of node.outside) {
     const inSlot = slot.outside.get(k);
     if (inSlot !== undefined) score += inSlot === animated ? 30 : 20;
   }
-  // 2. Neighbours inside the member that stand in the slots of the slot's own neighbours.
-  eachLine(idx, nid, (dir, other) => {
-    if (!scope.nodes.has(other)) return;
-    const partner = assigned.get(other);
-    if (partner && slot.partners.has(`${dir}:${partner.slotId}`)) score += 30;
-  });
-  // 3. The icons of the neighbours inside the member: each in common counts for the pair, each
-  // that only one of the two has counts against it.
+  // The icons of the neighbours inside the member: each in common counts for the pair, each that
+  // only one of the two has counts against it.
   for (const k of new Set<string>([...slot.icons.keys(), ...node.icons.keys()])) {
     const inSlot = slot.icons.get(k) ?? 0;
     const ofNode = node.icons.get(k) ?? 0;
@@ -690,9 +678,92 @@ function nodePairScore(
 }
 
 /**
+ * How well a node of the member would stand in a slot by its neighbours inside the member: those that
+ * stand in the slots of the slot's own neighbours. `assigned` is where they stand.
+ */
+function scoreAmong(
+  idx: DocLikeIndex,
+  assigned: ReadonlyMap<string, TemplateNodeSlot>,
+  slot: SlotLines,
+  nid: string,
+): number {
+  let score = 0;
+  eachLine(idx, nid, (dir, other) => {
+    const partner = assigned.get(other);
+    if (partner && slot.partners.has(`${dir}:${partner.slotId}`)) score += 30;
+  });
+  return score;
+}
+
+/**
+ * Exchanges the slots of two nodes of one bucket, or moves one to a slot that is free, while all the
+ * nodes together then score more: each time the exchange that gives most. Set anew all at once, each by
+ * where the others stood before, two rows of like nodes ended crossed over: of each row one node
+ * changed places and the next did not.
+ */
+function exchange(
+  idx: DocLikeIndex,
+  open: readonly NodeBucket[],
+  assigned: Map<string, TemplateNodeSlot>,
+): void {
+  /** What each node of a bucket scores where it stands. */
+  const scoreOf = new Map<string, () => number>();
+  for (const { slots, nodes, slotLines, alone } of open) {
+    const rowOf = new Map(slots.map((slot, r) => [slot, r]));
+    for (const [c, { id }] of nodes.entries()) {
+      scoreOf.set(id, () => {
+        const slot = assigned.get(id);
+        if (!slot) return 0;
+        const r = rowOf.get(slot) as number;
+        const among = scoreAmong(idx, assigned, slotLines[r] as SlotLines, id);
+        return ((alone[r] as readonly number[])[c] as number) + among;
+      });
+    }
+  }
+  const stand = (id: string | undefined, slot: TemplateNodeSlot | undefined): void => {
+    if (id === undefined) return;
+    if (slot) assigned.set(id, slot);
+    else assigned.delete(id);
+  };
+  for (;;) {
+    let most = 0;
+    let best: (() => void) | undefined;
+    for (const { slots, nodes } of open) {
+      const nodeIn = new Map(nodes.map(({ id }) => [assigned.get(id), id]));
+      for (const { id } of nodes) {
+        const from = assigned.get(id);
+        for (const to of slots) {
+          if (to === from) continue;
+          const other = nodeIn.get(to);
+          // Only these two and their neighbours score otherwise.
+          const near = new Set(other === undefined ? [id] : [id, other]);
+          for (const x of [...near]) eachLine(idx, x, (_, y) => near.add(y));
+          let gain = 0;
+          for (const x of near) gain -= scoreOf.get(x)?.() ?? 0;
+          stand(id, to);
+          stand(other, from);
+          for (const x of near) gain += scoreOf.get(x)?.() ?? 0;
+          stand(id, from);
+          stand(other, to);
+          if (gain <= most) continue;
+          most = gain;
+          best = () => {
+            stand(id, to);
+            stand(other, from);
+          };
+        }
+      }
+    }
+    if (!best) return;
+    best();
+  }
+}
+
+/**
  * Which node of `member` stands in which slot. Nodes pair with slots of their kind in the group
  * they are in. Where several nodes or slots are of one kind, what they are joined to decides,
- * then the order written; two passes, as the place of one node helps to place its neighbours.
+ * then the order written: first each kind by what is known of the others so far, then all of them
+ * together (`exchange`).
  */
 function matchNodes(
   build: TemplateBuild,
@@ -717,32 +788,25 @@ function matchNodes(
       if (slots.length === 1 && nodes.length === 1) {
         assigned.set((nodes[0] as DavNode).id, slots[0] as TemplateNodeSlot);
       } else {
-        open.push({
-          slots,
-          nodes,
-          slotLines: slots.map((s) => slotLines(build, s)),
-          nodeLines: nodes.map((n) => nodeLines(idx, scope, n.id)),
-        });
+        const ofSlots = slots.map((s) => slotLines(build, s));
+        const ofNodes = nodes.map((n) => nodeLines(idx, scope, n.id));
+        const alone = ofSlots.map((slot) => ofNodes.map((node) => scoreAlone(slot, node)));
+        open.push({ slots, nodes, slotLines: ofSlots, alone });
       }
     }
   }
 
-  for (let pass = 0; pass < 2; pass++) {
-    for (const bucket of open) {
-      const { slots, nodes } = bucket;
-      const scores = bucket.slotLines.map((ofSlot) =>
-        nodes.map((node, c) =>
-          nodePairScore(idx, scope, assigned, ofSlot, node.id, bucket.nodeLines[c] as NodeLines),
-        ),
-      );
-      const pairs = solveOptimalAssignment(slots.length, nodes.length, scores);
-      // What the pass before gave the nodes of the bucket is replaced.
-      for (const node of nodes) assigned.delete(node.id);
-      for (const [r, c] of pairs) {
-        assigned.set((nodes[c] as DavNode).id, slots[r] as TemplateNodeSlot);
-      }
-    }
+  for (const { slots, nodes, slotLines, alone } of open) {
+    const scores = slotLines.map((ofSlot, r) =>
+      nodes.map(
+        ({ id }, c) =>
+          ((alone[r] as readonly number[])[c] as number) + scoreAmong(idx, assigned, ofSlot, id),
+      ),
+    );
+    for (const [r, c] of solveOptimalAssignment(slots.length, nodes.length, scores))
+      assigned.set((nodes[c] as DavNode).id, slots[r] as TemplateNodeSlot);
   }
+  exchange(idx, open, assigned);
   return assigned;
 }
 

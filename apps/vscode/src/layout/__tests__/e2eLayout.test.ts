@@ -987,12 +987,12 @@ function assertZeroConnectedDrift(
   }
 }
 
-function makeZoneGroup(id: string, nodeCount: number, labelPrefix = id): string {
+function makeZoneGroup(id: string, nodeCount: number, labelPrefix = id, like?: string): string {
   const nodes = Array.from(
     { length: nodeCount },
     (_, i) => `  node ${id}_n${i} "${labelPrefix} ${i}"`,
   ).join('\n');
-  return `group ${id} "${id}" {\n${nodes}\n}`;
+  return `group ${id} ${like ? `like ${like} ` : ''}"${id}" {\n${nodes}\n}`;
 }
 
 function makeConnectedNodeFlowDsl(extraNodeInZ6: boolean): string {
@@ -2569,8 +2569,11 @@ describe('Tier 2 — Boundary & Corner-Case Tests', () => {
     it('B1.5 preserves nested containment and stage order across 35 -> 36 nodes', () => {
       const makeNestedDsl = (extra: boolean) => {
         const z0 = `group z0 "Z0" {\n  group sub0 "Sub0" {\n    node z0_n0 "N0"\n    node z0_n1 "N1"\n    node z0_n2 "N2"\n    node z0_n3 "N3"\n    node z0_n4 "N4"\n  }\n}`;
-        const others = [1, 2, 3, 4, 5].map((z) => makeZoneGroup(`z${z}`, 5)).join('\n');
-        const z6 = makeZoneGroup('z6', extra ? 6 : 5);
+        // The zones are built alike, and written so in pairs: z2 like z1, z4 like z3, z6 like z5.
+        const zone = (z: number, count: number): string =>
+          makeZoneGroup(`z${z}`, count, `z${z}`, z % 2 === 0 ? `z${z - 1}` : undefined);
+        const others = [1, 2, 3, 4, 5].map((z) => zone(z, 5)).join('\n');
+        const z6 = zone(6, extra ? 6 : 5);
         const edges: string[] = [];
         for (let z = 0; z < 7; z++) {
           edges.push(
