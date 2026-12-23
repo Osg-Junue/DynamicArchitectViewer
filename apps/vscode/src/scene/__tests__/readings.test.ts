@@ -20,6 +20,53 @@ const rail = (
 });
 
 describe('what a drawing says beyond what is written', () => {
+  it('is a line between two nodes where a fork has no room for its two arms', () => {
+    const fork = (arm: number): DrawnRail[] => [
+      rail('a', 'x', [
+        [0, 0],
+        [0, 100],
+        [-arm, 100],
+      ]),
+      rail('a', 'y', [
+        [0, 0],
+        [0, 100],
+        [arm, 100],
+      ]),
+    ];
+    expect(unwrittenReadings(fork(60))).toEqual([]);
+    expect(unwrittenReadings(fork(12))).toEqual([
+      'x <-> y is not written: a->x and a->y part back to back with no room for their arms',
+    ]);
+  });
+
+  it('is a line between two nodes whose rails leave them towards each other and turn off at one place', () => {
+    const into = (apart: number): DrawnRail[] => [
+      rail('a', 'x', [
+        [0, 0],
+        [200 - apart, 0],
+        [200 - apart, 200],
+      ]),
+      rail('b', 'x', [
+        [400, 0],
+        [200, 0],
+        [200, 200],
+      ]),
+    ];
+    expect(unwrittenReadings(into(0))).toEqual([
+      'a -- b is not written: a->x and b->x leave the two towards each other and turn off at one place',
+    ]);
+    // written, it is what the line says
+    expect(
+      unwrittenReadings([
+        ...into(0),
+        rail('a', 'b', [
+          [0, -40],
+          [400, -40],
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
   it('is nothing where rails leave one node, or reach one node, on one line', () => {
     expect(
       unwrittenReadings([
@@ -337,6 +384,143 @@ describe('what a drawing says beyond what is written', () => {
         ),
       ]),
     ).toEqual(['a->x and a->y, of two styles, lie on line h0.0']);
+  });
+
+  it('is nothing where two rails drawn alike cross where a gap is cut in one of them', () => {
+    // a runs level, b crosses it upright far from any corner: the gap tells the two apart
+    expect(
+      unwrittenReadings([
+        rail('a', 'x', [
+          [0, 100],
+          [400, 100],
+        ]),
+        rail('b', 'y', [
+          [200, 0],
+          [200, 300],
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('is two connections where two rails drawn alike cross in their corners, where no gap can be cut', () => {
+    // a comes down and turns right, b comes from the left and turns up, a track from each other:
+    // they cross where a's straight ends and b's corner begins, and read as joined there
+    const a = rail(
+      'a',
+      'x',
+      [
+        [100, 0],
+        [100, 209.3],
+        [300, 209.3],
+      ],
+      { style: 'dashed' },
+    );
+    const b = rail(
+      'b',
+      'y',
+      [
+        [0, 200],
+        [108.8, 200],
+        [108.8, 0],
+        [300, 0],
+      ],
+      { style: 'dashed' },
+    );
+    expect(unwrittenReadings([a, b])).toEqual([
+      'a --> y is not written: a->x and b->y cross at 100,200 with no gap',
+      'b --> x is not written: b->y and a->x cross at 100,200 with no gap',
+    ]);
+    // where those connections are written too, there is nothing to misread
+    expect(
+      unwrittenReadings([
+        a,
+        b,
+        rail(
+          'a',
+          'y',
+          [
+            [100, 0],
+            [400, 0],
+          ],
+          { style: 'dashed' },
+        ),
+        rail(
+          'b',
+          'x',
+          [
+            [0, 200],
+            [0, 400],
+          ],
+          { style: 'dashed' },
+        ),
+      ]).filter((r) => r.includes('with no gap')),
+    ).toEqual([]);
+  });
+
+  it('is two connections where a rail crosses another by its arrowhead, turning right after', () => {
+    // b's last leg reaches x from below; a runs level across it 4 short of the arrowhead and
+    // turns down 10 further on: no gap fits in either
+    expect(
+      unwrittenReadings([
+        rail('a', 'z', [
+          [0, 104],
+          [160, 104],
+          [160, 300],
+        ]),
+        rail('b', 'x', [
+          [150, 300],
+          [150, 100],
+        ]),
+      ]),
+    ).toEqual([
+      'a --> x is not written: a->z and b->x cross at 150,104 with no gap',
+      'b --> z is not written: b->x and a->z cross at 150,104 with no gap',
+    ]);
+  });
+
+  it('is a connection from a rail that joins the trunk of another before that crosses a third with no gap', () => {
+    // c comes onto the trunk of a, which turns up to x and crosses the rail of b and x 4 short of its
+    // arrowhead: a and b are linked as written, but to the eye c leads to b as well
+    const rails = [
+      rail('a', 'x', [
+        [0, 200],
+        [150, 200],
+        [150, 100],
+      ]),
+      rail('a', 'y', [
+        [0, 200],
+        [400, 200],
+      ]),
+      rail('c', 'y', [
+        [60, 0],
+        [60, 200],
+        [400, 200],
+      ]),
+      rail(
+        'b',
+        'x',
+        [
+          [100, 300],
+          [100, 104],
+          [156, 104],
+          [156, 90],
+        ],
+        { bothWays: true },
+      ),
+      rail('a', 'b', [
+        [0, 200],
+        [0, 300],
+        [100, 300],
+      ]),
+      rail('c', 'x', [
+        [60, 0],
+        [150, 0],
+        [150, 60],
+      ]),
+    ];
+    expect(unwrittenReadings(rails).filter((r) => r.includes('150,104'))).toEqual([
+      'c --> b is not written: a->x and b->x cross at 150,104 with no gap',
+    ]);
   });
 });
 

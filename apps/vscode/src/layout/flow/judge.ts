@@ -5,7 +5,7 @@ import type { Engine } from './engine';
 import { estimate } from './estimate';
 import type { Settled } from './jobs';
 import type { Model } from './model';
-import type { FlowParams } from './params';
+import { type FlowParams, NH } from './params';
 
 /**
  * What is counted on a picture: its drawn lines, its flow against the natural way (px), its size against
@@ -52,11 +52,19 @@ export interface FlowLayoutStats {
 export interface Shape {
   /** The size of the diagram against the screen: 1 fills it, 2 is twice too large (`sizeOf`). */
   over: number;
+  /** The room it takes: its area against the screen's (`roomOf`). */
+  room: number;
   /** In how many rows and columns its nodes stand, together (`tracksOf`). */
   tracks: number;
   /** How many branches stand out of the order they are told in (`turnedOf`). */
   turned: number;
-  /** How many lines of work lead more down, or more up, than to the side (`downOf`). */
+  /** How many lines more than one the branches of one node into one box stand in (`partedOf`). */
+  parted: number;
+  /**
+   * How many lines of work lead against the way their box is read, or up (`downOf`), how many rows the
+   * work climbs above where it starts (`climbOf`), and how many lines of work lead to a box above the
+   * one they come from (`aboveOf`).
+   */
   down: number;
   /** How many pairs of twins it does not draw the same (`Engine.unlike`). */
   unlike: number;
@@ -120,43 +128,64 @@ export function byRules(
 }
 
 /**
- * What a picture asks of its reader for its shape, in crossings: six for each time over the screen; a
- * tenth for each row and each column its nodes stand in; a quarter, as much as a bend, for each branch
- * out of the order it is told in; a little more for each line of the flow that leads down rather than
- * to the right; and half of one for two groups that are built alike and not drawn so. Of two pictures
- * with much the same lines, the one whose nodes stand in line, and that is read from left to right
- * and in the order of the steps, is found easier to read: with these three the counts agree with 201
- * of 284 blind verdicts on pairs of pictures, and with 163 without them.
+ * What a picture asks of its reader for its shape, in the units of `readingCost`: twelve for each time over the screen;
+ * five for each screen of room it takes; 0.3 for each row and each column its nodes stand in; a
+ * quarter, as much as a bend, for each branch out of the order it is told in; a little more for each
+ * line of the flow that leads against the way its box is read, or up, for each row the work climbs
+ * above where it starts, and for each line that leads to a box above the one it comes from; and half
+ * of one for two groups that are built alike and not drawn so, and for each line more than one that
+ * the branches of one node into one box stand in: they too are told alike. Of two pictures with much the same lines, the one whose
+ * nodes stand in line, and that is read from left to right and in the order of the steps, is found
+ * easier to read: with these three the counts agree with 201 of 284 blind verdicts on pairs of
+ * pictures, and with 163 without them.
+ *
+ * The room is what the search pays for room that nothing takes (`FlowParams.dead`, 0.12 for each
+ * node's place against 3 for a crossing): 126 places to a screen, five crossings. A picture that
+ * takes more room than another for what it holds leaves room that nothing takes, at any size: the
+ * eye passes over it, and what belongs together stands apart. Its size against the screen counts the
+ * larger side alone, as that is what makes it shown smaller.
  */
-const PER_SCREEN = 6;
-const PER_TRACK = 0.1;
+const PER_SCREEN = 12;
+const PER_ROOM = 5;
+const PER_TRACK = 0.3;
 const PER_TURNED = 0.25;
 const PER_DOWN = 0.3;
 const PER_UNLIKE = 0.5;
-const shapeCost = ({ over, tracks, turned, down, unlike }: Shape): number =>
+const PER_PARTED = 0.5;
+const shapeCost = ({ over, room, tracks, turned, parted, down, unlike }: Shape): number =>
   PER_SCREEN * (over - 1) +
+  PER_ROOM * room +
   PER_TRACK * tracks +
   PER_TURNED * turned +
+  PER_PARTED * parted +
   PER_DOWN * down +
   PER_UNLIKE * unlike;
 
 /**
- * What a whole picture asks of its reader, in crossings: a line through a zone it has nothing to do
- * with counts as one; a place where a bundle of lines is crossed half; a bend, and a node where the
- * flow turns, a quarter, and a bend beyond the second of a line as much again; each unit of length
- * (212) a tenth, and each unit that a line of the flow runs to the left or up along its rail 0.3;
- * and its shape (`shapeCost`). Pictures are compared so because hardly ever is one of them no worse
- * in every respect.
+ * What a whole picture asks of its reader. A line through a zone it has nothing to do with counts as
+ * one, and by that the rest is weighed: a crossing 0.6, and a place where a bundle of lines is
+ * crossed half of that; a bend, and a node where the flow turns, a quarter, and a bend beyond the
+ * second of a line as much again; each unit of length (212) a tenth, each beyond the third of a line
+ * (`LONG`) 0.2 more, and each that a line of the flow runs to the left or up along its rail 0.3; and
+ * its shape (`shapeCost`). Pictures are compared so because hardly ever is one of them no worse in
+ * every respect.
+ *
+ * A line that crosses another is followed on easily; one that runs far is lost on the way. Where a
+ * crossing counted as much as a zone passed and a long line only by its length, 43 of 122 pictures
+ * that blind judges found plainly harder to read than another of the same diagram had fewer crossings
+ * than it and longer lines; the reverse was so in 7.
  */
 export function readingCost(d: Drawn): number {
-  const { crossings, sharedCrossings, zonesPassed, railBends, railWinds, railLen } = d.lines;
+  const { crossings, sharedCrossings, zonesPassed, railBends, railWinds, railLen, railLong } =
+    d.lines;
   const { flowTurns = 0 } = d.lines;
   return (
-    crossings +
+    0.6 * crossings +
     zonesPassed +
-    0.5 * sharedCrossings +
+    0.3 * sharedCrossings +
     0.25 * (railBends + railWinds + flowTurns) +
     0.1 * railLen +
+    0.2 * railLong +
     // how far the lines of the flow run up or to the left along their drawn rails, in units of 212
     0.3 * ((d.lines.flowAgainst ?? 0) / 212) +
     shapeCost(d)
@@ -203,7 +232,23 @@ const WIDE = 0.7;
  * height, and less than `WIDE` of its width, is no easier to read for being smaller. Width counts
  * later than height: the screen is wide, and a short line of work reads best in one row.
  */
-export function sizeOf(layout: Layout, prm: FlowParams): number {
+export function sizeOf(layout: Layout, prm: FlowParams, extent = extentOf(layout)): number {
+  if (!extent) return 0.5;
+  const wide = extent.width / prm.fitW;
+  const tall = extent.height / prm.fitH;
+  return Math.max(0.5, tall, wide < 1 ? 1 - (0.5 * (1 - wide)) / (1 - WIDE) : wide);
+}
+
+/**
+ * The room a picture takes against the screen: its area over the screen's, on both sides and at any
+ * size. Over the area of its nodes it is the room that nothing in it takes.
+ */
+export function roomOf(layout: Layout, prm: FlowParams, extent = extentOf(layout)): number {
+  return extent ? (extent.width * extent.height) / (prm.fitW * prm.fitH) : 0;
+}
+
+/** How wide and how tall a picture is: the rectangles of its nodes and groups. */
+function extentOf(layout: Layout): { width: number; height: number } | undefined {
   let x0 = Number.POSITIVE_INFINITY;
   let y0 = Number.POSITIVE_INFINITY;
   let x1 = Number.NEGATIVE_INFINITY;
@@ -219,10 +264,7 @@ export function sizeOf(layout: Layout, prm: FlowParams): number {
       y1 = Math.max(y1, r.y + r.height);
     }
   }
-  if (x1 < x0) return 0.5;
-  const wide = (x1 - x0) / prm.fitW;
-  const tall = (y1 - y0) / prm.fitH;
-  return Math.max(0.5, tall, wide < 1 ? 1 - (0.5 * (1 - wide)) / (1 - WIDE) : wide);
+  return x1 < x0 ? undefined : { width: x1 - x0, height: y1 - y0 };
 }
 
 /** Two nodes whose places differ by no more than this stand in one row, or one column. */
@@ -354,31 +396,314 @@ function toldOf(m: Model): Branches {
 }
 
 /**
- * How many lines of work between two nodes lead more down than to the side, or more up: a picture is
- * read from its top, and one with its start low and its lines climbing to what follows reads against
- * the steps. A two-way line, a call and its answer, may run either way and does not count.
+ * How many rows, or columns, more than one the branches of one node stand in, over all of them. Three
+ * or more nodes of one box that one node hands its work to are told alike, and are read as a list
+ * where they stand in one row or in one column, whichever takes fewer: scattered about the node, one
+ * beside it, one below and one across, they read as different things. The branch the work goes on by
+ * (`Edge.main`) may stand beside the list, along the row the work comes in: were it held in the list,
+ * the work would leave its row at each node that hands some of it aside. Two branches are no list:
+ * one goes on and the other aside, each along a straight line. Those that lead into different boxes
+ * are told apart by where they lead.
+ */
+export function partedOf(m: Model, layout: Layout): number {
+  let parted = 0;
+  for (const fan of fansOf(m).fans) parted += linesIn(m, layout, listOf(m, layout, fan)) - 1;
+  return parted;
+}
+
+/** In how many rows, or in how many columns, whichever are fewer, so many boxes stand; at least one. */
+function linesIn(m: Model, layout: Layout, boxes: number[]): number {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const v of boxes) {
+    const r = placeOf(m, layout, v);
+    if (!r) continue;
+    xs.push(r.x + r.width / 2);
+    ys.push(r.y + r.height / 2);
+  }
+  return Math.max(1, Math.min(linesOf(xs), linesOf(ys)));
+}
+
+const placeOf = (m: Model, layout: Layout, v: number): Rect | undefined =>
+  layout.nodes[m.ids[v] as string] ?? layout.groups[m.ids[v] as string];
+
+/** In how many lines so many places stand, those no further apart than `IN_LINE` in one. */
+function linesOf(places: number[]): number {
+  places.sort((a, b) => a - b);
+  let lines = 0;
+  for (let i = 0; i < places.length; i++)
+    if (i === 0 || (places[i] as number) - (places[i - 1] as number) > IN_LINE) lines++;
+  return lines;
+}
+
+/** Three or more boxes of one box that the lines of work of one node lead to. */
+interface Fan {
+  from: number;
+  to: number[];
+  /** Those without the one the work goes on by (`Edge.main`), where it leads any further. */
+  aside: number[];
+}
+
+/**
+ * The branches of a fan that are read as a list: all of them, or, where they stand in fewer lines so,
+ * those beside the one the work goes on by.
+ */
+const listOf = (m: Model, layout: Layout, { to, aside }: Fan): number[] =>
+  linesIn(m, layout, aside) < linesIn(m, layout, to) ? aside : to;
+
+/** The fans of a diagram, and of each of its lines (`Model.edges`) the fan it is a branch of; -1 for none. */
+interface Fans {
+  fans: Fan[];
+  of: Int32Array;
+}
+
+const fansKnown = new WeakMap<Model, Fans>();
+
+/**
+ * The branches `partedOf` reads, worked out once for each model. One that another of them hands work
+ * to is a step further on, and no branch beside it.
+ */
+function fansOf(m: Model): Fans {
+  const known = fansKnown.get(m);
+  if (known) return known;
+  const next: Set<number>[] = Array.from({ length: m.n }, () => new Set());
+  for (const { u, v, kind, work } of m.edges)
+    if (kind === 0 && work) (next[u] as Set<number>).add(v);
+  const out: Fans = { fans: [], of: new Int32Array(m.edges.length).fill(-1) };
+  for (const [from, all] of next.entries()) {
+    const inBox = new Map<number, number[]>();
+    for (const v of all) {
+      let further = false;
+      for (const w of all) if (w !== v && (next[w] as Set<number>).has(v)) further = true;
+      if (further) continue;
+      const box = m.parent[v] as number;
+      const to = inBox.get(box);
+      if (to) to.push(v);
+      else inBox.set(box, [v]);
+    }
+    for (const to of inBox.values()) {
+      if (to.length < 3) continue;
+      for (const [i, { u, v, kind, work }] of m.edges.entries())
+        if (u === from && kind === 0 && work && to.includes(v)) out.of[i] = out.fans.length;
+      const on = m.edges.find((e) => e.main && e.u === from)?.v;
+      const goesOn = on !== undefined && (next[on] as Set<number>).size > 0;
+      out.fans.push({ from, to, aside: goesOn ? to.filter((v) => v !== on) : to });
+    }
+  }
+  fansKnown.set(m, out);
+  return out;
+}
+
+/**
+ * Of each fan whose list (`listOf`) stands in one row or one column, the branches it is met at: the one
+ * of the list nearest to the node it leaves, and the one beside the list, if any. None for a fan whose
+ * list does not: each of its branches is met on its own.
+ */
+function listsIn(m: Model, layout: Layout): Array<number[] | undefined> {
+  const { fans } = fansOf(m);
+  return fans.map((fan) => {
+    const a = placeOf(m, layout, fan.from);
+    const list = listOf(m, layout, fan);
+    if (!a || linesIn(m, layout, list) > 1) return undefined;
+    let near = -1;
+    let least = Number.POSITIVE_INFINITY;
+    for (const v of list) {
+      const b = placeOf(m, layout, v);
+      if (!b) continue;
+      const far =
+        Math.abs(b.x + b.width / 2 - a.x - a.width / 2) +
+        Math.abs(b.y + b.height / 2 - a.y - a.height / 2);
+      if (far < least) {
+        least = far;
+        near = v;
+      }
+    }
+    return [near, ...fan.to.filter((v) => !list.includes(v))];
+  });
+}
+
+/** Of each box, the lines of work between its parts that lead down, and those that lead to the side (`downOf`). */
+let downs: Int32Array = new Int32Array(64);
+let sides: Int32Array = new Int32Array(64);
+/** The boxes counted in, to set back to none. */
+let boxes: Int32Array = new Int32Array(64);
+
+/**
+ * How many lines of work between two nodes lead against the way their box is read, or up. A box (the
+ * group that holds both ends of a line and no smaller one does; the diagram for the rest) is read from
+ * the left or from the top, whichever asks less: both are natural. Read from the left, its lines that
+ * lead more down than to the side turn the reader from the way it is read, and are counted; read from
+ * the top, those that lead more to the side, and one more: the screen is wide, and a box read from
+ * the top turns the reader once from the way the screen is read. So a box is read from the top where
+ * at least two more of its lines lead down than to the side, as one packed under or beside its
+ * neighbours. A line that leads more up than to the side is always counted: a picture is read from its
+ * top, and one with its start low and its lines climbing to what follows reads against the steps. A
+ * two-way line, a call and its answer, may run either way and does not count. The lines to branches
+ * that stand in one row or one column (`listOf`) count as one, the one to the nearest: a list beside
+ * a node is met there and read along itself, and its far entries lead neither up nor down.
  */
 export function downOf(m: Model, layout: Layout): number {
-  let down = 0;
-  for (const { u, v, kind, work } of m.edges) {
+  if (downs.length < m.n) {
+    downs = new Int32Array(m.n);
+    sides = new Int32Array(m.n);
+    boxes = new Int32Array(m.n);
+  }
+  let against = 0;
+  let counted = 0;
+  const { of } = fansOf(m);
+  const lists = listsIn(m, layout);
+  for (const [i, { u, v, kind, work, lca }] of m.edges.entries()) {
     // a two-way line may run either way; the work is what is read in order
     if (kind !== 0 || !work) continue;
+    const met = lists[of[i] as number];
+    if (met && !met.includes(v)) continue;
     const a = layout.nodes[m.ids[u] as string];
     const b = layout.nodes[m.ids[v] as string];
     if (!a || !b) continue;
     const side = Math.abs(b.x + b.width / 2 - a.x - a.width / 2);
-    if (b.y - a.y > side) down++;
-    else if (a.y - b.y > side) down++;
+    if (a.y - b.y > side) {
+      against++;
+      continue;
+    }
+    if (downs[lca] === 0 && sides[lca] === 0) boxes[counted++] = lca;
+    if (b.y - a.y > side) downs[lca] = (downs[lca] as number) + 1;
+    else sides[lca] = (sides[lca] as number) + 1;
   }
-  return down;
+  for (let i = 0; i < counted; i++) {
+    const box = boxes[i] as number;
+    against += Math.min(downs[box] as number, (sides[box] as number) + 1);
+    downs[box] = 0;
+    sides[box] = 0;
+  }
+  return against;
 }
 
-export const shapeOf = (m: Model, layout: Layout, prm: FlowParams): Omit<Shape, 'unlike'> => ({
-  over: sizeOf(layout, prm),
-  tracks: tracksOf(layout),
-  turned: turnedOf(m, layout),
-  down: downOf(m, layout),
-});
+/**
+ * Of each start of the work (a node that lines of work leave and none comes into), the nodes its lines
+ * of work lead to, one after another: what `climbOf` reads of the model, worked out once for each.
+ */
+interface Reach {
+  starts: number[];
+  reach: Int32Array[];
+}
+
+const reachOf = new WeakMap<Model, Reach>();
+
+function reachesOf(m: Model): Reach {
+  const known = reachOf.get(m);
+  if (known) return known;
+  const next: number[][] = Array.from({ length: m.n }, () => []);
+  const comesIn = new Uint8Array(m.n);
+  for (const { u, v, kind, work } of m.edges) {
+    if (kind !== 0 || !work || m.isGroup[u] || m.isGroup[v]) continue;
+    (next[u] as number[]).push(v);
+    comesIn[v] = 1;
+  }
+  const out: Reach = { starts: [], reach: [] };
+  const seen = new Int32Array(m.n).fill(-1);
+  for (let s = 0; s < m.n; s++) {
+    if (comesIn[s] || (next[s] as number[]).length === 0) continue;
+    const reached: number[] = [];
+    const stack = [s];
+    seen[s] = s;
+    while (stack.length > 0) {
+      for (const y of next[stack.pop() as number] as number[]) {
+        if (seen[y] === s) continue;
+        seen[y] = s;
+        reached.push(y);
+        stack.push(y);
+      }
+    }
+    out.starts.push(s);
+    out.reach.push(Int32Array.from(reached));
+  }
+  reachOf.set(m, out);
+  return out;
+}
+
+/**
+ * How many rows the work climbs above where it starts: of each start of the work (a node that lines of
+ * work leave and none comes into), how far above it the highest node its lines of work lead to stands,
+ * one after another, in rows. A picture is read from its top, and the work from where it starts: one
+ * whose start stands low with what follows above it is read against the steps, however few lines carry
+ * the climb. Each row counts as much as a line that leads up.
+ */
+export function climbOf(m: Model, layout: Layout, prm: FlowParams): number {
+  const { starts, reach } = reachesOf(m);
+  const row = NH + prm.gapFlowY;
+  let climb = 0;
+  for (let i = 0; i < starts.length; i++) {
+    const a = layout.nodes[m.ids[starts[i] as number] as string];
+    if (!a) continue;
+    let top = a.y;
+    for (const y of reach[i] as Int32Array) {
+      const r = layout.nodes[m.ids[y] as string];
+      if (r && r.y < top) top = r.y;
+    }
+    if (a.y - top > IN_LINE) climb += (a.y - top) / row;
+  }
+  return climb;
+}
+
+/**
+ * Two boxes in one box, one of them a group at least, and how many lines of work lead from the first,
+ * or what it holds, to the second, or what it holds, where those that lead back are fewer.
+ */
+interface Asks {
+  from: number;
+  to: number;
+  lines: number;
+}
+
+const asksKnown = new WeakMap<Model, Asks[]>();
+
+/** What `aboveOf` reads of the model, worked out once for each. */
+function asksOfWork(m: Model): Asks[] {
+  const known = asksKnown.get(m);
+  if (known) return known;
+  const lines = new Map<number, number>();
+  for (const { cu, cv, kind, work } of m.edges)
+    if (kind === 0 && work && (m.isGroup[cu] || m.isGroup[cv]))
+      lines.set(cu * m.n + cv, (lines.get(cu * m.n + cv) ?? 0) + 1);
+  const out: Asks[] = [];
+  for (const [key, count] of lines) {
+    const from = Math.floor(key / m.n);
+    const to = key % m.n;
+    if ((lines.get(to * m.n + from) ?? 0) < count) out.push({ from, to, lines: count });
+  }
+  asksKnown.set(m, out);
+  return out;
+}
+
+/**
+ * How many lines of work lead to a box that stands wholly above the one they come from, of the two
+ * boxes in one box that hold their ends, one of them a group at least. A picture is read from its top:
+ * a zone that is asked, such as the data below the services, and stands over the one that asks is met
+ * before it, and the reader has to climb back. A line up to the right within its rows costs little by
+ * its own (`downOf`); what is read out of order here are the zones. Of two boxes that hand work to one
+ * another, the one that hands on more is the one that asks.
+ */
+export function aboveOf(m: Model, layout: Layout): number {
+  let above = 0;
+  for (const { from, to, lines } of asksOfWork(m)) {
+    const a = placeOf(m, layout, from);
+    const b = placeOf(m, layout, to);
+    if (a && b && b.y + b.height <= a.y + 1) above += lines;
+  }
+  return above;
+}
+
+export const shapeOf = (m: Model, layout: Layout, prm: FlowParams): Omit<Shape, 'unlike'> => {
+  const extent = extentOf(layout);
+  return {
+    over: sizeOf(layout, prm, extent),
+    room: roomOf(layout, prm, extent),
+    tracks: tracksOf(layout),
+    turned: turnedOf(m, layout),
+    parted: partedOf(m, layout),
+    down: downOf(m, layout) + climbOf(m, layout, prm) + aboveOf(m, layout),
+  };
+};
 
 /** What a finished picture will ask of its reader (`readingCost`), foretold without drawing it. */
 export function asksOf(

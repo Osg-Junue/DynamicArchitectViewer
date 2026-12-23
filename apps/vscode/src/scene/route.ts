@@ -12,7 +12,7 @@ import type { Rect } from '../layout';
 import type { Point } from './geometry';
 import { type DrawnRail, readingsOf } from './readings';
 import { buildGrid, type Grid, stationCenter } from './routeGrid';
-import { RouteSearch } from './routeSearch';
+import { type GridLine, RouteSearch } from './routeSearch';
 import { spreadPaths } from './routeSpread';
 
 export interface RouteNode {
@@ -73,12 +73,6 @@ export interface RoutedRail {
 /** How many times the links are led anew at most: hardly any gets another way after the second. */
 const ROUNDS = 3;
 
-/**
- * How many times at most a link is led anew off a line where the rails read as a connection that is
- * not written (`readingsOf`).
- */
-const REREAD = 4;
-
 /** How far the two ends of a link lie apart. */
 function spanOf(nodes: readonly RouteNode[], e: RouteEdge): number {
   const a = stationCenter(nodes[e.from] as RouteNode);
@@ -94,9 +88,11 @@ function spanOf(nodes: readonly RouteNode[], e: RouteEdge): number {
  *
  * Each link is led well beside the others, but three can still lie on one line so that it reads as a
  * connection that is not written: two links of one node that come onto their trunk from both sides,
- * and on the line of one of them a third. So the drawing is read as it is drawn (`readingsOf`), and
- * where it says what is not written, one of the two links that make it is led anew, paying for that
- * line (`RouteSearch.avoid`); the new way is kept where the drawing then says less that is not.
+ * and on the line of one of them a third; and two drawn alike can cross where no gap can be cut in
+ * either, in their corners or by an arrowhead, and read as joined. So the drawing is read as it is
+ * drawn (`readingsOf`), and where it says what is not written, one of the two links that make it is led
+ * anew with its line there closed to it (`RouteSearch.close`): of all that make such a reading, the one
+ * after which the fewest are left, and so on until there are none or no other way makes them fewer.
  */
 export function routeEdges(
   nodes: readonly RouteNode[],
@@ -133,36 +129,43 @@ export function routeEdges(
   };
   let rails = spread();
   const index = new Map(edges.map((e, i) => [e.id, i]));
-  for (let k = 0; k < REREAD; k++) {
-    const readings = readingsOf(drawnOf(rails, edges));
-    if (readings.length === 0) break;
-    let fewer = false;
-    for (const { first, later, line } of readings) {
-      const level = line.axis === 'h';
-      const at = gridLine(grid, level, line.at);
-      for (const rail of at < 0 ? [] : [later, first]) {
+  for (let readings = readingsOf(drawnOf(rails, edges)); readings.length > 0; ) {
+    const tried = new Set<string>();
+    let best: { i: number; way: number[]; close: GridLine; rails: typeof rails } | undefined;
+    let fewest = readings;
+    for (const { first, later, line, firstLine } of readings) {
+      for (const rail of [later, first]) {
+        const own = rail === first && firstLine ? firstLine : line;
+        const level = own.axis === 'h';
         const i = index.get(rail.id) as number;
         const now = ways.get(i);
         if (!now) continue;
+        const close = { level, line: lineOfWay(grid, now, level, own.at) };
+        const key = `${i} ${level} ${close.line}`;
+        if (close.line < 0 || tried.has(key)) continue;
+        tried.add(key);
         search.take(i, now);
-        search.avoid(i, level, at);
+        search.close(i, close);
         const way = search.find(i);
-        if (way) {
-          ways.set(i, way);
-          const next = spread();
-          if (readingsOf(drawnOf(next, edges)).length < readings.length) {
-            search.put(i, way);
-            rails = next;
-            fewer = true;
-            break;
-          }
-        }
-        ways.set(i, now);
+        search.open(i, close);
         search.put(i, now);
+        if (!way) continue;
+        ways.set(i, way);
+        const next = spread();
+        ways.set(i, now);
+        const left = readingsOf(drawnOf(next, edges));
+        if (left.length >= fewest.length) continue;
+        best = { i, way, close, rails: next };
+        fewest = left;
       }
-      if (fewer) break;
     }
-    if (!fewer) break;
+    if (!best) break;
+    search.take(best.i, ways.get(best.i) as number[]);
+    search.close(best.i, best.close);
+    search.put(best.i, best.way);
+    ways.set(best.i, best.way);
+    rails = best.rails;
+    readings = fewest;
   }
   return rails;
 }
@@ -177,19 +180,22 @@ function drawnOf(rails: ReadonlyMap<string, RoutedRail>, edges: readonly RouteEd
   });
 }
 
-/** Rails are set apart from the line of the grid they run on by no more than this (`routeSpread.ts`). */
-const SET_APART = 24;
-
 /**
- * The row (`level`) or column of the grid that a rail drawn at `at` runs on: the nearest one, as rails
- * that share a line are set apart around it; -1 where none is near.
+ * The row (`level`) or column of the grid on which a link led along `way` is drawn at `at`: the nearest of
+ * those it runs on, as rails that share a line are set apart around it; -1 where it runs on none. (The
+ * nearest of the whole grid can be one the link is not on: rails are set apart by more than lines of the
+ * grid can be.)
  */
-function gridLine(grid: Grid, level: boolean, at: number): number {
+function lineOfWay(grid: Grid, way: readonly number[], level: boolean, at: number): number {
+  const { W } = grid;
   const lines = level ? grid.ys : grid.xs;
+  const off = (line: number): number => Math.abs((lines[line] as number) - at);
   let best = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const off = Math.abs((lines[i] as number) - at);
-    if (off <= SET_APART && (best < 0 || off < Math.abs((lines[best] as number) - at))) best = i;
+  for (let k = 1; k < way.length; k++) {
+    const p = way[k] as number;
+    if (level !== (Math.abs(p - (way[k - 1] as number)) === 1)) continue;
+    const line = level ? Math.floor(p / W) : p % W;
+    if (best < 0 || off(line) < off(best)) best = line;
   }
   return best;
 }

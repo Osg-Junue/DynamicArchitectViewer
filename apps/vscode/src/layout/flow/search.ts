@@ -205,13 +205,10 @@ export class Search extends Costs {
       p.wStatic === w.wStatic &&
       p.rounds === w.rounds &&
       p.fullSearchKids === w.fullSearchKids &&
-      p.drawMost === w.drawMost &&
       p.settle === w.settle &&
       p.settleTries === w.settleTries &&
       p.settlePlaces === w.settlePlaces &&
       p.settleGain === w.settleGain &&
-      p.settleDraw === w.settleDraw &&
-      p.drawnOn === w.drawnOn &&
       p.shake === w.shake &&
       p.starts === w.starts &&
       p.strict === w.strict &&
@@ -792,17 +789,17 @@ export class Search extends Costs {
   }
 
   /**
-   * The `most` moves of one part each that cost the whole diagram least, the best first, with at
-   * most `each` of one part; with `more`, how much more the diagram costs than before, to a hair. Two
-   * that cost the same are one picture with like parts swapped: one of them is given. What costs as
-   * much more as one `tried` before is the same move again, and left out. With `only`, the moves of
-   * these parts.
+   * The moves of one part each, those that cost the whole diagram least first; with `more`, how much
+   * more the diagram costs than before, to a hair. Two that cost the same are one picture with like
+   * parts swapped: one of them is given. What costs as much more as one `tried` before is the same
+   * move again, and left out. With `only`, the moves of these parts; the `most` cheapest, with at
+   * most `each` of one part.
    */
   moves(
-    most: number,
-    each: number,
     tried: ReadonlySet<number> = new Set(),
     only?: ReadonlySet<number>,
+    most = Number.POSITIVE_INFINITY,
+    each = Number.POSITIVE_INFINITY,
   ): Array<Move & { more: number }> {
     const base = this.evaluate(0);
     const costs = new Set([...tried, hair(0)]);

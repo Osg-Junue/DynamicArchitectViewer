@@ -45,7 +45,8 @@ export interface Cons {
   extent: number[];
   /**
    * 1 where the constraint only asks that a line between two boxes standing one above the other
-   * does not end to the left of its start. Such a rule gives way to groups drawn alike.
+   * does not end to the left of its start, or that two boxes keep the order they stood in without
+   * texts (`inOrder` in `alignment.ts`). Such a rule gives way to groups drawn alike.
    */
   soft: number[];
 }

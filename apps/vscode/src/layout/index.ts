@@ -45,13 +45,15 @@ function trialParams(): Partial<FlowParams> {
  * the same shape places every node and group of this one.
  *
  * Group `color` and `border` are omitted because layout never reads them (only rendering in
- * `scene/drawZones.ts` does). Keep this list in lockstep with every field layout reads: PR #100
- * showed that omitting a layout-visible attribute causes stale layouts to be reused across edits.
+ * `scene/drawZones.ts` does), and so is `visible`: a node hidden at first has its place, and its
+ * lines count as the steps that show it draw them (`measureRoutedRails`). Keep this list in
+ * lockstep with every field layout reads: PR #100 showed that omitting an attribute the layout reads
+ * causes stale layouts to be reused across edits.
  */
 function shapeKey(doc: DavDocument): string {
   return JSON.stringify([
     doc.groups.map((g) => [g.id, g.parentId, g.label, g.icon, g.like]),
-    doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, n.visible, nodeWidth(n.label, n.sub)]),
+    doc.nodes.map((n) => [n.id, n.parentId, n.icon, n.mount, nodeWidth(n.label, n.sub)]),
     doc.steps.map((step) => [
       step.animations.map((a) => [
         a.from,

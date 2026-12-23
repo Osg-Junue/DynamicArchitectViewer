@@ -23,7 +23,7 @@ const NW = P.NW;
 const PAD = P.PAD;
 const PIN_INSET = P.PIN_INSET;
 
-/** How hard each thing pulls, besides the first line onward of a node (`FlowParams.mainAlign`). */
+/** How hard each thing pulls, besides the main line onward of a node (`FlowParams.mainAlign`). */
 const PULL = {
   /** A line of the flow, and any other line. */
   flow: 300,
@@ -46,7 +46,12 @@ const PULL = {
    * to, whatever its lines would gain by drawing the rows apart.
    */
   folded: 1e7,
+  /** A row or a column that nodes stand in: each is one more for the eye to find. */
+  track: 60000,
 };
+
+/** Two rows, or two columns, nearer than this are one where nothing holds them apart (`Alignment.shareTracks`). */
+const NEAR = 140;
 
 /** How far in from the corners of a group a line to it from outside may end. */
 const CORNER = 20;
@@ -107,6 +112,38 @@ export function kinshipOf(eng: Rules): Kinship {
     }
   }
   return { copyMaps, copyLines: lines.slice(own), pairs: pairsInOrder(eng, here) };
+}
+
+/**
+ * Of the rows (or columns) these nodes stand in, by where each stands (`at`), the two next to one
+ * another that are nearest, less than `NEAR` apart and not found to stay so (`apart`, by their keys).
+ */
+function nearestTracks(
+  nodes: number[],
+  at: Float64Array,
+  apart: ReadonlySet<string>,
+): { nodes: number[]; key: string } | undefined {
+  const place = (k: number): number => at[k] as number;
+  nodes.sort((a, b) => place(a) - place(b) || a - b);
+  const tracks: number[][] = [];
+  for (const k of nodes) {
+    const last = tracks.at(-1);
+    if (last && place(k) - place(last[0] as number) < 1) last.push(k);
+    else tracks.push([k]);
+  }
+  let nearest: { nodes: number[]; key: string } | undefined;
+  let least = NEAR;
+  for (let i = 1; i < tracks.length; i++) {
+    const a = tracks[i - 1] as number[];
+    const b = tracks[i] as number[];
+    const gap = place(b[0] as number) - place(a[0] as number);
+    if (gap >= least) continue;
+    const key = `${a.join()}|${b.join()}`;
+    if (apart.has(key)) continue;
+    nearest = { nodes: [...a, ...b], key };
+    least = gap;
+  }
+  return nearest;
 }
 
 function pullOf(eng: Rules, e: { kind: number; main: boolean }): number {
@@ -187,9 +224,10 @@ function insideOf(eng: Rules, { a, b }: TwinPair): Pick<Pair, 'root' | 'parts'> 
  * piled with.
  *
  * So the places are worked out in two steps. First with no room for any text: what stands in one
- * line down there is one from then on (`inLine`). Then with the texts, each such line one variable
- * across: a text makes room for the whole column it is written in, and every frame is as wide as
- * that takes. The picture with its texts is the picture without them, stretched.
+ * line down there is one from then on (`inLine`), and what stands to the left of another keeps to
+ * its left (`inOrder`). Then with the texts, each such line one variable across: a text makes room
+ * for the whole column it is written in, and every frame is as wide as that takes. The picture with
+ * its texts is the picture without them, stretched.
  *
  * The nodes on the sides of `repairGroups` are set in one line each from the start (`Engine.finish`).
  */
@@ -203,9 +241,9 @@ export function align(
   eng.copyMaps = kinship.copyMaps;
   // Columns that `liveColumns` lets through and whose rules turn in a circle all the same would
   // leave every box at the origin with no size: drawn without the columns instead.
-  const solve = (lines?: Int32Array, acrossOnly = false): Places | undefined => {
+  const solve = (kept: Kept = {}, acrossOnly = false): Places | undefined => {
     for (const columns of [true, false]) {
-      const alignment = new Alignment(eng, list, kinship, repairGroups, columns, lines, acrossOnly);
+      const alignment = new Alignment(eng, list, kinship, repairGroups, columns, kept, acrossOnly);
       const places = alignment.solve();
       if (places) return places;
     }
@@ -226,9 +264,9 @@ export function align(
   // Only where groups are made alike do the places across hang on those down (`Alignment.tie`).
   const bare = solve(undefined, kinship.pairs.length === 0);
   eng.names = written;
-  const lines = bare && inLine(eng, list, bare);
-  // Lines that cannot hold together with the room the texts ask for give way to the texts.
-  const places = (lines && solve(lines)) || (solve() as Places);
+  // What cannot hold together with the room the texts ask for gives way to the texts.
+  const kept = bare && { lines: inLine(eng, list, bare), order: inOrder(eng, list, bare) };
+  const places = (kept && solve(kept)) || (solve() as Places);
   eng.copyMaps = undefined;
   eng.withLabels = false;
   return places;
@@ -236,6 +274,39 @@ export function align(
 
 /** No label on any line. */
 const NO_LABELS: Map<number, number> = new Map();
+
+/** What the picture with its texts keeps of the one without: its lines down, and its order across. */
+interface Kept {
+  lines?: Int32Array | undefined;
+  order?: ReadonlyArray<readonly [number, number]>;
+}
+
+/**
+ * Of the boxes that one box holds directly, each two of which the first stands wholly to the left of
+ * the second at the places `bare`, but for those that follow from others. The rules hold apart only
+ * what stands in one row: where the room of a text pushed one row to the right and left another where
+ * it was, a node came to stand on the other side of one a row below it.
+ */
+function inOrder(
+  eng: Rules,
+  list: readonly number[],
+  { left, right }: Places,
+): Array<readonly [number, number]> {
+  const { m } = eng;
+  const order: Array<readonly [number, number]> = [];
+  for (const g of list) {
+    if (!m.isGroup[g]) continue;
+    const kids = (m.kids[g] as number[]).filter((k) => eng.has(k));
+    for (const b of kids) {
+      const before = kids.filter((a) => (right[a] as number) <= (left[b] as number));
+      // the one of them furthest to the right: what stands wholly to its left does so of `b` too
+      let last = Number.NEGATIVE_INFINITY;
+      for (const a of before) last = Math.max(last, left[a] as number);
+      for (const a of before) if ((right[a] as number) > last) order.push([a, b]);
+    }
+  }
+  return order;
+}
 
 /**
  * What stands in one line down at the places `bare`, worked out with no room for any text, as the
@@ -413,6 +484,8 @@ class Alignment {
   private readonly tied: boolean;
   /** Whether what stands in one line down is one (`inLine`). */
   private readonly lined: boolean;
+  /** Whether the order across is one worked out before (`inOrder`). */
+  private readonly ordered: boolean;
 
   constructor(
     private readonly eng: Rules,
@@ -420,7 +493,7 @@ class Alignment {
     private readonly kinship: Kinship,
     repairGroups: ReadonlySet<number> | undefined,
     private readonly columns: boolean,
-    lines?: Int32Array,
+    { lines, order }: Kept,
     /**
      * Only the places across are asked for: those down are not worked out. The places across are
      * the same, as nothing but the ties of groups made alike reads those down (`tie`).
@@ -447,6 +520,16 @@ class Alignment {
     this.down = new Ties(loose(2 * m.n));
     const { cons, circle } = eng.rulesX(0, list, repairGroups, one);
     this.circle = circle === true;
+    this.ordered = order !== undefined;
+    for (const [a, b] of order ?? []) {
+      cons.tail.push(2 * a);
+      cons.head.push(2 * b);
+      cons.len.push(0);
+      cons.nearBorder.push(0);
+      cons.extent.push(0);
+      // gives way to groups drawn alike
+      cons.soft.push(1);
+    }
     this.rules = cons;
     this.dropped = new Uint8Array(cons.tail.length);
     this.pullsAcross = this.pulls(false);
@@ -476,9 +559,11 @@ class Alignment {
   /** The places, or nothing where the columns and lines made one cannot hold together with the rest. */
   solve(): Places | undefined {
     if (this.tied && this.circle) return undefined;
-    if (!this.settle(this.across, this.down) && this.tied) return undefined;
+    if (!this.settle(this.across, this.down) && (this.tied || this.ordered)) return undefined;
     if (this.holdIn()) this.settle(this.across, this.down);
     for (const pair of this.kinship.pairs) this.makeAlike(pair);
+    this.shareTracks(false);
+    if (this.pullsDown) this.shareTracks(true);
     this.drawBorders();
     return this.places;
   }
@@ -647,9 +732,18 @@ class Alignment {
       len.subarray(0, m),
       pull.subarray(0, m),
       4 * count + 200,
-      !yielded && !this.lined,
+      !yielded && !this.lined && !this.sharing,
     );
     if (!x) return undefined;
+    let pulled = 0;
+    for (let e = 0; e < m; e++)
+      if (pull[e])
+        pulled +=
+          (pull[e] as number) *
+          ((x[head[e] as number] as number) -
+            (x[tail[e] as number] as number) -
+            (len[e] as number));
+    this.pulled[vertical ? 1 : 0] = pulled;
     const out = new Float64Array(bound);
     for (let v = 0; v < bound; v++) {
       const i = index[anchor[v] as number] as number;
@@ -695,6 +789,57 @@ class Alignment {
       places.bottom[b] = m.isGroup[b] ? (y[2 * b + 1] as number) : (y[2 * b] as number) + NH;
     }
     return true;
+  }
+
+  /** What all pulls come to in the last solution, across and down. */
+  private readonly pulled: [number, number] = [0, 0];
+  /** Rows and columns are being made one: rules may then come back to where they began. */
+  private sharing = false;
+
+  /**
+   * Makes rows, or columns, one that stand nearer than a node to one another and that nothing holds
+   * apart, the nearest first: each is worth `PULL.track`, and costs what the lines are drawn longer
+   * for it. All nodes of the two go together, so a line that runs straight stays so.
+   */
+  private shareTracks(vertical: boolean): void {
+    const { eng, places } = this;
+    const { m } = eng;
+    const at = vertical ? places.top : places.left;
+    const nodes = this.list.filter((k) => {
+      if (m.isGroup[k] || m.phantom[k]) return false;
+      const side = eng.pinSide[k] as number;
+      return side < 0 || side >= 2 !== vertical;
+    });
+    const apart = new Set<string>();
+    this.sharing = true;
+    for (;;) {
+      const next = nearestTracks(nodes, at, apart);
+      if (!next) break;
+      if (!this.makeOne(next.nodes, vertical)) apart.add(next.key);
+    }
+    this.sharing = false;
+  }
+
+  /** Sets these nodes in one row, or one column, if that can be and costs no more than `PULL.track`. */
+  private makeOne(nodes: readonly number[], vertical: boolean): boolean {
+    const { places, pulled } = this;
+    const across = this.across.copy();
+    const down = this.down.copy();
+    const axis = vertical ? down : across;
+    const base = 2 * (nodes[0] as number);
+    if (!nodes.every((k) => axis.tie(2 * k, base, 0))) return false;
+    const [wasAcross, wasDown] = pulled;
+    const sides = [places.left, places.right, places.top, places.bottom];
+    const old = sides.map((side) => side.slice());
+    if (this.settle(across, down) && pulled[0] + pulled[1] <= wasAcross + wasDown + PULL.track) {
+      this.across = across;
+      this.down = down;
+      return true;
+    }
+    pulled[0] = wasAcross;
+    pulled[1] = wasDown;
+    for (const [i, side] of sides.entries()) side.set(old[i] as Float64Array);
+    return false;
   }
 
   /** Gives two groups drawn alike the same inside. */

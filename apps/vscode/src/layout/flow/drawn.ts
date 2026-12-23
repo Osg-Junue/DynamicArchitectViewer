@@ -27,17 +27,17 @@ const SEEN = 0.25;
  * The picture to take, by the drawn lines: `first`, as it was arranged, or one of those settled, the
  * best foretold first.
  *
- * Drawn are the first one, and of the others the `prm.drawMost` that break the rules as seldom as the
- * best. Each is taken where it is seen to ask less of its reader than the one before it
- * (`readingCost`): so a diagram that reads well as it was arranged stays so. From there one part after
- * another is moved again, now whatever the picture is foretold to ask: the `prm.settleDraw` that are
- * foretold best are drawn, and the first that is seen to ask less is taken, until none does
- * (`descend`). What no single move makes better is then shaken, until nothing comes of it (`shake`).
+ * Drawn are the first one, and all the others that break the rules as seldom as the best. Each is
+ * taken where it is seen to ask less of its reader than the one before it (`readingCost`): so a
+ * diagram that reads well as it was arranged stays so. From there one part after another is moved
+ * again, now whatever the picture is foretold to ask: they are drawn, the one foretold best first,
+ * and the first that is seen to ask less is taken, until none does (`descend`). What no single move makes better is then shaken, until nothing comes of it (`shake`).
  * No clock ends either: a picture is worked on to its end, whatever the size of its diagram.
  *
  * A picture that loses as it was arranged may read best once its parts are moved: so this is done
- * from each of the `prm.drawnOn` that read best when first drawn (each a goer), and the one that then
- * reads best is taken; the first of them where the others are not seen to read better.
+ * from each of those drawn (each a goer), and the one that then reads best is taken: all were worked
+ * to their end, and of two finished pictures the one that asks less is the one to take, however
+ * little less (a tie stays with the first).
  *
  * A goer's descent goes on from what was drawn before it, but only a little of that matters: whether
  * a picture was drawn before, for the few it comes to. So the goers after the first are named, as the
@@ -58,18 +58,14 @@ export function* settleDrawn(
   const asSeldom = ({ stats }: Plain): boolean => byRules(stats, top.stats) <= 0;
   const others = distinct([first, ...settled])
     .slice(1)
-    .filter(asSeldom)
-    .slice(0, prm.drawMost);
+    .filter(asSeldom);
   const drawnFirst = yield* choose(d, asSeldom(first) ? [first, ...others] : others, met);
   const order = (a: { asked: Asked }, b: { asked: Asked }): number =>
     a.asked.misread - b.asked.misread || a.asked.cost - b.asked.cost;
   const from = { picture: d.best, asked: d.least };
   const descends = drawnFirst && prm.settle > 0;
   const goers = descends
-    ? [from, ...met.filter(({ picture }) => picture !== from.picture).sort(order)].slice(
-        0,
-        Math.max(1, prm.drawnOn),
-      )
+    ? [from, ...met.filter(({ picture }) => picture !== from.picture).sort(order)]
     : [from];
   /** Where each goer descends from: its picture, and what the search holds as it begins. */
   const fromOf = (goer: number): GoerFrom => {
@@ -103,7 +99,7 @@ export function* settleDrawn(
     shaken.rounds += shook.shaken.rounds;
     shaken.taken += shook.shaken.taken;
     shaken.tried += shook.shaken.tried;
-    if (!end || readsBetter(shook.asked, end.asked, SEEN)) end = shook;
+    if (!end || readsBetter(shook.asked, end.asked, 0)) end = shook;
   }
   const { tried, taken } = d;
   const { picture } = end as { picture: Plain; asked: Asked };

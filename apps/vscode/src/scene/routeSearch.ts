@@ -1,11 +1,20 @@
 import { edgeHubRole, type HubRole, type RouteEdge, type RouteNode } from './route';
 import {
   ALONG_BORDER,
+  APART_AT_LEAST,
+  BOTTOM_PORT_WIDTH,
+  CLEAR_GAP,
   cornersClash,
   type Grid,
+  HARD_CLEAR,
+  HEAD_TRACKS,
+  HEAD_WIDTH,
   headingOf,
   type Lane,
+  LOOP_SIDE_WIDTH_AT_MOST,
   occupy,
+  PORT_WIDTH,
+  PORT_WIDTH_AT_MOST,
   pathCrossesAt,
   stationCenter,
   UNDER_BADGE,
@@ -27,17 +36,42 @@ const LOOP_HALF_PORT_CROWD_COSTS = [0, 0, 0, 0, 0, 80, 420, 800] as const;
 /** Mild cost for mixing incoming and outgoing rails on an already busy side of a node. */
 const PORT_MIX_COST = 6;
 /**
- * A length beside a sibling whose trunk the link can join counts this many times: links of one node
- * are drawn as one line as far as they go the same way.
+ * What each of the links of a trunk pays of what they have in common, where the link being led is one of
+ * them and `n` others are there: links of one node are drawn as one line as far as they go the same
+ * way, and the reader sees that line, its corners and its crossings once (`measureRailsFromEdges`). Where
+ * links out of its start and links into its end run on one line of the grid, it is drawn as one with the
+ * one lot or the other (`keepToStart` in `routeSpread.ts`), and shares with the larger of the two.
  */
-const ON_TRUNK = 0.75;
+const shareOf = (n: number): number => 1 / (n + 1);
 /** What crossing another unrelated route costs, as a length. */
 const CROSS = 480;
 /**
- * A line a link may not run on, where it was drawn so that it read as a connection that is not written
- * (`avoid`), costs it per unit as much as a zone it has nothing to do with.
+ * What a rail costs for each lane its track has no room for, where it runs on a line beside other
+ * rails: as far as it runs on that line, the line has the room that the stretches of the grid it
+ * runs on all leave (`room0`, `room1`). A lane more than that room holds is set onto the frame or
+ * against the station beside it (`SQUEEZED`, as much as a crossing); one more than the room left
+ * even so (`firm0`, `firm1`) nearer to the next than rails are told apart (`CRAMMED`, rails on one
+ * track, worse than any crossing it would take to go round).
  */
-const AVOIDED = 3;
+const SQUEEZED = CROSS;
+const CRAMMED = 4 * CROSS;
+/**
+ * What an arrowhead and a bare start drawn alike on one side of a station cost, where the side has no
+ * room to set them more than an arrowhead's width apart (`sideCost`): they read as one line that
+ * passes the node, as much as a crossing.
+ */
+const BESIDE_READ = CROSS;
+/**
+ * The kinds of the ends of rails at a side of a node (`endKind`), counted for each side
+ * (`#ends`): into the node solid, dashed; out of it solid, dashed; two-way solid, dashed; and ends of
+ * rails drawn with no style, with an arrowhead and with none.
+ */
+const END_KINDS = 8;
+/** A row (`level`) or a column of the grid. */
+export interface GridLine {
+  level: boolean;
+  line: number;
+}
 /**
  * What going in or out of a zone the link has nothing to do with costs: a zone that a rail runs
  * through counts as a crossing to the reader (`readingCost`), however short the way through it is.
@@ -48,6 +82,20 @@ const BORDER = CROSS / 2;
  * costs this many crossings: the drawing would read as a crossing, or as one rail running on.
  */
 const CLASH = 1;
+/**
+ * A dotted rail that crosses another dotted rail right where it turns or ends, or right after, reads as
+ * turning onto it, or coming off it: a gap cut in a dotted line takes out a dot. Such a crossing costs
+ * this many crossings more: where two dotted rails part from a line they run along crossing each other
+ * (a track from the corner of the one that turns off), and where a dotted link crosses a dotted rail
+ * nearer than `DOTTED_CLEAR` to a corner of its own, or to an end.
+ */
+const DOTTED_JOINT = 2;
+/**
+ * How far along a dotted link a crossing with a dotted rail stands from a corner or an end of the link,
+ * at least, to read as a crossing: a corner (9) and a dot (10), and half a track for where the rails are
+ * set apart (`routeSpread.ts`).
+ */
+const DOTTED_CLEAR = 24;
 /** What crossing a route that shares one station with the link costs, as a share of `CROSS`. */
 const SHARED_CROSS = 0.5;
 /** What leaving a node downwards costs: that route starts below the node's labels, away from its station. */
@@ -106,20 +154,40 @@ let poolStates = 0;
 let poolBest = new Float64Array(0);
 let poolCameFrom = new Int32Array(0);
 let poolStamp = new Uint8Array(0);
+/**
+ * For the way to a state, the line it runs on as far as it has: the room either side (`room0`, `room1`
+ * of the grid, and `firm0`, `firm1`) that all its stretches leave, and the most lanes one of them takes.
+ */
+let poolLegRoom0 = new Float32Array(0);
+let poolLegRoom1 = new Float32Array(0);
+let poolLegFirm0 = new Float32Array(0);
+let poolLegFirm1 = new Float32Array(0);
+let poolLegLanes = new Uint8Array(0);
 let poolSize = 0;
 let poolStraightCrossVal = new Float32Array(0);
 let poolStraightCrossRun = new Uint32Array(0);
 let poolFriendCrowdRun0 = new Uint32Array(0);
 let poolFriendCrowdRun1 = new Uint32Array(0);
 let poolFriendVertexRun = new Uint32Array(0);
-let poolTrunkRun0 = new Uint32Array(0);
-let poolAvoidRun0 = new Uint32Array(0);
-let poolAvoidRun1 = new Uint32Array(0);
-let poolTrunkRun1 = new Uint32Array(0);
+let poolClosedRun0 = new Uint32Array(0);
+let poolClosedRun1 = new Uint32Array(0);
+/**
+ * The links whose trunk the link being led can join, by the stretch and the heading the link would have
+ * there (`stretch * 4 + heading`): how many are drawn as one line with it. One that runs the other way
+ * is drawn beside it, and shares nothing.
+ */
+let poolTrunkRun = new Uint32Array(0);
+let poolTrunkOn = new Uint16Array(0);
+let poolTrunkInRun = new Uint32Array(0);
+let poolTrunkIn = new Uint16Array(0);
 let poolCrowd0 = new Float64Array(0);
 let poolCrowd1 = new Float64Array(0);
 let poolCrowdRun0 = new Uint32Array(0);
 let poolCrowdRun1 = new Uint32Array(0);
+let poolLanesRun0 = new Uint32Array(0);
+let poolLanesRun1 = new Uint32Array(0);
+let poolLanes0 = new Uint8Array(0);
+let poolLanes1 = new Uint8Array(0);
 let poolCameRun = new Uint32Array(0);
 let poolCameBy = new Uint8Array(0);
 let poolCameFor = new Float64Array(0);
@@ -160,6 +228,11 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolBest = new Float64Array(states);
     poolCameFrom = new Int32Array(states);
     poolStamp = new Uint8Array(states);
+    poolLegRoom0 = new Float32Array(states);
+    poolLegRoom1 = new Float32Array(states);
+    poolLegFirm0 = new Float32Array(states);
+    poolLegFirm1 = new Float32Array(states);
+    poolLegLanes = new Uint8Array(states);
     poolStates = states;
   }
   if (size > poolSize) {
@@ -168,14 +241,20 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolFriendCrowdRun0 = new Uint32Array(size);
     poolFriendCrowdRun1 = new Uint32Array(size);
     poolFriendVertexRun = new Uint32Array(size);
-    poolTrunkRun0 = new Uint32Array(size);
-    poolAvoidRun0 = new Uint32Array(size);
-    poolAvoidRun1 = new Uint32Array(size);
-    poolTrunkRun1 = new Uint32Array(size);
+    poolClosedRun0 = new Uint32Array(size);
+    poolClosedRun1 = new Uint32Array(size);
+    poolTrunkRun = new Uint32Array(size * 4);
+    poolTrunkOn = new Uint16Array(size * 4);
+    poolTrunkInRun = new Uint32Array(size * 4);
+    poolTrunkIn = new Uint16Array(size * 4);
     poolCrowd0 = new Float64Array(size);
     poolCrowd1 = new Float64Array(size);
     poolCrowdRun0 = new Uint32Array(size);
     poolCrowdRun1 = new Uint32Array(size);
+    poolLanesRun0 = new Uint32Array(size);
+    poolLanesRun1 = new Uint32Array(size);
+    poolLanes0 = new Uint8Array(size);
+    poolLanes1 = new Uint8Array(size);
     poolCameRun = new Uint32Array(size);
     poolCameBy = new Uint8Array(size);
     poolCameFor = new Float64Array(size);
@@ -207,14 +286,16 @@ function nextGlobalRun(): number {
     poolFriendCrowdRun0.fill(0);
     poolFriendCrowdRun1.fill(0);
     poolFriendVertexRun.fill(0);
-    poolTrunkRun0.fill(0);
-    poolAvoidRun0.fill(0);
-    poolAvoidRun1.fill(0);
-    poolTrunkRun1.fill(0);
+    poolTrunkRun.fill(0);
+    poolTrunkInRun.fill(0);
+    poolClosedRun0.fill(0);
+    poolClosedRun1.fill(0);
     poolTrunkHasX.fill(0);
     poolTrunkHasY.fill(0);
     poolCrowdRun0.fill(0);
     poolCrowdRun1.fill(0);
+    poolLanesRun0.fill(0);
+    poolLanesRun1.fill(0);
     poolCameRun.fill(0);
     poolGoalRun.fill(0);
     poolRun = 0;
@@ -253,6 +334,80 @@ function lowerBound(values: readonly number[], value: number): number {
   return lo;
 }
 
+/** How many of `lanes` lanes a track `width` across has no room for: one runs on the line itself. */
+function overflow(width: number, lanes: number): number {
+  return Math.max(0, lanes - 1 - Math.max(0, Math.floor(width / CLEAR_GAP + 1e-9)));
+}
+
+/** What a line costs a rail where its lanes, `lanes` of them, have `room` and `firm` across. */
+function squeezeOf(room: number, firm: number, lanes: number): number {
+  return lanes <= 1 ? 0 : SQUEEZED * overflow(room, lanes) + CRAMMED * overflow(firm, lanes);
+}
+
+/**
+ * The kind of the end of `edge` at its target (`atTo`) or at its source (`END_KINDS`). The ends into a
+ * node drawn alike share one trunk and one arrowhead there, and so do those out of it; a two-way
+ * rail's end is an arrowhead of its own (`edgeHubRole`).
+ */
+function endKind(edge: RouteEdge, atTo: boolean): number {
+  const style = styleCode(edge.style);
+  if (style === 0) return atTo || edge.bothWays ? 6 : 7;
+  if (edge.bothWays) return 3 + style;
+  return (atTo ? -1 : 1) + style;
+}
+
+/**
+ * What the ends on a side of a station, `width` across (its arrowheads within `headRoom`), cost the
+ * rails that meet it, counted
+ * `ends[at .. at + END_KINDS]` and with one more of kind `more` (-1: none). The ends that stand apart
+ * are the trunk in and the trunk out of each style (each of its rails, where ends of both kinds meet
+ * the side), and each two-way end and each end of a rail with no style. The spread sets them a track apart, those with an arrowhead an arrowhead's width
+ * (`HEAD_TRACKS`), and an arrowhead and a bare start drawn alike two tracks (`passesBy`), in the
+ * order that takes the least room: the bare starts together, the arrowheads together. Where the side
+ * has no room for that, they come nearer: an end costs as a lane more than a track holds at all where
+ * the bare starts would stand nearer than `CLEAR_GAP` or an arrowhead more than half over the next,
+ * and an arrowhead and a bare start drawn alike as a crossing where they cannot stand more than an
+ * arrowhead's width apart (`APART_AT_LEAST`).
+ */
+function sideCost(
+  ends: Uint8Array,
+  at: number,
+  more: number,
+  width: number,
+  headRoom: number,
+): number {
+  const n = (kind: number): number => (ends[at + kind] as number) + (kind === more ? 1 : 0);
+  const inSolid = n(0) > 0 || n(4) > 0;
+  const inDashed = n(1) > 0 || n(5) > 0;
+  // where arrowheads and bare starts meet one side, the rails of a trunk may come to it on both sides of
+  // a rail of the other kind, and stand apart: each is counted
+  const mixed = n(0) + n(1) + n(4) + n(5) + n(6) > 0 && n(2) + n(3) + n(7) > 0;
+  const trunk = (kind: number): number => (mixed ? n(kind) : n(kind) > 0 ? 1 : 0);
+  const arrows = trunk(0) + trunk(1) + n(4) + n(5) + n(6);
+  const bares = trunk(2) + trunk(3) + n(7);
+  if (arrows + bares <= 1) return 0;
+  const alike = (inSolid && n(2) > 0 ? 1 : 0) + (inDashed && n(3) > 0 ? 1 : 0);
+  // the arrowheads next to the bare starts are drawn alike only where every one of either is
+  const styles = (solid: boolean, dashed: boolean, none: boolean): number =>
+    (solid ? 1 : 0) + (dashed ? 2 : 0) + (none ? 4 : 0);
+  const arrowStyles = styles(inSolid, inDashed, n(6) > 0);
+  const bareStyles = styles(n(2) > 0, n(3) > 0, n(7) > 0);
+  const joined = arrowStyles === bareStyles && (arrowStyles & (arrowStyles - 1)) === 0;
+  const both = arrows > 0 && bares > 0;
+  const tracks =
+    Math.max(0, bares - 1) +
+    Math.max(0, arrows - 1) * HEAD_TRACKS +
+    (both ? (joined ? 2 : HEAD_TRACKS) : 0);
+  const least =
+    Math.max(0, bares - 1) * CLEAR_GAP +
+    (Math.max(0, arrows - 1) + (both ? 1 : 0)) * (HEAD_WIDTH / 2);
+  // the arrowheads keep to the middle of the side, so that they stay on the station (`PORT_WIDTH`)
+  const room = arrows > 0 ? Math.min(width, headRoom) : width;
+  const packed = Math.ceil(Math.max(0, least - room - 1e-9) / CLEAR_GAP);
+  const read = alike > 0 && tracks * APART_AT_LEAST > width + 1e-9 ? alike : 0;
+  return (SQUEEZED + CRAMMED) * packed + BESIDE_READ * read;
+}
+
 /** The crossings of the way that led to a state. */
 function wayTo(state: number): number[] {
   const path: number[] = [];
@@ -276,7 +431,29 @@ interface Prepared {
 }
 
 const styleCode = (s: RouteEdge['style']): number => (s === 'solid' ? 1 : s === 'dashed' ? 2 : 0);
+/** `styleCode` of a dotted rail. */
+const DOTTED = 2;
 const roleCode = (r: HubRole): number => (r === 'in' ? 2 : r === 'out' ? 1 : 0);
+
+/**
+ * Whether link `edge` may run on from line `at` to line `next` of the grid through `blocker`, a station of
+ * its own: only from the middle (`start`) out of the one it leaves, and in to the middle (`goal`) of the one
+ * it enters. Otherwise it would be drawn across the station and its name. -1 is a middle that is not on
+ * these lines.
+ */
+function throughOwn(
+  edge: RouteEdge,
+  blocker: number,
+  at: number,
+  next: number,
+  start: number,
+  goal: number,
+): boolean {
+  if (edge.from === edge.to) return true;
+  return blocker === edge.from
+    ? start < 0 || Math.abs(next - start) > Math.abs(at - start)
+    : goal < 0 || Math.abs(next - goal) < Math.abs(at - goal);
+}
 
 /**
  * Finds the cheapest way over the grid for one link at a time (A*). A state is a crossing and the
@@ -290,10 +467,15 @@ export class RouteSearch {
   readonly #edgeFromRole: Uint8Array;
   readonly #edgeToRole: Uint8Array;
   #hasTrunkSibs = false;
-  /** The link being looked at has lines it may not run on (`avoid`), marked for this run. */
-  #hasAvoid = false;
+  /** The least share the link being led can pay of a stretch, a corner or a crossing (`shareOf`). */
+  #leastShare = 1;
+  /** The link being looked at is drawn dotted. */
+  #dotted = false;
+  /** The link being looked at has lines it may not run on (`close`), marked for this run. */
+  #hasClosed = false;
   /** For each link, the lines of the grid it may not run on: a row (`level`) or a column, by number. */
-  readonly #avoid = new Map<RouteEdge, Array<{ level: boolean; line: number }>>();
+  /** The lines a link may not run on: there it was drawn so that it read as what is not written. */
+  readonly #closed = new Map<RouteEdge, GridLine[]>();
   readonly #adjEdges: number[][];
   readonly #edgePaths: Array<readonly number[] | undefined>;
   #run = 0;
@@ -304,9 +486,25 @@ export class RouteSearch {
   readonly #lookedAt: Int32Array;
   #clock = 0;
   readonly #friend: Uint8Array;
+  /**
+   * The ends of each link at which it may share a trunk, as a number for the node, its role there and
+   * the link's style (`edgeHubRole`); -1 for none. Two links with one of them alike run in one lane.
+   */
+  readonly #outKey: Int32Array;
+  readonly #inKey: Int32Array;
+  /**
+   * The trunks the link being led may split (`#lanesOn`), as the node and the role of their keys
+   * (`#outKey >> 2`): out of the node it enters, and into the node it leaves.
+   */
+  #splitOut = -1;
+  #splitIn = -1;
   readonly #sideUse: Uint8Array;
   readonly #sideInUse: Uint8Array;
   readonly #sideOutUse: Uint8Array;
+  /** For each side of each node, how many ends of each kind meet it (`END_KINDS`). */
+  readonly #ends: Uint8Array;
+  /** For each node, how often the ends on its sides have changed: what its doors were worked out for. */
+  readonly #endsAt: Uint32Array;
   /** Per-(node*2 + incoming) door cache invalidated lazily when that node's side-load signature changes. */
   readonly #doorCache: Array<Doors | undefined>;
   readonly #doorSig: Float64Array;
@@ -331,9 +529,21 @@ export class RouteSearch {
     this.#ledAt = new Int32Array(edges.length);
     this.#lookedAt = new Int32Array(edges.length);
     this.#friend = new Uint8Array(edges.length);
+    this.#outKey = Int32Array.from(edges, (e, i) =>
+      this.#edgeStyle[i] !== 0 && this.#edgeFromRole[i] !== 0
+        ? (e.from * 4 + (this.#edgeFromRole[i] as number)) * 4 + (this.#edgeStyle[i] as number)
+        : -1,
+    );
+    this.#inKey = Int32Array.from(edges, (e, i) =>
+      this.#edgeStyle[i] !== 0 && this.#edgeToRole[i] !== 0
+        ? (e.to * 4 + (this.#edgeToRole[i] as number)) * 4 + (this.#edgeStyle[i] as number)
+        : -1,
+    );
     this.#sideUse = new Uint8Array(nodes.length * 4);
     this.#sideInUse = new Uint8Array(nodes.length * 4);
     this.#sideOutUse = new Uint8Array(nodes.length * 4);
+    this.#ends = new Uint8Array(nodes.length * 4 * END_KINDS);
+    this.#endsAt = new Uint32Array(nodes.length);
     this.#doorCache = new Array(nodes.length * 2);
     this.#doorSig = new Float64Array(nodes.length * 2).fill(-1);
   }
@@ -345,15 +555,18 @@ export class RouteSearch {
     this.#countPorts(i, way, 1);
   }
 
-  /**
-   * Makes link `i` pay `AVOIDED` times its length for running on a row (`level`) or a column of the
-   * grid, from the next time it is looked at.
-   */
-  avoid(i: number, level: boolean, line: number): void {
+  /** Leads link `i` on no stretch of `line` from now on. */
+  close(i: number, line: GridLine): void {
     const edge = this.#edges[i] as RouteEdge;
-    const lines = this.#avoid.get(edge) ?? [];
-    if (!lines.some((l) => l.level === level && l.line === line)) lines.push({ level, line });
-    this.#avoid.set(edge, lines);
+    this.#closed.set(edge, [...(this.#closed.get(edge) ?? []), line]);
+  }
+
+  /** Lets link `i` run on `line` again. */
+  open(i: number, line: GridLine): void {
+    const edge = this.#edges[i] as RouteEdge;
+    const left = (this.#closed.get(edge) ?? []).filter((l) => l !== line);
+    if (left.length > 0) this.#closed.set(edge, left);
+    else this.#closed.delete(edge);
   }
 
   /** Takes link `i`, put along `way`, off the grid again. */
@@ -361,6 +574,48 @@ export class RouteSearch {
     unoccupy(this.#grid, way, i);
     this.#edgePaths[i] = undefined;
     this.#countPorts(i, way, -1);
+  }
+
+  /**
+   * How many lanes a stretch takes with the link being led on it: one for each link, and one for the
+   * links of a trunk (`buildTrunkUnits` in `routeSpread.ts`), the led link's own siblings with it.
+   * Not for a trunk into a node the led link leaves, or out of one it enters: there the led link
+   * may have to run between the trunk's links, which then take a lane each.
+   */
+  #lanesOn(lane: Lane, isUp: 0 | 1, stretch: number): number {
+    const run = this.#run;
+    const known = isUp === 0 ? poolLanesRun0 : poolLanesRun1;
+    const lanes = isUp === 0 ? poolLanes0 : poolLanes1;
+    if (known[stretch] === run) return lanes[stretch] as number;
+    const list = lane.routes[stretch];
+    const friend = this.#friend;
+    const outKey = this.#outKey;
+    const inKey = this.#inKey;
+    let mine = 1;
+    let count = 0;
+    if (list) {
+      for (let a = 0; a < list.length; a++) {
+        const ia = list[a] as number;
+        if ((friend[ia] as number) >= 3) {
+          mine = 0;
+          continue;
+        }
+        const o = outKey[ia] as number;
+        const n = inKey[ia] as number;
+        const ok = o >= 0 && o >> 2 !== this.#splitOut;
+        const nk = n >= 0 && n >> 2 !== this.#splitIn;
+        let joins = false;
+        for (let b = 0; b < a && !joins; b++) {
+          const ib = list[b] as number;
+          joins =
+            (friend[ib] as number) < 3 && ((ok && outKey[ib] === o) || (nk && inKey[ib] === n));
+        }
+        if (!joins) count++;
+      }
+    }
+    lanes[stretch] = Math.min(255, count + mine);
+    known[stretch] = run;
+    return lanes[stretch] as number;
   }
 
   #countPorts(i: number, path: readonly number[], delta: 1 | -1): void {
@@ -379,21 +634,19 @@ export class RouteSearch {
     bump(this.#sideOutUse, fromSlot);
     bump(this.#sideUse, toSlot);
     bump(this.#sideInUse, toSlot);
+    bump(this.#ends, fromSlot * END_KINDS + endKind(edge, false));
+    bump(this.#ends, toSlot * END_KINDS + endKind(edge, true));
+    this.#endsAt[edge.from] = (this.#endsAt[edge.from] as number) + 1;
+    this.#endsAt[edge.to] = (this.#endsAt[edge.to] as number) + 1;
   }
 
-  #portSig(k: number, incoming: boolean): number {
-    const b = k * 4;
-    const su = this.#sideUse;
-    const opp = incoming ? this.#sideOutUse : this.#sideInUse;
-    // Pack effective crowd tier (capped at 7) + mix bit (opp > 0 && used >= 3) across 4 sides into 16 bits.
-    let sig = 0;
-    for (let s = 0; s < 4; s++) {
-      const u = su[b + s] as number;
-      const tier = Math.min(u, 7);
-      const mix = u >= 3 && (opp[b + s] as number) > 0 ? 8 : 0;
-      sig = (sig << 4) | tier | mix;
-    }
-    return sig;
+  /** How wide a side of a station is for the ends of rails (`sideRoom` and the port room of `spread`). */
+  #sideWidth(node: RouteNode, side: number): number {
+    if (node.hasLoop && (side === UP || side === RIGHT)) return LOOP_SIDE_WIDTH_AT_MOST;
+    // below a node rails begin under its name, which leaves them more room
+    if (side === DOWN) return BOTTOM_PORT_WIDTH;
+    const across = side === UP ? node.station.width : node.station.height;
+    return Math.min(PORT_WIDTH_AT_MOST, across - 2 * HARD_CLEAR);
   }
 
   /** 4-bit mask of sides on node `k` already carrying a routed trunk-compatible sibling in the matching direction. */
@@ -426,7 +679,7 @@ export class RouteSearch {
     return mask;
   }
 
-  #doors(k: number, incoming: boolean, freeSideMask = 0): Doors {
+  #doors(k: number, incoming: boolean, edge: RouteEdge, freeSideMask = 0): Doors {
     let effectiveFree = 0;
     if (freeSideMask !== 0) {
       const b = k * 4;
@@ -444,7 +697,9 @@ export class RouteSearch {
       }
     }
     const cacheSlot = k * 2 + (incoming ? 1 : 0);
-    const sig = (effectiveFree << 16) | this.#portSig(k, incoming);
+    // what the doors depend on: the ends on the node's sides, the trunks the link may join, its own end
+    const mine = endKind(edge, incoming);
+    const sig = ((this.#endsAt[k] as number) * 16 + effectiveFree) * END_KINDS + mine;
     const cached = this.#doorCache[cacheSlot];
     if (cached && this.#doorSig[cacheSlot] === sig) return cached;
 
@@ -519,6 +774,12 @@ export class RouteSearch {
             extra += table[Math.min(table.length - 1, used)] ?? 0;
             const oppUsed = incoming ? (this.#sideOutUse[slot] ?? 0) : (this.#sideInUse[slot] ?? 0);
             if (oppUsed > 0 && used >= 3) extra += PORT_MIX_COST;
+            const at = slot * END_KINDS;
+            const width = this.#sideWidth(node, side);
+            const heads = side === DOWN ? width : PORT_WIDTH;
+            extra +=
+              sideCost(this.#ends, at, mine, width, heads) -
+              sideCost(this.#ends, at, -1, width, heads);
           }
           costs[way] = (Math.abs(x - c.x) + Math.abs(y - c.y)) * PORT_COST + extra;
         }
@@ -667,7 +928,9 @@ export class RouteSearch {
         walk = cameFrom[walk] as number;
       }
       if (joinDiff !== 9) {
-        const w = shared !== 0 ? SHARED_CROSS : 1;
+        const w =
+          (shared !== 0 ? SHARED_CROSS : 1) +
+          (this.#dotted && this.#edgeStyle[route] === DOTTED ? DOTTED_JOINT : 0);
         if (splitBoth) {
           if (joinDiff >= 0) cL += w;
           if (joinDiff <= 0) cR += w;
@@ -717,8 +980,12 @@ export class RouteSearch {
     const eFrom = edge.from;
     const eTo = edge.to;
     const eStyle = styleCode(edge.style);
+    this.#dotted = eStyle === DOTTED;
     const eFromRole = roleCode(edgeHubRole(edge, false));
     const eToRole = roleCode(edgeHubRole(edge, true));
+    // the trunks into the node the link leaves and out of the node it enters (`#lanesOn`)
+    this.#splitIn = eFrom * 4 + roleCode('in');
+    this.#splitOut = eTo * 4 + roleCode('out');
     for (let idx = 0; idx < edges.length; idx++) {
       const { from: u, to: v } = edges[idx] as RouteEdge;
       if ((u === eFrom && v === eTo) || (u === eTo && v === eFrom)) friend[idx] = 2;
@@ -748,13 +1015,25 @@ export class RouteSearch {
     const fc0 = poolFriendCrowdRun0;
     const fc1 = poolFriendCrowdRun1;
     const fv = poolFriendVertexRun;
-    const tr0 = poolTrunkRun0;
-    const tr1 = poolTrunkRun1;
     const thX = poolTrunkHasX;
     const thY = poolTrunkHasY;
     const edgePaths = this.#edgePaths;
     let hasTrunk = false;
-    const markAdj = (list: readonly number[] | undefined) => {
+    let most = 0;
+    /** One more link of the trunk being marked on a stretch: how many there are, or were of the other trunk. */
+    const oneMore = (stretch: number, heading: number, into: boolean): void => {
+      const at = stretch * 4 + heading;
+      const before = poolTrunkRun[at] === run ? (poolTrunkOn[at] as number) : 0;
+      poolTrunkRun[at] = run;
+      if (into) {
+        poolTrunkIn[at] = poolTrunkInRun[at] === run ? (poolTrunkIn[at] as number) + 1 : 1;
+        poolTrunkInRun[at] = run;
+        poolTrunkOn[at] = Math.max(before, poolTrunkIn[at] as number);
+      } else poolTrunkOn[at] = before + 1;
+      most = Math.max(most, poolTrunkOn[at] as number);
+    };
+    // the links out of the start first, then those into the end
+    const markAdj = (list: readonly number[] | undefined, into: boolean) => {
       if (!list) return;
       for (let i = 0; i < list.length; i++) {
         const eIdx = list[i] as number;
@@ -762,6 +1041,8 @@ export class RouteSearch {
         if (!fp) continue;
         const isTrunk = (friend[eIdx] as number) >= 3;
         if (isTrunk) hasTrunk = true;
+        // led the other way (`friend === 4`), it is one line with the link where the two run against one another
+        const turned = friend[eIdx] === 4 ? 2 : 0;
         for (let k = 0; k + 1 < fp.length; k++) {
           const p = fp[k] as number;
           const q = fp[k + 1] as number;
@@ -771,7 +1052,7 @@ export class RouteSearch {
           if (isLevel) {
             fc0[stretch] = run;
             if (isTrunk) {
-              tr0[stretch] = run;
+              oneMore(stretch, (q > p ? RIGHT : LEFT) ^ turned, into);
               thX[pToX[stretch] as number] = run;
             }
             const at = pToY[stretch] as number;
@@ -780,7 +1061,7 @@ export class RouteSearch {
           } else {
             fc1[stretch] = run;
             if (isTrunk) {
-              tr1[stretch] = run;
+              oneMore(stretch, (q > p ? DOWN : UP) ^ turned, into);
               thY[pToY[stretch] as number] = run;
             }
             const at = pToX[stretch] as number;
@@ -790,17 +1071,29 @@ export class RouteSearch {
         }
       }
     };
-    markAdj(this.#adjEdges[eFrom]);
-    if (eTo !== eFrom) markAdj(this.#adjEdges[eTo]);
+    markAdj(this.#adjEdges[eFrom], false);
+    if (eTo !== eFrom) markAdj(this.#adjEdges[eTo], true);
     this.#hasTrunkSibs = hasTrunk;
-    const avoided = this.#avoid.get(edge);
-    this.#hasAvoid = avoided !== undefined;
-    for (const { level, line } of avoided ?? []) {
+    this.#leastShare = shareOf(most);
+    const closed = this.#closed.get(edge);
+    this.#hasClosed = closed !== undefined;
+    for (const { level, line } of closed ?? []) {
       const H = this.#grid.H;
-      if (level) for (let x = 0; x + 1 < W; x++) poolAvoidRun0[line * W + x] = run;
-      else for (let y = 0; y + 1 < H; y++) poolAvoidRun1[y * W + line] = run;
+      if (level) for (let x = 0; x + 1 < W; x++) poolClosedRun0[line * W + x] = run;
+      else for (let y = 0; y + 1 < H; y++) poolClosedRun1[y * W + line] = run;
     }
     return run;
+  }
+
+  /** Whether the way on from crossing `p` heading `d` runs further into node `k`'s closed area. */
+  #inside(p: number, d: number, k: number): boolean {
+    const { W, H, level, upright } = this.#grid;
+    const iy = (p / W) | 0;
+    const ix = p - iy * W;
+    if (d === RIGHT) return ix + 1 < W && level.block[p] === k;
+    if (d === LEFT) return ix > 0 && level.block[p - 1] === k;
+    if (d === DOWN) return iy + 1 < H && upright.block[p] === k;
+    return iy > 0 && upright.block[p - W] === k;
   }
 
   /** What the way `path` of `edge` costs, as the search counts it. */
@@ -823,6 +1116,12 @@ export class RouteSearch {
     const friend = this.#friend;
     let d = d0;
     let cameZone = -1;
+    // the line run on, as far as it has been: its room either side, and the most lanes on it
+    let room0 = 0;
+    let room1 = 0;
+    let firm0 = 0;
+    let firm1 = 0;
+    let lanes = 0;
     const lastIdx = path.length - 1;
     for (let k = 0; k < lastIdx; k++) {
       const p = path[k] as number;
@@ -835,11 +1134,20 @@ export class RouteSearch {
       const level = (nd & 1) === 0;
       const lane = level ? grid.level : grid.upright;
       const stretch = level ? iy * W + Math.min(ix, nx) : Math.min(iy, ny) * W + ix;
+      // no turn inside the node it leaves, as in `#search`
+      if (k > 0 && nd !== d && edge.from !== edge.to && this.#inside(p, d, edge.from)) {
+        return Number.POSITIVE_INFINITY;
+      }
       const blocker = lane.block[stretch] as number;
       if (blocker === -2) return Number.POSITIVE_INFINITY;
       if (blocker >= 0) {
         const own = blocker === edge.from || blocker === edge.to;
         if (!own || lane.door[stretch] === 0) return Number.POSITIVE_INFINITY;
+        const at = level ? ix : iy;
+        const next = level ? nx : ny;
+        if (!throughOwn(edge, blocker, at, next, level ? startX : startY, level ? goalX : goalY)) {
+          return Number.POSITIVE_INFINITY;
+        }
       }
       const length = level
         ? Math.abs((xs[nx] as number) - (xs[ix] as number))
@@ -851,13 +1159,16 @@ export class RouteSearch {
         : (ix === startX && startNode.mountedAxis !== 'x') ||
           (ix === goalX && goalNode.mountedAxis !== 'x');
       const alongBorder = lane.border[stretch] === 1 && !onEndpointCenterline;
-      const trunkMult =
-        (this.#hasTrunkSibs && (level ? poolTrunkRun0 : poolTrunkRun1)[stretch] === run
-          ? ON_TRUNK
-          : 1) *
-        (this.#hasAvoid && (level ? poolAvoidRun0 : poolAvoidRun1)[stretch] === run ? AVOIDED : 1);
+      if (this.#hasClosed && (level ? poolClosedRun0 : poolClosedRun1)[stretch] === run)
+        return Number.POSITIVE_INFINITY;
+      const onTrunk = this.#hasTrunkSibs && poolTrunkRun[stretch * 4 + nd] === run;
+      const trunkMult = onTrunk ? shareOf(poolTrunkOn[stretch * 4 + nd] as number) : 1;
       const zone = lane.zone[stretch] as number;
-      if (k > 0 && zone !== cameZone) cost += this.#borderCost(cameZone, zone);
+      if (k > 0 && this.#hasTrunkSibs && this.#meetsAgain(edge, p, (d + 2) & 3, nd)) {
+        cost += CROSS * SHARED_CROSS;
+      }
+      const share = k > 0 && onTrunk ? shareOf(this.#alongAt(edge, p, (d + 2) & 3, nd)) : 1;
+      if (k > 0 && zone !== cameZone) cost += share * this.#borderCost(cameZone, zone);
       cameZone = zone;
       let step =
         length *
@@ -869,8 +1180,25 @@ export class RouteSearch {
           ? 1 + this.#crowding(lane, level ? 0 : 1, stretch)
           : 1);
 
+      const here = lane.use[stretch] === 0 ? 1 : this.#lanesOn(lane, level ? 0 : 1, stretch);
+      const was = k === 0 || nd !== d ? 0 : squeezeOf(room0 + room1, firm0 + firm1, lanes);
+      if (k === 0 || nd !== d) {
+        room0 = lane.room0[stretch] as number;
+        room1 = lane.room1[stretch] as number;
+        firm0 = lane.firm0[stretch] as number;
+        firm1 = lane.firm1[stretch] as number;
+        lanes = here;
+      } else {
+        room0 = Math.min(room0, lane.room0[stretch] as number);
+        room1 = Math.min(room1, lane.room1[stretch] as number);
+        firm0 = Math.min(firm0, lane.firm0[stretch] as number);
+        firm1 = Math.min(firm1, lane.firm1[stretch] as number);
+        lanes = Math.max(lanes, here);
+      }
+      step += squeezeOf(room0 + room1, firm0 + firm1, lanes) - was;
+
       if (k > 0 && nd !== d) {
-        step += BEND;
+        step += share * BEND;
         const x = xs[ix] as number;
         const y = ys[iy] as number;
         // Deliberate difference from A*: `#priceOf` applies SHORT_END on any turn near an
@@ -897,16 +1225,26 @@ export class RouteSearch {
             if ((shared === 3 && back === otherBack) || (shared === 4 && back === otherOn)) {
               continue;
             }
-            const crossed =
-              back !== otherBack && back !== otherOn
-                ? straightNd && otherOn === ((otherBack + 2) & 3)
-                : pathCrossesAt(vertexRoutes, other, path, k, W, d, nd);
+            const parting = back === otherBack || back === otherOn;
+            const crossed = !parting
+              ? straightNd && otherOn === ((otherBack + 2) & 3)
+              : pathCrossesAt(vertexRoutes, other, path, k, W, d, nd);
             if (crossed) {
               crossCnt += shared !== 0 ? SHARED_CROSS : 1;
+              if (parting && this.#dotted && this.#edgeStyle[other >> 4] === DOTTED) {
+                crossCnt += DOTTED_JOINT;
+              }
             }
           }
-          step += CROSS * crossCnt;
+          step += CROSS * share * crossCnt;
         }
+      }
+      if (k > 0 && this.#dotted) {
+        step +=
+          CROSS *
+          DOTTED_JOINT *
+          share *
+          this.#dottedAlong(path, k, d, nd, d0, k === lastIdx - 1, edge);
       }
       const arrival = goals.get(q)?.[nd] ?? Number.POSITIVE_INFINITY;
       if (k === lastIdx - 1 && !Number.isFinite(arrival)) return Number.POSITIVE_INFINITY;
@@ -916,6 +1254,54 @@ export class RouteSearch {
       d = nd;
     }
     return cost;
+  }
+
+  /**
+   * Whether link `edge`, led through crossing `p` from the arm `back` on by `nd`, meets one of its trunks
+   * there again: it comes onto the line of a link out of its own start that came another way, or leaves
+   * that of a link into its own end that goes on another way. A trunk is one line that parts on its way
+   * out of a node, or gathers on its way into one; one that meets again leads the reader two ways round
+   * to one place, and is a crossing of two links of one node (`measureRailsFromEdges`).
+   */
+  #meetsAgain(edge: RouteEdge, p: number, back: number, nd: number): boolean {
+    const list = this.#grid.vertexRoutes[p];
+    if (!list) return false;
+    for (let m = 0; m < list.length; m++) {
+      const other = list[m] as number;
+      if (this.#friend[other >> 4] !== 3) continue;
+      const sameBack = ((((other >> 2) & 3) + 2) & 3) === back;
+      const sameOn = (other & 3) === nd;
+      if (sameBack === sameOn) continue;
+      const leaves = (this.#edges[other >> 4] as RouteEdge).from === edge.from;
+      if (leaves ? sameOn : sameBack) return true;
+    }
+    return false;
+  }
+
+  /**
+   * How many siblings whose trunk the link can join run through crossing `p` the way the link does, from
+   * the arm `back` on by `nd`: what is drawn there, a corner or a crossing, they have in common. Of the
+   * links out of its start and those into its end, the larger lot (`shareOf`).
+   */
+  #alongAt(edge: RouteEdge, p: number, back: number, nd: number): number {
+    const list = this.#grid.vertexRoutes[p];
+    if (!list) return 0;
+    let out = 0;
+    let into = 0;
+    for (let m = 0; m < list.length; m++) {
+      const other = list[m] as number;
+      const shared = this.#friend[other >> 4] as number;
+      if (shared < 3) continue;
+      const otherBack = (((other >> 2) & 3) + 2) & 3;
+      const otherOn = other & 3;
+      if (
+        shared === 3 ? otherBack === back && otherOn === nd : otherOn === back && otherBack === nd
+      ) {
+        if ((this.#edges[other >> 4] as RouteEdge).from === edge.from) out++;
+        else into++;
+      }
+    }
+    return Math.max(out, into);
   }
 
   /** What going from zone `a` into zone `b` (-1: the canvas) costs the link being led. */
@@ -935,8 +1321,13 @@ export class RouteSearch {
     const goalX = goalNode.groupBorder ? -1 : (grid.xIndex.get(goal.x) ?? 0);
     const goalY = goalNode.groupBorder ? -1 : (grid.yIndex.get(goal.y) ?? 0);
     const run = this.#prepareRun(edge);
-    const starts = this.#doors(edge.from, false, this.#trunkFreeSides(edge.from, false, edge));
-    const goals = this.#doors(edge.to, true, this.#trunkFreeSides(edge.to, true, edge));
+    const starts = this.#doors(
+      edge.from,
+      false,
+      edge,
+      this.#trunkFreeSides(edge.from, false, edge),
+    );
+    const goals = this.#doors(edge.to, true, edge, this.#trunkFreeSides(edge.to, true, edge));
     return { run, starts, goals, startX, startY, goal, goalX, goalY };
   }
 
@@ -1024,14 +1415,14 @@ export class RouteSearch {
         const next = i + 1 < len ? (coords[i + 1] as number) : loVal;
         const seg = Math.min(next, loVal) - cur;
         const base = i + 1 < iL ? (out[i + 1] as number) : 0;
-        out[i] = base + (hasArr[i] === run ? seg * ON_TRUNK : seg);
+        out[i] = base + (hasArr[i] === run ? seg * this.#leastShare : seg);
       }
       for (let i = Math.max(0, iR + 1); i < len; i++) {
         const cur = coords[i] as number;
         const prev = i > 0 ? (coords[i - 1] as number) : hiVal;
         const seg = cur - Math.max(prev, hiVal);
         const base = i - 1 > iR ? (out[i - 1] as number) : 0;
-        out[i] = base + (i > 0 && hasArr[i - 1] === run ? seg * ON_TRUNK : seg);
+        out[i] = base + (i > 0 && hasArr[i - 1] === run ? seg * this.#leastShare : seg);
       }
     };
     if (goalBorder) {
@@ -1156,7 +1547,7 @@ export class RouteSearch {
                     : minLevel <= sy
                       ? 1
                       : 2;
-          h += more * BEND;
+          h += more * BEND * this.#leastShare;
         }
         const f = cost + h;
         if (f > cutoff) continue;
@@ -1239,6 +1630,189 @@ export class RouteSearch {
     return extra;
   }
 
+  /** How many dotted rails (not of the link's own pair of nodes) run straight through crossing `w` across heading `d`. */
+  #dottedAcross(w: number, d: number): number {
+    if (this.#grid.vertexUse[w] === 0) return 0;
+    const list = this.#grid.vertexRoutes[w];
+    if (!list) return 0;
+    let count = 0;
+    for (let m = 0; m < list.length; m++) {
+      const other = list[m] as number;
+      const route = other >> 4;
+      if (this.#friend[route] === 2 || this.#edgeStyle[route] !== DOTTED) continue;
+      const otherOn = other & 3;
+      if (otherOn !== ((other >> 2) & 3) || (otherOn & 1) === (d & 1)) continue;
+      count++;
+    }
+    return count;
+  }
+
+  /**
+   * How far a rail drawn to node `k` reaches from the crossing of the grid it is led to: the edge of the
+   * station and 2 (`cutAtStation`), the line under its labels where it meets the node from below, 2
+   * from a zone's border. `heading`: the way the rail leaves the node (`arriving` false) or reaches it.
+   */
+  #endReach(k: number, heading: number, arriving: boolean): number {
+    const n = this.#nodes[k] as RouteNode;
+    if (n.groupBorder) return 2;
+    if (arriving ? heading === UP : heading === DOWN) {
+      return n.area.y + n.area.height + 2 - (n.station.y + n.station.height / 2);
+    }
+    return ((heading & 1) === 0 ? n.station.width : n.station.height) / 2 + 2;
+  }
+
+  /**
+   * The dotted crossings (`#dottedAcross`) of a straight stretch of a dotted link that stand nearer than
+   * `DOTTED_CLEAR` to where the stretch begins or ends: its corners, and the ends of the link as drawn
+   * (`#endReach`). `leg`: the crossings of the stretch from its far end back to where it begins, its
+   * first and last none of its own (a corner, or the start); `fromStart`: it begins at the start of the
+   * link. `end`: the crossing the stretch ends at, -1 where it does not end there yet (it goes on, and
+   * only `leg[0]` is new), the goal `goal` where the link ends there, heading `nd`. Each crossing is
+   * counted once: at itself where it is near where the stretch begins, else where the stretch ends.
+   */
+  #dottedJoints(
+    leg: readonly number[],
+    fromStart: boolean,
+    end: number,
+    goal: boolean,
+    d: number,
+    nd: number,
+    edge: RouteEdge,
+  ): number {
+    const { xs, ys, pToX, pToY } = this.#grid;
+    const apart = (a: number, b: number): number =>
+      Math.abs((xs[pToX[a] as number] as number) - (xs[pToX[b] as number] as number)) +
+      Math.abs((ys[pToY[a] as number] as number) - (ys[pToY[b] as number] as number));
+    const begin = leg[leg.length - 1] as number;
+    const reachStart = fromStart ? this.#endReach(edge.from, d, false) : 0;
+    const back = (w: number): number => apart(w, begin) - reachStart;
+    let count = 0;
+    if (end < 0) {
+      const p = leg[0] as number;
+      const c = this.#dottedAcross(p, d);
+      if (c > 0 && back(p) < DOTTED_CLEAR) count += c;
+      return count;
+    }
+    const reachEnd = goal ? this.#endReach(edge.to, nd, true) : 0;
+    for (let j = end === leg[0] ? 1 : 0; j < leg.length - 1; j++) {
+      const w = leg[j] as number;
+      if (apart(w, end) - reachEnd >= DOTTED_CLEAR) break;
+      const c = this.#dottedAcross(w, d);
+      if (c > 0 && back(w) >= DOTTED_CLEAR) count += c;
+    }
+    return count;
+  }
+
+  /**
+   * `#dottedJoints` for the search, at state `state` (crossing `p`, reached heading `d`) going on with
+   * heading `nd`, to the goal `goal` where the link ends there (-1 where not): the stretch it is on,
+   * back from `p` along the way that led there (`poolCameFrom`), as far as it matters.
+   */
+  #dottedHere(
+    state: number,
+    p: number,
+    d: number,
+    nd: number,
+    goal: number,
+    edge: RouteEdge,
+  ): number {
+    const { xs, ys, pToX, pToY } = this.#grid;
+    const apart = (a: number, b: number): number =>
+      Math.abs((xs[pToX[a] as number] as number) - (xs[pToX[b] as number] as number)) +
+      Math.abs((ys[pToY[a] as number] as number) - (ys[pToY[b] as number] as number));
+    const cameFrom = poolCameFrom;
+    const straight = nd === d;
+    if (straight && goal < 0) {
+      if (this.#dottedAcross(p, d) === 0) return 0;
+    } else if (!straight) {
+      // nothing to count unless a dotted rail crosses the stretch near its end
+      let near = false;
+      for (let s = state; !near; ) {
+        const prev = cameFrom[s] as number;
+        if (prev === -1 || (prev & 3) !== d) break;
+        const u = prev >> 2;
+        if (apart(u, p) >= DOTTED_CLEAR) break;
+        near = this.#dottedAcross(u, d) > 0;
+        s = prev;
+      }
+      if (!near) return 0;
+    }
+    // the stretch back to where it begins; past `DOTTED_CLEAR` and the furthest an end reaches, where
+    // it begins no longer matters
+    const leg = [p];
+    let fromStart = false;
+    for (let s = state; ; ) {
+      const prev = cameFrom[s] as number;
+      if (prev === -1) {
+        fromStart = true;
+        break;
+      }
+      const u = prev >> 2;
+      leg.push(u);
+      if ((prev & 3) !== d || apart(u, p) > DOTTED_CLEAR + 200) break;
+      s = prev;
+    }
+    let count = 0;
+    if (straight) count += this.#dottedJoints(leg, fromStart, -1, false, d, nd, edge);
+    if (!straight) count += this.#dottedJoints(leg, fromStart, p, false, d, nd, edge);
+    else if (goal >= 0) count += this.#dottedJoints(leg, fromStart, goal, true, d, nd, edge);
+    return count;
+  }
+
+  /**
+   * `#dottedHere` for a way that is there (`#priceOf`): at its `k`th crossing, reached heading `d` and
+   * left heading `nd`, the last before its goal where `last`; `d0` the heading it starts with.
+   */
+  #dottedAlong(
+    path: readonly number[],
+    k: number,
+    d: number,
+    nd: number,
+    d0: number,
+    last: boolean,
+    edge: RouteEdge,
+  ): number {
+    const { xs, ys, pToX, pToY, W } = this.#grid;
+    const apart = (a: number, b: number): number =>
+      Math.abs((xs[pToX[a] as number] as number) - (xs[pToX[b] as number] as number)) +
+      Math.abs((ys[pToY[a] as number] as number) - (ys[pToY[b] as number] as number));
+    // the heading the way reached its `j`th crossing with, as the search keeps it (the start's: `d0`)
+    const reached = (j: number): number =>
+      j === 0 ? d0 : headingOf(path[j - 1] as number, path[j] as number, W);
+    const p = path[k] as number;
+    const straight = nd === d;
+    if (straight && !last) {
+      if (this.#dottedAcross(p, d) === 0) return 0;
+    } else if (!straight) {
+      let near = false;
+      for (let j = k; !near && j > 0; j--) {
+        if (reached(j - 1) !== d) break;
+        const u = path[j - 1] as number;
+        if (apart(u, p) >= DOTTED_CLEAR) break;
+        near = this.#dottedAcross(u, d) > 0;
+      }
+      if (!near) return 0;
+    }
+    const leg = [p];
+    let fromStart = false;
+    for (let j = k; ; j--) {
+      if (j === 0) {
+        fromStart = true;
+        break;
+      }
+      const u = path[j - 1] as number;
+      leg.push(u);
+      if (reached(j - 1) !== d || apart(u, p) > DOTTED_CLEAR + 200) break;
+    }
+    let count = 0;
+    if (straight) count += this.#dottedJoints(leg, fromStart, -1, false, d, nd, edge);
+    if (!straight) count += this.#dottedJoints(leg, fromStart, p, false, d, nd, edge);
+    else if (last) {
+      count += this.#dottedJoints(leg, fromStart, path[k + 1] as number, true, d, nd, edge);
+    }
+    return count;
+  }
+
   /** The corners of unrelated rails at crossing `p` that a turn from heading `d` to `nd` stands against. */
   #clashesAt(p: number, d: number, nd: number): number {
     const list = this.#grid.vertexRoutes[p];
@@ -1299,7 +1873,14 @@ export class RouteSearch {
     const upFull = grid.upright.fullBase;
     const upNearUse = grid.upright.nearUse;
     const hasTrunk = this.#hasTrunkSibs;
-    const hasAvoid = this.#hasAvoid;
+    const leastShare = this.#leastShare;
+    const hasClosed = this.#hasClosed;
+    const dotted = this.#dotted;
+    const legRoom0 = poolLegRoom0;
+    const legRoom1 = poolLegRoom1;
+    const legFirm0 = poolLegFirm0;
+    const legFirm1 = poolLegFirm1;
+    const legLanes = poolLegLanes;
 
     const cStartY = startNode.mountedAxis !== 'y' ? startY : -1;
     const cGoalY = goalNode.mountedAxis !== 'y' ? goalY : -1;
@@ -1373,10 +1954,13 @@ export class RouteSearch {
       const vUse = !leaving ? (vertexUse[p] as number) : 0;
       let splitDone = false;
       const isNearEnd = nearEnd(ix, iy);
+      // still in the node it leaves: it turns only once out of it, so that it leaves by the side whose door it
+      // paid for (a turn inside, on a line of the ports, would be drawn from that side's end)
+      const inStart = !leaving && eFrom !== eTo && this.#inside(p, d, eFrom);
 
       const ndEnd = leaving ? d + 1 : 4;
       for (let nd = leaving ? d : 0; nd < ndEnd; nd++) {
-        if (nd === revD) continue;
+        if (nd === revD || (inStart && nd !== d)) continue;
         let nx = ix;
         let ny = iy;
         let q: number;
@@ -1400,7 +1984,8 @@ export class RouteSearch {
             if (
               blocker === -2 ||
               (blocker !== eFrom && blocker !== eTo) ||
-              grid.level.door[stretch] === 0
+              grid.level.door[stretch] === 0 ||
+              !throughOwn(edge, blocker, ix, nx, startX, goalX)
             ) {
               continue;
             }
@@ -1408,8 +1993,9 @@ export class RouteSearch {
           step =
             ((rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number) *
             (homeMult[(lvlZone[stretch] as number) + 1] as number);
-          if (hasTrunk && poolTrunkRun0[stretch] === run) step *= ON_TRUNK;
-          if (hasAvoid && poolAvoidRun0[stretch] === run) step *= AVOIDED;
+          if (hasClosed && poolClosedRun0[stretch] === run) continue;
+          if (hasTrunk && poolTrunkRun[stretch * 4 + nd] === run)
+            step *= shareOf(poolTrunkOn[stretch * 4 + nd] as number);
         } else {
           if (nd === DOWN) {
             if (iy >= maxIy) continue;
@@ -1427,7 +2013,8 @@ export class RouteSearch {
             if (
               blocker === -2 ||
               (blocker !== eFrom && blocker !== eTo) ||
-              grid.upright.door[stretch] === 0
+              grid.upright.door[stretch] === 0 ||
+              !throughOwn(edge, blocker, iy, ny, startY, goalY)
             ) {
               continue;
             }
@@ -1435,16 +2022,52 @@ export class RouteSearch {
           step =
             ((colIsCenter ? upPlain[stretch] : upFull[stretch]) as number) *
             (homeMult[(upZone[stretch] as number) + 1] as number);
-          if (hasTrunk && poolTrunkRun1[stretch] === run) step *= ON_TRUNK;
-          if (hasAvoid && poolAvoidRun1[stretch] === run) step *= AVOIDED;
+          if (hasClosed && poolClosedRun1[stretch] === run) continue;
+          if (hasTrunk && poolTrunkRun[stretch * 4 + nd] === run)
+            step *= shareOf(poolTrunkOn[stretch * 4 + nd] as number);
         }
 
-        let bendExtra = 0;
+        // the line the way runs on, as far as it has: the room its stretches leave, and its lanes
+        const line = isUp === 0 ? grid.level : grid.upright;
+        const here = line.use[stretch] === 0 ? 1 : this.#lanesOn(line, isUp, stretch);
+        let room0 = line.room0[stretch] as number;
+        let room1 = line.room1[stretch] as number;
+        let firm0 = line.firm0[stretch] as number;
+        let firm1 = line.firm1[stretch] as number;
+        let lanes = here;
+        let squeeze: number;
+        if (leaving || nd !== d) squeeze = squeezeOf(room0 + room1, firm0 + firm1, lanes);
+        else {
+          const r0 = legRoom0[state] as number;
+          const r1 = legRoom1[state] as number;
+          const f0 = legFirm0[state] as number;
+          const f1 = legFirm1[state] as number;
+          const was = legLanes[state] as number;
+          if (r0 < room0) room0 = r0;
+          if (r1 < room1) room1 = r1;
+          if (f0 < firm0) firm0 = f0;
+          if (f1 < firm1) firm1 = f1;
+          if (was > lanes) lanes = was;
+          squeeze =
+            lanes <= 1
+              ? 0
+              : squeezeOf(room0 + room1, firm0 + firm1, lanes) - squeezeOf(r0 + r1, f0 + f1, was);
+        }
+
+        // what the step costs beside its length: the room of its line, a border, a turn
+        let extra = squeeze;
         const zone = (isUp === 0 ? lvlZone[stretch] : upZone[stretch]) as number;
-        if (zone !== cameZone && !leaving) bendExtra += this.#borderCost(cameZone, zone);
+        const share =
+          vUse !== 0 && hasTrunk && poolTrunkRun[stretch * 4 + nd] === run
+            ? shareOf(this.#alongAt(edge, p, revD, nd))
+            : 1;
+        if (vUse !== 0 && hasTrunk && this.#meetsAgain(edge, p, revD, nd)) {
+          extra += CROSS * SHARED_CROSS;
+        }
+        if (zone !== cameZone && !leaving) extra += share * this.#borderCost(cameZone, zone);
         if (nd !== d) {
-          bendExtra += BEND;
-          if (isNearEnd) bendExtra += this.#endTurnExtra(eFrom, eTo, ix, iy, revD, nd);
+          extra += share * BEND;
+          if (isNearEnd) extra += this.#endTurnExtra(eFrom, eTo, ix, iy, revD, nd);
         }
         let endExtra = 0;
         let isGoalHit = false;
@@ -1457,7 +2080,7 @@ export class RouteSearch {
         }
         if (leaving && !startIsBorder && nd === DOWN) endExtra += OWN_LABELS;
 
-        let total = cost + (step + bendExtra + endExtra);
+        let total = cost + (step + extra + endExtra);
 
         const next = (q << 2) | nd;
         const bestCap =
@@ -1506,7 +2129,7 @@ export class RouteSearch {
                   : minLevel <= ny
                     ? 1
                     : 2;
-          bendRem = more * BEND;
+          bendRem = more * BEND * leastShare;
         }
         const h = isGoalHit
           ? 0
@@ -1524,7 +2147,7 @@ export class RouteSearch {
               ? (lane.unrelCrowd[stretch] as number)
               : this.#laneCrowd(isUp, stretch, run);
           step *= 1 + crowd;
-          total = cost + (step + bendExtra + endExtra);
+          total = cost + (step + extra + endExtra);
           if (total >= bestCap || total + h > cutoff) continue;
         }
 
@@ -1554,13 +2177,26 @@ export class RouteSearch {
               crossCnt = nd === ((d + 3) & 3) ? vCrossL : vCrossR;
             } else {
               const maxAllowed = Math.min(cutoff - h, bestCap);
-              crossCnt = this.#crossingsAt(state, p, d, nd, (maxAllowed - total) / CROSS + 1e-9);
+              crossCnt = this.#crossingsAt(
+                state,
+                p,
+                d,
+                nd,
+                (maxAllowed - total) / (CROSS * share) + 1e-9,
+              );
             }
             if (nd !== d && !vStrOnly) crossCnt += CLASH * this.#clashesAt(p, d, nd);
             if (crossCnt > 0) {
-              total = cost + (step + bendExtra + CROSS * crossCnt + endExtra);
+              total = cost + (step + extra + CROSS * share * crossCnt + endExtra);
               if (total >= bestCap || total + h > cutoff) continue;
             }
+          }
+        }
+        if (dotted && !leaving) {
+          const dj = this.#dottedHere(state, p, d, nd, isGoalHit ? q : -1, edge);
+          if (dj > 0) {
+            total += CROSS * DOTTED_JOINT * share * dj;
+            if (total >= bestCap || total + h > cutoff) continue;
           }
         }
         if (isGoalHit && total + 1e-6 < cutoff) cutoff = total + 1e-6;
@@ -1569,6 +2205,11 @@ export class RouteSearch {
         stamp[next] = openTag;
         best[next] = total;
         cameFrom[next] = state;
+        legRoom0[next] = room0;
+        legRoom1[next] = room1;
+        legFirm0[next] = firm0;
+        legFirm1[next] = firm1;
+        legLanes[next] = lanes;
         if (poolCameRun[q] !== run || total < (poolCameFor[q] as number)) {
           poolCameRun[q] = run;
           poolCameFor[q] = total;

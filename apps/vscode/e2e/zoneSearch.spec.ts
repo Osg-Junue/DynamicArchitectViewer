@@ -21,17 +21,17 @@ const OTHER_STYLE: Record<string, string> = {
   '<->': '<.>',
   '<.>': '<->',
 };
-const SECOND_STEP = LAYERS_DSL.split('\n').findLastIndex((line) => line.startsWith('step '));
-const LAYERS_TURNED = LAYERS_DSL.split('\n')
-  .map((line, i) =>
-    i < SECOND_STEP && /^\s*animate /.test(line)
-      ? line
-          .split(' ')
-          .map((word) => OTHER_STYLE[word] ?? word)
-          .join(' ')
-      : line,
-  )
-  .join('\n');
+const LAYERS_LINES = LAYERS_DSL.split(/\r?\n/);
+const FIRST_STEP = LAYERS_LINES.findIndex((line) => line.startsWith('step '));
+const FIRST_STEP_END = LAYERS_LINES.indexOf('}', FIRST_STEP);
+const LAYERS_TURNED = LAYERS_LINES.map((line, i) =>
+  i > FIRST_STEP && i < FIRST_STEP_END && /^\s*animate /.test(line)
+    ? line
+        .split(' ')
+        .map((word) => OTHER_STYLE[word] ?? word)
+        .join(' ')
+    : line,
+).join('\n');
 
 /** Where each node is drawn, in the coordinates of the diagram, whatever the camera does. */
 function placesOf(page: Page): Promise<Record<string, string>> {
@@ -150,7 +150,7 @@ test.describe('searching for where the zones go', () => {
       const page = await browser.newPage();
       await underWebviewPolicy(page, true);
       await openWebview(page, text);
-      await expect(page.locator('.dav-node')).toHaveCount(10);
+      await expect(page.locator('.dav-node')).toHaveCount(8);
       const where = await placesOf(page);
       await page.close();
       return where;

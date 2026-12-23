@@ -20,6 +20,7 @@ import {
   svgPath,
 } from '../geometry';
 import { fitText, type ResolvedView, resolveView, textWidth } from '../index';
+import { unwrittenReadings } from '../readings';
 import { type RouteEdge, type RouteNode, routeEdges } from '../route';
 import { buildGrid, cornersClash, crossesAt, occupy, passage, RAIL_WIDTH } from '../routeGrid';
 import { RouteSearch } from '../routeSearch';
@@ -89,6 +90,50 @@ describe('finding routes', () => {
       { x: 124, y: 100 },
       { x: 476, y: 100 },
     ]);
+  });
+
+  it('crosses two dotted rails where both run straight on, not where one turns off a line they share', () => {
+    // Four nodes in a square, a dotted line along each diagonal: the two cross once. Along one line of
+    // the grid that both run on, changing sides, they would cross a track from the corner of the one
+    // that turns off it, where a gap in a dotted line, one dot, does not tell them apart.
+    const nodes = [node(100, 100), node(400, 100), node(100, 400), node(400, 400)];
+    const dotted = (id: string, from: number, to: number): RouteEdge => ({
+      ...edge(id, from, to),
+      style: 'dashed',
+    });
+    const found = routeEdges(nodes, [], [], [dotted('a', 0, 3), dotted('b', 2, 1)]);
+    const a = found.get('a')?.points ?? [];
+    const b = found.get('b')?.points ?? [];
+    const crossings: Point[] = [];
+    for (const [p, q] of stretches(a)) {
+      for (const [r, s] of stretches(b)) {
+        const [h, v] =
+          p.y === q.y
+            ? [
+                [p, q],
+                [r, s],
+              ]
+            : [
+                [r, s],
+                [p, q],
+              ];
+        const [h0, h1] = h as [Point, Point];
+        const [v0, v1] = v as [Point, Point];
+        if (h0.y !== h1.y || v0.x !== v1.x) continue;
+        const inside = (x: number, lo: number, hi: number) =>
+          x > Math.min(lo, hi) && x < Math.max(lo, hi);
+        if (inside(v0.x, h0.x, h1.x) && inside(h0.y, v0.y, v1.y))
+          crossings.push({ x: v0.x, y: h0.y });
+      }
+    }
+    expect(crossings).toHaveLength(1);
+    const [c] = crossings as [Point];
+    // on both rails straight line on either side, well past a corner (9) and a dot or two (10 apart):
+    // where they part from a line they share, the corner of the one that turns off stands 10 to 20 away
+    for (const rail of [a, b]) {
+      const clear = Math.min(...rail.map((p) => Math.abs(p.x - c.x) + Math.abs(p.y - c.y)));
+      expect(clear).toBeGreaterThanOrEqual(30);
+    }
   });
 
   it('goes round a node that stands in the way', () => {
@@ -366,6 +411,128 @@ describe('a line beside another', () => {
     expect([...ys]).toEqual([300]);
   });
 
+  it('leads no rail back through the station it leaves', () => {
+    // from node 0 to node 1 above it: straight up out of its top, or out of its right side, round under
+    // its name, and up through the name and the station
+    const nodes = [node(300, 500), node(300, 100)];
+    const edges = [edge('a', 0, 1)];
+    const grid = buildGrid(nodes, [], [], edges);
+    const search = new RouteSearch(grid, nodes, 0, edges);
+    const at = (x: number, y: number): number => {
+      const ix = grid.xIndex.get(x);
+      const iy = grid.yIndex.get(y);
+      expect(ix).toBeDefined();
+      expect(iy).toBeDefined();
+      return (iy as number) * grid.W + (ix as number);
+    };
+    /** The crossings of the grid on the way through these, one after another. */
+    const way = (...corners: number[]): number[] => {
+      const out = [corners[0] as number];
+      for (const to of corners.slice(1)) {
+        for (let p = out[out.length - 1] as number; p !== to; ) {
+          const level = ((p / grid.W) | 0) === ((to / grid.W) | 0);
+          p += Math.sign(to - p) * (level ? 1 : grid.W);
+          out.push(p);
+        }
+      }
+      return out;
+    };
+    const right = grid.xs.find((x) => x > 348) as number;
+    const under = grid.ys.find((y) => y > 568) as number;
+    expect(search.costOf(0, way(at(300, 500), at(300, 100)))).toBeLessThan(1000);
+    expect(
+      search.costOf(
+        0,
+        way(at(300, 500), at(right, 500), at(right, under), at(300, under), at(300, 100)),
+      ),
+    ).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it('leads no more rails through a gap than the gap holds apart', () => {
+    // Two long nodes stand across the middle, their names 10 apart: a gap with room for two rails
+    // 4.1 apart. Three rails lead from above to below, each the shortest way through the gap; the
+    // third goes round, as three would stand nearer than two rails can be told apart.
+    const long = (x: number, width: number): RouteNode => {
+      const area = { x, y: 260, width, height: 80 };
+      return {
+        station: { x: x + width / 2 - 22, y: 278, width: 44, height: 44 },
+        area,
+        labelArea: area,
+        badge: { x, y: 240, width, height: 18 },
+      };
+    };
+    const nodes = [
+      long(-1000, 1400),
+      long(410, 1400),
+      node(150, 100),
+      node(405, -100),
+      node(660, 100),
+      node(150, 520),
+      node(405, 700),
+      node(660, 520),
+    ];
+    const edges = [edge('a', 2, 5), edge('b', 3, 6), edge('c', 4, 7)];
+    const found = routeEdges(nodes, [], [], edges);
+    const rails = edges.map((e) => found.get(e.id)?.points ?? []);
+    const nearest = (a: readonly Point[], b: readonly Point[]): number => {
+      let least = Number.POSITIVE_INFINITY;
+      for (const [p, q] of stretches(a)) {
+        for (const [r, s] of stretches(b)) {
+          if (p.x === q.x && r.x === s.x) {
+            const along =
+              Math.min(Math.max(p.y, q.y), Math.max(r.y, s.y)) -
+              Math.max(Math.min(p.y, q.y), Math.min(r.y, s.y));
+            if (along > 4) least = Math.min(least, Math.abs(p.x - r.x));
+          }
+        }
+      }
+      return least;
+    };
+    for (const [i, a] of rails.entries()) {
+      // over no name, and no two as near as one
+      for (const name of [nodes[0], nodes[1]]) expect(passes(a, name?.area as Rect)).toBe(false);
+      for (const b of rails.slice(i + 1)) expect(nearest(a, b)).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('leads no more ends to one side of a station than the side holds apart', () => {
+    // Eight two-way rails from a column of nodes on the right to one station between two long walls,
+    // which leave it its left and right sides: each has an arrowhead at the station, and the right side
+    // is by far the shortest way for all. Eight arrowheads on one side of a station 44 across stand
+    // nearer than half an arrowhead's width, and cannot be told apart: some go round to the left side.
+    const nodes = [node(300, 400), ...Array.from({ length: 8 }, (_, i) => node(900, 50 + i * 100))];
+    const edges = nodes.slice(1).map((_, i) => ({ ...edge(`e${i}`, i + 1, 0), bothWays: true }));
+    const walls = [
+      { x: -400, y: 300, width: 800, height: 60 },
+      { x: -400, y: 480, width: 800, height: 60 },
+    ];
+    const found = routeEdges(nodes, [], walls, edges);
+    const bySide = new Map<string, number[]>();
+    for (const e of edges) {
+      // the side an end meets: the way its last stretch comes from
+      const points = found.get(e.id)?.points ?? [];
+      const end = points.at(-1) as Point;
+      const before = points.at(-2) as Point;
+      const side =
+        before.x > end.x
+          ? 'right'
+          : before.x < end.x
+            ? 'left'
+            : before.y < end.y
+              ? 'top'
+              : 'bottom';
+      const list = bySide.get(side) ?? [];
+      list.push(side === 'left' || side === 'right' ? end.y : end.x);
+      bySide.set(side, list);
+    }
+    for (const [side, at] of bySide) {
+      at.sort((a, b) => a - b);
+      for (let i = 1; i < at.length; i++) {
+        expect((at[i] as number) - (at[i - 1] as number), side).toBeGreaterThanOrEqual(7 - 0.01);
+      }
+    }
+  });
+
   it('attracts a trunk-compatible sibling onto an occupied corridor while keeping other styles off it', () => {
     // Node 0 at (240, 100), Node 1 at (100, 300), Node 2 at (900, 300).
     // Edge 1 (1 -> 2) already runs straight along y = 300.
@@ -394,10 +561,11 @@ describe('a line beside another', () => {
     // Edge 1 (`1 -> 2`, solid) travels RIGHT along y = 300 from x = 100 to hub 2 at x = 900.
     // On the exact same corridor y = 300:
     // - `eSame` (`0 -> 2`, solid) enters from UP at x = 300, travels RIGHT to x = 700 (matching
-    //   `hubTravelDir`), and exits DOWN -> merges on one track, and crosses nothing.
+    //   `hubTravelDir`), and exits DOWN -> merges on one track, and pays half of what the two have in
+    //   common; it leaves the trunk before its end, which counts as crossing it.
     // - `eOpp` (`3 -> 2`, solid) enters from UP at x = 700, travels LEFT to x = 300 (opposite
     //   `hubTravelDir`), and exits DOWN -> `routeSpread` cannot merge them, so it crosses the trunk.
-    // `eOpp` is 400 units longer, and turns as often.
+    // `eOpp` is 400 units longer, turns as often, and shares nothing.
     const nodes = [node(300, 100), node(100, 300), node(900, 300), node(700, 100), node(100, 500)];
     const edges: RouteEdge[] = [
       { ...edge('eSame', 0, 2), style: 'solid', bothWays: false },
@@ -454,8 +622,9 @@ describe('a line beside another', () => {
       [x900, y300],
     ]);
     const crossing = 240;
+    const shared = 400 / 2;
     expect(search.costOf(2, oppDirPath) - search.costOf(0, sameDirPath)).toBeCloseTo(
-      400 + crossing,
+      400 + crossing - (crossing - shared),
       5,
     );
   });
@@ -522,6 +691,43 @@ describe('two routes at a crossing', () => {
         expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(RAIL_WIDTH * 2);
       }
     }
+  });
+
+  it('are led anew off the line they are on where they read as a connection that is not written', () => {
+    // `a -> b` runs up to `b` and `b -> c` out of it again: on one line beside `b` the two would read as
+    // `a -> c`. One of them is led anew with the line it runs on closed to it. The lines of the grid lie
+    // nearer each other here than rails are set apart: the nearest to where the rail is drawn is
+    // another, and closing that one would lead it nowhere else.
+    const nodes = [
+      node(320, 440),
+      node(320, 100),
+      node(480, 440),
+      node(480, 580),
+      node(480, 100),
+      node(320, 260),
+      node(320, 580),
+    ];
+    const solid = (id: string, from: number, to: number, bothWays = false): RouteEdge => ({
+      ...edge(id, from, to),
+      style: 'solid',
+      bothWays,
+    });
+    const edges = [
+      solid('ab', 0, 1),
+      solid('bc', 1, 2),
+      solid('ad', 0, 3),
+      solid('ea', 4, 0, true),
+    ];
+    const rails = routeEdges(nodes, [], [], edges);
+    const drawn = edges.map(({ id, from, to, bothWays = false }) => ({
+      id,
+      from: `${from}`,
+      to: `${to}`,
+      style: 'solid',
+      bothWays,
+      points: rails.get(id)?.points ?? [],
+    }));
+    expect(unwrittenReadings(drawn)).toEqual([]);
   });
 
   describe('that have run together', () => {

@@ -194,7 +194,7 @@ step "S" {
   it('names the line that closes a loop, and the loop', () => {
     // The search reaches b from x first, so the loop runs b, c, a, and a --> b closes it.
     const { document, layout } = layoutOf(
-      'node x\nnode a\nnode b\nnode c\nstep "S" {\n  static x --> b\n  static a --> b\n  static b --> c\n  static c --> a\n}',
+      'node x\nnode a\nnode b\nnode c\nstep "S" {\n  animate x --> b\n  animate a --> b\n  animate b --> c\n  animate c --> a\n}',
     );
     expect(loopClosers(document)).toEqual([{ from: 'c', to: 'a', loop: ['a', 'b', 'c'] }]);
     // One line of the loop has to point back: the other three lines of the diagram lead on.

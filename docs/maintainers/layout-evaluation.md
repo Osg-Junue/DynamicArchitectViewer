@@ -18,6 +18,11 @@ What a good diagram is, in one sentence (see [How diagrams are laid out](../layo
 short lines, a natural flow (left to right, top to bottom; a response may go back), and no cluttered
 complexity.
 
+- Two pictures shown at one width each are not seen as their reader sees them: the preview fits a picture
+  whole into the editor, so a tall one is seen smaller; and in a frame less wide than the editor a wide
+  one is. A blind judge found 26 to 21 of the same 67 pairs in such a frame, and 32 to 20 in the
+  editor's: the tool uses the editor's.
+
 ## The tool
 
 `tools/layout-eval/` draws the gallery (105 diagrams in `tools/layout-eval/corpus/gallery/`, `*.like.dav`
@@ -41,8 +46,8 @@ Everything goes to `tools/layout-eval/out/compare/<A>-<B>/`:
 | --- | --- |
 | `summary.md` | totals of both versions, and how many pictures changed |
 | `state.json` | the same, and the counts of each diagram |
-| `sheets/` | the changed pictures, A beside B, named, a few to an image |
-| `blind/` | one image per changed picture, the versions as left and right; `blind.json` says which is which |
+| `sheets/` | the changed pictures, A beside B, named, a few to an image, each whole in a frame of the shape of a full-HD VS Code editor |
+| `blind/` | one image per changed picture, the versions as left and right in the same frames; `blind.json` says which is which |
 | `verdicts/` | the judgments (below) |
 | `page/` | a web page of it all, with `files.json` to publish it |
 

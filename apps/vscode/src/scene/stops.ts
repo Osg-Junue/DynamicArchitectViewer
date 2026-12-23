@@ -377,8 +377,9 @@ export function stopPlacements<T extends { path: Rail }>(
     let bestCost = costOf(best);
     // A row that covers less than a shared stretch stays where it is.
     if (bestCost >= STOP_ON_SHARED && 'points' in first.packet.path) {
-      // Along the rails both ways from the middle, a stop's width at a time (more on a long rail).
-      const step = Math.max(4, (leadLength * 0.42) / STOP_SLIDES);
+      // Along the rails both ways from the middle, a unit at a time (more on a long rail): between a
+      // node's labels and a line across there may be just the room a stop takes.
+      const step = Math.max(1, (leadLength * 0.42) / STOP_SLIDES);
       const search = (at: readonly number[], extra: number): void => {
         for (let k = extra > 0 ? 0 : 1; k <= STOP_SLIDES && k * STOP_SLIDE_COST < bestCost; k++) {
           for (const shift of k === 0 ? [0] : [k * step, -k * step]) {

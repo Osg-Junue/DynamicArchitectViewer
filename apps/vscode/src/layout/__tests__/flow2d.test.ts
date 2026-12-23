@@ -421,6 +421,51 @@ step "Flow" {
   });
 });
 
+describe('the final places', () => {
+  it('set nodes in one row and one column that nothing holds apart, though no line joins them', () => {
+    // y stands below x, beside the group x is in; z below u. Neither pair has a line.
+    const { nodes } = layoutOf(`
+node u "User" [icon: users]
+node w "Web" [icon: server]
+group g "Data" {
+  group h "Inner" {
+    node x "X" [icon: database]
+  }
+  node y "Y" [icon: database]
+}
+node z "Z" [icon: server]
+step "Go" {
+  animate u --> w
+  animate w --> x
+  animate w --> y
+  animate u --> z
+}
+`);
+    const at = (id: string) => nodes[id] as { x: number; y: number };
+    expect(at('y').x).toBe(at('x').x);
+    expect(at('z').y).toBe(at('y').y);
+  });
+
+  it('keep the line straight that leads most of the work on, not the one told first', () => {
+    const { document } = parse(`
+node api "API" [icon: server]
+node log "Log" [icon: database]
+node queue "Queue" [icon: queue]
+node worker "Worker" [icon: server]
+node store "Store" [icon: database]
+step "Go" {
+  animate api --> log
+  animate api --> queue
+  animate queue --> worker
+  animate worker --> store
+}
+`);
+    const { ids, edges } = buildModel(document, DEFAULT_FLOW_PARAMS);
+    const main = edges.filter((e) => e.main).map((e) => `${ids[e.u]} ${ids[e.v]}`);
+    expect(main.sort()).toEqual(['api queue', 'queue worker', 'worker store']);
+  });
+});
+
 describe('a line folded into rows', () => {
   it('is drawn at the width it was folded to, its rows starting together', () => {
     // Sixteen nodes in one line are folded into two rows. The rows were drawn apart, the second

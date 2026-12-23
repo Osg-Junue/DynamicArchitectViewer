@@ -159,25 +159,27 @@ export class Doer {
 
   /** A picture finished, as it is handed over; `origin`: the start it came from. */
   handOver(picture: KeptPicture, origin = 0, asks = this.foretold(picture), print?: number): Plain {
-    const { layout, over, tracks, turned, down, unlike, stats, eng } = picture;
+    const { layout, over, room, tracks, turned, parted, down, unlike, stats, eng } = picture;
     let { kept } = picture;
     if (!kept) {
       picture.restore();
       kept = eng.kept();
     }
-    const shape = { over, tracks, turned, down, unlike };
+    const shape = { over, room, tracks, turned, parted, down, unlike };
     return { layout, ...shape, stats, kept, asks, print: print ?? printOf(layout), origin };
   }
 
   /** A picture handed over, as one finished in the engine. */
   pictureOf(picture: Plain): KeptPicture {
-    const { layout, over, tracks, turned, down, unlike, stats, kept } = picture;
+    const { layout, over, room, tracks, turned, parted, down, unlike, stats, kept } = picture;
     const { eng } = this;
     return {
       layout,
       over,
+      room,
       tracks,
       turned,
+      parted,
       down,
       unlike,
       stats,
@@ -228,12 +230,14 @@ export class Doer {
   private keepTold(told: Finished): KeptPicture {
     const { eng } = this;
     const kept = eng.kept();
-    const { layout, over, tracks, turned, down, unlike, stats } = told;
+    const { layout, over, room, tracks, turned, parted, down, unlike, stats } = told;
     return {
       layout,
       over,
+      room,
       tracks,
       turned,
+      parted,
       down,
       unlike,
       stats,
@@ -281,10 +285,12 @@ export class Doer {
   }
 
   /**
-   * One round of a picture: the places that cost the search least (`Engine.moves`) are finished one
-   * after another, each from the arrangement as those taken before it have left it, and taken where
-   * the picture keeps the rules better, or as well and is foretold to ask less. With `only`, the places
-   * of these parts, and then also of those around one that was moved.
+   * One round of a picture: each place that a part may stand in (`Engine.moves`) is finished, those
+   * that cost the search least first, each from the arrangement as those taken before it have left it,
+   * and taken where the picture keeps the rules better, or as well and is foretold to ask less. The
+   * search cannot say which of them are worth it: what it asks for is not what a reader asks for. With
+   * `only`, the few places of these parts that cost it least, and then also of those around one that
+   * was moved: what was shaken is only set right again.
    */
   private goOn(way: Going, only?: Set<number>): void {
     const { prm, count } = this;
@@ -292,8 +298,11 @@ export class Doer {
     way.ended = true;
     /** The boxes whose stages were set in this round: a move found before it would undo that. */
     const set = new Set<number>();
-    const { settleTries, settlePlaces } = prm;
-    for (const move of way.picture.eng.moves(settleTries, settlePlaces, way.tried, only)) {
+    const { eng: from } = way.picture;
+    const moves = only
+      ? from.moves(way.tried, only, prm.settleTries, prm.settlePlaces)
+      : from.moves(way.tried);
+    for (const move of moves) {
       if (move.stages !== undefined && set.has(move.stages)) continue;
       count.tried++;
       const { eng, stats } = way.picture;
@@ -315,24 +324,23 @@ export class Doer {
   }
 
   /**
-   * The moves of a picture (`Engine.moves`) finished: of those that keep the rules as well and were
-   * not drawn before (`seen`), the `prm.settleDraw` that are foretold to ask least, the least first;
-   * and the moves `tried`, with those that made no such picture.
+   * The moves of a picture (`Engine.moves`) finished: those that keep the rules as well and were not
+   * drawn before (`seen`), the one foretold to ask least first; and the moves `tried`, with those that
+   * made no such picture.
    */
   private moves(
     from: Plain,
     before: readonly number[],
     seen: readonly number[],
   ): Omit<Done, 'count'> {
-    const { eng, prm, count } = this;
+    const { eng, count } = this;
     const now = this.pictureOf(from);
     now.restore();
     const known = new Set(seen);
     const tried = new Set(before);
-    const limit = prm.settleDraw;
     const next: Array<{ picture: KeptPicture; asks: number; print: number }> = [];
     const looked: number[] = [];
-    for (const move of eng.moves(prm.settleTries, prm.settlePlaces, tried)) {
+    for (const move of eng.moves(tried)) {
       count.tried++;
       move.apply();
       const told = this.finishTold();
@@ -343,16 +351,11 @@ export class Doer {
       if (print !== undefined) looked.push(print);
       if (print !== undefined && !known.has(print)) {
         known.add(print);
-        if (limit > 0 && (next.length < limit || told.asks < (next[limit - 1]?.asks as number))) {
-          const entry = { picture: this.keepTold(told), asks: told.asks, print };
-          let at = next.length;
-          while (at > 0 && entry.asks < (next[at - 1]?.asks as number)) at--;
-          next.splice(at, 0, entry);
-          if (next.length > limit) next.length = limit;
-        }
+        next.push({ picture: this.keepTold(told), asks: told.asks, print });
       } else tried.add(move.more);
       now.restore();
     }
+    next.sort((a, b) => a.asks - b.asks);
     return {
       next: next.map(({ picture, asks, print }) =>
         this.handOver(picture, from.origin, asks, print),
@@ -373,11 +376,10 @@ export class Doer {
     seen: readonly number[],
     scope: string,
   ): Omit<Done, 'count'> {
-    const { eng, prm, count } = this;
+    const { eng, count } = this;
     const base = `${scope} ${from.print}`;
     eng.take(from.kept);
-    if (this.shaken?.base !== base)
-      this.shaken = { base, moves: eng.moves(prm.settleTries, prm.settlePlaces) };
+    if (this.shaken?.base !== base) this.shaken = { base, moves: eng.moves() };
     const { moves } = this.shaken;
     if (moves.length === 0) return { none: true };
     const shaken: number[] = [];

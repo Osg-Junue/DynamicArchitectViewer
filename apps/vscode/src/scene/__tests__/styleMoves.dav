@@ -1,48 +1,30 @@
-// Every node of a group leads to every node of the next: the style of the lines decides which of them
-// run together, and so moves nodes.
+// Lines of two styles between three layers: the style of the lines decides which of them run
+// together, and so moves nodes.
 title "Three layers"
 
 group g0 "G0" {
-  node n0 "N0" [icon: api]
-  node n1 "N1" [icon: function]
-  node n2 "N2" [icon: monitor]
+  node n0 "N0"
+  node n1 "N1"
+  node n2 "N2"
 }
 group g1 "G1" {
-  node n3 "N3" [icon: hub]
-  node n4 "N4" [icon: hub]
-  node n5 "N5" [icon: user]
+  node n3 "N3"
+  node n4 "N4"
 }
 group g2 "G2" {
-  node n6 "N6" [icon: container]
-  node n7 "N7" [icon: storage]
-  node n8 "N8" [icon: cache]
-  node n9 "N9" [icon: api]
+  node n5 "N5"
+  node n6 "N6"
+  node n7 "N7"
 }
 
 step "All lines" {
-  animate n0 --> n3 : "c0"
-  animate n0 <-> n4 : "c1"
-  static n0 --> n5 : "c2"
-  animate n1 --> n3 : "c3"
-  static n1 --> n4 : "c4"
-  animate n1 --> n5 : "c5"
-  animate n2 --> n3 : "c6"
-  animate n2 --> n4 : "c7"
-  static n2 --> n5 : "c8"
-  static n3 --> n6 : "c9"
-  animate n3 --> n7 : "c10"
-  static n3 --> n8 : "c11"
-  animate n3 --> n9 : "c12"
-  animate n4 --> n6 : "c13"
-  static n4 ..> n7 : "c14"
-  animate n4 --> n8 : "c15"
-  static n4 --> n9 : "c16"
-  animate n5 --> n6 : "c17"
-  static n5 --> n7 : "c18"
-  static n5 --> n8 : "c19"
-  static n5 <-> n9 : "c20"
-}
-
-step "One again" {
-  animate n0 --> n3 : "c0"
+  static n0 --> n3
+  static n0 --> n4
+  animate n1 --> n3
+  animate n1 --> n4
+  static n2 --> n3
+  animate n3 --> n5
+  static n3 --> n7
+  static n4 --> n5
+  animate n4 --> n7
 }

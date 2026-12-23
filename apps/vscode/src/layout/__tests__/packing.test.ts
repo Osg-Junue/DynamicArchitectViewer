@@ -45,6 +45,7 @@ function runFullSearch(
       zonesPassed: 0,
       railBends: 0,
       railWinds: 0,
+      railLong: 0,
       railLen: 0,
       railLeft: 0,
       y1: 0,

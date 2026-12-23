@@ -191,14 +191,20 @@ step "Flow" {
     const guard = layout.nodes.guard;
     expect(gov && vpcA && vpcB && cw && kms && secrets && guard).toBeTruthy();
     if (!gov || !vpcA || !vpcB || !cw || !kms || !secrets || !guard) return;
-    // CloudWatch connects to left-side EventBridge in addition to the VPCs, so it stands leftmost.
-    // The others have lines to the borders of the VPCs only: their order changes no line.
-    for (const other of [kms, secrets, guard]) expect(cw.x).toBeLessThan(other.x);
-    // Nodes linked directly to the VPC borders stand inside the VPC horizontal span (not left of it).
+    // The box stands beside the two accounts, which stand one above the other: its nodes in the order
+    // of what they have lines to, KMS by VPC A, Secrets by VPC B, and between them the two with lines
+    // to both.
+    expect(gov.x).toBeGreaterThanOrEqual(vpcA.x + vpcA.width);
+    expect(vpcA.y).toBeLessThan(vpcB.y);
+    for (const both of [guard, cw]) {
+      expect(kms.y).toBeLessThan(both.y);
+      expect(both.y).toBeLessThan(secrets.y);
+    }
+    // And no node of it stands above or below what it has lines to.
     for (const nd of [cw, kms, secrets, guard]) {
-      const cx = nd.x + nd.width / 2;
-      expect(cx).toBeGreaterThanOrEqual(vpcA.x);
-      expect(cx).toBeLessThanOrEqual(vpcA.x + vpcA.width);
+      const cy = nd.y + nd.height / 2;
+      expect(cy).toBeGreaterThanOrEqual(vpcA.y);
+      expect(cy).toBeLessThanOrEqual(vpcB.y + vpcB.height);
     }
   });
 });

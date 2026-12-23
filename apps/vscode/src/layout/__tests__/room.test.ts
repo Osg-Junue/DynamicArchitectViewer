@@ -205,8 +205,8 @@ step "S" {
   });
 
   it('makes its zone wider where it has no room inside it', () => {
-    // The label sets the firewall further from the router, and the router stands over the gateway
-    // with the longer name, which then asks the zone for more room on the right than it has.
+    // The gateway with the longer name stands in line with the firewall, in the last column of the
+    // zone, and asks the zone for more room on the right than the column has.
     const layout = computeLayout(
       docOf(`
 node cloud "Cloud gateway"
@@ -225,8 +225,8 @@ step "S" {
 }
 `),
     );
-    const [router, vpn] = across(layout, 'router', 'vpn');
-    expect(router).toBe(vpn);
+    const [fw, vpn] = across(layout, 'fw', 'vpn');
+    expect(fw).toBe(vpn);
     const edge = layout.groups.edge;
     const name = layout.nodes.vpn;
     expect(edge && name).toBeTruthy();
@@ -241,6 +241,7 @@ step "S" {
     // straight above it: Trips comes into line with Locations, and the line down stays straight.
     const layout = computeLayout(
       docOf(`
+node users "Users"
 node gw "Gateway"
 group top "Services" {
   node p "Trips"
@@ -249,9 +250,12 @@ group top "Services" {
 group low "Events" {
   node r "Driver locations topic"
 }
+node db "Database"
 step "S" {
+  animate users --> gw
   animate gw --> p
   animate gw --> q
+  animate q --> db
   static q ..> r
 }
 `),
@@ -309,7 +313,9 @@ step "Run" {
 }
 `),
     );
-    const inside = NODE_SIZE.height + 2 * 16 + 18;
+    // As high as the rows its two nodes stand in, with 44 between two rows, and little more.
+    const rows = new Set(['lb', 'api'].map((id) => layout.nodes[id]?.y)).size;
+    const inside = rows * NODE_SIZE.height + (rows - 1) * 44 + 2 * 16 + 18;
     expect(layout.groups.edge?.height).toBeLessThanOrEqual(inside + 60);
   });
 });

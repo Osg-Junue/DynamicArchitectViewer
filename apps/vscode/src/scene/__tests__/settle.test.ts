@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout } from '../../layout';
 import { likeBroken } from '../../layout/__tests__/drawnAlike';
-import { byRules, type Drawn, readingCost, readsBetter, shapeOf } from '../../layout/flow/judge';
+import { estimate } from '../../layout/flow/estimate';
+import {
+  aboveOf,
+  byRules,
+  climbOf,
+  type Drawn,
+  readingCost,
+  readsBetter,
+  shapeOf,
+} from '../../layout/flow/judge';
 import {
   buildModel,
   computeFlowLayout,
@@ -71,7 +80,7 @@ step "S" {
     eng.arrangeAll();
     const back = eng.keep();
     const seen = new Set<string>();
-    for (const move of eng.moves(1000, 1000)) {
+    for (const move of eng.moves()) {
       move.apply();
       const { nodes } = eng.finish();
       seen.add(
@@ -125,7 +134,7 @@ step "S" {
       return at('d') === at('b') && at('e') === at('c') && at('b') < at('c');
     };
     expect(moved()).toBe(false);
-    const found = eng.moves(1000, 1000).some((move) => {
+    const found = eng.moves().some((move) => {
       move.apply();
       const is = moved();
       back();
@@ -885,6 +894,8 @@ describe('comparing two pictures', () => {
     turned = 0,
     down = 0,
     unlike = 0,
+    room = 0,
+    parted = 0,
   ): Drawn => ({
     lines: {
       crossings,
@@ -892,6 +903,7 @@ describe('comparing two pictures', () => {
       zonesPassed,
       railBends: bends,
       railWinds: 0,
+      railLong: 0,
       railLen,
       railLeft: 0,
       flowAgainst: 0,
@@ -899,10 +911,29 @@ describe('comparing two pictures', () => {
       y1: 0,
     },
     over,
+    room,
     tracks,
     turned,
+    parted,
     down,
     unlike,
+  });
+
+  it('counts the lines of a node hidden at first, which the steps that show it draw', () => {
+    // a screen flow whose dialog opens in the second step: four of its lines lead to or from the dialog
+    const shop = (attrs: string) =>
+      flowOf(
+        `group screens { node login\n node catalog\n node dialog ${attrs}\n node done }
+group backend { node auth\n node api\n node pay }
+step "A" { animate login <-> auth\n animate login --> catalog }
+step "B" { animate catalog <-> api\n animate catalog --> dialog }
+step "C" { animate dialog --> api\n animate api --> pay }
+step "D" { animate dialog --> done }`,
+      );
+    const [shown, hidden] = [shop(''), shop('[visible: false]')];
+    const layout = computeLayout(shown.document);
+    expect(computeLayout(hidden.document)).toEqual(layout);
+    expect(drawnOf(hidden, layout)).toEqual(drawnOf(shown, layout));
   });
 
   it('counts a zone that a line runs through with neither of its ends in it', () => {
@@ -933,30 +964,223 @@ describe('comparing two pictures', () => {
       const { tracks, turned, down } = shapeOf(model, { nodes, groups: {} }, DEFAULT_FLOW_PARAMS);
       return { tracks, turned, down };
     };
-    expect(shape(0, 200, 400)).toEqual({ tracks: 5, turned: 0, down: 1 });
+    expect(shape(0, 200, 400)).toEqual({ tracks: 5, turned: 0, down: 0 });
     // b, told first, stands last: one branch to move
-    expect(shape(400, 0, 200)).toEqual({ tracks: 5, turned: 1, down: 1 });
-    expect(shape(400, 200, 0)).toEqual({ tracks: 5, turned: 2, down: 1 });
+    expect(shape(400, 0, 200)).toEqual({ tracks: 5, turned: 1, down: 0 });
+    expect(shape(400, 200, 0)).toEqual({ tracks: 5, turned: 2, down: 0 });
     // a few units off a row are not seen
-    expect(shape(8, 200, 400)).toEqual({ tracks: 5, turned: 0, down: 1 });
-    expect(shape(40, 200, 400)).toEqual({ tracks: 6, turned: 0, down: 1 });
+    expect(shape(8, 200, 400)).toEqual({ tracks: 5, turned: 0, down: 0 });
+    expect(shape(40, 200, 400)).toEqual({ tracks: 6, turned: 0, down: 0 });
+  });
+
+  it('reads three or more branches of one node into one box as a list where they stand in one line', () => {
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    const shape = (dsl: string, places: Record<string, [number, number]>) => {
+      const nodes = Object.fromEntries(Object.entries(places).map(([id, p]) => [id, at(...p)]));
+      const groups = { z: { x: 250, y: -500, width: 900, height: 1500 } };
+      const { parted, down } = shapeOf(flowOf(dsl).model, { nodes, groups }, DEFAULT_FLOW_PARAMS);
+      return { parted, down };
+    };
+    const fan = (ids: string[], more = '', nodes = ids): string =>
+      `node a\n${nodes.map((id) => `node ${id}`).join('\n')}\nstep "S" {\n${ids.map((id) => `  animate a --> ${id}`).join('\n')}\n${more}\n}`;
+    const three = fan(['b', 'c', 'd']);
+    // one column beside the node, or one row below it: one list, met at its nearest entry
+    expect(shape(three, { a: [0, 0], b: [300, 0], c: [300, 200], d: [300, 400] })).toEqual({
+      parted: 0,
+      down: 0,
+    });
+    expect(shape(three, { a: [0, 200], b: [300, -200], c: [300, 0], d: [300, 200] })).toMatchObject(
+      {
+        parted: 0,
+      },
+    );
+    expect(shape(three, { a: [0, 0], b: [0, 200], c: [300, 200], d: [600, 200] })).toEqual({
+      parted: 0,
+      down: 1,
+    });
+    // one beside the node, one below and one across; and each in a row and a column of its own
+    expect(shape(three, { a: [0, 0], b: [300, 0], c: [0, 200], d: [300, 200] })).toEqual({
+      parted: 1,
+      down: 1,
+    });
+    expect(shape(three, { a: [0, 0], b: [300, 0], c: [600, 200], d: [900, 400] }).parted).toBe(2);
+    // two branches are no list, nor is one that another of them hands its work to
+    const turned: Record<string, [number, number]> = { a: [0, 0], b: [300, 0], c: [0, 200] };
+    expect(shape(fan(['b', 'c']), turned).parted).toBe(0);
+    const chain = fan(['b', 'c', 'd'], '  animate b --> d');
+    expect(shape(chain, { ...turned, d: [600, 0] }).parted).toBe(0);
+    // nor are branches into different boxes
+    const apart = `group z {\n  node b\n  node c\n}\nnode a\nnode d\nstep "S" {\n  animate a --> b\n  animate a --> c\n  animate a --> d\n}`;
+    expect(shape(apart, { a: [0, 0], b: [300, 0], c: [600, 200], d: [0, 200] }).parted).toBe(0);
+    // the branch the work goes on by stands on in its row, the others in a list below it
+    const goesOn = fan(['b', 'c', 'd'], '  animate d --> e\n  animate e --> f', [
+      'b',
+      'c',
+      'd',
+      'e',
+      'f',
+    ]);
+    const on: Record<string, [number, number]> = { d: [900, 0], e: [1200, 0], f: [1500, 0] };
+    expect(
+      shape(goesOn, {
+        a: [0, 0],
+        b: [300, 200],
+        c: [600, 200],
+        ...on,
+      }),
+    ).toEqual({ parted: 0, down: 0 });
+    // but the others are a list still: one below the node and one across are none
+    expect(
+      shape(goesOn, {
+        a: [0, 0],
+        b: [0, 200],
+        c: [300, 400],
+        ...on,
+      }).parted,
+    ).toBe(1);
+  });
+
+  it('counts the lines of work that lead to a zone above the one they come from', () => {
+    const dsl = (back = ''): string =>
+      `group app {\n  node a\n  node b\n  node e\n}\ngroup data {\n  node c\n  node d\n}\nstep "S" {\n  animate a --> c\n  animate b --> d\n${back}}`;
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    const above = (text: string, data: { x: number; y: number }): number => {
+      const { x, y } = data;
+      const nodes = {
+        a: at(0, 600),
+        b: at(200, 600),
+        e: at(400, 600),
+        c: at(x, y),
+        d: at(x + 200, y),
+      };
+      const box = (left: number, top: number) => ({
+        x: left - 20,
+        y: top - 40,
+        width: 616,
+        height: 186,
+      });
+      const groups = { app: box(0, 600), data: box(x, y) };
+      return aboveOf(flowOf(text).model, { nodes, groups });
+    };
+    // the data below the services, or beside them, is read after them
+    expect(above(dsl(), { x: 0, y: 1000 })).toBe(0);
+    expect(above(dsl(), { x: 700, y: 600 })).toBe(0);
+    // beside them and a little higher, but not wholly above
+    expect(above(dsl(), { x: 700, y: 500 })).toBe(0);
+    // above them, straight or to the right: each of its lines is counted
+    expect(above(dsl(), { x: 0, y: 200 })).toBe(2);
+    expect(above(dsl(), { x: 700, y: 200 })).toBe(2);
+    // where as many lead back, neither asks the other
+    const back = '  animate c --> e\n  animate d --> e\n';
+    expect(above(dsl(back), { x: 0, y: 200 })).toBe(0);
+  });
+
+  it('reads a box from the top where at least two more of its lines of work lead down, and counts every line up', () => {
+    const { model } = flowOf(
+      'group core {\n  node a\n  node b\n  node c\n  node d\n}\nnode e\nstep "S" {\n  animate a --> b\n  animate b --> c\n  animate c --> d\n  animate d --> e\n}',
+    );
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    // e stands to the right of d: the line between them leads to the side
+    const down = (b: [number, number], c: [number, number], d: [number, number]): number => {
+      const nodes = { a: at(0, 0), b: at(...b), c: at(...c), d: at(...d), e: at(d[0] + 300, d[1]) };
+      const groups = { core: { x: -20, y: -240, width: 800, height: 1000 } };
+      return shapeOf(model, { nodes, groups }, DEFAULT_FLOW_PARAMS).down;
+    };
+    // a row read from the left
+    expect(down([200, 0], [400, 0], [600, 0])).toBe(0);
+    // a column read from the top: none of its lines turns the reader, but reading it so turns the reader once
+    expect(down([0, 200], [0, 400], [0, 600])).toBe(1);
+    // two down and one across: read from the left or from the top, it turns the reader twice
+    expect(down([0, 200], [200, 200], [200, 400])).toBe(2);
+    // a line that leads up is counted wherever it stands, as is the row the work climbs above its start
+    expect(down([0, 200], [0, 400], [200, -200])).toBeCloseTo(1 + 1 + 200 / 162);
+  });
+
+  it('counts the rows the work climbs above where it starts', () => {
+    const { model } = flowOf(
+      'node s\nnode a\nnode b\nnode t\nnode u\nstep "S" {\n  animate s --> a\n  animate a --> b\n  animate t --> u\n}',
+    );
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    const climb = (s: number, a: number, b: number): number => {
+      const nodes = { s: at(0, s), a: at(300, a), b: at(600, b), t: at(0, 900), u: at(300, 900) };
+      return climbOf(model, { nodes, groups: {} }, DEFAULT_FLOW_PARAMS);
+    };
+    // the work starts at the top and leads to the right or down
+    expect(climb(0, 0, 0)).toBe(0);
+    expect(climb(0, 162, 324)).toBe(0);
+    // a few units off a row are not seen
+    expect(climb(8, 0, 0)).toBe(0);
+    // the start stands two rows below the highest node its work leads to, whichever line carries the climb
+    expect(climb(324, 324, 0)).toBeCloseTo(2);
+    expect(climb(324, 0, 162)).toBeCloseTo(2);
+  });
+
+  it('foretells the zones a line goes through, and how far the flow leads back, as the drawing counts them', () => {
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    const only = (k: keyof FlowParams['estimate']): FlowParams['estimate'] =>
+      ({
+        ...Object.fromEntries(Object.keys(DEFAULT_FLOW_PARAMS.estimate).map((key) => [key, 0])),
+        [k]: 1,
+      }) as FlowParams['estimate'];
+    // a zone between the two ends, far too tall to go round
+    const zone = { x: 400, y: -2000, width: 400, height: 5000 };
+    const through = flowOf(
+      'group z {\n  node c\n}\nnode a\nnode b\nstep "S" {\n  animate a --> b\n}',
+    ).model;
+    const nodes = { a: at(0, 400), b: at(1200, 400), c: at(510, 1400) };
+    expect(estimate(through, { nodes, groups: { z: zone } }, only('zones'))).toBe(1);
+    // a zone around one of its ends is one the line has to do with
+    const home = flowOf('group z {\n  node a\n}\nnode b\nstep "S" {\n  animate a --> b\n}').model;
+    const around = { x: -20, y: -2000, width: 800, height: 5000 };
+    expect(
+      estimate(
+        home,
+        { nodes: { a: at(0, 400), b: at(1200, 400) }, groups: { z: around } },
+        only('zones'),
+      ),
+    ).toBe(0);
+    // a line of the flow that leads to the left, as far as it does
+    const back = flowOf('node a\nnode b\nstep "S" {\n  animate a --> b\n}').model;
+    const left = { nodes: { a: at(1200, 0), b: at(0, 0) }, groups: {} };
+    expect(estimate(back, left, only('against'))).toBeCloseTo(1200 / 212);
+  });
+
+  it('counts the room a picture takes, on both sides and at any size', () => {
+    const { model } = flowOf('node a\nnode b\nstep "S" {\n  animate a --> b\n}');
+    const at = (x: number, y: number) => ({ x, y, width: 176, height: 126 });
+    const room = (x: number, y: number): number =>
+      shapeOf(model, { nodes: { a: at(0, 0), b: at(x, y) }, groups: {} }, DEFAULT_FLOW_PARAMS).room;
+    const { fitW, fitH } = DEFAULT_FLOW_PARAMS;
+    expect(room(300, 0)).toBeCloseTo((476 * 126) / (fitW * fitH));
+    // far below half the screen, a picture that leaves room empty takes more
+    expect(room(300, 300)).toBeGreaterThan(room(300, 0));
+    expect(room(300, 300)).toBeCloseTo((476 * 426) / (fitW * fitH));
   });
 
   it('adds up what a whole picture asks of its reader', () => {
-    // a crossing is worth four bends, or ten node pitches of line
-    expect(readingCost(pic(5, 13, 100))).toBeLessThan(readingCost(pic(6, 10, 100)));
-    expect(readingCost(pic(5, 14, 100))).toBe(readingCost(pic(6, 10, 100)));
-    // as much as a line through a zone it has nothing to do with
-    expect(readingCost(pic(5, 10, 100, 1, 0, 1))).toBe(readingCost(pic(6, 10, 100)));
-    expect(readingCost(pic(5, 10, 111))).toBeGreaterThan(readingCost(pic(6, 10, 100)));
-    // a picture a tenth over the screen asks for a little more than half a crossing
-    expect(readingCost(pic(5, 10, 100, 1.1))).toBeCloseTo(readingCost(pic(5, 10, 100)) + 0.6);
-    // ten rows or columns more to stand in ask for as much as a crossing
-    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 20))).toBeCloseTo(readingCost(pic(6, 10, 100)));
+    // a line through a zone it has nothing to do with is worth four bends, or ten node pitches of line
+    expect(readingCost(pic(5, 10, 100, 1, 0, 1))).toBeCloseTo(readingCost(pic(5, 14, 100)));
+    expect(readingCost(pic(5, 10, 100, 1, 0, 1))).toBeCloseTo(readingCost(pic(5, 10, 110)));
+    // a crossing, more than two bends and less than three, or six node pitches of line
+    expect(readingCost(pic(6, 10, 100))).toBeGreaterThan(readingCost(pic(5, 12, 100)));
+    expect(readingCost(pic(6, 10, 100))).toBeLessThan(readingCost(pic(5, 13, 100)));
+    expect(readingCost(pic(6, 10, 100))).toBeCloseTo(readingCost(pic(5, 10, 106)));
+    // a picture a tenth over the screen asks for as much as two crossings
+    expect(readingCost(pic(5, 10, 100, 1.1))).toBeCloseTo(readingCost(pic(7, 10, 100)));
+    // a fifth of a screen more room, for as much as a zone passed
+    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 0, 0, 0, 0.7))).toBeCloseTo(
+      readingCost(pic(5, 10, 100, 1, 0, 1, 10, 0, 0, 0, 0.5)),
+    );
+    // two rows or columns more to stand in ask for as much as a crossing
+    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 12))).toBeCloseTo(readingCost(pic(6, 10, 100)));
     // a branch out of the order it is told in asks for as much as a bend
     expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 1))).toBe(readingCost(pic(5, 11, 100)));
     // two groups built alike and not drawn so ask for as much as two
     expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 0, 0, 1))).toBe(readingCost(pic(5, 12, 100)));
+    // as do the branches of a node that stand in one line more than one
+    expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 0, 0, 0, 0, 1))).toBe(
+      readingCost(pic(5, 12, 100)),
+    );
     // and a line of the flow that leads down, not to the right, for a little more than one
     expect(readingCost(pic(5, 10, 100, 1, 0, 0, 10, 0, 5))).toBeCloseTo(
       readingCost(pic(5, 16, 100)),

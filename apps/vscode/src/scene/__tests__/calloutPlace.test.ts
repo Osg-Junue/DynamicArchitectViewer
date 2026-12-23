@@ -2,7 +2,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import { computeLayout, type Layout, type Rect, rectContains, rectOverlaps } from '../../layout';
+import {
+  computeLayout,
+  type Layout,
+  NODE_SIZE,
+  type Rect,
+  rectContains,
+  rectOverlaps,
+} from '../../layout';
 import { SAMPLE_TEMPLATES } from '../../samples';
 import { edgeLabelArea } from '../areas';
 import { CALLOUT_GAP, measureCalloutsWith } from '../callout';
@@ -496,7 +503,7 @@ step "Mesh" {
     const giantDoc = parse(giantContainerDsl).document;
     const giantLayout = computeLayout(giantDoc);
     const cloudRect = giantLayout.groups.cloud;
-    expect(cloudRect?.height).toBeGreaterThan(468);
+    expect(cloudRect?.height).toBeGreaterThan(3 * NODE_SIZE.height);
     const giantView = resolveView(giantDoc, giantLayout, 0);
     const internalPkt = giantView.phases[1]?.[0];
     const internalBox = internalPkt && computePacketCalloutBox(internalPkt);

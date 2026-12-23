@@ -4,7 +4,7 @@
  */
 import { type Point, type Route, type RoutePiece, round, routePieces, svgPath } from './geometry';
 import { paint, THEME_COLOR } from './paint';
-import { DEFAULT_FLOW_COLOR, type ResolvedEdge } from './resolve';
+import type { ResolvedEdge } from './resolve';
 import { h, type VElement } from './vnode';
 
 export type Interval = readonly [start: number, end: number];
@@ -811,8 +811,9 @@ function formatChainPath(
   return cmds.join(' ');
 }
 
+/** The flow's colour where none is given: the accent (`DEFAULT_FLOW_COLOR`). */
 const flowStroke = (e: ResolvedEdge): string =>
-  e.flowColor ? paint(e.flowColor) : DEFAULT_FLOW_COLOR;
+  e.flowColor ? paint(e.flowColor) : THEME_COLOR.accent;
 
 /**
  * Emits phase-aligned `.dav-flow` overlays for one active edge `info` along an unsplit dashed
@@ -1326,4 +1327,61 @@ export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
     if (e.style !== 'dashed') pushFlow(e);
   });
   return { edges: out, flows };
+}
+
+/** A piece of a drawn line: a straight stretch from `from` to `to`, or the rounded corner through `via`. */
+export interface DrawnPiece {
+  from: Point;
+  via?: Point;
+  to: Point;
+}
+
+/** A line as `edgeLayerElements` draws it: the rails it is drawn for, how, and its pieces. */
+export interface DrawnLine {
+  ids: readonly string[];
+  style: ResolvedEdge['style'];
+  color: string;
+  pieces: DrawnPiece[];
+}
+
+/**
+ * The lines of rails as they are drawn (`edgeLayerElements`): a rail on its own, or the rails of a
+ * trunk as one line; their straight stretches between the gaps cut where they pass under another, and
+ * their rounded corners. Rails that are not routes (loops) are left out.
+ */
+export function drawnLines(edges: readonly ResolvedEdge[]): DrawnLine[] {
+  const byId = new Map(edges.map((e) => [e.id, e]));
+  const out: DrawnLine[] = [];
+  for (const g of edgeLayerElements(edges).edges) {
+    const ids = String(g.attrs['data-ids'] ?? g.attrs['data-id'] ?? '').split(',');
+    const first = byId.get(ids[0] as string);
+    if (!first || !('points' in first.path)) continue;
+    const pieces: DrawnPiece[] = [];
+    for (const path of g.children) {
+      if (typeof path === 'string' || path.attrs.class !== 'dav-rail') continue;
+      const t = String(path.attrs.d).split(' ');
+      const num = (k: number): number => Number(t[k]);
+      let at: Point | undefined;
+      for (let i = 0; i < t.length; ) {
+        const cmd = t[i];
+        if (cmd === 'M') {
+          at = { x: num(i + 1), y: num(i + 2) };
+          i += 3;
+        } else if (cmd === 'L') {
+          const to = { x: num(i + 1), y: num(i + 2) };
+          if (at) pieces.push({ from: at, to });
+          at = to;
+          i += 3;
+        } else if (cmd === 'Q') {
+          const via = { x: num(i + 1), y: num(i + 2) };
+          const to = { x: num(i + 3), y: num(i + 4) };
+          if (at) pieces.push({ from: at, via, to });
+          at = to;
+          i += 5;
+        } else break;
+      }
+    }
+    out.push({ ids, style: first.style, color: first.color, pieces });
+  }
+  return out;
 }

@@ -8,7 +8,26 @@ import {
   type RouteGroup,
   type RouteNode,
 } from './route';
-import { type Grid, headingOf, NODE_BOTTOM_CLEAR, RAIL_GAP, RAIL_WIDTH } from './routeGrid';
+import {
+  APART_AT_LEAST,
+  BORDER_KEEP_OUT,
+  BOTTOM_PORT_WIDTH,
+  BUNDLE_WIDTH,
+  CLEAR_GAP,
+  type Grid,
+  HARD_CLEAR,
+  HEAD_TRACKS,
+  HEAD_WIDTH,
+  headingOf,
+  LOOP_SIDE_WIDTH_AT_MOST,
+  NODE_BOTTOM_CLEAR,
+  NODE_KEEP_OUT,
+  PORT_WIDTH,
+  PORT_WIDTH_AT_MOST,
+  RAIL_GAP,
+  RAIL_WIDTH,
+  WALL_KEEP_OUT,
+} from './routeGrid';
 
 /** Distance between two routes on one line, and the most a group of them may take up. */
 const GAP = RAIL_GAP;
@@ -17,50 +36,22 @@ const GAP = RAIL_GAP;
  * the straight piece of the trunk between them is as long as their two corners (9 units each).
  */
 const JOIN_CLEAR = 18;
-const PORT_WIDTH = 28;
-const BUNDLE_WIDTH = 30;
 /**
  * The least two rails of a group are set apart, where there are more of them than the group
  * has room for at `GAP`: a rail's width and one more, so that they stay lines of their own.
  */
 const MIN_GAP = RAIL_WIDTH + 1;
-/** `MIN_GAP` with a tenth of a unit for rounded coordinates, so drawn rails stay 4 units apart. */
-const CLEAR_GAP = MIN_GAP + 0.1;
-/**
- * The most a group may take up where it meets a station, to keep its rails this near: further
- * out a rail would miss the station, which is 44 across.
- */
-const PORT_WIDTH_AT_MOST = 40;
-/** Wider port room available below a node's label block (where rails cut flat across `area`). */
-const BOTTOM_PORT_WIDTH = 76;
+/** The most the ends below a node's label block may take up (`BOTTOM_PORT_WIDTH` the least). */
 const BOTTOM_PORT_WIDTH_AT_MOST = 96;
-/** The same beside a loop, where the rails keep to one half of the station. */
+/** The least the ends beside a loop take up, in the half of the station it leaves (`LOOP_SIDE_WIDTH_AT_MOST` the most). */
 const LOOP_SIDE_WIDTH = 18;
-const LOOP_SIDE_WIDTH_AT_MOST = 20;
-/**
- * How far a lane keeps from a station, a name or a wall where its track has too little room to keep
- * the clearances of the grid: the half of a rail, and a little.
- */
-const HARD_CLEAR = 2;
 /** The least rails are set apart to keep them out of the nodes beside their line: half a unit clear. */
 const TIGHT_GAP = RAIL_WIDTH + 0.5;
-/** Minimum clearance kept between spread parallel rails and nearby zone borders. */
-const BORDER_KEEP_OUT = 5;
 /**
  * A side given with less weight than this is weak: `sharedRunLeft` gives 0.1 where the two ends of
  * a shared run disagree, and the far end has its way.
  */
 const WEAK = 0.5;
-/**
- * The least the tracks of a line stand apart for a rail into a node and one out of the same side of
- * it to be set two tracks apart (`passesBy`): an arrowhead's width between the two. With less room
- * the line keeps the tracks it had.
- */
-const APART_AT_LEAST = 7;
-/** An arrowhead's width (`buildDefs`). */
-const HEAD_WIDTH = 14;
-/** How many tracks apart an arrowhead and the end beside it on its node are set (`headBeside`). */
-const HEAD_TRACKS = HEAD_WIDTH / GAP;
 /** Two stretches run beside each other where they overlap by more than this. */
 const BESIDE = 6;
 /**
@@ -174,6 +165,8 @@ interface Stretch {
   hi: number;
   fx: number;
   k0: number;
+  /** Rails out of the start of this one run along with it further on: it joins none into its end here. */
+  no: boolean;
   li: number;
   xi: number;
   ln: number;
@@ -431,7 +424,7 @@ function buildTrunkUnits(
       const rr = fr === 'in' ? 1 : 0;
       addPool((e.from * 2 + rr) * 2 + sb, e.from, rr, i);
     }
-    if (tr !== 'none' && (e.to !== e.from || tr !== fr)) {
+    if (tr !== 'none' && !(group[i] as Stretch).no && (e.to !== e.from || tr !== fr)) {
       const rr = tr === 'in' ? 1 : 0;
       addPool((e.to * 2 + rr) * 2 + sb, e.to, rr, i);
     }
@@ -789,6 +782,8 @@ function spread(
     let maxTrack = 0;
     let port = false;
     let set = false;
+    // whether a rail out of a node stands two tracks from an arrowhead beside it (`passesBy`)
+    let passed = false;
     for (let i = 0; i < n; i++) {
       const ui = sortedUnits[i] as TrunkUnit;
       if (ui.pt) port = true;
@@ -805,6 +800,7 @@ function spread(
                   ? HEAD_TRACKS
                   : 1;
           if (by > 1 && (tracks[j] as number) + by > t) set = true;
+          if (by === 2 && (tracks[j] as number) + by > t) passed = true;
           t = Math.max(t, (tracks[j] as number) + by);
         }
       }
@@ -813,7 +809,10 @@ function spread(
     }
     if (maxTrack === 0) return;
 
-    const bias = loopNodes.length > 0 ? loopBias(group, up, fx, loopNodes) : undefined;
+    // beside a loop the rails keep to the half of the station it leaves free, where that half holds them
+    // `CLEAR_GAP` apart: with more, they would stand on one track, which is worse than the loop's side
+    const half = loopNodes.length > 0 ? loopBias(group, up, fx, loopNodes) : undefined;
+    const bias = half && maxTrack * CLEAR_GAP <= LOOP_SIDE_WIDTH_AT_MOST ? half : undefined;
     const bottomSpan = port && !bias ? bottomPortSpan(group, up, fx, nodes) : undefined;
     const maxR = bottomSpan !== undefined ? Math.min(BOTTOM_PORT_WIDTH_AT_MOST, bottomSpan) : 0;
     // (above a station with a loop the rails keep to the left half: within its shoulder, where it is tight)
@@ -830,7 +829,10 @@ function spread(
       : bottomSpan !== undefined
         ? Math.min(maxR, Math.max(Math.min(BOTTOM_PORT_WIDTH, maxR), maxTrack * MIN_GAP))
         : port
-          ? Math.min(PORT_WIDTH_AT_MOST, Math.max(PORT_WIDTH, maxTrack * MIN_GAP))
+          ? Math.min(
+              PORT_WIDTH_AT_MOST,
+              Math.max(PORT_WIDTH, maxTrack * (passed ? APART_AT_LEAST : MIN_GAP)),
+            )
           : Math.max(BUNDLE_WIDTH, maxTrack * MIN_GAP);
     let gap = Math.min(GAP, room / maxTrack);
     let shift = 0;
@@ -839,8 +841,9 @@ function spread(
     if (!bias) {
       // how far the lanes may reach either way: `soft` keeps the room the grid keeps round nodes,
       // names and zone borders; `firm` yields only the extra air beside borders and above stations
-      // so crowded corridors still stay `CLEAR_GAP` apart; `hard` keeps only off stations, names
-      // and walls, for a track with too little room even for `TIGHT_GAP`
+      // so crowded corridors still stay `CLEAR_GAP` apart, also where `soft` has too little room even
+      // for `TIGHT_GAP`; `hard` keeps only off stations, names and walls, for a track with too little
+      // room for either
       const soft = { min: -room, max: room };
       const far = Math.max(room, maxTrack * GAP);
       const firm = { min: -far, max: far };
@@ -872,10 +875,10 @@ function spread(
       };
       for (const nd of nodes) {
         if (nd.groupBorder) continue;
-        clampBox(soft, nd.area, 1.5, NODE_BOTTOM_CLEAR);
+        clampBox(soft, nd.area, NODE_KEEP_OUT, NODE_BOTTOM_CLEAR);
         clampBox(solidAt, nd.area, 0);
         if (nd.labelArea) {
-          clampBox(soft, nd.labelArea, 1.5, NODE_BOTTOM_CLEAR);
+          clampBox(soft, nd.labelArea, NODE_KEEP_OUT, NODE_BOTTOM_CLEAR);
           clampBox(solidAt, nd.labelArea, 0);
         }
         clampBox(firm, nd.station, HARD_CLEAR);
@@ -906,7 +909,7 @@ function spread(
         clampB(p0 + (up ? rect.width : rect.height));
       }
       for (const w of walls) {
-        clampBox(soft, w, 2);
+        clampBox(soft, w, WALL_KEEP_OUT);
         clampBox(firm, w, HARD_CLEAR);
         clampBox(hard, w, 2);
         clampBox(solidAt, w, 0);
@@ -941,7 +944,7 @@ function spread(
       const softTight = fitsTight(soft);
       const softClear = softTight && fitsClear(soft) && gap >= CLEAR_GAP;
       roomy = softClear && Math.min(gap, (soft.max - soft.min) / maxTrack) >= APART_AT_LEAST;
-      const firmClear = softTight && !softClear && fitsClear(firm);
+      const firmClear = !softClear && fitsClear(firm);
       const within = softClear
         ? soft
         : firmClear
@@ -1093,7 +1096,14 @@ interface SepItem {
   hi: number;
 }
 
-/** The rails on the lines of one way (`up`): each a stretch of its own, or a trunk as one. */
+/**
+ * Where a stretch is drawn along its line: from corner to corner, each moved with the lane of the stretch
+ * that turns off there.
+ */
+const drawnLo = (s: Stretch): number => s.lo + (s.a0?.o ?? 0);
+const drawnHi = (s: Stretch): number => s.hi + (s.a1?.o ?? 0);
+
+/** The rails on the lines of one way (`up`): each a stretch of its own, or a trunk as one; as drawn. */
 function sepItems(lines: readonly LineEntry[], up: boolean): SepItem[] {
   const items: SepItem[] = [];
   for (const line of lines) {
@@ -1106,7 +1116,7 @@ function sepItems(lines: readonly LineEntry[], up: boolean): SepItem[] {
         if (list) list.push(s);
         else byTrunk.set(s.tk, [s]);
       } else {
-        items.push({ st: [s], r: s.r, rs: undefined, fx: line.fx, lo: s.lo, hi: s.hi });
+        items.push({ st: [s], r: s.r, rs: undefined, fx: line.fx, lo: drawnLo(s), hi: drawnHi(s) });
       }
     }
     if (byTrunk) {
@@ -1115,8 +1125,8 @@ function sepItems(lines: readonly LineEntry[], up: boolean): SepItem[] {
         let hi = Number.NEGATIVE_INFINITY;
         const rs = new Set<number>();
         for (const s of st) {
-          if (s.lo < lo) lo = s.lo;
-          if (s.hi > hi) hi = s.hi;
+          lo = Math.min(lo, drawnLo(s));
+          hi = Math.max(hi, drawnHi(s));
           rs.add(s.r);
         }
         items.push({ st, r: -1, rs, fx: line.fx, lo, hi });
@@ -1932,6 +1942,7 @@ function makeStretch(
     hi: asc ? bAlong : aAlong,
     fx,
     k0,
+    no: false,
     li,
     xi,
     ln:
@@ -2205,6 +2216,55 @@ function finishSpread(
 }
 
 /**
+ * Tells the pieces of each rail on which it keeps to the trunk out of its start (`Stretch.no`): those
+ * before the last that a rail drawn alike out of the same node runs along with. There it may run
+ * beside rails into its end as well, but it is one line with these only from where it has left the
+ * others: were it one line first with a rail into its end and further on with one out of its start,
+ * the first would lead the eye on to where the second goes, which is not written.
+ */
+function keepToStart(
+  paths: ReadonlyArray<readonly number[]>,
+  pieces: ReadonlyArray<readonly Stretch[]>,
+  edges: ReadonlyArray<RouteEdge | undefined>,
+): void {
+  const out = new Map<string, number[]>();
+  const into = new Map<string, number>();
+  for (const [r, e] of edges.entries()) {
+    if (!e?.style || e.bothWays) continue;
+    const from = `${e.from}|${e.style}`;
+    const list = out.get(from);
+    if (list) list.push(r);
+    else out.set(from, [r]);
+    const to = `${e.to}|${e.style}`;
+    into.set(to, (into.get(to) ?? 0) + 1);
+  }
+  const step = (p: number, q: number): number =>
+    Math.min(p, q) * 2 + (Math.abs(p - q) === 1 ? 0 : 1);
+  for (const list of out.values()) {
+    if (list.length < 2) continue;
+    for (const r of list) {
+      const e = edges[r] as RouteEdge;
+      if ((into.get(`${e.to}|${e.style}`) as number) < 2) continue;
+      const along = new Set<number>();
+      for (const q of list) {
+        const path = paths[q] as readonly number[];
+        if (q === r || (edges[q] as RouteEdge).to === e.to) continue;
+        for (let k = 1; k < path.length; k++) {
+          along.add(step(path[k - 1] as number, path[k] as number));
+        }
+      }
+      const path = paths[r] as readonly number[];
+      let last = path.length - 1;
+      while (last > 0 && !along.has(step(path[last - 1] as number, path[last] as number))) last--;
+      const own = pieces[r] as readonly Stretch[];
+      for (let i = 0; i + 1 < own.length; i++) {
+        if ((own[i + 1] as Stretch).k0 < last) (own[i] as Stretch).no = true;
+      }
+    }
+  }
+}
+
+/**
  * Moves the routes that run on one line apart, and cuts each route at its stations' edges: the
  * spreading of the paths `route.ts` found, with the side of two routes on a shared run worked out
  * when it is asked for.
@@ -2289,6 +2349,8 @@ export function spreadPaths(
     linkAdj(own);
     byRoute.push(own);
   }
+
+  keepToStart(pathsArr, byRoute, edgeArr);
 
   const besideDirect = (s: Stretch, t: Stretch, up: boolean): number => {
     if (s.r === t.r || s.fx !== t.fx) return 0;

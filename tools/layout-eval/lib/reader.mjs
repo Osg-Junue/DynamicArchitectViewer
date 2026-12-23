@@ -88,6 +88,19 @@ export function readDrawing(svg) {
     }
     return { id: best, d: bd };
   };
+  /**
+   * The node an arrowhead at `p` that points `dir` belongs to: the nearest of those ahead of it. Under a
+   * node's name it points up at that node, with the next node below often nearer than the node itself.
+   */
+  const pointedAt = (p, dir, ids) => {
+    const ahead = ids.filter((id) => {
+      const b = boxOf(id)?.b;
+      if (!b) return false;
+      if (dir[0] !== 0) return dir[0] > 0 ? b.x1 > p[0] : b.x0 < p[0];
+      return dir[1] > 0 ? b.y1 > p[1] : b.y0 < p[1];
+    });
+    return nearest(p, ahead.length ? ahead : ids);
+  };
   const el = svg.indexOf('class="dav-layer-edges"');
   const layer = svg.slice(el, svg.indexOf('class="dav-layer-', el + 10));
   const heads = [...layer.matchAll(/<g class="dav-edge[^"]*" data-ids?="([^"]*)"/g)];
@@ -202,7 +215,7 @@ export function readDrawing(svg) {
           pool,
           style,
           group: gi,
-          node: nearest(last, tos).id,
+          node: pointedAt(last, lastDir, tos).id,
         });
       if (ms)
         arrows.push({
@@ -211,7 +224,7 @@ export function readDrawing(svg) {
           pool,
           style,
           group: gi,
-          node: nearest(first, tos).id,
+          node: pointedAt(first, [-firstDir[0], -firstDir[1]], tos).id,
         });
       // an end with no arrowhead, at a node the lines of the group leave: where a reader starts
       const startAt = (p, dir, any, head) => {

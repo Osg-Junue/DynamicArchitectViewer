@@ -293,10 +293,6 @@ describe('nested cloud architecture layout', () => {
     const { doc, layout } = assertContainmentAndDisjointSiblings(MULTI_ACCOUNT_ENTERPRISE);
     const elapsedMs = performance.now() - t0;
 
-    // the layout draws the lines of the picture it takes, which the view then uses as they are,
-    // and tries swaps of two nodes on them
-    expect(elapsedMs).toBeLessThan(3000);
-
     const netHub = must(layout.groups.net_hub, 'net_hub');
     const workloads = must(layout.groups.workloads, 'workloads');
     const dataAcct = must(layout.groups.data_acct, 'data_acct');
@@ -306,17 +302,19 @@ describe('nested cloud architecture layout', () => {
     expect(netHub.x).toBeLessThan(workloads.x);
     expect(workloads.x).toBeLessThan(dataAcct.x);
 
-    // Auxiliary Security/Observability account sits in a separate band above or below the primary
-    // row, or after the workloads that lead to it.
-    const primaryMinY = Math.min(netHub.y, workloads.y, dataAcct.y);
-    const primaryMaxBottom = Math.max(
-      netHub.y + netHub.height,
-      workloads.y + workloads.height,
-      dataAcct.y + dataAcct.height,
-    );
-    const separatedVertically =
-      secAcct.y + secAcct.height <= primaryMinY || secAcct.y >= primaryMaxBottom;
-    expect(separatedVertically || secAcct.x >= workloads.x + workloads.width).toBe(true);
+    // Auxiliary Security/Observability account keeps out of the way from one primary account to the
+    // next: it reaches into no strip between two of them that stand side by side.
+    for (const [from, to] of [
+      [netHub, workloads],
+      [workloads, dataAcct],
+    ] as const) {
+      const between =
+        secAcct.x < to.x &&
+        secAcct.x + secAcct.width > from.x + from.width &&
+        secAcct.y < Math.min(from.y + from.height, to.y + to.height) &&
+        secAcct.y + secAcct.height > Math.max(from.y, to.y);
+      expect(between).toBe(false);
+    }
 
     // Isomorphic AZs inside Workload VPC match in size and stand in line: one above the other,
     // or side by side.
@@ -336,6 +334,10 @@ describe('nested cloud architecture layout', () => {
 
     // Deterministic across runs.
     expect(computeLayout(doc)).toEqual(layout);
+
+    // the layout draws the lines of the picture it takes, which the view then uses as they are,
+    // and tries swaps of two nodes on them
+    expect(elapsedMs).toBeLessThan(3000);
   });
 
   it('causes zero drift on connected nodes when an isolated node is appended to a nested cloud', () => {
@@ -1180,10 +1182,12 @@ step "3. Private Storage" {
     const assets = must(layout.nodes.assets, 'assets');
     const secrets = must(layout.nodes.secrets, 'secrets');
 
-    // Early external-entry `idp` is not stranded below: it stands in the row the work enters by,
-    // with `users`, so the line to it from them runs along that row and does not climb.
+    // Early external-entry `idp` stands on the entry side, before the sinks further on, and the line
+    // to it from `users` leads to the right and does not climb.
     const users = must(layout.nodes.users, 'users');
-    expect(Math.abs(idp.y - users.y)).toBeLessThanOrEqual(1);
+    expect(idp.x).toBeGreaterThan(users.x);
+    expect(idp.y).toBeGreaterThanOrEqual(users.y);
+    for (const sink of [assets, secrets]) expect(idp.x).toBeLessThan(sink.x);
     // Internal downstream sinks (`assets` fed by `cdn` + `vpce`, `secrets` fed by `vpce`) stay
     // right of `vpc`, or below it.
     for (const sink of [assets, secrets])

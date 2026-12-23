@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DEFECTS } from './compare.mjs';
 import { svgOf } from './draw.mjs';
+import { SCREEN } from './sheets.mjs';
 
 const T = {
   ja: {
@@ -185,7 +186,7 @@ article h3{font-size:18px;margin:0;display:flex;flex-wrap:wrap;gap:6px 12px;alig
 .chip.vA{background:var(--a);color:var(--bg)}.chip.vB{background:var(--b);color:#fff}.chip.veven{background:var(--c);color:#141414}.chip.vnone{background:var(--d);color:var(--ink)}
 .why{margin:6px 0 2px}.others{font-size:14px;color:var(--mute);margin:4px 0}.nums{font-size:13px;color:var(--mute);margin:0 0 8px}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}@media(max-width:700px){.two{grid-template-columns:minmax(0,1fr)}}
-figure{margin:0}figcaption{font-size:13px;font-weight:700;margin-bottom:4px}figure img{display:block;width:100%;height:auto;border:1px solid var(--plane);background:#f8f7f2}
+figure{margin:0}figcaption{font-size:13px;font-weight:700;margin-bottom:4px}figure img{display:block;width:100%;aspect-ratio:${SCREEN.width}/${SCREEN.height};object-fit:contain;border:1px solid var(--plane);background:#f8f7f2}
 .names{font-size:14px;color:var(--mute)}
 </style>
 <main>

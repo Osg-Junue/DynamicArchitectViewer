@@ -34,7 +34,7 @@ export interface Edge {
   lca: number;
   cu: number;
   cv: number;
-  /** The first line of the flow that leaves u: the one a reader follows. */
+  /** Of the lines of the flow that leave u, the one a reader follows (`setMain`). */
   main: boolean;
   /**
    * Written one way (`-->`, `..>`) and kept that way, with `animate` or `static`: it is held to the
@@ -269,7 +269,6 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   };
   const closing: Model['closing'] = [];
   const edges: Edge[] = [];
-  const hasMain = new Uint8Array(n);
   /** The box where the ways up from u and v meet, and the child of it each way comes up through. */
   const meet = (u: number, v: number): [lca: number, cu: number, cv: number] => {
     let a = u;
@@ -304,9 +303,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   ): void => {
     const [lca, cu, cv] = meet(u, v);
     const w = kind === 0 ? prm.wFlow : kind === 2 ? prm.wStatic : prm.wBack;
-    const main = kind === 0 && !hasMain[u];
-    if (main) hasMain[u] = 1;
-    edges.push({ u, v, kind, w, lca, cu, cv, main, work, reply });
+    edges.push({ u, v, kind, w, lca, cu, cv, main: false, work, reply });
   };
   const pairOf = (u: number, v: number): number => (u < v ? u * n + v : v * n + u);
   /** The ends of a line, the one it is written from first; nothing for one that joins no two boxes. */
@@ -599,6 +596,7 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
   const rulesEdges: Int32Array[] = rulesBuckets.map((b) => Int32Array.from(b));
   const subtreeEdges: Int32Array[] = subEdgeBuckets.map((b) => Int32Array.from(b));
   const subtreeEdgeMask: Uint8Array[] = subMaskBuckets.map((b) => Uint8Array.from(b));
+  setMain(edges, n);
   const ne = edges.length;
   const eU = new Int32Array(ne);
   const eV = new Int32Array(ne);
@@ -668,4 +666,35 @@ export function buildModel(doc: DavDocument, prm: FlowParams): Model {
     hasBack: eBack.includes(1),
     eW,
   };
+}
+
+/**
+ * Marks, for each box, the line of the flow that leads most of the work on (`Edge.main`): the one with
+ * the most boxes to come behind it, and of several such the one told first.
+ */
+function setMain(edges: Edge[], n: number): void {
+  const next: number[][] = Array.from({ length: n }, () => []);
+  for (const { u, v, kind } of edges) if (kind === 0) (next[u] as number[]).push(v);
+  const reached = new Int32Array(n);
+  const beyond = (v: number): number => {
+    if (reached[v]) return reached[v] as number;
+    const seen = new Set([v]);
+    const stack = [v];
+    while (stack.length > 0)
+      for (const w of next[stack.pop() as number] as number[])
+        if (!seen.has(w)) {
+          seen.add(w);
+          stack.push(w);
+        }
+    reached[v] = seen.size;
+    return seen.size;
+  };
+  const most: Array<Edge | undefined> = new Array(n);
+  for (const e of edges) {
+    e.main = false;
+    if (e.kind !== 0) continue;
+    const best = most[e.u];
+    if (!best || beyond(e.v) > beyond(best.v)) most[e.u] = e;
+  }
+  for (const e of most) if (e) e.main = true;
 }

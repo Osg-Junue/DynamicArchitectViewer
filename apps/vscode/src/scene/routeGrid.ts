@@ -12,6 +12,48 @@ export const RAIL_WIDTH = 3;
 /** Distance between two routes that run on one line. */
 export const RAIL_GAP = 10;
 /**
+ * The least two lanes of one line are set apart where their track has the room: a rail's width and
+ * one more, with a tenth of a unit for rounded coordinates, so drawn rails stay 4 units apart.
+ */
+export const CLEAR_GAP = RAIL_WIDTH + 1 + 0.1;
+/** The most the lanes of a line take up either side of it where nothing stands near. */
+export const BUNDLE_WIDTH = 30;
+/**
+ * What lanes keep off what stands beside their line where the track has the room (`room0`, `room1`):
+ * a node with its names, and a wall, `NODE_KEEP_OUT` and `WALL_KEEP_OUT` (the bottom of a node or a
+ * name `NODE_BOTTOM_CLEAR`); a zone's border `BORDER_KEEP_OUT`.
+ */
+export const NODE_KEEP_OUT = 1.5;
+export const WALL_KEEP_OUT = 2;
+export const BORDER_KEEP_OUT = 5;
+/**
+ * What lanes keep off a station, a name, a wall and a zone's border where the track has too little
+ * room for the clearances above (`firm0`, `firm1`): the half of a rail, and a little.
+ */
+export const HARD_CLEAR = 2;
+/** An arrowhead's width (`buildDefs`). */
+export const HEAD_WIDTH = 14;
+/** How many tracks apart an arrowhead and the end beside it on its node are set (`headBeside`). */
+export const HEAD_TRACKS = HEAD_WIDTH / RAIL_GAP;
+/**
+ * The least the tracks of a line stand apart for a rail into a node and one out of the same side of
+ * it to be set two tracks apart (`passesBy`): more than an arrowhead's width between the two, by a
+ * rail's width, as two lines that near read as one line passing the node. A line that meets a node
+ * takes the room for it, as far as the side of the station has it. With less room the line keeps the
+ * tracks it had.
+ */
+export const APART_AT_LEAST = (HEAD_WIDTH + RAIL_WIDTH) / 2;
+/**
+ * What the lanes of a line take up where they meet a station, at least (`PORT_WIDTH`: the arrowheads,
+ * 14 wide, stay on the station, which is 44 across) and at most (further out a rail would miss it).
+ */
+export const PORT_WIDTH = 28;
+export const PORT_WIDTH_AT_MOST = 40;
+/** Wider room for the ends of rails below a node's label block (where rails cut flat across `area`). */
+export const BOTTOM_PORT_WIDTH = 76;
+/** The room beside a loop, where the rails keep to one half of the station. */
+export const LOOP_SIDE_WIDTH_AT_MOST = 20;
+/**
  * Lines of the grid nearer than this become one: two lines nearer than rails are set apart
  * would be drawn as one anyway, and every line costs each search time.
  */
@@ -57,6 +99,17 @@ export interface Lane {
   badge: Uint8Array;
   /** 1 where a stretch runs parallel to and within `BORDER_CLEARANCE` of any zone border segment. */
   border: Uint8Array;
+  /**
+   * How far off the stretch's line its lanes may be set and keep what the spread keeps off the nodes,
+   * names, walls and zone borders beside it (`soft` in `routeSpread.ts`): towards the lower
+   * coordinate (above a level stretch, left of an upright one), and towards the higher. At most
+   * `BUNDLE_WIDTH`; less than 0 where something stands nearer to the line than that.
+   */
+  room0: Float32Array;
+  room1: Float32Array;
+  /** The same, keeping only `HARD_CLEAR` off stations, names, walls and borders (`firm`). */
+  firm0: Float32Array;
+  firm1: Float32Array;
   /** Precomputed `length * (badge ? UNDER_BADGE : 1)` per stretch (static across all searches). */
   plainBase: Float64Array;
   /** Precomputed `plainBase * (border ? ALONG_BORDER : 1)` per stretch (static across all searches). */
@@ -429,6 +482,118 @@ function markBorders(grid: Grid, groups: readonly RouteGroup[]): void {
   }
 }
 
+/**
+ * Notes how far the lanes of each stretch may be set off its line (`room0`, `room1`, `firm0`, `firm1`),
+ * as the spread keeps them off what stands beside the line (`spread` in `routeSpread.ts`): what lies
+ * wholly to one side of the line, beside the stretch along more than a unit at each end.
+ */
+function markRoom(
+  grid: Grid,
+  nodes: readonly RouteNode[],
+  groups: readonly RouteGroup[],
+  walls: readonly Rect[],
+): void {
+  const { xs, ys, W } = grid;
+  for (const lane of [grid.level, grid.upright]) {
+    lane.room0.fill(BUNDLE_WIDTH);
+    lane.room1.fill(BUNDLE_WIDTH);
+    lane.firm0.fill(BUNDLE_WIDTH);
+    lane.firm1.fill(BUNDLE_WIDTH);
+  }
+  // Something `[near0, near1]` across the lines of one way and `[par0, par1]` along them: a line
+  // before it keeps `toIt` off it, one after it `fromIt` (none where NaN). A border (`edge`) is no
+  // thicker than a line, and one on it keeps nothing off it.
+  const keepOff = (
+    level: boolean,
+    firm: boolean,
+    near0: number,
+    near1: number,
+    par0: number,
+    par1: number,
+    toIt: number,
+    fromIt: number,
+    edge = false,
+  ): void => {
+    const lane = level ? grid.level : grid.upright;
+    const across = level ? ys : xs;
+    const along = level ? xs : ys;
+    const a0 = Math.max(0, firstAbove(along, par0 + 1) - 1);
+    const at = (line: number, a: number): number => (level ? line * W + a : a * W + line);
+    if (!Number.isNaN(toIt)) {
+      const to1 = firm ? lane.firm1 : lane.room1;
+      const reach = near0 - toIt - BUNDLE_WIDTH;
+      for (let i = firstAbove(across, reach) - 1; i < across.length; i++) {
+        if (i < 0) continue;
+        const c = across[i] as number;
+        if (edge ? c >= near0 : c > near0) break;
+        for (let a = a0; a + 1 < along.length && (along[a] as number) + 1 < par1; a++) {
+          if ((along[a + 1] as number) - 1 <= par0) continue;
+          const s = at(i, a);
+          to1[s] = Math.min(to1[s] as number, near0 - toIt - c);
+        }
+      }
+    }
+    if (!Number.isNaN(fromIt)) {
+      const to0 = firm ? lane.firm0 : lane.room0;
+      const reach = near1 + fromIt + BUNDLE_WIDTH;
+      for (
+        let i = Math.max(0, firstAbove(across, near1) - (edge ? 0 : 1));
+        i < across.length;
+        i++
+      ) {
+        const c = across[i] as number;
+        if (c > reach) break;
+        if (c < near1) continue;
+        for (let a = a0; a + 1 < along.length && (along[a] as number) + 1 < par1; a++) {
+          if ((along[a + 1] as number) - 1 <= par0) continue;
+          const s = at(i, a);
+          to0[s] = Math.min(to0[s] as number, c - near1 - fromIt);
+        }
+      }
+    }
+  };
+  // a box on both grids: the lines below it keep `bottom` off it, the others `pad`
+  const box = (r: Rect, firm: boolean, pad: number, bottom = pad): void => {
+    keepOff(true, firm, r.y, r.y + r.height, r.x, r.x + r.width, pad, bottom);
+    keepOff(false, firm, r.x, r.x + r.width, r.y, r.y + r.height, pad, pad);
+  };
+  for (const n of nodes) {
+    if (n.groupBorder) continue;
+    box(n.area, false, NODE_KEEP_OUT, NODE_BOTTOM_CLEAR);
+    box(n.station, true, HARD_CLEAR);
+    if (n.labelArea) {
+      box(n.labelArea, false, NODE_KEEP_OUT, NODE_BOTTOM_CLEAR);
+      box(n.labelArea, true, HARD_CLEAR, NODE_BOTTOM_CLEAR);
+    }
+    const { area } = n;
+    keepOff(
+      true,
+      true,
+      area.y,
+      area.y + area.height,
+      area.x,
+      area.x + area.width,
+      Number.NaN,
+      NODE_BOTTOM_CLEAR,
+    );
+  }
+  for (const w of walls) {
+    box(w, false, WALL_KEEP_OUT);
+    box(w, true, HARD_CLEAR);
+  }
+  for (const { rect } of groups) {
+    for (const firm of [false, true]) {
+      const keep = firm ? HARD_CLEAR : BORDER_KEEP_OUT;
+      for (const b of [rect.y, rect.y + rect.height]) {
+        keepOff(true, firm, b, b, rect.x, rect.x + rect.width, keep, keep, true);
+      }
+      for (const b of [rect.x, rect.x + rect.width]) {
+        keepOff(false, firm, b, b, rect.y, rect.y + rect.height, keep, keep, true);
+      }
+    }
+  }
+}
+
 /** A line of the grid this near a zone's border lies on it. */
 const ON_BORDER = 0.5;
 /** How far off a side of its zone's frame the middle of a node mounted on that side may stand. */
@@ -493,6 +658,10 @@ const lane = (size: number): Lane => ({
   routes: new Array(size),
   badge: new Uint8Array(size),
   border: new Uint8Array(size),
+  room0: new Float32Array(size),
+  room1: new Float32Array(size),
+  firm0: new Float32Array(size),
+  firm1: new Float32Array(size),
   plainBase: new Float64Array(size),
   fullBase: new Float64Array(size),
   unrelCrowd: new Float64Array(size),
@@ -561,6 +730,10 @@ function slicePooledLane(p: Lane, size: number, reset: boolean, dirty: number[])
     routes: p.routes,
     badge,
     border,
+    room0: p.room0.subarray(0, size),
+    room1: p.room1.subarray(0, size),
+    firm0: p.firm0.subarray(0, size),
+    firm1: p.firm1.subarray(0, size),
     plainBase: p.plainBase.subarray(0, size),
     fullBase: p.fullBase.subarray(0, size),
     unrelCrowd: p.unrelCrowd.subarray(0, size),
@@ -700,6 +873,7 @@ export function buildGrid(
   markZones(grid, groups);
   markBadges(grid, nodes);
   markBorders(grid, groups);
+  markRoom(grid, nodes, groups, walls);
   // Precompute static per-stretch base costs (length * badge * border) once per grid.
   const { W, H } = grid;
   const lvlBadge = grid.level.badge;

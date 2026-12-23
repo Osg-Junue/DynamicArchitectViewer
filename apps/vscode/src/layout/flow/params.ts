@@ -59,8 +59,10 @@ export interface FlowParams {
   /**
    * The weights of `estimate`, which foretells `readingCost` before the lines are drawn: of their
    * length, of each turn, of each node met on the way, of each place where two lines without a
-   * common end cross (`crossed`) or run side by side (`beside`), and of each node where the flow
-   * turns.
+   * common end cross (`crossed`) or run side by side (`beside`), of each node where the flow turns,
+   * of each zone a line goes through that neither of its ends is in (`zones`), of each place where
+   * two lines with one end in common cross (`shared`), and of how far the lines of the flow lead to
+   * the left or up (`against`, per 212). The last three are those of `readingCost`.
    */
   estimate: {
     length: number;
@@ -69,12 +71,10 @@ export interface FlowParams {
     crossed: number;
     beside: number;
     flowTurn: number;
+    zones: number;
+    shared: number;
+    against: number;
   };
-  /**
-   * The pictures of one diagram whose lines are drawn to choose between them once they are settled, at
-   * most: those foretold to ask least of their reader (`asksOf`).
-   */
-  drawMost: number;
   /** Cost of the width and the height of what is judged, per step to the right or down (`mu`). */
   area: number;
   /**
@@ -84,7 +84,7 @@ export interface FlowParams {
   staticDir: number;
   /** Gap between two boxes joined by a line that ends at a box itself. */
   gapLinked: number;
-  /** Weight, in the final coordinates, of the first line onward of a node (`PULL` in `alignment.ts`). */
+  /** Weight, in the final coordinates, of the main line onward of a node (`Edge.main`; `PULL` in `alignment.ts`). */
   mainAlign: number;
   /** Cost of a node where the flow turns: it comes in across and only leads on down, or the reverse. */
   flowTurn: number;
@@ -124,22 +124,14 @@ export interface FlowParams {
   round: number;
   /**
    * The last moves, of one part at a time, judged on finished pictures (`settle`): the rounds at
-   * most (0: none), the moves finished in a round, how many of them may be of one part, and how much
-   * less the picture has to be foretold to ask for one to be taken; and how many are drawn in a round
-   * where the drawing decides (`settleDrawn`).
+   * most (0: none), and how much less the picture has to be foretold to ask for one to be taken
+   * (`settleGain`). Every move is finished; only around the parts of a shaken picture, the
+   * `settleTries` that cost the search least, `settlePlaces` of them of one part at most.
    */
   settle: number;
   settleTries: number;
   settlePlaces: number;
   settleGain: number;
-  settleDraw: number;
-  /**
-   * How many of the pictures drawn first go on to be moved and shaken (`settleDrawn`). With 2 rather
-   * than 1, crossings on the 867 test diagrams fall by a twentieth, and the time grows by about a
-   * half: where the best picture was given up after its first drawing, as one with a node between
-   * two groups piled.
-   */
-  drawnOn: number;
   /**
    * 1: where no single move makes the picture taken better, several parts of it are set elsewhere at
    * once, again and again, until nothing comes of it (`shake` in `drawn.ts`). 0: it is not shaken.
@@ -160,7 +152,7 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   gapPeerX: 36,
   gapBox: 32,
   gapLinked: 64,
-  mainAlign: 600,
+  mainAlign: 3000,
   staticDir: 0.5,
   mu: 1.8,
   leftFix: 8,
@@ -185,11 +177,13 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
     length: 0.11,
     turn: 0.3,
     met: 0.5,
-    crossed: 0.7,
-    beside: 0.4,
+    crossed: 0.42,
+    beside: 0.24,
     flowTurn: 0.2,
+    zones: 1,
+    shared: 0.3,
+    against: 0.3,
   },
-  drawMost: 4,
   area: 0.02,
   flowTurn: 1,
   block: 4,
@@ -208,8 +202,6 @@ export const DEFAULT_FLOW_PARAMS: FlowParams = {
   settleTries: 48,
   settlePlaces: 3,
   settleGain: 0.05,
-  settleDraw: 6,
-  drawnOn: 2,
   shake: 1,
   wFlow: 1,
   wBack: 1,

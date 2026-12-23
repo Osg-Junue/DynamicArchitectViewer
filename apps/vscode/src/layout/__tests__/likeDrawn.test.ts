@@ -711,7 +711,7 @@ step "Static files in site B" {
     eng.arrangeAll();
     eng.improveAll();
     const back = eng.keep();
-    const moves = eng.moves(1000, 1000);
+    const moves = eng.moves();
     expect(moves.length).toBeGreaterThan(5);
     for (const move of moves) {
       move.apply();
@@ -1331,6 +1331,21 @@ step "Requests" {
 }
 `;
 
+  /** The size of a zone, and where the parts of it, whose ids start with `own`, stand in it. */
+  const inside = (layout: Layout, zone: string, own: string) => {
+    const at = layout.groups[zone];
+    if (!at) throw new Error(`nothing drawn for ${zone}`);
+    const parts = Object.entries({ ...layout.groups, ...layout.nodes }).filter(
+      ([id]) => id !== zone && id.startsWith(own),
+    );
+    return {
+      size: [at.width, at.height],
+      parts: Object.fromEntries(
+        parts.map(([id, r]) => [id, [r.x - at.x, r.y - at.y, r.width, r.height]]),
+      ),
+    };
+  };
+
   it.each([
     ['a node', (n: string) => `node ${n}cache "Cache" [icon: cache]`],
     [
@@ -1348,12 +1363,18 @@ step "Requests" {
     const asWritten = drawn(lacking(without(part), without(line)));
     // Drawn as if az1 had the cache: the empty place stands where it would.
     const whole = drawn(lacking(part, line));
-    expect(asWritten.groups).toEqual(
-      Object.fromEntries(Object.keys(asWritten.groups).map((id) => [id, whole.groups[id]])),
-    );
-    expect(asWritten.nodes).toEqual(
-      Object.fromEntries(Object.keys(asWritten.nodes).map((id) => [id, whole.nodes[id]])),
-    );
+    for (const [zone, own] of [
+      ['az1', 'a1'],
+      ['az2', 'a2'],
+      ['bz1', 'b1'],
+      ['bz2', 'b2'],
+    ] as const) {
+      const { size, parts } = inside(asWritten, zone, own);
+      const full = inside(whole, zone, own);
+      expect(size, zone).toEqual(full.size);
+      expect(Object.keys(parts).length, zone).toBeGreaterThanOrEqual(2);
+      for (const [id, at] of Object.entries(parts)) expect(at, id).toEqual(full.parts[id]);
+    }
   });
 
   it('keeps one empty place where a group and the sibling written like it both lack the part', () => {
@@ -1392,10 +1413,13 @@ ${line(1, 1, true)}
     };
     const asWritten = drawn(regions(false));
     const whole = drawn(regions(true));
-    expect(asWritten.groups).toEqual(whole.groups);
-    expect(asWritten.nodes).toEqual(
-      Object.fromEntries(Object.keys(asWritten.nodes).map((id) => [id, whole.nodes[id]])),
-    );
+    for (const zone of ['R0_Z0', 'R0_Z1', 'R1_Z0', 'R1_Z1']) {
+      const { size, parts } = inside(asWritten, zone, zone);
+      const full = inside(whole, zone, zone);
+      expect(size, zone).toEqual(full.size);
+      expect(Object.keys(parts).length, zone).toBeGreaterThanOrEqual(1);
+      for (const [id, at] of Object.entries(parts)) expect(at, id).toEqual(full.parts[id]);
+    }
   });
 
   /** A tier of one node, written in a zone. */

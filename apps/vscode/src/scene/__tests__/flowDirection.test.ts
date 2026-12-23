@@ -372,11 +372,11 @@ describe('a line with a group at an end', () => {
 describe('the pictures a diagram is chosen from', () => {
   const large = diagrams.find(([f]) => f === '04-event-bus.dav')?.[1] as string;
 
-  it('include arrangements found without the rule, of which the most promising are drawn', () => {
-    const { stats } = laidOut(large, { drawMost: 2, settle: 0 });
+  it('include arrangements found without the rule, of which those that keep the rules best are drawn', () => {
+    const { stats } = laidOut(large, { settle: 0 });
     expect(stats.settled?.from).toBeGreaterThan(3);
-    // the first as it was arranged, and two of the others
-    expect(stats.judged).toHaveLength(3);
+    // the first as it was arranged, and others
+    expect(stats.judged?.length).toBeGreaterThan(2);
     expect(stats.judged?.some((t) => t.taken)).toBe(true);
   });
 

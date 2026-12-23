@@ -16,9 +16,12 @@ import {
 import { type Point, pointAt, type Rail, segmentIntersectsRect } from '../geometry';
 import { ICON_SHAPES } from '../icons';
 import { buildScene, type Packet, type ResolvedView, resolveView, type VElement } from '../index';
-import { findAll, LARGE_DIAGRAMS, readExample, readGallery } from './helpers';
+import { stopPlacements } from '../stops';
+import { findAll, LARGE_DIAGRAMS, readGallery } from './helpers';
 
 const STOP_RADIUS = 11;
+
+const at = (x: number, y: number): Point => ({ x, y });
 
 const views = (dsl: string) => {
   const doc = parse(dsl).document;
@@ -214,6 +217,23 @@ describe('numbered stops', () => {
       }
     },
   );
+
+  it('finds the only place on a short line between the names above it and a line across', () => {
+    // 22 units, just what a stop takes, between the labels that end at 392 and the line across at 414.
+    const rail = { points: [at(972, 394), at(972, 432)] };
+    const next = { points: [at(1300, 300), at(1500, 300)] };
+    const across = { points: [at(748, 414), at(1120, 414)] };
+    const [stop] = stopPlacements([[{ path: rail }], [{ path: next }]], {
+      rails: [rail, next, across],
+      closed: [
+        { x: 950, y: 352, width: 44, height: 40 },
+        { x: 950, y: 434, width: 44, height: 44 },
+      ],
+      heads: [],
+    });
+    expect(stop?.at.y).toBeGreaterThanOrEqual(392 + STOP_RADIUS);
+    expect(stop?.at.y).toBeLessThanOrEqual(414 - STOP_RADIUS);
+  });
 });
 
 /** Points spread over the arrowheads drawn at the ends of a rail (tip 2.8 past the end, 14 long and wide). */
@@ -295,6 +315,8 @@ describe('arrowheads under badges and stops', () => {
     }
   });
 
+  const cell = (x: number, y: number): Rect => ({ x, y, width: 176, height: 118 });
+
   /** A node with a badge below another zone, whose rail comes straight down into it. */
   const below = (badge: string) => `group top "Top" {
   node a "A"
@@ -328,12 +350,28 @@ step "Flow" {
   });
 
   it('moves the badge aside where the rail turns too close above it', () => {
-    // Example 01: the dotted rail into the standby database turns 31 units above its station.
-    const [overview] = views(readExample('01-infra-ha-failover.dav'));
-    const edge = overview?.edges.find((e) => e.from === 'api' && e.to === 'db_sby');
-    const badge = overview ? drawnBadges(overview).get('db_sby')?.rect : undefined;
+    // Three nodes in a row: the dotted rail from the first to the last runs over the one between and
+    // turns down into the last just above its station.
+    const doc = parse(`node api "Order API" [icon: server]
+node db_pri "Primary DB" [icon: database]
+node db_sby "Standby DB" [icon: database, badge: "STANDBY"]
+step "Write" {
+  animate api --> db_pri
+  animate db_pri --> db_sby
+  static api ..> db_sby
+}
+`).document;
+    const layout = {
+      groups: {},
+      nodes: { api: cell(40, 200), db_pri: cell(252, 200), db_sby: cell(464, 200) },
+    };
+    const view = resolveView(doc, layout as Layout, null);
+    const edge = view.edges.find((e) => e.from === 'api' && e.to === 'db_sby');
+    const badge = drawnBadges(view).get('db_sby')?.rect;
     if (!edge || !('points' in edge.path) || !badge) throw new Error('no rail into db_sby');
-    const end = edge.path.points[edge.path.points.length - 1] as Point;
+    const [turn, end] = edge.path.points.slice(-2) as [Point, Point];
+    expect(turn.x).toBe(end.x);
+    expect(end.y - turn.y).toBeLessThan(40);
     expect(badge.x >= end.x + 7 || badge.x + badge.width <= end.x - 7).toBe(true);
   });
 
@@ -410,7 +448,6 @@ step "Flow" {
     return out;
   };
 
-  const at = (x: number, y: number): Rect => ({ x, y, width: 176, height: 118 });
   it.each([
     [
       'a rail beside it into the same station',
@@ -423,7 +460,7 @@ step "Run" {
   animate sf --> sns
 }
 `,
-      { groups: {}, nodes: { eb: at(40, 40), sf: at(252, 260), sns: at(464, 40) } },
+      { groups: {}, nodes: { eb: cell(40, 40), sf: cell(252, 260), sns: cell(464, 40) } },
     ],
     [
       'a rail that turns off its way just above the badge',
@@ -439,7 +476,7 @@ step "Deliver" {
 `,
       {
         groups: {},
-        nodes: { ct: at(40, 40), la: at(40, 240), gd: at(252, 240), iam: at(252, 40) },
+        nodes: { ct: cell(40, 40), la: cell(40, 240), gd: cell(252, 240), iam: cell(252, 40) },
       },
     ],
   ] as const)('ends a rail over the badge only where %s keeps off its head', (_, dsl, layout) => {
@@ -486,7 +523,7 @@ step "Stuck" {
 `,
       {
         groups: {},
-        nodes: { eb: at(40, 40), sf: at(252, 260), sns: at(464, 40), db: at(464, 260) },
+        nodes: { eb: cell(40, 40), sf: cell(252, 260), sns: cell(464, 40), db: cell(464, 260) },
       },
     ],
     [
@@ -502,7 +539,7 @@ step "Stuck" {
   animate sf --> db
 }
 `,
-      { groups: {}, nodes: { eb: at(40, 200), sf: at(252, 260), db: at(464, 260) } },
+      { groups: {}, nodes: { eb: cell(40, 200), sf: cell(252, 260), db: cell(464, 260) } },
     ],
   ] as const)(
     'keeps a badge above its station for %s drawn only where the badge is not',

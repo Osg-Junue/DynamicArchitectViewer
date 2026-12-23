@@ -358,6 +358,60 @@ describe('rails on two lines close together', () => {
     expect(Math.abs(yU - yD1)).toBeGreaterThanOrEqual(7 - 0.01);
   });
 
+  it('sets them apart where they run beside each other as drawn, corner to corner', () => {
+    // On the column 0.7 right of the fourth: `a` leaves `p` beside the arrowhead of `x` and turns up
+    // where `x` comes down, and `b` comes up from below and turns off right at that row. On the grid
+    // the two upright stretches only meet end to end, but `a`'s level lane stands 10 below the row,
+    // its arrowhead's width from `x`: drawn, its corner lies below `b`'s, and the two corners hooked
+    // into each other 4.3 apart.
+    const nearCols = {
+      W: 11,
+      xs: [0, 100, 200, 300, 300.7, 400, 500, 600, 700, 800, 900],
+      ys: Array.from({ length: 10 }, (_, i) => i * 100),
+    } as unknown as Grid;
+    const colAt = (x: number, y: number) => y * 11 + x;
+    const colRun = (...corners: Array<[number, number]>): number[] => {
+      const path = [colAt(...(corners[0] as [number, number]))];
+      for (let k = 1; k < corners.length; k++) {
+        const [x0, y0] = corners[k - 1] as [number, number];
+        const [x1, y1] = corners[k] as [number, number];
+        const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+        for (let s = 1; s <= steps; s++) {
+          path.push(colAt(x0 + Math.sign(x1 - x0) * s, y0 + Math.sign(y1 - y0) * s));
+        }
+      }
+      return path;
+    };
+    const station = (cx: number, cy: number): RouteNode => ({
+      station: { x: cx - 22, y: cy - 22, width: 44, height: 44 },
+      area: { x: cx - 22, y: cy - 22, width: 44, height: 44 },
+      badge: { x: cx - 22, y: cy - 50, width: 44, height: 20 },
+    });
+    const nodes = [
+      station(200, 400),
+      station(300, 0),
+      station(900, 100),
+      station(300.7, 800),
+      station(900, 400),
+    ];
+    const edges = [
+      edge('x', 1, 0, { style: 'dashed' }),
+      edge('a', 0, 2, { style: 'dashed' }),
+      edge('b', 3, 4, { style: 'dashed' }),
+    ];
+    const paths = new Map([
+      ['x', colRun([3, 0], [3, 4], [2, 4])],
+      ['a', colRun([2, 4], [3, 4], [3, 1], [10, 1])],
+      ['b', colRun([4, 8], [4, 4], [10, 4])],
+    ]);
+    const rails = spreadPaths(paths, nearCols, edges, nodes);
+    const a = rails.get('a')?.points ?? [];
+    const b = rails.get('b')?.points ?? [];
+    // `a` runs up from its corner below `b`'s, so the two run beside each other there
+    expect(a[1]?.y as number).toBeGreaterThan(b[1]?.y as number);
+    expect(Math.abs((a[1]?.x as number) - (b[1]?.x as number))).toBeGreaterThanOrEqual(10 - 0.01);
+  });
+
   it('moves them apart away from the name of a node beside them, not over it', () => {
     // Two unrelated rails on the two rows, and the name of a node that begins 4 below the upper row.
     // Set 10 apart around where they stood, the lower rail would run 1.35 inside the name.

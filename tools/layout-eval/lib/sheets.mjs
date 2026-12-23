@@ -9,6 +9,13 @@ import { resolve } from 'node:path';
 import { svgOf } from './draw.mjs';
 import { NODE_MODULES } from './paths.mjs';
 
+/**
+ * Each picture stands whole in a frame of the shape of the editor of VS Code on a full-HD screen, as the
+ * preview fits it. How large a picture is seen is part of what is judged: at one width for both, a tall
+ * picture stands larger than its reader sees it, and in a taller frame a wide one smaller.
+ */
+export const SCREEN = { width: 1572, height: 898 };
+
 const { chromium } = createRequire(resolve(NODE_MODULES, 'x.js'))('@playwright/test');
 
 const dataUri = (file) =>
@@ -33,12 +40,12 @@ const pair = (left, right, w) =>
   `<div style="display:flex;gap:12px;align-items:start">${[left, right]
     .map(
       ([label, file]) =>
-        `<div><div style="color:#c00;height:22px">${esc(label)}</div><img src="${dataUri(file)}" style="display:block;width:${w}px;background:#f8f7f2"></div>`,
+        `<div><div style="color:#c00;height:22px">${esc(label)}</div><img src="${dataUri(file)}" style="display:block;width:${w}px;height:${Math.round((w * SCREEN.height) / SCREEN.width)}px;object-fit:contain;background:#f8f7f2"></div>`,
     )
     .join('')}</div>`;
 
 /** Sheets of `per` diagrams each: A on the left, B on the right, named. Returns the files. */
-export async function sighted(a, b, names, dir, { per = 3, width = 600 } = {}) {
+export async function sighted(a, b, names, dir, { per = 3, width = 900 } = {}) {
   mkdirSync(dir, { recursive: true });
   const browser = await chromium.launch();
   const files = [];
@@ -62,7 +69,7 @@ export async function sighted(a, b, names, dir, { per = 3, width = 600 } = {}) {
 }
 
 /** One picture per diagram, the versions as left and right; blind.json says which stands left. */
-export async function blind(a, b, names, dir, { width = 700 } = {}) {
+export async function blind(a, b, names, dir, { width = 1100 } = {}) {
   mkdirSync(dir, { recursive: true });
   const browser = await chromium.launch();
   const left = {};

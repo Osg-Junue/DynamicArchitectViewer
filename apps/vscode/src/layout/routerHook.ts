@@ -1,6 +1,9 @@
 import type { DavDocument } from '../model/types';
 import type { Layout } from './metrics';
 
+/** A line longer than so many units (of the length of lines) is long: each unit beyond is counted apart. */
+export const LONG = 3;
+
 /** Drawn overview rail metrics returned by the registered scene rail evaluator. */
 export interface RailMeasure {
   crossings: number;
@@ -11,6 +14,8 @@ export interface RailMeasure {
   /** How often a rail runs through a zone that neither of its ends is in. */
   zonesPassed: number;
   railLen: number;
+  /** How far the rails run beyond `LONG`, each for itself, in the units of `railLen`. */
+  railLong: number;
   railLeft: number;
   /**
    * How far the lines of the flow that were asked about lead to the left or upwards along their
