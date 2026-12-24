@@ -20,7 +20,7 @@ import type { Layout, Rect } from '../../layout/metrics';
 
 /**
  * The rule of the arrows (docs/layout/rules.md): `-->` moves the work on and leads to the right,
- * down, or up on its way to the right; `<--` is a response and runs back; `<->` is a request and
+ * down to either side, or up on its way to the right; `<--` is a response and runs back; `<->` is a request and
  * its answer in one, and may run either way.
  */
 
@@ -73,15 +73,18 @@ const diagrams = [EXAMPLES, FIXTURES].flatMap((dir) =>
 );
 
 describe('a line written -->', () => {
-  it.each(diagrams)('%s: none leads to the left or straight up', (_, text) => {
-    const { document, layout, stats } = laidOut(text);
-    expect(astray(document, layout)).toEqual([]);
-    expect(stats.astray).toBe(0);
-    // One that leads up ends a pitch or more to the right of its start.
-    for (const { line, from, to, nodes } of work(document, layout))
-      if (nodes && to.y < from.y - NH)
-        expect(to.x + to.width / 2 - from.x - from.width / 2, line).toBeGreaterThanOrEqual(PITCH);
-  });
+  it.each(diagrams)(
+    '%s: none leads to the left without leading down, or straight up',
+    (_, text) => {
+      const { document, layout, stats } = laidOut(text);
+      expect(astray(document, layout)).toEqual([]);
+      expect(stats.astray).toBe(0);
+      // One that leads up ends a pitch or more to the right of its start.
+      for (const { line, from, to, nodes } of work(document, layout))
+        if (nodes && to.y < from.y - NH)
+          expect(to.x + to.width / 2 - from.x - from.width / 2, line).toBeGreaterThanOrEqual(PITCH);
+    },
+  );
 
   it('is held to it by the rule: without it some would lead astray', () => {
     const without = diagrams.filter(([, text]) => {
@@ -334,6 +337,8 @@ step "S" {
     expect(cost('a', 'b', -PITCH, 0, RIGHT)).toBe(205);
     expect(cost('a', 'b', 0, -down, BELOW)).toBe(205);
     expect(cost('a', 'b', PITCH, -down, BELOW)).toBe(4);
+    // down to the left it keeps the rule, and pays for its direction only
+    expect(cost('a', 'b', -PITCH, down, ABOVE)).toBe(11);
     // a static line pays a fifth of it
     expect(cost('d', 'e', -PITCH, 0, RIGHT)).toBe(41);
   });
@@ -349,6 +354,21 @@ step "S" {
   });
 });
 
+describe('a line between two nodes', () => {
+  const at = (x: number, y: number): Rect => ({ x, y, width: NW, height: NH });
+  const from = at(500, 500);
+
+  it('may lead down to either side, but neither level nor up to the left, nor straight up', () => {
+    expect(leadsAstray(from, at(200, 800), true)).toBe(false);
+    expect(leadsAstray(from, at(500, 800), true)).toBe(false);
+    expect(leadsAstray(from, at(800, 800), true)).toBe(false);
+    expect(leadsAstray(from, at(200, 500), true)).toBe(true);
+    expect(leadsAstray(from, at(200, 200), true)).toBe(true);
+    expect(leadsAstray(from, at(500, 200), true)).toBe(true);
+    expect(leadsAstray(from, at(800, 200), true)).toBe(false);
+  });
+});
+
 describe('a line with a group at an end', () => {
   const box = (x: number, y: number, width: number, height: number): Rect => ({
     x,
@@ -358,8 +378,9 @@ describe('a line with a group at an end', () => {
   });
   const node = box(500, 500, NW, NH);
 
-  it('leads astray where the group stands wholly to the left, or wholly above and not further right', () => {
+  it('leads astray where the group stands wholly to the left and not below, or wholly above and not further right', () => {
     expect(leadsAstray(node, box(100, 400, 300, 400), false)).toBe(true);
+    expect(leadsAstray(node, box(100, 700, 300, 400), false)).toBe(false);
     expect(leadsAstray(node, box(450, 100, 400, 300), false)).toBe(true);
     expect(leadsAstray(node, box(700, 100, 400, 300), false)).toBe(false);
     // beside it, under it, or reaching round it

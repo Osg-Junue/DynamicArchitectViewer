@@ -38,7 +38,7 @@ export interface FlowLayoutStats {
    * put right afterwards.
    */
   unstacked?: number;
-  /** How many lines of work the picture draws to the left or straight up (`Engine.astray`). */
+  /** How many lines of work the picture draws against the rule of the arrows (`Engine.astray`). */
   astray?: number;
   /** What was counted on the pictures whose lines were drawn, in their order. */
   judged?: Counted[];
@@ -104,15 +104,18 @@ export function rulesOf(eng: Engine): Picture['stats'] {
 }
 
 /**
- * Whether a line from a to b leads against the rule of the arrows (`FlowParams.ahead`): to the left,
- * or straight up. Two stations (`nodes`) stand in one column, or one row, within the size of a ring;
- * a group is met at its sides.
+ * Whether a line from a to b leads against the rule of the arrows (`FlowParams.ahead`): to the left
+ * without leading down, or straight up. A line that leads down, to what stands wholly below its
+ * start, may end on either side of it. Two stations (`nodes`) stand in one column, or one row, within
+ * the size of a ring; a group is met at its sides.
  */
 export function leadsAstray(a: Rect, b: Rect, nodes: boolean): boolean {
   if (nodes) {
+    if (b.y >= a.y + a.height) return false;
     const dx = b.x + b.width / 2 - (a.x + a.width / 2);
     return dx < -STATION_SIZE || (dx <= STATION_SIZE && b.y < a.y - STATION_SIZE);
   }
+  if (b.y >= a.y + a.height - 1) return false;
   return b.x + b.width <= a.x + 1 || (b.y + b.height <= a.y + 1 && b.x < a.x + a.width - 1);
 }
 

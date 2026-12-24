@@ -119,8 +119,10 @@ export class Costs extends Packing {
     const kind = m.eKind[ei] as number;
     if (prm.ahead > 0 && kind !== 3) {
       if (m.eWork[ei] === 0) return 0;
-      // a pitch to the right is where the rules across put the end of a line that leads up
-      if (back || dx < px / 2) return this.astrayCost(kind, back ? -dx / px : Math.abs(dy) / py);
+      // A line that leads down pays for its direction only. A pitch to the right is where the rules
+      // across put the end of one that leads up.
+      if (r !== ABOVE && (back || dx < px / 2))
+        return this.astrayCost(kind, back ? -dx / px : Math.abs(dy) / py);
     }
     let cost = 0;
     if (back) cost += prm.leftFix + (prm.leftPer * -dx) / px;
@@ -301,7 +303,8 @@ export class Costs extends Packing {
       const dy = vy - uy;
       const kind = eKind[ei] as number;
       if (ahead && kind === 0 && eWork[ei] === 1 && (mask & 16) !== 0 && !this.isTurn(ei)) {
-        const back = (gr[v] as number) <= (gx[u] as number) + 1;
+        const back =
+          (gr[v] as number) <= (gx[u] as number) + 1 && (gy[v] as number) < (gb[u] as number) - 1;
         const under = (gb[v] as number) <= (gy[u] as number) + 1;
         if (back) total += this.astrayCost(kind, -dx / px);
         else if (under && (gx[v] as number) < (gr[u] as number) - 1)

@@ -546,7 +546,8 @@ export class Rules extends Arrangement {
    * name, and a line between two boxes standing one above the other does not end to the left of
    * its start, one written one way that leads up (`Edge.work`) ends a pitch to the right of it (the
    * lines of work are asked first, then the round trips, then the static ones and the responses). A
-   * rule of the last kind that cannot hold together with the others is left out. `circle` where the
+   * rule of the last kind that cannot hold together with the others is left out. In the final
+   * places a line of work that leads down is under none: it may end on either side. `circle` where the
    * variables made one (`pinRep`) turn the rules in a circle: the rules are then not worked out to
    * the end.
    */
@@ -616,8 +617,13 @@ export class Rules extends Arrangement {
           this.sweepTurnMark[ei] = swStamp;
           hasTurn = true;
         }
-      } else if (e.kind === 0) (ahead && !e.work ? trips : flow).push(ei);
-      else if (e.kind !== 1 && !this.free[ei]) still.push(ei);
+      } else if (e.kind === 0) {
+        // A line of work that leads down may end on either side of its start. The final places set
+        // its end where its lines pull it; the search, which packs to the left, holds it under its
+        // start, as nothing else would keep it from the left border of its box.
+        if (this.withLabels && ahead && e.work && r === ABOVE) continue;
+        (ahead && !e.work ? trips : flow).push(ei);
+      } else if (e.kind !== 1 && !this.free[ei]) still.push(ei);
     }
     this.curHasSweepTurn = hasTurn;
     for (const ei of trips) flow.push(ei);

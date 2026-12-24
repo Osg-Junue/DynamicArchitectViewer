@@ -35,11 +35,12 @@ export interface FlowParams {
   upFix: number;
   upPer: number;
   /**
-   * The rule of the arrows: a line written `-->` (`Edge.work`) leads to the right, down, or up on
-   * its way to the right, never to the left nor straight up. 1 holds those lines to it: their ends
-   * are packed so wherever the other rules let them, one that stands against it costs this much more
-   * (`aheadFix`, and `aheadPer` for each pitch), and of two pictures the one that draws fewer lines
-   * of the flow against it is taken. A line that leads up to the right costs `upFix` and `upPer`. A
+   * The rule of the arrows: a line written `-->` (`Edge.work`) leads to the right, down to either
+   * side, or up on its way to the right, never level to the left, nor up to the left or straight up.
+   * 1 holds those lines to it: their ends are packed so wherever the other rules let them, one that
+   * stands against it costs this much more (`aheadFix`, and `aheadPer` for each pitch), and of two
+   * pictures the one that draws fewer lines of the flow against it is taken. A line that leads up to
+   * the right costs `upFix` and `upPer`, one that leads down to the left `leftFix` and `leftPer`. A
    * round trip (`<->`) may run either way and costs nothing for it; a response runs back, and pays
    * for its direction as below (`staticDir`). 0: every line only pays for its direction.
    */

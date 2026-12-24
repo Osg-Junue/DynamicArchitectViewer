@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { NODE_LABEL_SIZE, NODE_SUB_SIZE, textWidth } from '../../model/text';
 import type { DavDocument, DavNode } from '../../model/types';
+import { buildModel, DEFAULT_FLOW_PARAMS, Engine } from '../flow2d';
 import { computeLayout, type Layout, NODE_SIZE, NODE_TEXT_WIDTH } from '../index';
 import { lineLabelGap, nodeWidth } from '../metrics';
 
@@ -33,6 +34,23 @@ const pair = (a: string, b: string, label = ''): Layout =>
     ),
   );
 const PITCH = NODE_SIZE.width + 36;
+/**
+ * The places of a diagram in an arrangement set by hand, whatever the search would choose: for each
+ * box ('' the whole) the two orders of what it holds. A before B in both: A stands to the left; in
+ * the first only: above.
+ */
+const arranged = (doc: DavDocument, orders: Record<string, readonly [string, string]>): Layout => {
+  const model = buildModel(doc, { ...DEFAULT_FLOW_PARAMS });
+  const eng = new Engine(model, { ...DEFAULT_FLOW_PARAMS });
+  eng.arrangeAll();
+  const at = (id: string): number => (id === '' ? 0 : model.ids.indexOf(id));
+  for (const [box, [first, second]] of Object.entries(orders)) {
+    eng.P[at(box)] = first.split(' ').map(at);
+    eng.M[at(box)] = second.split(' ').map(at);
+    eng.reindex(at(box));
+  }
+  return eng.finish();
+};
 
 describe('the room a node has', () => {
   it('is the same for every name that fits it', () => {
@@ -268,20 +286,105 @@ step "S" {
     expect(layout.groups.top?.x).toBe(layout.groups.low?.x);
     expect(layout.groups.top?.width).toBe(layout.groups.low?.width);
   });
+
+  it('holds what stands in alike zones that are piled, though a line pulls one of them aside', () => {
+    // The work goes on from the last node of the upper zone to the first of the lower one, which it
+    // pulls to the right: both zones once came out as wide as that took, their right half empty.
+    const doc = docOf(`
+group a "Intake" {
+  node a1 "Read"
+  node a2 "Check"
+  node a3 "Queue"
+}
+group b "Billing" {
+  node b1 "Take"
+  node b2 "Price"
+  node b3 "Send"
+}
+step "S" {
+  animate a1 --> a2
+  animate a2 --> a3
+  animate a3 --> b1
+  animate b1 --> b2
+  animate b2 --> b3
+}
+`);
+    // one above the other
+    const layout = arranged(doc, { '': ['a b', 'b a'] });
+    for (const [upper, lower] of [
+      ['a1', 'b1'],
+      ['a2', 'b2'],
+      ['a3', 'b3'],
+    ] as const)
+      expect(centre(layout, lower)).toBe(centre(layout, upper));
+    // and no room for another node beside the last one
+    for (const [zone, last] of [
+      ['a', 'a3'],
+      ['b', 'b3'],
+    ] as const) {
+      const box = layout.groups[zone];
+      if (!box) throw new Error(`nothing drawn for ${zone}`);
+      expect(box.x + box.width - centre(layout, last)).toBeLessThan(NODE_SIZE.width);
+    }
+  });
 });
 
 describe('what a line pulls', () => {
   it('leaves nodes one above the other in line, though two lines lead on to one side of one of them', () => {
-    const layout = computeLayout(
-      docOf(
-        readFileSync(
-          resolve(__dirname, '../../../../../examples/04-enterprise-zero-trust-payment.dav'),
-          'utf8',
-        ),
+    const doc = docOf(
+      readFileSync(
+        resolve(__dirname, '../../../../../examples/04-enterprise-zero-trust-payment.dav'),
+        'utf8',
       ),
     );
+    // The services in one column and the data to the right of them: two lines lead on from the
+    // order service, to its right.
+    const layout = arranged(doc, {
+      '': [
+        'client_edge zero_trust external_net app_mesh data_platform',
+        'external_net client_edge zero_trust app_mesh data_platform',
+      ],
+      app_mesh: ['fraud_ai bff order_svc pay_svc', 'pay_svc order_svc bff fraud_ai'],
+      data_platform: ['redis kafka aurora s3_audit', 'kafka redis s3_audit aurora'],
+    });
+    for (const id of ['aurora', 'kafka'])
+      expect(centre(layout, id)).toBeGreaterThan(centre(layout, 'order_svc'));
     expect(centre(layout, 'order_svc')).toBe(centre(layout, 'bff'));
     expect(centre(layout, 'pay_svc')).toBe(centre(layout, 'bff'));
+  });
+
+  it('leaves a node above a zone in line with the one below it in there, though lines lead on to the right of both', () => {
+    // Were a line to pull as hard along its way as across it, the first node would stand 28 aside.
+    const layout = arranged(
+      docOf(`
+node web "Web"
+node jobs "Jobs"
+group orders "Orders zone" {
+  node api "Orders"
+}
+group data "Data" {
+  node db "Database"
+  node mq "Queue"
+}
+node run "Runner"
+node log "Logs"
+step "S" {
+  animate web --> jobs
+  animate jobs --> run
+  animate run --> log
+  animate web --> api
+  animate api --> db
+  animate api --> mq
+}
+`),
+      {
+        '': ['web jobs run log orders data', 'orders data web jobs run log'],
+        data: ['db mq', 'mq db'],
+      },
+    );
+    expect(centre(layout, 'jobs')).toBeGreaterThan(centre(layout, 'web'));
+    expect(centre(layout, 'db')).toBeGreaterThan(centre(layout, 'api'));
+    expect(centre(layout, 'api')).toBe(centre(layout, 'web'));
   });
 
   it('does not stretch a zone far past what stands in it', () => {

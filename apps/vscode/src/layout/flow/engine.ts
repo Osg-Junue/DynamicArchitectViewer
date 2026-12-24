@@ -23,7 +23,7 @@ export class Engine extends Search {
   unlike = 0;
   /**
    * How many lines of the flow the last `finish` drew against the rule of the arrows
-   * (`FlowParams.ahead`): to the left or straight up, read on its rectangles.
+   * (`FlowParams.ahead`, `leadsAstray`), read on its rectangles.
    */
   astray = 0;
   /** How many groups the last `finish` drew with a node on their border amiss (`bordersAmiss`). */

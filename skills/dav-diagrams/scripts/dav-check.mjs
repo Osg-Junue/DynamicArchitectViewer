@@ -4047,10 +4047,11 @@ function xr(e) {
 }
 function Sr(e, t, n) {
 	if (n) {
+		if (t.y >= e.y + e.height) return !1;
 		let n = t.x + t.width / 2 - (e.x + e.width / 2);
 		return n < -44 || n <= 44 && t.y < e.y - 44;
 	}
-	return t.x + t.width <= e.x + 1 || t.y + t.height <= e.y + 1 && t.x < e.x + e.width - 1;
+	return t.y >= e.y + e.height - 1 ? !1 : t.x + t.width <= e.x + 1 || t.y + t.height <= e.y + 1 && t.x < e.x + e.width - 1;
 }
 function Cr(e, t) {
 	return (e.unstacked ?? 0) - (t.unstacked ?? 0) || (e.astray ?? 0) - (t.astray ?? 0);
@@ -5161,7 +5162,7 @@ function da(e, t, n, r) {
 	let c = i(void 0, n.pairs.length === 0);
 	e.names = a;
 	let l = c && {
-		lines: ma(e, t, c),
+		lines: ma(e, t, c, n.pairs),
 		order: pa(e, t, c)
 	}, u = l && i(l) || i();
 	return e.copyMaps = void 0, e.withLabels = !1, u;
@@ -5180,30 +5181,31 @@ function pa(e, t, { left: n, right: r }) {
 	}
 	return a;
 }
-function ma(e, t, n) {
-	let { m: r } = e, i = ga(2 * r.n), a = (e) => {
+function ma(e, t, n, r) {
+	let { m: i } = e, a = ga(2 * i.n), o = (e) => {
 		let t = e;
-		for (; i[t] !== t;) t = i[t];
+		for (; a[t] !== t;) t = a[t];
 		return t;
-	}, o = !1, s = (e, t) => {
-		let n = a(e), r = a(t);
-		n !== r && (i[Math.max(n, r)] = Math.min(n, r), o = !0);
-	}, c = (t) => !r.isGroup[t] && e.has(t) && e.pinSide[t] < 0, l = (e, t) => Math.round(e[t] * 64), u = [
+	}, s = !1, c = (e, t) => {
+		let n = o(e), r = o(t);
+		n !== r && (a[Math.max(n, r)] = Math.min(n, r), s = !0);
+	}, l = (t) => !i.isGroup[t] && e.has(t) && e.pinSide[t] < 0, u = (e, t) => Math.round(e[t] * 64), d = [
 		/* @__PURE__ */ new Map(),
 		/* @__PURE__ */ new Map(),
 		/* @__PURE__ */ new Map()
-	], d = (e, t, n) => {
+	], f = (e, t, n) => {
 		let r = e.get(t);
-		r === void 0 ? e.set(t, n) : s(r, n);
+		r === void 0 ? e.set(t, n) : c(r, n);
 	};
-	for (let i of t) if (r.isGroup[i]) {
-		for (let e of u) e.clear();
-		for (let t of r.kids[i]) c(t) && d(u[0], l(n.left, t), 2 * t), r.isGroup[t] && e.has(t) && (e.hasPin(t, 0) || d(u[1], l(n.left, t), 2 * t), e.hasPin(t, 1) || d(u[2], l(n.right, t), 2 * t + 1));
+	for (let r of t) if (i.isGroup[r]) {
+		for (let e of d) e.clear();
+		for (let t of i.kids[r]) l(t) && f(d[0], u(n.left, t), 2 * t), i.isGroup[t] && e.has(t) && (e.hasPin(t, 0) || f(d[1], u(n.left, t), 2 * t), e.hasPin(t, 1) || f(d[2], u(n.right, t), 2 * t + 1));
 	}
-	for (let { u: e, v: t } of r.edges) e !== t && c(e) && c(t) && l(n.left, e) === l(n.left, t) && s(2 * e, 2 * t);
-	if (o) {
-		for (let e = 0; e < i.length; e++) i[e] = a(e);
-		return i;
+	for (let { u: e, v: t } of i.edges) e !== t && l(e) && l(t) && u(n.left, e) === u(n.left, t) && c(2 * e, 2 * t);
+	for (let { parts: t } of r) for (let [, r, a] of t) r < 0 || a < 0 || (l(r) && l(a) ? u(n.left, r) === u(n.left, a) && c(2 * r, 2 * a) : i.isGroup[r] && i.isGroup[a] && (!e.hasPin(r, 0) && !e.hasPin(a, 0) && u(n.left, r) === u(n.left, a) && c(2 * r, 2 * a), !e.hasPin(r, 1) && !e.hasPin(a, 1) && u(n.right, r) === u(n.right, a) && c(2 * r + 1, 2 * a + 1)));
+	if (s) {
+		for (let e = 0; e < a.length; e++) a[e] = o(e);
+		return a;
 	}
 }
 var ha = class e {
@@ -7584,7 +7586,11 @@ var Ao = 1, jo = 3, Mo = 0, No = Hn, Po = Vn, Fo = Un, Io = 32, Lo = 44, Ro = Wn
 				}
 			}
 			let a = n.lca;
-			this.layered[a] && this.orient[a] >= 2 && this.bandOf[n.cv] > this.bandOf[n.cu] ? this.isTurn(t) && (this.sweepTurnMark[t] = f, p = !0) : n.kind === 0 ? (d && !n.work ? l : c).push(t) : n.kind !== 1 && !this.free[t] && u.push(t);
+			if (this.layered[a] && this.orient[a] >= 2 && this.bandOf[n.cv] > this.bandOf[n.cu]) this.isTurn(t) && (this.sweepTurnMark[t] = f, p = !0);
+			else if (n.kind === 0) {
+				if (this.withLabels && d && n.work && r === Ao) continue;
+				(d && !n.work ? l : c).push(t);
+			} else n.kind !== 1 && !this.free[t] && u.push(t);
 		}
 		this.curHasSweepTurn = p;
 		for (let e of l) c.push(e);
@@ -8231,7 +8237,7 @@ var Ao = 1, jo = 3, Mo = 0, No = Hn, Po = Vn, Fo = Un, Io = 32, Lo = 44, Ro = Wn
 		let { m: a, prm: o } = this, s = ns + o.gapFlowX, c = ts + o.gapFlowY, l = a.eKind[e];
 		if (o.ahead > 0 && l !== 3) {
 			if (a.eWork[e] === 0) return 0;
-			if (i || t < s / 2) return this.astrayCost(l, i ? -t / s : Math.abs(n) / c);
+			if (r !== Zo && (i || t < s / 2)) return this.astrayCost(l, i ? -t / s : Math.abs(n) / c);
 		}
 		let u = 0;
 		return i && (u += o.leftFix + o.leftPer * -t / s), r === Qo && (u += o.upFix + o.upPer * Math.abs(n) / c), l === 0 ? u : o.staticDir * u;
@@ -8296,7 +8302,7 @@ var Ao = 1, jo = 3, Mo = 0, No = Hn, Po = Vn, Fo = Un, Io = 32, Lo = 44, Ro = Wn
 			if ((n & 3) != 3 || !k && (y[i] !== A || y[a] !== A)) continue;
 			let I = !!(n & 4), L = !!(n & 8), R = I ? (h[i] + g[i]) / 2 : h[i] + ns / 2, z = I ? (_[i] + v[i]) / 2 : _[i] + $o, ee = L ? (h[a] + g[a]) / 2 : h[a] + ns / 2, te = L ? (_[a] + v[a]) / 2 : _[a] + $o, B = ee - R, V = te - z, ne = f[t];
 			if (N && ne === 0 && p[t] === 1 && n & 16 && !this.isTurn(t)) {
-				let e = g[a] <= h[i] + 1, t = v[a] <= _[i] + 1;
+				let e = g[a] <= h[i] + 1 && _[a] < v[i] - 1, t = v[a] <= _[i] + 1;
 				e ? r += this.astrayCost(ne, -B / o) : t && h[a] < g[i] - 1 && (r += this.astrayCost(ne, -V / s));
 			}
 			r += m[t] * ((F ? 0 : Math.abs(B)) / o + P * Math.abs(V) / s);

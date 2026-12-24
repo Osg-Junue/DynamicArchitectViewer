@@ -265,7 +265,10 @@ export function align(
   const bare = solve(undefined, kinship.pairs.length === 0);
   eng.names = written;
   // What cannot hold together with the room the texts ask for gives way to the texts.
-  const kept = bare && { lines: inLine(eng, list, bare), order: inOrder(eng, list, bare) };
+  const kept = bare && {
+    lines: inLine(eng, list, bare, kinship.pairs),
+    order: inOrder(eng, list, bare),
+  };
   const places = (kept && solve(kept)) || (solve() as Places);
   eng.copyMaps = undefined;
   eng.withLabels = false;
@@ -318,12 +321,20 @@ function inOrder(
  *   line between them runs straight, and a column that moved without the other end of such a line
  *   would bend it;
  * - the left sides of the groups that one box holds directly at one place across, and their right
- *   sides: groups piled with their frames in line.
+ *   sides: groups piled with their frames in line;
+ * - what corresponds in two groups drawn alike and stands at one place across, as where the two are
+ *   piled: the one line of their frames would else hold them while a line pulls the inside of one of
+ *   them aside, and both would be as wide as that takes.
  *
  * Lines that share a node are one. A node on a border is in none, nor is the side of a group that
  * carries nodes: they stand where that side is drawn (`Alignment.drawBorders`).
  */
-function inLine(eng: Rules, list: readonly number[], bare: Places): Int32Array | undefined {
+function inLine(
+  eng: Rules,
+  list: readonly number[],
+  bare: Places,
+  pairs: readonly Pair[],
+): Int32Array | undefined {
   const { m } = eng;
   const one = loose(2 * m.n);
   const head = (v0: number): number => {
@@ -361,6 +372,19 @@ function inLine(eng: Rules, list: readonly number[], bare: Places): Int32Array |
   }
   for (const { u, v } of m.edges)
     if (u !== v && node(u) && node(v) && at(bare.left, u) === at(bare.left, v)) join(2 * u, 2 * v);
+  for (const { parts } of pairs) {
+    for (const [, a, b] of parts) {
+      if (a < 0 || b < 0) continue;
+      if (node(a) && node(b)) {
+        if (at(bare.left, a) === at(bare.left, b)) join(2 * a, 2 * b);
+      } else if (m.isGroup[a] && m.isGroup[b]) {
+        if (!eng.hasPin(a, 0) && !eng.hasPin(b, 0) && at(bare.left, a) === at(bare.left, b))
+          join(2 * a, 2 * b);
+        if (!eng.hasPin(a, 1) && !eng.hasPin(b, 1) && at(bare.right, a) === at(bare.right, b))
+          join(2 * a + 1, 2 * b + 1);
+      }
+    }
+  }
   if (!any) return undefined;
   for (let v = 0; v < one.length; v++) one[v] = head(v);
   return one;

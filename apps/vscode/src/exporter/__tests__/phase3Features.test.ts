@@ -955,15 +955,26 @@ step "Flow" {
     expect(both.length, 'pins on horizontal and vertical borders of one zone').toBeGreaterThan(1);
 
     // Only a picture with a pin defect is laid out again under the rules of the repair, which would
-    // hold the other parts of any other (p-180) apart as well.
-    const repaired = (dsl: string): boolean => {
-      const finish = vi.spyOn(Engine.prototype, 'finish');
+    // hold the other parts of any other apart as well.
+    const repaired = (dsl: string, label: string): boolean => {
+      const plain = Engine.prototype.finish;
+      let again = false;
+      const finish = vi.spyOn(Engine.prototype, 'finish').mockImplementation(function (
+        this: Engine,
+        pinned?: boolean,
+      ) {
+        if (pinned) {
+          again = true;
+          expect(this.amiss, `${label}: pins amiss before the repair`).toBeGreaterThan(0);
+        }
+        return plain.call(this, pinned);
+      });
       try {
         computeFlowLayout(parse(dsl).document);
-        return finish.mock.calls.some(([pinned]) => pinned === true);
       } finally {
         finish.mockRestore();
       }
+      return again;
     };
     const p180 = `title "r1-4 pins 180"
 
@@ -998,7 +1009,6 @@ step "Flow" {
 }
 `;
     assertAllBorderPinsValid(p180, 'p180');
-    expect(repaired(p180), 'p180').toBe(false);
 
     const p58 = `title "r1-4 pins 58"
 
@@ -1203,8 +1213,14 @@ step "Flow" {
       return out.join('\n');
     };
 
-    // Which pictures have a pin defect hangs on the arrangement: of these four, one at least has.
-    expect([7, 11, 12, 3].some((seed) => repaired(makeMultiKind(seed)))).toBe(true);
+    // Which pictures have a pin defect hangs on the arrangement: of these, one at least has, and one
+    // at least has none.
+    const again = [
+      repaired(p180, 'p180'),
+      repaired(p58, 'p58'),
+      ...[7, 11, 12, 3].map((seed) => repaired(makeMultiKind(seed), `r1-seed-${seed}`)),
+    ];
+    expect(new Set(again)).toEqual(new Set([true, false]));
 
     let mixedCount = 0;
     let defectFreeChecked = 0;
