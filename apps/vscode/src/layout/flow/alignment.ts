@@ -498,10 +498,19 @@ class Alignment {
   private readonly folded = new Set<number>();
   /**
    * The rules down of the last solution, and what they were made from: they read the places across
-   * only through the width each group is drawn (`renderedSpanX`, for the room of its name). Where
-   * every width is the same again, so are the rules.
+   * only through the height of each group's header, one line or two by the width the group is drawn
+   * at (`Rules.headersOf`). Where every header is as high again, so are the rules.
    */
-  private rulesDown: { widths: Float64Array; rules: Cons } | undefined;
+  private rulesDown: { headers: Float64Array; rules: Cons } | undefined;
+  /**
+   * What the places are the solution of: the ties across and down they were worked out under, the
+   * rules down, and what all pulls came to. A set of ties is not changed once places are worked out
+   * under it, so where the same one is asked for again, the places along that axis are the answer
+   * already (`settle`).
+   */
+  private at:
+    | { across: Ties; down?: Ties; rules?: Cons; pulledAcross: number; pulledDown: number }
+    | undefined;
   /** The columns made one turn the rules across in a circle. */
   private readonly circle: boolean;
   /** Whether variables across are one from the start: a pile as its column, or what stands in one line. */
@@ -676,6 +685,8 @@ class Alignment {
     };
     look(this.pullsAcross, places.left, places.right, 2 * PAD);
     if (this.pullsDown) look(this.pullsDown, places.top, places.bottom, 2 * PAD + GROUP_HEADER);
+    // What pulls has changed: the places are the solution of what was asked before.
+    if (any) this.at = undefined;
     return any;
   }
 
@@ -780,38 +791,53 @@ class Alignment {
 
   /** Works the places out under these ties, across and then down; false, and nothing changed, where they cannot hold. */
   private settle(across: Ties, down: Ties, yielded?: number[]): boolean {
-    const { eng, list, places } = this;
+    const { eng, list, places, pulled } = this;
     const { m } = eng;
-    const x = this.minimize(this.rules, this.pullsAcross, across, yielded);
-    if (!x) return false;
-    const left = new Float64Array(this.n);
-    const right = new Float64Array(this.n);
-    for (const b of list) {
-      left[b] = x[2 * b] as number;
-      right[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
+    const { at } = this;
+    // The places across were worked out under these very ties: they are the answer again.
+    const sameAcross = !yielded && at?.across === across;
+    let left = places.left;
+    let right = places.right;
+    if (sameAcross) {
+      pulled[0] = at.pulledAcross;
+    } else {
+      const x = this.minimize(this.rules, this.pullsAcross, across, yielded);
+      if (!x) return false;
+      left = new Float64Array(this.n);
+      right = new Float64Array(this.n);
+      for (const b of list) {
+        left[b] = x[2 * b] as number;
+        right[b] = m.isGroup[b] ? (x[2 * b + 1] as number) : (x[2 * b] as number) + NW;
+      }
     }
     if (!this.pullsDown) {
       places.left.set(left);
       places.right.set(right);
+      this.at = { across, pulledAcross: pulled[0], pulledDown: 0 };
       return true;
     }
-    const widths = new Float64Array(list.length);
-    for (let i = 0; i < list.length; i++) {
-      const b = list[i] as number;
-      if (b === 0 || !m.isGroup[b]) continue;
-      const { l, r } = eng.renderedSpanX(b, left, right);
-      widths[i] = r - l;
+    const headers = eng.headersOf(list, left, right);
+    if (!this.rulesDown?.headers.every((h, i) => h === headers[i]))
+      this.rulesDown = { headers, rules: eng.consY(list, left, right, headers) };
+    const { rules } = this.rulesDown;
+    // The places down were worked out under these very ties and rules: they are the answer again.
+    if (at?.down === down && at.rules === rules) {
+      pulled[1] = at.pulledDown;
+      for (const b of list) {
+        places.left[b] = left[b] as number;
+        places.right[b] = right[b] as number;
+      }
+    } else {
+      const y = this.minimize(rules, this.pullsDown, down);
+      if (!y) return false;
+      for (const b of list) {
+        places.left[b] = left[b] as number;
+        places.right[b] = right[b] as number;
+        places.top[b] = y[2 * b] as number;
+        places.bottom[b] = m.isGroup[b] ? (y[2 * b + 1] as number) : (y[2 * b] as number) + NH;
+      }
     }
-    if (!this.rulesDown?.widths.every((w, i) => w === widths[i]))
-      this.rulesDown = { widths, rules: eng.consY(list, left, right) };
-    const y = this.minimize(this.rulesDown.rules, this.pullsDown, down);
-    if (!y) return false;
-    for (const b of list) {
-      places.left[b] = left[b] as number;
-      places.right[b] = right[b] as number;
-      places.top[b] = y[2 * b] as number;
-      places.bottom[b] = m.isGroup[b] ? (y[2 * b + 1] as number) : (y[2 * b] as number) + NH;
-    }
+    this.at = { across, down, rules, pulledAcross: pulled[0], pulledDown: pulled[1] };
     return true;
   }
 
@@ -846,9 +872,10 @@ class Alignment {
 
   /** Sets these nodes in one row, or one column, if that can be and costs no more than `PULL.track`. */
   private makeOne(nodes: readonly number[], vertical: boolean): boolean {
-    const { places, pulled } = this;
-    const across = this.across.copy();
-    const down = this.down.copy();
+    const { places, pulled, at } = this;
+    // the ties of the other axis stay as they are: the places along it are not worked out again
+    const across = vertical ? this.across : this.across.copy();
+    const down = vertical ? this.down.copy() : this.down;
     const axis = vertical ? down : across;
     const base = 2 * (nodes[0] as number);
     if (!nodes.every((k) => axis.tie(2 * k, base, 0))) return false;
@@ -863,6 +890,7 @@ class Alignment {
     pulled[0] = wasAcross;
     pulled[1] = wasDown;
     for (const [i, side] of sides.entries()) side.set(old[i] as Float64Array);
+    this.at = at;
     return false;
   }
 

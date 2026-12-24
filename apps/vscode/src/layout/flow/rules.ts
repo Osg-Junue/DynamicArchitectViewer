@@ -553,26 +553,20 @@ export class Rules extends Arrangement {
     return width;
   }
 
-  consY(list: number[], left: Float64Array, right: Float64Array): Cons {
+  /**
+   * How high the header of each box of `list` is, by its place in the list: one line, or two where a
+   * name does not fit the width the group is drawn at (its own name, or that of a group written
+   * `like` it, which is drawn with the same header). The rules down read the places across through
+   * these heights alone (`consY`).
+   */
+  headersOf(list: number[], left: Float64Array, right: Float64Array): Float64Array {
     const m = this.m;
-    const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
-    const lean = this.lean;
-    const add = (t: number, h: number, l: number, nb = 0, ex = 0): void => {
-      c.tail.push(t);
-      c.head.push(h);
-      c.len.push(l);
-      if (lean) return;
-      c.nearBorder.push(nb);
-      c.extent.push(ex);
-      c.soft.push(0);
-    };
-    for (const g of list) {
-      if (!m.isGroup[g]) continue;
-      const pad = g === 0 ? 0 : PAD;
+    const headers = new Float64Array(list.length);
+    for (let i = 0; i < list.length; i++) {
+      const g = list[i] as number;
+      if (!m.isGroup[g] || g === 0) continue;
       let header = GROUP_HEADER;
-      if (g === 0) {
-        header = 0;
-      } else if (this.withLabels) {
+      if (this.withLabels) {
         const { l, r } = this.renderedSpanX(g, left, right);
         const w = r - l;
         header = headerHeightOf(this.nameWidth(g), w, m.hasIcon[g] === 1);
@@ -590,6 +584,34 @@ export class Rules extends Arrangement {
           }
         }
       }
+      headers[i] = header;
+    }
+    return headers;
+  }
+
+  consY(
+    list: number[],
+    left: Float64Array,
+    right: Float64Array,
+    headers = this.headersOf(list, left, right),
+  ): Cons {
+    const m = this.m;
+    const c: Cons = { tail: [], head: [], len: [], nearBorder: [], extent: [], soft: [] };
+    const lean = this.lean;
+    const add = (t: number, h: number, l: number, nb = 0, ex = 0): void => {
+      c.tail.push(t);
+      c.head.push(h);
+      c.len.push(l);
+      if (lean) return;
+      c.nearBorder.push(nb);
+      c.extent.push(ex);
+      c.soft.push(0);
+    };
+    for (let at = 0; at < list.length; at++) {
+      const g = list[at] as number;
+      if (!m.isGroup[g]) continue;
+      const pad = g === 0 ? 0 : PAD;
+      const header = headers[at] as number;
       const ks: number[] = [];
       for (const k of m.kids[g] as number[]) if (this.active[k]) ks.push(k);
       const minH =

@@ -5258,6 +5258,7 @@ var ba = class {
 	pullsDown;
 	folded = /* @__PURE__ */ new Set();
 	rulesDown;
+	at;
 	circle;
 	tied;
 	lined;
@@ -5352,7 +5353,7 @@ var ba = class {
 				o[c] - a[c] - l <= s + aa || (n.held[c] = 1, i = !0);
 			}
 		};
-		return a(this.pullsAcross, n.left, n.right, 2 * ea), this.pullsDown && a(this.pullsDown, n.top, n.bottom, 2 * ea + 18), i;
+		return a(this.pullsAcross, n.left, n.right, 2 * ea), this.pullsDown && a(this.pullsDown, n.top, n.bottom, 2 * ea + 18), i && (this.at = void 0), i;
 	}
 	stacked({ a: e, b: t }) {
 		let n = this.eng.rel(e, t);
@@ -5399,26 +5400,40 @@ var ba = class {
 		return _;
 	}
 	settle(e, t, n) {
-		let { eng: r, list: i, places: a } = this, { m: o } = r, s = this.minimize(this.rules, this.pullsAcross, e, n);
-		if (!s) return !1;
-		let c = new Float64Array(this.n), l = new Float64Array(this.n);
-		for (let e of i) c[e] = s[2 * e], l[e] = o.isGroup[e] ? s[2 * e + 1] : s[2 * e] + $i;
-		if (!this.pullsDown) return a.left.set(c), a.right.set(l), !0;
-		let u = new Float64Array(i.length);
-		for (let e = 0; e < i.length; e++) {
-			let t = i[e];
-			if (t === 0 || !o.isGroup[t]) continue;
-			let { l: n, r: a } = r.renderedSpanX(t, c, l);
-			u[e] = a - n;
+		let { eng: r, list: i, places: a, pulled: o } = this, { m: s } = r, { at: c } = this, l = !n && c?.across === e, u = a.left, d = a.right;
+		if (l) o[0] = c.pulledAcross;
+		else {
+			let t = this.minimize(this.rules, this.pullsAcross, e, n);
+			if (!t) return !1;
+			u = new Float64Array(this.n), d = new Float64Array(this.n);
+			for (let e of i) u[e] = t[2 * e], d[e] = s.isGroup[e] ? t[2 * e + 1] : t[2 * e] + $i;
 		}
-		this.rulesDown?.widths.every((e, t) => e === u[t]) || (this.rulesDown = {
-			widths: u,
-			rules: r.consY(i, c, l)
+		if (!this.pullsDown) return a.left.set(u), a.right.set(d), this.at = {
+			across: e,
+			pulledAcross: o[0],
+			pulledDown: 0
+		}, !0;
+		let f = r.headersOf(i, u, d);
+		this.rulesDown?.headers.every((e, t) => e === f[t]) || (this.rulesDown = {
+			headers: f,
+			rules: r.consY(i, u, d, f)
 		});
-		let d = this.minimize(this.rulesDown.rules, this.pullsDown, t);
-		if (!d) return !1;
-		for (let e of i) a.left[e] = c[e], a.right[e] = l[e], a.top[e] = d[2 * e], a.bottom[e] = o.isGroup[e] ? d[2 * e + 1] : d[2 * e] + Qi;
-		return !0;
+		let { rules: p } = this.rulesDown;
+		if (c?.down === t && c.rules === p) {
+			o[1] = c.pulledDown;
+			for (let e of i) a.left[e] = u[e], a.right[e] = d[e];
+		} else {
+			let e = this.minimize(p, this.pullsDown, t);
+			if (!e) return !1;
+			for (let t of i) a.left[t] = u[t], a.right[t] = d[t], a.top[t] = e[2 * t], a.bottom[t] = s.isGroup[t] ? e[2 * t + 1] : e[2 * t] + Qi;
+		}
+		return this.at = {
+			across: e,
+			down: t,
+			rules: p,
+			pulledAcross: o[0],
+			pulledDown: o[1]
+		}, !0;
 	}
 	pulled = [0, 0];
 	sharing = !1;
@@ -5436,18 +5451,18 @@ var ba = class {
 		this.sharing = !1;
 	}
 	makeOne(e, t) {
-		let { places: n, pulled: r } = this, i = this.across.copy(), a = this.down.copy(), o = t ? a : i, s = 2 * e[0];
-		if (!e.every((e) => o.tie(2 * e, s, 0))) return !1;
-		let [c, l] = r, u = [
+		let { places: n, pulled: r, at: i } = this, a = t ? this.across : this.across.copy(), o = t ? this.down.copy() : this.down, s = t ? o : a, c = 2 * e[0];
+		if (!e.every((e) => s.tie(2 * e, c, 0))) return !1;
+		let [l, u] = r, d = [
 			n.left,
 			n.right,
 			n.top,
 			n.bottom
-		], d = u.map((e) => e.slice());
-		if (this.settle(i, a) && r[0] + r[1] <= c + l + na.track) return this.across = i, this.down = a, !0;
-		r[0] = c, r[1] = l;
-		for (let [e, t] of u.entries()) t.set(d[e]);
-		return !1;
+		], f = d.map((e) => e.slice());
+		if (this.settle(a, o) && r[0] + r[1] <= l + u + na.track) return this.across = a, this.down = o, !0;
+		r[0] = l, r[1] = u;
+		for (let [e, t] of d.entries()) t.set(f[e]);
+		return this.at = i, !1;
 	}
 	makeAlike(e) {
 		let { tp: t, root: n, parts: r, piled: i } = e, a = t.siblings && !i;
@@ -7577,51 +7592,60 @@ var Ao = 1, jo = 3, Mo = 0, No = Hn, Po = Vn, Fo = Un, Io = 32, Lo = 44, Ro = Wn
 		let t = this.names.labels[e], n = this.nameWidths.get(t);
 		return n === void 0 && (n = On(t), this.nameWidths.set(t, n)), n;
 	}
-	consY(e, t, n) {
-		let r = this.m, i = {
+	headersOf(e, t, n) {
+		let r = this.m, i = new Float64Array(e.length);
+		for (let a = 0; a < e.length; a++) {
+			let o = e[a];
+			if (!r.isGroup[o] || o === 0) continue;
+			let s = 18;
+			if (this.withLabels) {
+				let { l: e, r: i } = this.renderedSpanX(o, t, n), a = i - e;
+				if (s = kn(this.nameWidth(o), a, r.hasIcon[o] === 1), r.inLike[o] && this.peers.has(o)) {
+					let e = /* @__PURE__ */ new Set([o]), t = [o];
+					for (let n = 0; n < t.length; n++) for (let i of this.peers.get(t[n]) ?? []) {
+						if (!i.written || e.has(i.box) || !this.has(i.box)) continue;
+						e.add(i.box), t.push(i.box);
+						let n = kn(this.nameWidth(i.box), a, r.hasIcon[i.box] === 1);
+						n > s && (s = n);
+					}
+				}
+			}
+			i[a] = s;
+		}
+		return i;
+	}
+	consY(e, t, n, r = this.headersOf(e, t, n)) {
+		let i = this.m, a = {
 			tail: [],
 			head: [],
 			len: [],
 			nearBorder: [],
 			extent: [],
 			soft: []
-		}, a = this.lean, o = (e, t, n, r = 0, o = 0) => {
-			i.tail.push(e), i.head.push(t), i.len.push(n), a || (i.nearBorder.push(r), i.extent.push(o), i.soft.push(0));
+		}, o = this.lean, s = (e, t, n, r = 0, i = 0) => {
+			a.tail.push(e), a.head.push(t), a.len.push(n), o || (a.nearBorder.push(r), a.extent.push(i), a.soft.push(0));
 		};
-		for (let i of e) {
-			if (!r.isGroup[i]) continue;
-			let e = i === 0 ? 0 : Fo, a = 18;
-			if (i === 0) a = 0;
-			else if (this.withLabels) {
-				let { l: e, r: o } = this.renderedSpanX(i, t, n), s = o - e;
-				if (a = kn(this.nameWidth(i), s, r.hasIcon[i] === 1), r.inLike[i] && this.peers.has(i)) {
-					let e = /* @__PURE__ */ new Set([i]), t = [i];
-					for (let n = 0; n < t.length; n++) for (let i of this.peers.get(t[n]) ?? []) {
-						if (!i.written || e.has(i.box) || !this.has(i.box)) continue;
-						e.add(i.box), t.push(i.box);
-						let n = kn(this.nameWidth(i.box), s, r.hasIcon[i.box] === 1);
-						n > a && (a = n);
-					}
-				}
-			}
-			let s = [];
-			for (let e of r.kids[i]) this.active[e] && s.push(e);
-			let c = i === 0 ? 0 : s.length === 0 ? a + 2 * Fo + bn.height : 0;
-			o(2 * i, 2 * i + 1, c, 0, 1);
-			let l = this.endsSooner(i), u = this.withLabels && this.inMember[i] === 1;
-			for (let t of s) o(2 * i, 2 * t, e + a + r.loop[t], 1), l && r.phantom[t] || (r.isGroup[t] ? o(2 * t + 1, 2 * i + 1, e) : o(2 * t, 2 * i + 1, No + e));
-			for (let e = 0; e < s.length; e++) for (let t = e + 1; t < s.length; t++) {
-				let n = s[e], a = s[t], c = this.rel(n, a);
-				if (c === Ao) {
-					let e = this.gapY(i, n, a) + r.loop[a];
-					r.isGroup[n] ? o(2 * n + 1, 2 * a, e) : o(2 * n, 2 * a, No + e), u && this.belowPlaces(n, a, e, o);
-				} else if (c === jo) {
-					let e = this.gapY(i, n, a) + r.loop[n];
-					r.isGroup[a] ? o(2 * a + 1, 2 * n, e) : o(2 * a, 2 * n, No + e), u && this.belowPlaces(a, n, e, o);
+		for (let t = 0; t < e.length; t++) {
+			let n = e[t];
+			if (!i.isGroup[n]) continue;
+			let a = n === 0 ? 0 : Fo, o = r[t], c = [];
+			for (let e of i.kids[n]) this.active[e] && c.push(e);
+			let l = n === 0 ? 0 : c.length === 0 ? o + 2 * Fo + bn.height : 0;
+			s(2 * n, 2 * n + 1, l, 0, 1);
+			let u = this.endsSooner(n), d = this.withLabels && this.inMember[n] === 1;
+			for (let e of c) s(2 * n, 2 * e, a + o + i.loop[e], 1), u && i.phantom[e] || (i.isGroup[e] ? s(2 * e + 1, 2 * n + 1, a) : s(2 * e, 2 * n + 1, No + a));
+			for (let e = 0; e < c.length; e++) for (let t = e + 1; t < c.length; t++) {
+				let r = c[e], a = c[t], o = this.rel(r, a);
+				if (o === Ao) {
+					let e = this.gapY(n, r, a) + i.loop[a];
+					i.isGroup[r] ? s(2 * r + 1, 2 * a, e) : s(2 * r, 2 * a, No + e), d && this.belowPlaces(r, a, e, s);
+				} else if (o === jo) {
+					let e = this.gapY(n, r, a) + i.loop[r];
+					i.isGroup[a] ? s(2 * a + 1, 2 * r, e) : s(2 * a, 2 * r, No + e), d && this.belowPlaces(a, r, e, s);
 				}
 			}
 		}
-		return this.withLabels && this.shareRules(i, !0), i;
+		return this.withLabels && this.shareRules(a, !0), a;
 	}
 	rulesX(e, t, n, r) {
 		let i = this.m, a = this.consX(t, n), o = this.lean, s = (e, t, n) => {
