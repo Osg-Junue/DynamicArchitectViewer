@@ -50,6 +50,16 @@ class Room {
   readonly cut: Float64Array;
   readonly list: Int32Array;
   readonly mark: Int32Array;
+  /** For the rules that turn in a circle (`settleCircles`). */
+  readonly found: Int32Array;
+  readonly low: Int32Array;
+  readonly open: Int32Array;
+  readonly isOpen: Uint8Array;
+  readonly at: Int32Array;
+  readonly way: Int32Array;
+  readonly part: Int32Array;
+  readonly parts: Int32Array;
+  readonly partStart: Int32Array;
 
   constructor(
     readonly nodes: number,
@@ -79,6 +89,15 @@ class Room {
     this.cut = new Float64Array(edges);
     this.list = new Int32Array(nodes);
     this.mark = new Int32Array(nodes);
+    this.found = new Int32Array(nodes);
+    this.low = new Int32Array(nodes);
+    this.open = new Int32Array(nodes);
+    this.isOpen = new Uint8Array(nodes);
+    this.at = new Int32Array(nodes);
+    this.way = new Int32Array(nodes);
+    this.part = new Int32Array(nodes);
+    this.parts = new Int32Array(nodes);
+    this.partStart = new Int32Array(nodes + 1);
   }
 }
 
@@ -167,12 +186,9 @@ function netOf(
 }
 
 /** A feasible start: each node as near as the rules let it. Nothing where they cannot hold together. */
-function longestPaths(
-  net: Net,
-  forbidCycle: boolean,
-  { indeg, queue: q }: Room,
-): Float64Array | null {
-  const { nv, m, tail, head, len, outStart, outEdge, outHead } = net;
+function longestPaths(net: Net, forbidCycle: boolean, work: Room): Float64Array | null {
+  const { indeg, queue: q } = work;
+  const { nv, len, outStart, outEdge, outHead } = net;
   const x = new Float64Array(nv);
   let count = 0;
   for (let i = 0; i < nv; i++) if (indeg[i] === 0) q[count++] = i;
@@ -193,21 +209,8 @@ function longestPaths(
   }
   if (count < nv) {
     if (forbidCycle) return null;
-    // Rules in a circle (parts of a box set at fixed places): the longest path, in rounds. A
-    // circle longer than 0 never settles.
-    x.fill(0);
-    for (let round = 0; ; round++) {
-      let changed = false;
-      for (let e = 0; e < m; e++) {
-        const cand = (x[tail[e] as number] as number) + (len[e] as number);
-        if (cand > (x[head[e] as number] as number) + 1e-6) {
-          x[head[e] as number] = cand;
-          changed = true;
-        }
-      }
-      if (!changed) break;
-      if (round >= nv) return null;
-    }
+    // Rules in a circle (parts of a box set at fixed places): a circle longer than 0 never settles.
+    if (!settleCircles(net, x, work)) return null;
   }
   // What nothing pushes (node 0 apart) stands right before what it pushes: the tree then grows in
   // fewer steps.
@@ -226,6 +229,107 @@ function longestPaths(
     x[v] = least;
   }
   return x;
+}
+
+/**
+ * The longest paths of the nodes the plain pass did not reach (`indeg` still above 0), where rules
+ * turn in a circle: those nodes are taken in strongly connected parts (Tarjan), each part after all
+ * that push it. A part settles by itself: its rules are gone over until nothing moves, which takes no
+ * more rounds than it has nodes, unless a circle in it is longer than 0, which never settles; false
+ * then. Going over every rule of the graph in rounds, as many as its longest path has rules, gives
+ * the same places: they are the least that keep every rule.
+ */
+function settleCircles(net: Net, x: Float64Array, work: Room): boolean {
+  const { nv, len, outStart, outEdge, outHead } = net;
+  const { indeg, found, low, open, isOpen, at, way, part, parts, partStart } = work;
+  found.fill(0, 0, nv);
+  isOpen.fill(0, 0, nv);
+  let seen = 0;
+  let nOpen = 0;
+  let nParts = 0;
+  let listed = 0;
+  for (let root = 0; root < nv; root++) {
+    if ((indeg[root] as number) === 0 || found[root]) continue;
+    let depth = 0;
+    way[depth++] = root;
+    found[root] = ++seen;
+    low[root] = seen;
+    open[nOpen++] = root;
+    isOpen[root] = 1;
+    at[root] = outStart[root] as number;
+    while (depth > 0) {
+      const v = way[depth - 1] as number;
+      const k = at[v] as number;
+      if (k < (outStart[v + 1] as number)) {
+        at[v] = k + 1;
+        const h = outHead[k] as number;
+        if (!found[h]) {
+          found[h] = ++seen;
+          low[h] = seen;
+          open[nOpen++] = h;
+          isOpen[h] = 1;
+          at[h] = outStart[h] as number;
+          way[depth++] = h;
+        } else if (isOpen[h] && (found[h] as number) < (low[v] as number))
+          low[v] = found[h] as number;
+        continue;
+      }
+      depth--;
+      if (depth > 0) {
+        const above = way[depth - 1] as number;
+        if ((low[v] as number) < (low[above] as number)) low[above] = low[v] as number;
+      }
+      if (low[v] !== found[v]) continue;
+      // v closes a part: the nodes opened since
+      partStart[nParts] = listed;
+      for (;;) {
+        const w = open[--nOpen] as number;
+        isOpen[w] = 0;
+        part[w] = nParts;
+        parts[listed++] = w;
+        if (w === v) break;
+      }
+      nParts++;
+    }
+  }
+  partStart[nParts] = listed;
+  // A part is closed after every part it pushes: so the last closed comes first.
+  for (let p = nParts - 1; p >= 0; p--) {
+    const from = partStart[p] as number;
+    const to = partStart[p + 1] as number;
+    const size = to - from;
+    for (let round = 0; ; round++) {
+      let changed = false;
+      for (let i = from; i < to; i++) {
+        const v = parts[i] as number;
+        const xv = x[v] as number;
+        const end = outStart[v + 1] as number;
+        for (let k = outStart[v] as number; k < end; k++) {
+          const h = outHead[k] as number;
+          if (part[h] !== p) continue;
+          const cand = xv + (len[outEdge[k] as number] as number);
+          if (cand > (x[h] as number) + 1e-6) {
+            x[h] = cand;
+            changed = true;
+          }
+        }
+      }
+      if (!changed) break;
+      if (round >= size) return false;
+    }
+    for (let i = from; i < to; i++) {
+      const v = parts[i] as number;
+      const xv = x[v] as number;
+      const end = outStart[v + 1] as number;
+      for (let k = outStart[v] as number; k < end; k++) {
+        const h = outHead[k] as number;
+        if (part[h] === p) continue;
+        const cand = xv + (len[outEdge[k] as number] as number);
+        if (cand > (x[h] as number)) x[h] = cand;
+      }
+    }
+  }
+  return true;
 }
 
 /**
