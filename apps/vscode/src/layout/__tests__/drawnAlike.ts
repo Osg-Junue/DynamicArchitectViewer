@@ -22,10 +22,14 @@ interface Part {
 
 export interface LikeBroken {
   /**
-   * Groups written `like` another (`copy~original`) that are not drawn at its size, or not with
+   * Groups written `like` another (`copy~original`) that are not drawn at its width, or not with
    * its inside: each part of the two, nested parts included, stands where a part of the other of
    * the same kind stands, unless only one of the two has it (no part of that kind is left over in
-   * the corresponding group of the other), and then not on a node of the other.
+   * the corresponding group of the other), and then not on a node of the other. The two, and two
+   * subgroups that stand at the same place in them, are of one height as well, unless the less
+   * high of them ends where what it holds ends. That is for the end of a pile alone: for a group
+   * below which no group drawn like it stands in its parent, and round which no group stands
+   * above one drawn like that.
    */
   notAlike: string[];
   /**
@@ -58,6 +62,10 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
     const kind = `n:${n.icon}${n.mount === 'border' ? ':m' : ''}`;
     kids.get(n.parentId)?.push({ id: n.id, group: false, kind });
   }
+  const parentOf = new Map<string, string>([
+    ...doc.groups.map((g): [string, string] => [g.id, g.parentId ?? '']),
+    ...doc.nodes.map((n): [string, string] => [n.id, n.parentId ?? '']),
+  ]);
   const partsOf = (gid: string, g: Rect): Part[] => {
     const out: Part[] = [];
     const walk = (id: string): void => {
@@ -86,23 +94,24 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
     Math.abs(p.x - q.x) < EPS &&
     Math.abs(p.y - q.y) < EPS &&
     Math.abs(p.w - q.w) < EPS &&
-    Math.abs(p.h - q.h) < EPS;
+    // how high a group is, is judged with its pile (`endsFree`)
+    (p.group || Math.abs(p.h - q.h) < EPS);
   const overlaps = (p: Part, q: Part): boolean =>
     p.x < q.x + q.w - EPS &&
     q.x < p.x + p.w - EPS &&
     p.y < q.y + q.h - EPS &&
     q.y < p.y + p.h - EPS;
 
-  const notAlike: string[] = [];
+  /** Each pair written `like`: what is wrong with it, and the groups that stand at one place in the two. */
+  const pairs: Array<{ name: string; why: string[]; atOnePlace: Array<[string, string]> }> = [];
   for (const g of doc.groups) {
     if (g.like === undefined || !groups.has(g.like)) continue;
     const a = rect(g.like);
     const b = rect(g.id);
     if (!a || !b) continue;
     const why: string[] = [];
-    if (Math.abs(a.width - b.width) >= EPS || Math.abs(a.height - b.height) >= EPS) {
-      why.push(`size ${a.width}x${a.height} against ${b.width}x${b.height}`);
-    }
+    const atOnePlace: Array<[string, string]> = [[g.id, g.like]];
+    if (Math.abs(a.width - b.width) >= EPS) why.push(`width ${a.width} against ${b.width}`);
     const A = partsOf(g.like, a);
     const B = partsOf(g.id, b);
     const used = new Set<number>();
@@ -115,7 +124,9 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
         continue;
       }
       used.add(i);
-      if (q.group) corr.set(q.id, (A[i] as Part).id);
+      if (!q.group) continue;
+      corr.set(q.id, (A[i] as Part).id);
+      atOnePlace.push([q.id, (A[i] as Part).id]);
     }
     const leftA = A.filter((_, k) => !used.has(k));
     for (const q of leftB) {
@@ -137,7 +148,49 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
         }
       }
     }
-    if (why.length > 0) notAlike.push(`${g.id}~${g.like}: ${why.join('; ')}`);
+    pairs.push({ name: `${g.id}~${g.like}`, why, atOnePlace });
+  }
+
+  // The groups drawn like one another: those a `like` joins, and those at one place in two of them.
+  const drawnUp = new Map<string, string>(doc.groups.map((g) => [g.id, g.id]));
+  const drawnAs = (x0: string): string => {
+    let x = x0;
+    while (drawnUp.get(x) !== x) x = drawnUp.get(x) as string;
+    return x;
+  };
+  for (const { atOnePlace } of pairs) {
+    for (const [x, y] of atOnePlace) drawnUp.set(drawnAs(x), drawnAs(y));
+  }
+  /**
+   * Whether g may end where what it holds ends: no group drawn like it stands below it in its
+   * parent, and no group round it stands above one drawn like that.
+   */
+  const endsFree = (g: string): boolean => {
+    for (let x: string | undefined = g; x !== undefined && x !== ''; x = parentOf.get(x)) {
+      const rx = rect(x);
+      if (!rx) continue;
+      for (const y of doc.groups) {
+        const ry = rect(y.id);
+        if (y.id === x || !ry || drawnAs(y.id) !== drawnAs(x)) continue;
+        if (parentOf.get(y.id) !== parentOf.get(x)) continue;
+        const inColumn = ry.x < rx.x + rx.width - EPS && rx.x < ry.x + ry.width - EPS;
+        if (inColumn && ry.y >= rx.y + rx.height - EPS) return false;
+      }
+    }
+    return true;
+  };
+  const notAlike: string[] = [];
+  for (const { name, why, atOnePlace } of pairs) {
+    for (const [x, y] of atOnePlace) {
+      const rx = rect(x) as Rect;
+      const ry = rect(y) as Rect;
+      if (Math.abs(rx.height - ry.height) < EPS) continue;
+      const [low, high] = rx.height < ry.height ? [x, y] : [y, x];
+      if (endsFree(low)) continue;
+      why.push(`${low} ends sooner than ${high}, above a group drawn like it`);
+      break;
+    }
+    if (why.length > 0) notAlike.push(`${name}: ${why.join('; ')}`);
   }
 
   // the groups joined by likes, by parent
@@ -160,10 +213,6 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
     const key = `${find(g.id)}\u0000${g.parentId ?? ''}`;
     sets.set(key, [...(sets.get(key) ?? []), g.id]);
   }
-  const parentOf = new Map<string, string>([
-    ...doc.groups.map((g): [string, string] => [g.id, g.parentId ?? '']),
-    ...doc.nodes.map((n): [string, string] => [n.id, n.parentId ?? '']),
-  ]);
   const childOf = (id: string, p: string): string | undefined => {
     for (let x: string | undefined = id; x !== undefined && x !== ''; x = parentOf.get(x)) {
       if (parentOf.get(x) === p) return x;
@@ -237,11 +286,11 @@ export function likeBroken(doc: DavDocument, layout: Layout): LikeBroken {
       for (const y of inLike) {
         const ry = rect(y);
         if (y === x || !ry || find(y) !== find(x)) continue;
+        // at its place and of its width: one of the two may end sooner (`endsFree`)
         const at = (r: Rect): boolean =>
           Math.abs(r.x - ry.x - (rg.x - rx.x)) < EPS &&
           Math.abs(r.y - ry.y - (rg.y - rx.y)) < EPS &&
-          Math.abs(r.width - rg.width) < EPS &&
-          Math.abs(r.height - rg.height) < EPS;
+          Math.abs(r.width - rg.width) < EPS;
         const match = doc.groups.find(
           (h) => inside(h.id, y) && rect(h.id) && at(rect(h.id) as Rect),
         );

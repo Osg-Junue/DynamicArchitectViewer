@@ -919,21 +919,71 @@ class Alignment {
     };
     if (inLine) (this.stacked(tp) ? tieX : tieY)(2 * tp.b, 2 * tp.a, 0);
     const lead = ofA ? root : tp.b;
+    const { m } = this.eng;
+    const slots = new Map<number, readonly [number, number, number]>();
+    for (const part of parts) slots.set(part[0], part);
+    /** The box of one of the groups (`member`) that stands for box k of the root's inside (-1: none). */
+    const boxOf = (member: number, k: number): number => {
+      if (k === root) return member;
+      if (member === root && root !== tp.a) return k;
+      const part = slots.get(k);
+      return part ? (part[member === tp.a ? 1 : 2] as number) : -1;
+    };
+    const own = (member: number, k: number): boolean => {
+      const box = boxOf(member, k);
+      return box >= 0 && !m.phantom[box] && this.eng.has(box);
+    };
+    const topAt = (k: number): number => y(2 * boxOf(lead, k)) - y(2 * lead);
+    const bottomAt = (k: number): number => y(2 * boxOf(lead, k) + 1) - y(2 * lead);
+    /**
+     * How far below the top of `member` its box for k ends. A group below which none drawn like it
+     * stands (`Rules.endsFree`) ends where what it holds ends: it keeps every row in which it holds a
+     * part, whole, and the rows below its last part are left off. Every other group is as high as the
+     * leading one. So where a part is an empty place in one of the two and not in the other, the
+     * frames round it may end apart, each by what it holds itself, and every part stands where the
+     * leading group has it all the same (`Rules.endsSooner`).
+     */
+    const bottomOf = (member: number, k: number): number => {
+      if (!m.isGroup[k] || !own(member, k)) return bottomAt(k);
+      const kids = (m.kids[k] as number[]).filter((c) => slots.has(c));
+      /** What holds the bottom of this group in one of the two: its own parts, where it may end sooner and holds any. */
+      const holding = (who: number): number[] => {
+        if (!this.eng.endsFree(boxOf(who, k))) return kids;
+        const parts = kids.filter((c) => own(who, c));
+        return parts.length > 0 ? parts : kids;
+      };
+      const mine = holding(member);
+      let held = Number.NEGATIVE_INFINITY;
+      for (const c of mine) held = Math.max(held, bottomOf(member, c));
+      // an empty place beside a part keeps the row of that part whole
+      for (let more = mine.length < kids.length; more; ) {
+        more = false;
+        for (const c of kids) {
+          if (mine.includes(c) || topAt(c) >= held - 0.5 || bottomAt(c) <= held) continue;
+          held = bottomAt(c);
+          more = true;
+        }
+      }
+      // what the frame of the leading group holds as it was worked out
+      let was = Number.NEGATIVE_INFINITY;
+      for (const c of holding(lead)) was = Math.max(was, bottomAt(c));
+      // the same to the last digit where no part is missing
+      return held === was ? bottomAt(k) : bottomAt(k) + held - was;
+    };
     for (const g of root === tp.a ? [tp.a, tp.b] : [root, tp.a, tp.b]) {
       tieX(2 * g + 1, 2 * g, x(2 * lead + 1) - x(2 * lead));
-      tieY(2 * g + 1, 2 * g, y(2 * lead + 1) - y(2 * lead));
+      tieY(2 * g + 1, 2 * g, bottomOf(g, root));
     }
-    /** Gives a box in `group` the place that `from` has in the group that leads. */
-    const put = (box: number, group: number, from: number): void => {
-      for (const side of [0, 1]) {
-        tieX(2 * box + side, 2 * group, x(2 * from + side) - x(2 * lead));
-        tieY(2 * box + side, 2 * group, y(2 * from + side) - y(2 * lead));
-      }
+    /** Gives a box in `group` the place that `from` has in the group that leads; `k` is the part it stands for. */
+    const put = (box: number, group: number, from: number, k: number): void => {
+      for (const side of [0, 1]) tieX(2 * box + side, 2 * group, x(2 * from + side) - x(2 * lead));
+      tieY(2 * box, 2 * group, y(2 * from) - y(2 * lead));
+      tieY(2 * box + 1, 2 * group, bottomOf(group, k));
     };
     for (const [k, ka, kb] of parts) {
-      if (root !== tp.a) put(k, root, k);
-      if (ka >= 0) put(ka, tp.a, ofA ? k : kb);
-      if (kb >= 0) put(kb, tp.b, ofA ? k : kb);
+      if (root !== tp.a) put(k, root, k, k);
+      if (ka >= 0) put(ka, tp.a, ofA ? k : kb, k);
+      if (kb >= 0) put(kb, tp.b, ofA ? k : kb, k);
     }
     // A line inside the two that its ends' places in the root's inside point back keeps no rule: the
     // groups written `like` are drawn as one.

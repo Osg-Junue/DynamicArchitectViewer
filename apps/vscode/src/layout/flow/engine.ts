@@ -57,11 +57,12 @@ export class Engine extends Search {
 
   /**
    * How many times the finished rectangles break the rule of groups written `like`, whatever the
-   * ties of `align` were meant to make: a pair written `like` not drawn at one size, or with a
-   * part of the copy elsewhere in it than its counterpart in the original; a pair that is to stand
-   * one above the other and does, but not in one column (a pair out of order is `unstacked`). A
-   * group drawn with no size (rules that could not be solved) is drawn like no other. Twins are
-   * under no such rule, and the pairs not drawn the same are counted apart (`unlike`).
+   * ties of `align` were meant to make: a pair written `like` not drawn at one width, or not at one
+   * height where neither of the two may end sooner (`Rules.endsFree`), or with a part of the copy
+   * elsewhere in it than its counterpart in the original; a pair that is to stand one above the
+   * other and does, but not in one column (a pair out of order is `unstacked`). A group drawn with
+   * no size (rules that could not be solved) is drawn like no other. Twins are under no such rule,
+   * and the pairs not drawn the same are counted apart (`unlike`).
    */
   private misdrawnAlike(places: Places): number {
     const { m } = this;
@@ -79,11 +80,13 @@ export class Engine extends Search {
         if (!this.has(ka) || !this.has(kb) || m.phantom[ka] || m.phantom[kb]) continue;
         const p = rectOf(places, ka);
         const q = rectOf(places, kb);
+        // the one that ends sooner holds an empty place, and none drawn like it stands below it
+        const sooner = p.height < q.height ? ka : kb;
         same &&=
           near(p.x - a.x, q.x - b.x) &&
           near(p.y - a.y, q.y - b.y) &&
           near(p.width, q.width) &&
-          near(p.height, q.height);
+          (near(p.height, q.height) || (this.holdsEmptyPlace(sooner) && this.endsFree(sooner)));
       }
       if (same) continue;
       if (tp.written) broken++;
@@ -97,6 +100,15 @@ export class Engine extends Search {
       if (!inColumn || a.y + a.height > b.y + 0.5) broken++;
     }
     return broken;
+  }
+
+  /** Whether a group holds an empty place kept for a group drawn alike, anywhere in it. */
+  private holdsEmptyPlace(g: number): boolean {
+    const { m } = this;
+    if (!m.isGroup[g]) return false;
+    return (m.kids[g] as number[]).some(
+      (k) => this.active[k] && (m.phantom[k] === 1 || this.holdsEmptyPlace(k)),
+    );
   }
 
   /** How many lines of the flow stand against the rule of the arrows (`FlowParams.ahead`, `leadsAstray`). */

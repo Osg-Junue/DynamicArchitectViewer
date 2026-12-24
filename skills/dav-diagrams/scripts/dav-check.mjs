@@ -5465,19 +5465,45 @@ var ba = class {
 			p &&= u.tie(e, t, n), m &&= Math.abs(f(e) - f(t) - n) < 1e-6;
 		};
 		r && (this.stacked(e) ? h : g)(2 * e.b, 2 * e.a, 0);
-		let _ = i ? t : e.b;
+		let _ = i ? t : e.b, { m: v } = this.eng, y = /* @__PURE__ */ new Map();
+		for (let e of n) y.set(e[0], e);
+		let b = (n, r) => {
+			if (r === t) return n;
+			if (n === t && t !== e.a) return r;
+			let i = y.get(r);
+			return i ? i[n === e.a ? 1 : 2] : -1;
+		}, x = (e, t) => {
+			let n = b(e, t);
+			return n >= 0 && !v.phantom[n] && this.eng.has(n);
+		}, S = (e) => f(2 * b(_, e)) - f(2 * _), C = (e) => f(2 * b(_, e) + 1) - f(2 * _), w = (e, t) => {
+			if (!v.isGroup[t] || !x(e, t)) return C(t);
+			let n = v.kids[t].filter((e) => y.has(e)), r = (e) => {
+				if (!this.eng.endsFree(b(e, t))) return n;
+				let r = n.filter((t) => x(e, t));
+				return r.length > 0 ? r : n;
+			}, i = r(e), a = -1e400;
+			for (let t of i) a = Math.max(a, w(e, t));
+			for (let e = i.length < n.length; e;) {
+				e = !1;
+				for (let t of n) i.includes(t) || S(t) >= a - .5 || C(t) <= a || (a = C(t), e = !0);
+			}
+			let o = -1e400;
+			for (let e of r(_)) o = Math.max(o, C(e));
+			return a === o ? C(t) : C(t) + a - o;
+		};
 		for (let n of t === e.a ? [e.a, e.b] : [
 			t,
 			e.a,
 			e.b
-		]) h(2 * n + 1, 2 * n, d(2 * _ + 1) - d(2 * _)), g(2 * n + 1, 2 * n, f(2 * _ + 1) - f(2 * _));
-		let v = (e, t, n) => {
-			for (let r of [0, 1]) h(2 * e + r, 2 * t, d(2 * n + r) - d(2 * _)), g(2 * e + r, 2 * t, f(2 * n + r) - f(2 * _));
+		]) h(2 * n + 1, 2 * n, d(2 * _ + 1) - d(2 * _)), g(2 * n + 1, 2 * n, w(n, t));
+		let T = (e, t, n, r) => {
+			for (let r of [0, 1]) h(2 * e + r, 2 * t, d(2 * n + r) - d(2 * _));
+			g(2 * e, 2 * t, f(2 * n) - f(2 * _)), g(2 * e + 1, 2 * t, w(t, r));
 		};
-		for (let [r, a, o] of n) t !== e.a && v(r, t, r), a >= 0 && v(a, e.a, i ? r : o), o >= 0 && v(o, e.b, i ? r : o);
-		let y = [];
-		if (!p || !m && !this.settle(l, u, e.written ? y : void 0)) return !1;
-		for (let e of y) this.dropped[e] = 1;
+		for (let [r, a, o] of n) t !== e.a && T(r, t, r, r), a >= 0 && T(a, e.a, i ? r : o, r), o >= 0 && T(o, e.b, i ? r : o, r);
+		let E = [];
+		if (!p || !m && !this.settle(l, u, e.written ? E : void 0)) return !1;
+		for (let e of E) this.dropped[e] = 1;
 		return this.across = l, this.down = u, !0;
 	}
 	giveUpFor(e) {
@@ -7310,10 +7336,43 @@ var Ao = 1, jo = 3, Mo = 0, No = Hn, Po = Vn, Fo = Un, Io = 32, Lo = 44, Ro = Wn
 	sharedFrom;
 	copied;
 	original;
+	inMember;
 	constructor(e, t, n) {
 		super(e, t), this.verifyCaches = n, this.sweepTurnMark = new Int32Array(Math.max(1, e.edges.length));
 		let r = 2 * e.n;
-		this.ruleStart = new Int32Array(r + 1), this.ruleInto = new Int32Array(r), this.ruleFill = new Int32Array(r), this.ruleSeen = new Int32Array(r), this.copied = new Uint8Array(e.n), this.original = new Uint8Array(e.n);
+		this.ruleStart = new Int32Array(r + 1), this.ruleInto = new Int32Array(r), this.ruleFill = new Int32Array(r), this.ruleSeen = new Int32Array(r), this.copied = new Uint8Array(e.n), this.original = new Uint8Array(e.n), this.inMember = new Uint8Array(e.n);
+		for (let t = 1; t < e.n; t++) for (let n = t; n > 0; n = e.parent[n]) if (e.inLike[n]) {
+			this.inMember[t] = 1;
+			break;
+		}
+	}
+	endsSooner(e) {
+		let t = this.m;
+		if (!this.withLabels || e === 0 || t.phantom[e]) return !1;
+		let n = !1, r = !1;
+		for (let i of t.kids[e]) this.active[i] && (t.phantom[i] ? n = !0 : r = !0);
+		return n && r && this.endsFree(e);
+	}
+	endsFree(e) {
+		let t = this.m;
+		for (let n = e; n > 0; n = t.parent[n]) if (t.inLike[n]) {
+			for (let e of this.peers.get(n) ?? []) if (e.written && this.has(e.box) && t.parent[e.box] === t.parent[n] && this.rel(n, e.box) === Ao) return !1;
+		}
+		return !0;
+	}
+	hangsUnder(e, t) {
+		return this.m.parent[e] === t && this.m.phantom[e] === 1 && this.endsSooner(t);
+	}
+	belowPlaces(e, t, n, r, i = 1) {
+		let a = this.m;
+		if (!a.isGroup[e] || a.phantom[e]) return;
+		let o = this.endsSooner(e);
+		for (let s of a.kids[e]) if (this.active[s]) {
+			if (a.phantom[s]) {
+				if (!o) continue;
+				a.isGroup[s] ? r(2 * s + 1, 2 * t, i * Fo + n) : r(2 * s, 2 * t, No + i * Fo + n);
+			} else a.isGroup[s] && this.belowPlaces(s, t, n, r, i + 1);
+		}
 	}
 	alikePairs(e, t) {
 		let n = e * this.m.n + t, r = this.alikeOf.get(n);
@@ -7427,49 +7486,49 @@ var Ao = 1, jo = 3, Mo = 0, No = Hn, Po = Vn, Fo = Un, Io = 32, Lo = 44, Ro = Wn
 		let i = t < n ? t * r.n + n : n * r.n + t, a = (this.layered[e] ? this.orient[e] === 1 || this.bandOf[t] !== this.bandOf[n] : r.pairs[t * r.n + n] & 1) ? this.prm.gapFlowY : this.prm.gapPeerY;
 		return this.withLabels ? Math.max(a, this.names.stopsNeed.get(i) ?? 0) : a;
 	}
-	shareRules(e) {
-		let t = this.copyMaps;
-		if (!t || t.length === 0 || this.lean) return;
-		let n = 2 * this.m.n;
-		if (t !== this.sharedFrom) {
+	shareRules(e, t = !1) {
+		let n = this.copyMaps;
+		if (!n || n.length === 0 || this.lean) return;
+		let r = 2 * this.m.n;
+		if (n !== this.sharedFrom) {
 			this.copied.fill(0), this.original.fill(0);
-			for (let e of t) for (let [t, n] of e) this.copied[t] = 1, this.original[n] = 1;
-			this.sharedFrom = t;
+			for (let e of n) for (let [t, n] of e) this.copied[t] = 1, this.original[n] = 1;
+			this.sharedFrom = n;
 		}
-		let { copied: r, original: i } = this, a = e.tail.length, o = /* @__PURE__ */ new Map();
-		for (let t = 0; t < a; t++) {
+		let { copied: i, original: a } = this, o = e.tail.length, s = /* @__PURE__ */ new Map();
+		for (let t = 0; t < o; t++) {
 			if (e.soft[t]) continue;
-			let r = e.tail[t], a = e.head[t];
-			if (!i[r >> 1] || !i[a >> 1]) continue;
-			let s = r * n + a, c = e.len[t];
-			c > (o.get(s) ?? -1e400) && o.set(s, c);
+			let n = e.tail[t], i = e.head[t];
+			if (!a[n >> 1] || !a[i >> 1]) continue;
+			let o = n * r + i, c = e.len[t];
+			c > (s.get(o) ?? -1e400) && s.set(o, c);
 		}
-		for (let i = 0; i < e.tail.length; i++) {
-			if (e.soft[i]) continue;
-			let a = e.tail[i], s = e.head[i];
-			if (!r[a >> 1] || !r[s >> 1]) continue;
-			let c = e.len[i];
-			for (let r of t) {
-				let t = r.get(a >> 1), i = r.get(s >> 1);
-				if (t === void 0 || i === void 0) continue;
-				let l = 2 * t + (a & 1), u = 2 * i + (s & 1), d = l * n + u;
-				(o.get(d) ?? -1e400) >= c || (o.set(d, c), e.tail.push(l), e.head.push(u), e.len.push(c), e.nearBorder.push(0), e.extent.push(0), e.soft.push(0));
+		for (let a = 0; a < e.tail.length; a++) {
+			if (e.soft[a]) continue;
+			let o = e.tail[a], c = e.head[a];
+			if (!i[o >> 1] || !i[c >> 1]) continue;
+			let l = e.len[a];
+			for (let i of n) {
+				let n = i.get(o >> 1), a = i.get(c >> 1);
+				if (n === void 0 || a === void 0 || t && (c & 1) == 1 && this.hangsUnder(n, a)) continue;
+				let u = 2 * n + (o & 1), d = 2 * a + (c & 1), f = u * r + d;
+				(s.get(f) ?? -1e400) >= l || (s.set(f, l), e.tail.push(u), e.head.push(d), e.len.push(l), e.nearBorder.push(0), e.extent.push(0), e.soft.push(0));
 			}
 		}
-		if (e.tail.length === a) return;
-		let s = new Int32Array(n), c = [], l = 0, u = new Uint8Array(n);
+		if (e.tail.length === o) return;
+		let c = new Int32Array(r), l = [], u = 0, d = new Uint8Array(r);
 		for (let t = 0; t < e.tail.length; t++) {
 			if (e.soft[t]) continue;
 			let n = e.tail[t], r = e.head[t];
 			if (n === r) continue;
-			s[r] = s[r] + 1;
-			let i = c[n];
-			i ? i.push(r) : c[n] = [r], u[n] || (u[n] = 1, l++), u[r] || (u[r] = 1, l++);
+			c[r] = c[r] + 1;
+			let i = l[n];
+			i ? i.push(r) : l[n] = [r], d[n] || (d[n] = 1, u++), d[r] || (d[r] = 1, u++);
 		}
-		let d = [];
-		for (let e = 0; e < n; e++) u[e] && s[e] === 0 && d.push(e);
-		for (let e = 0; e < d.length; e++) for (let t of c[d[e]] ?? []) s[t] = s[t] - 1, s[t] === 0 && d.push(t);
-		d.length !== l && (e.tail.length = a, e.head.length = a, e.len.length = a, e.nearBorder.length = a, e.extent.length = a, e.soft.length = a);
+		let f = [];
+		for (let e = 0; e < r; e++) d[e] && c[e] === 0 && f.push(e);
+		for (let e = 0; e < f.length; e++) for (let t of l[f[e]] ?? []) c[t] = c[t] - 1, c[t] === 0 && f.push(t);
+		f.length !== u && (e.tail.length = o, e.head.length = o, e.len.length = o, e.nearBorder.length = o, e.extent.length = o, e.soft.length = o);
 	}
 	consX(e, t) {
 		let n = this.m, r = {
@@ -7549,19 +7608,20 @@ var Ao = 1, jo = 3, Mo = 0, No = Hn, Po = Vn, Fo = Un, Io = 32, Lo = 44, Ro = Wn
 			for (let e of r.kids[i]) this.active[e] && s.push(e);
 			let c = i === 0 ? 0 : s.length === 0 ? a + 2 * Fo + bn.height : 0;
 			o(2 * i, 2 * i + 1, c, 0, 1);
-			for (let t of s) o(2 * i, 2 * t, e + a + r.loop[t], 1), r.isGroup[t] ? o(2 * t + 1, 2 * i + 1, e) : o(2 * t, 2 * i + 1, No + e);
+			let l = this.endsSooner(i), u = this.withLabels && this.inMember[i] === 1;
+			for (let t of s) o(2 * i, 2 * t, e + a + r.loop[t], 1), l && r.phantom[t] || (r.isGroup[t] ? o(2 * t + 1, 2 * i + 1, e) : o(2 * t, 2 * i + 1, No + e));
 			for (let e = 0; e < s.length; e++) for (let t = e + 1; t < s.length; t++) {
 				let n = s[e], a = s[t], c = this.rel(n, a);
 				if (c === Ao) {
 					let e = this.gapY(i, n, a) + r.loop[a];
-					r.isGroup[n] ? o(2 * n + 1, 2 * a, e) : o(2 * n, 2 * a, No + e);
+					r.isGroup[n] ? o(2 * n + 1, 2 * a, e) : o(2 * n, 2 * a, No + e), u && this.belowPlaces(n, a, e, o);
 				} else if (c === jo) {
 					let e = this.gapY(i, n, a) + r.loop[n];
-					r.isGroup[a] ? o(2 * a + 1, 2 * n, e) : o(2 * a, 2 * n, No + e);
+					r.isGroup[a] ? o(2 * a + 1, 2 * n, e) : o(2 * a, 2 * n, No + e), u && this.belowPlaces(a, n, e, o);
 				}
 			}
 		}
-		return this.withLabels && this.shareRules(i), i;
+		return this.withLabels && this.shareRules(i, !0), i;
 	}
 	rulesX(e, t, n, r) {
 		let i = this.m, a = this.consX(t, n), o = this.lean, s = (e, t, n) => {
@@ -9092,8 +9152,8 @@ var us = class {
 			let o = _s(e, a.a), s = _s(e, a.b), c = r(o) && r(s);
 			for (let [r, i] of Li(t, a.a, a.b)) {
 				if (!this.has(r) || !this.has(i) || t.phantom[r] || t.phantom[i]) continue;
-				let a = _s(e, r), l = _s(e, i);
-				c &&= n(a.x - o.x, l.x - s.x) && n(a.y - o.y, l.y - s.y) && n(a.width, l.width) && n(a.height, l.height);
+				let a = _s(e, r), l = _s(e, i), u = a.height < l.height ? r : i;
+				c &&= n(a.x - o.x, l.x - s.x) && n(a.y - o.y, l.y - s.y) && n(a.width, l.width) && (n(a.height, l.height) || this.holdsEmptyPlace(u) && this.endsFree(u));
 			}
 			c || (a.written ? i++ : this.unlike++);
 		}
@@ -9103,6 +9163,10 @@ var us = class {
 			(!(r(o) && r(s) && n(o.x, s.x) && n(o.width, s.width)) || o.y + o.height > s.y + .5) && i++;
 		}
 		return i;
+	}
+	holdsEmptyPlace(e) {
+		let { m: t } = this;
+		return t.isGroup[e] ? t.kids[e].some((e) => this.active[e] && (t.phantom[e] === 1 || this.holdsEmptyPlace(e))) : !1;
 	}
 	linesAstray(e) {
 		let { m: t } = this;

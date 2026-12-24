@@ -274,8 +274,8 @@ describe('the language as docs/reference/specification.md describes it', () => {
   });
 
   it('stands groups written like one another as the like section says', () => {
-    // Siblings stand one above the other in the order they are written, with the same outer size;
-    // so do siblings drawn like one another by way of groups under another parent: written `like`
+    // Siblings stand one above the other in the order they are written, at the same width; so do
+    // siblings drawn like one another by way of groups under another parent: written `like`
     // the same group, or `like` groups that are themselves joined by likes.
     const sites = (spelling: 'star' | 'row' | 'kin'): string => {
       const region = (id: string, like: string, label: string): string =>
@@ -316,6 +316,48 @@ describe('the language as docs/reference/specification.md describes it', () => {
       expect(w1.y + w1.height).toBeLessThanOrEqual(w2.y);
       expect(w2.y + w2.height).toBeLessThanOrEqual(w3.y);
     }
+  });
+
+  it('ends the last of the groups written like one another where the like section says', () => {
+    // Those with another of them below are of the same height as well; the last of them ends
+    // where what it holds ends, and keeps no room for an empty place below all its parts.
+    const region = (id: string, like: string, zones: string[]): string =>
+      [
+        `group ${id}${like} "${id}" {`,
+        ...zones.map((z, i) => {
+          // a `like` between the zones is written in the original alone
+          const likeOf = like === '' && i > 0 ? ` like ${id}_${zones[0]}` : '';
+          return `  group ${id}_${z}${likeOf} "AZ ${z}" {\n    node ${id}_${z}_api "API" [icon: api]\n  }`;
+        }),
+        '}',
+      ].join('\n');
+    const { document, diagnostics } = parse(
+      [
+        'node user "User" [icon: users]',
+        region('tokyo', '', ['a', 'c']),
+        region('osaka', ' like tokyo', ['a']),
+        region('nagoya', ' like tokyo', ['a']),
+        'step "Flow" {',
+        ...['tokyo_a', 'tokyo_c', 'osaka_a', 'nagoya_a'].map((z) => `  animate user --> ${z}_api`),
+        '}',
+      ].join('\n'),
+    );
+    expect(diagnostics).toEqual([]);
+    const layout = computeLayout(document);
+    expect(likeBroken(document, layout)).toEqual({ notAlike: [], apart: [], beside: [] });
+    const [tokyo, osaka, nagoya, zone] = ['tokyo', 'osaka', 'nagoya', 'tokyo_c'].map(
+      (id) => layout.groups[id],
+    );
+    expect(tokyo && osaka && nagoya && zone).toBeTruthy();
+    if (!tokyo || !osaka || !nagoya || !zone) return;
+    // one column, in the order written, at the same width
+    expect([osaka.x, nagoya.x]).toEqual([tokyo.x, tokyo.x]);
+    expect([osaka.width, nagoya.width]).toEqual([tokyo.width, tokyo.width]);
+    expect(tokyo.y + tokyo.height).toBeLessThanOrEqual(osaka.y);
+    expect(osaka.y + osaka.height).toBeLessThanOrEqual(nagoya.y);
+    // Osaka has Nagoya below it, and keeps the place of the zone it lacks; Nagoya keeps none
+    expect(osaka.height).toBe(tokyo.height);
+    expect(tokyo.height - nagoya.height).toBeGreaterThan(zone.height - 1);
   });
 
   it('stands groups written like one another in a row only where the like section says', () => {

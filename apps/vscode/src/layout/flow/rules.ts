@@ -90,6 +90,8 @@ export class Rules extends Arrangement {
   /** The boxes of a copy, and of an original, in `sharedFrom` (`shareRules`). */
   private copied: Uint8Array;
   private original: Uint8Array;
+  /** 1 for a group drawn like another by a `like`, and for every box inside one. */
+  private readonly inMember: Uint8Array;
 
   constructor(m: Model, prm: FlowParams, verifyCaches: boolean) {
     super(m, prm);
@@ -102,6 +104,82 @@ export class Rules extends Arrangement {
     this.ruleSeen = new Int32Array(nv);
     this.copied = new Uint8Array(m.n);
     this.original = new Uint8Array(m.n);
+    this.inMember = new Uint8Array(m.n);
+    for (let b = 1; b < m.n; b++) {
+      for (let x = b; x > 0; x = m.parent[x] as number) {
+        if (m.inLike[x]) {
+          this.inMember[b] = 1;
+          break;
+        }
+      }
+    }
+  }
+
+  /**
+   * Whether group g ends sooner than its empty places: in the final places a group written `like`
+   * another ends where what it holds ends, where no group of its pile stands below it (`endsFree`).
+   * An empty place (`Model.phantom`) keeps its place among the others, and then does not hold the
+   * bottom of its group; a group that holds nothing else keeps them all.
+   */
+  private endsSooner(g: number): boolean {
+    const m = this.m;
+    if (!this.withLabels || g === 0 || m.phantom[g]) return false;
+    let empty = false;
+    let own = false;
+    for (const k of m.kids[g] as number[]) {
+      if (!this.active[k]) continue;
+      if (m.phantom[k]) empty = true;
+      else own = true;
+    }
+    return empty && own && this.endsFree(g);
+  }
+
+  /**
+   * Whether the empty places at the end of group g may be left off: below g, and below every group
+   * round it that is written `like` another, no group written `like` it stands in its box. A pile of
+   * groups drawn alike keeps one size from one to the next, so that each stands in step with the one
+   * below it, and ends where what its last group holds ends. A group with none below it is such an
+   * end: the last of a pile, one that stands beside the others, one in another box.
+   */
+  endsFree(g: number): boolean {
+    const m = this.m;
+    for (let x = g; x > 0; x = m.parent[x] as number) {
+      if (!m.inLike[x]) continue;
+      for (const peer of this.peers.get(x) ?? []) {
+        if (!peer.written || !this.has(peer.box) || m.parent[peer.box] !== m.parent[x]) continue;
+        if (this.rel(x, peer.box) === ABOVE) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Whether box k is an empty place that does not hold the bottom of g, the group it stands in (`endsSooner`). */
+  private hangsUnder(k: number, g: number): boolean {
+    return this.m.parent[k] === g && this.m.phantom[k] === 1 && this.endsSooner(g);
+  }
+
+  /**
+   * Inside a group written `like` nothing moves for an empty place: what stands below group a (here b,
+   * `gap` below) stands below the empty places that hang under a's frame as well, `depth` frames down.
+   */
+  private belowPlaces(
+    a: number,
+    b: number,
+    gap: number,
+    add: (t: number, h: number, l: number) => void,
+    depth = 1,
+  ): void {
+    const m = this.m;
+    if (!m.isGroup[a] || m.phantom[a]) return;
+    const sooner = this.endsSooner(a);
+    for (const k of m.kids[a] as number[]) {
+      if (!this.active[k]) continue;
+      if (m.phantom[k]) {
+        if (!sooner) continue;
+        if (m.isGroup[k]) add(2 * k + 1, 2 * b, depth * PAD + gap);
+        else add(2 * k, 2 * b, NH + depth * PAD + gap);
+      } else if (m.isGroup[k]) this.belowPlaces(k, b, gap, add, depth + 1);
+    }
   }
 
   /**
@@ -282,7 +360,7 @@ export class Rules extends Arrangement {
    * so added is passed on in turn, as where an original is itself inside a copy. Where the added
    * rules cannot hold together with the others, none is added.
    */
-  private shareRules(c: Cons): void {
+  private shareRules(c: Cons, down = false): void {
     const maps = this.copyMaps;
     if (!maps || maps.length === 0 || this.lean) return;
     const nv = 2 * this.m.n;
@@ -321,6 +399,9 @@ export class Rules extends Arrangement {
         const bt = map.get(t >> 1);
         const bh = map.get(h >> 1);
         if (bt === undefined || bh === undefined) continue;
+        // The original is as high as what it holds itself: an empty place of its own does not hold
+        // its bottom for the part a copy has there.
+        if (down && (h & 1) === 1 && this.hangsUnder(bt, bh)) continue;
         const t2 = 2 * bt + (t & 1);
         const h2 = 2 * bh + (h & 1);
         const key = t2 * nv + h2;
@@ -514,8 +595,11 @@ export class Rules extends Arrangement {
       const minH =
         g === 0 ? 0 : ks.length === 0 ? header + 2 * PAD + EMPTY_GROUP_CONTENT.height : 0;
       add(2 * g, 2 * g + 1, minH, 0, 1);
+      const sooner = this.endsSooner(g);
+      const keep = this.withLabels && this.inMember[g] === 1;
       for (const k of ks) {
         add(2 * g, 2 * k, pad + header + (m.loop[k] as number), 1);
+        if (sooner && m.phantom[k]) continue;
         if (m.isGroup[k]) add(2 * k + 1, 2 * g + 1, pad);
         else add(2 * k, 2 * g + 1, NH + pad);
       }
@@ -528,15 +612,17 @@ export class Rules extends Arrangement {
             const gap = this.gapY(g, a, b) + (m.loop[b] as number);
             if (m.isGroup[a]) add(2 * a + 1, 2 * b, gap);
             else add(2 * a, 2 * b, NH + gap);
+            if (keep) this.belowPlaces(a, b, gap, add);
           } else if (r === BELOW) {
             const gap = this.gapY(g, a, b) + (m.loop[a] as number);
             if (m.isGroup[b]) add(2 * b + 1, 2 * a, gap);
             else add(2 * b, 2 * a, NH + gap);
+            if (keep) this.belowPlaces(b, a, gap, add);
           }
         }
       }
     }
-    if (this.withLabels) this.shareRules(c);
+    if (this.withLabels) this.shareRules(c, true);
     return c;
   }
 

@@ -8,6 +8,7 @@ import { computeLayout, type Layout, type Rect, rectContains } from '../index';
 import { resolveLikeClasses } from '../likeGroups';
 import { STATION_CENTER } from '../metrics';
 import { checkStructure, isTwinAligned } from '../structure';
+import { likeBroken } from './drawnAlike';
 
 const ROOT = resolve(__dirname, '../../../../..');
 
@@ -26,6 +27,40 @@ function expectSameFrameSize(layout: Layout, a: string, b: string, tol = 1): voi
   expect(rb, `group ${b}`).toBeDefined();
   expect(Math.abs((ra?.width ?? 0) - (rb?.width ?? 0))).toBeLessThanOrEqual(tol);
   expect(Math.abs((ra?.height ?? 0) - (rb?.height ?? 0))).toBeLessThanOrEqual(tol);
+}
+
+/**
+ * The frame of a copy below which no group drawn like it stands: as wide as its original, and
+ * ending where what it holds ends. `lacking` is the part of the original that the copy has none
+ * for, `held` are the parts it has. Where `lacking` stands below all of `held`, in a row the copy
+ * holds nothing in, the copy ends above that row; where it stands beside one of them, the copy
+ * keeps that row whole, and the two are of one size.
+ */
+function expectEndsWithItsParts(
+  layout: Layout,
+  original: string,
+  copy: string,
+  lacking: string,
+  held: readonly string[],
+  tol = 1,
+): void {
+  const rect = (id: string): Rect | undefined => layout.groups[id] ?? layout.nodes[id];
+  const ra = layout.groups[original];
+  const rb = layout.groups[copy];
+  const empty = rect(lacking);
+  expect(ra, `group ${original}`).toBeDefined();
+  expect(rb, `group ${copy}`).toBeDefined();
+  expect(empty, `part ${lacking}`).toBeDefined();
+  if (!ra || !rb || !empty) return;
+  expect(Math.abs(ra.width - rb.width)).toBeLessThanOrEqual(tol);
+  const below = held.every((id) => {
+    const r = rect(id);
+    expect(r, `part ${id}`).toBeDefined();
+    return r !== undefined && empty.y >= r.y + r.height - tol;
+  });
+  const sooner = ra.height - rb.height;
+  if (below) expect(sooner, `${copy} ends above the row of ${lacking}`).toBeGreaterThan(tol);
+  else expect(Math.abs(sooner), `${copy} keeps the row of ${lacking}`).toBeLessThanOrEqual(tol);
 }
 
 function expectSameRelPos(
@@ -474,7 +509,8 @@ step "CrissCross" {
     const { document } = parse(dsl);
     const layout = computeLayout(document);
     expect(checkStructure(document, layout)).toEqual([]);
-    expectSameFrameSize(layout, 'primary', 'secondary');
+    // Secondary, the last of the pile, has no cache
+    expectEndsWithItsParts(layout, 'primary', 'secondary', 'p_cache', ['p_api', 'p_db']);
     expect(isTwinAligned(layout, 'primary', 'secondary')).toBe(true);
     expectSameRelPos(layout, 'primary', 'p_api', 'secondary', 's_api');
     expectSameRelPos(layout, 'primary', 'p_db', 'secondary', 's_db');
@@ -559,7 +595,8 @@ step "Flow" {
     expect(diagnostics).toEqual([]);
     const layout = computeLayout(document);
     expect(checkStructure(document, layout)).toEqual([]);
-    expectSameFrameSize(layout, 'svc_a', 'svc_b');
+    // Service B stands in another region, with no group drawn like it below it
+    expectEndsWithItsParts(layout, 'svc_a', 'svc_b', 'a_cache', ['a_api', 'a_db']);
     expectSameRelPos(layout, 'svc_a', 'a_api', 'svc_b', 'b_api');
     expectSameRelPos(layout, 'svc_a', 'a_db', 'svc_b', 'b_db');
   });
@@ -590,7 +627,8 @@ step "Release" {
     expect(diagnostics).toEqual([]);
     const layout = computeLayout(document);
     expect(checkStructure(document, layout)).toEqual([]);
-    expectSameFrameSize(layout, 'staging', 'prod');
+    // the stages stand in a row: none of them has another below it
+    expectEndsWithItsParts(layout, 'staging', 'prod', 's_cache', ['s_api', 's_db']);
     expectSameRelPos(layout, 'staging', 's_api', 'prod', 'p_api');
     expectSameRelPos(layout, 'staging', 's_db', 'prod', 'p_db');
     // `gate` remains cleanly between staging and prod
@@ -625,7 +663,8 @@ step "Flow" {
     expect(diagnostics).toEqual([]);
     const layout = computeLayout(document);
     expect(checkStructure(document, layout)).toEqual([]);
-    expectSameFrameSize(layout, 'az_a', 'az_b');
+    // AZ-B, the last of the pile, has no cache
+    expectEndsWithItsParts(layout, 'az_a', 'az_b', 'a_cache', ['a_api', 'a_db']);
     expect(isTwinAligned(layout, 'az_a', 'az_b')).toBe(true);
     expectSameRelPos(layout, 'az_a', 'a_api', 'az_b', 'b_api');
     expectSameRelPos(layout, 'az_a', 'a_db', 'az_b', 'b_db');
@@ -674,7 +713,8 @@ step "Flow" {
     expect(diagnostics).toEqual([]);
     const layout = computeLayout(document);
     expect(checkStructure(document, layout)).toEqual([]);
-    expectSameFrameSize(layout, 'tokyo', 'osaka');
+    // Osaka, the last of the pile, has no batch
+    expectEndsWithItsParts(layout, 'tokyo', 'osaka', 'batch_t', ['web_t', 'data_t']);
     expectSameFrameSize(layout, 'web_t', 'web_o');
     expectSameFrameSize(layout, 'data_t', 'data_o');
     expect(isTwinAligned(layout, 'tokyo', 'osaka')).toBe(true);
@@ -934,7 +974,8 @@ step "Requests" {
 `).document;
     const layoutE = computeLayout(caseE);
     expect(checkStructure(caseE, layoutE)).toEqual([]);
-    expectSameFrameSize(layoutE, 'a', 'b');
+    // Zone B, the last of the pile, has no cache
+    expectEndsWithItsParts(layoutE, 'a', 'b', 'a_cache', ['a_app', 'a_db']);
     expect(isTwinAligned(layoutE, 'a', 'b')).toBe(true);
     expectSameRelPos(layoutE, 'a', 'a_app', 'b', 'b_app');
     expectSameRelPos(layoutE, 'a', 'a_db', 'b', 'b_db');
@@ -1680,5 +1721,118 @@ step "Flow" {
       const layout = computeLayout(document);
       expect(checkStructure(document, layout)).toEqual([]);
     }
+  });
+});
+
+describe('group like: where the last of a pile ends', () => {
+  /** A region of a VPC with two zones, AZ-c written `like` AZ-a; `one` leaves AZ-c out. */
+  const region = (id: string, like: string, one = false): string => {
+    const zone = (z: string, likeOf: string): string =>
+      `    group ${id}_${z}${likeOf} "AZ-${z}" {
+      node ${id}_app_${z} "App" [icon: server]
+      node ${id}_db_${z} "DB" [icon: database]
+    }`;
+    // a `like` inside a copy is not written: the copy takes it from its original
+    const zones = [zone('a', ''), ...(one ? [] : [zone('c', like ? '' : ` like ${id}_a`)])];
+    return `group ${id}${like} "${id}" {\n  group ${id}_vpc "VPC" {\n${zones.join('\n')}\n  }\n}`;
+  };
+  const flow = (...zones: string[]): string =>
+    `step "Requests" {\n${zones
+      .map(
+        (z) =>
+          `  animate user --> ${z.replace('_', '_app_')}\n  animate ${z.replace('_', '_app_')} --> ${z.replace('_', '_db_')}`,
+      )
+      .join('\n')}\n}`;
+  const NONE = { notAlike: [], apart: [], beside: [] };
+  const laidOut = (dsl: string) => {
+    const { document, diagnostics } = parse(dsl);
+    expect(diagnostics).toEqual([]);
+    const layout = computeLayout(document);
+    expect(checkStructure(document, layout)).toEqual([]);
+    expect(likeBroken(document, layout)).toEqual(NONE);
+    const at = (id: string): Rect => {
+      const r = layout.groups[id];
+      expect(r, `group ${id}`).toBeDefined();
+      return r as Rect;
+    };
+    return { document, layout, at };
+  };
+  /** `upper` above `lower`, in one column. */
+  const expectPiled = (upper: Rect, lower: Rect): void => {
+    expect(lower.y).toBeGreaterThanOrEqual(upper.y + upper.height);
+    expect(Math.abs(lower.x - upper.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(lower.width - upper.width)).toBeLessThanOrEqual(1);
+  };
+
+  it('ends the last group of a pile where what it holds ends', () => {
+    const { layout, at } = laidOut(
+      [
+        'node user "User" [icon: users]',
+        region('tokyo', ''),
+        region('osaka', ' like tokyo', true),
+        flow('tokyo_a', 'tokyo_c', 'osaka_a'),
+      ].join('\n'),
+    );
+    expectPiled(at('tokyo'), at('osaka'));
+    expectPiled(at('tokyo_a'), at('tokyo_c'));
+    // Osaka has no second zone, and nothing drawn like it below: it keeps no room for one
+    const left = at('tokyo_c').height;
+    expect(at('tokyo').height - at('osaka').height).toBeGreaterThan(left - 1);
+    expect(at('tokyo_vpc').height - at('osaka_vpc').height).toBeGreaterThan(left - 1);
+    // its VPC ends as far below its last zone as Tokyo's below its own
+    const under = (vpc: Rect, zone: Rect): number => vpc.y + vpc.height - (zone.y + zone.height);
+    expect(
+      Math.abs(under(at('osaka_vpc'), at('osaka_a')) - under(at('tokyo_vpc'), at('tokyo_c'))),
+    ).toBeLessThanOrEqual(1);
+    // and what it holds stands where Tokyo has it
+    expectSameFrameSize(layout, 'tokyo_a', 'osaka_a');
+    expectSameRelPos(layout, 'tokyo', 'tokyo_app_a', 'osaka', 'osaka_app_a');
+    expectSameRelPos(layout, 'tokyo', 'tokyo_db_a', 'osaka', 'osaka_db_a');
+  });
+
+  it('keeps the size of a group that has another of its pile below it', () => {
+    const { document, layout, at } = laidOut(
+      [
+        'node user "User" [icon: users]',
+        region('tokyo', ''),
+        region('osaka', ' like tokyo', true),
+        region('nagoya', ' like tokyo', true),
+        flow('tokyo_a', 'tokyo_c', 'osaka_a', 'nagoya_a'),
+      ].join('\n'),
+    );
+    expectPiled(at('tokyo'), at('osaka'));
+    expectPiled(at('osaka'), at('nagoya'));
+    // Osaka stands in step with Nagoya below it: it keeps the empty place of its second zone
+    expectSameFrameSize(layout, 'tokyo', 'osaka');
+    expectSameFrameSize(layout, 'tokyo_vpc', 'osaka_vpc');
+    // Nagoya, the last, ends where what it holds ends
+    const left = at('tokyo_c').height;
+    expect(at('tokyo').height - at('nagoya').height).toBeGreaterThan(left - 1);
+    expect(at('tokyo_vpc').height - at('nagoya_vpc').height).toBeGreaterThan(left - 1);
+    expectSameRelPos(layout, 'tokyo', 'tokyo_app_a', 'nagoya', 'nagoya_app_a');
+
+    // the rule as the tests state it holds a group above another to their size
+    const bent = structuredClone(layout);
+    (bent.groups.osaka as Rect).height -= left;
+    expect(likeBroken(document, bent).notAlike).toHaveLength(1);
+    const bentInside = structuredClone(layout);
+    (bentInside.groups.osaka_vpc as Rect).height -= left;
+    expect(likeBroken(document, bentInside).notAlike).toHaveLength(1);
+  });
+
+  it('keeps the size of a group that stands above its original', () => {
+    // written first, Osaka stands above Tokyo, which is like it: it keeps the place of the zone it lacks
+    const { layout, at } = laidOut(
+      [
+        'node user "User" [icon: users]',
+        region('osaka', ' like tokyo', true),
+        region('tokyo', ''),
+        flow('osaka_a', 'tokyo_a', 'tokyo_c'),
+      ].join('\n'),
+    );
+    expectPiled(at('osaka'), at('tokyo'));
+    expectSameFrameSize(layout, 'osaka', 'tokyo');
+    expectSameFrameSize(layout, 'osaka_vpc', 'tokyo_vpc');
+    expectSameRelPos(layout, 'tokyo', 'tokyo_app_a', 'osaka', 'osaka_app_a');
   });
 });
