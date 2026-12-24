@@ -23,7 +23,7 @@ import '../scene/registerLayoutEvaluator';
 import { type Doer, doerOf, type Given } from '../layout/flow/doer';
 import { descentSteps } from '../layout/flow/drawn';
 import type { Done, Job, Steps } from '../layout/flow/jobs';
-import { registerSearch, searchHere } from '../layout/flow/searchHere';
+import { registerSearch } from '../layout/flow/searchHere';
 import type { Found } from '../layout/flow/settle';
 import { bareLayout, type Layout } from '../layout/metrics';
 import {
@@ -34,8 +34,19 @@ import {
 } from '../layout/routerHook';
 import type { DavDocument } from '../model/types';
 
-/** Threads besides this one: more gain little, and the machine is shared with what else runs. */
+/** Threads besides this one, for an export from the editor: the machine is shared with what else runs. */
 const MAX_THREADS = 4;
+
+/**
+ * Threads besides this one for the command line, which is run to do this work: as many as the
+ * machine has cores to spare, up to this many. A search names a dozen shakes ahead and the pictures
+ * that go on beside the one it works on; more threads than this find little left to take.
+ */
+const MAX_COMMAND_THREADS = 8;
+
+/** How many threads the command line starts on this machine (`MAX_COMMAND_THREADS`). */
+export const commandThreads = (): number =>
+  Math.min(MAX_COMMAND_THREADS, availableParallelism() - 1);
 
 /**
  * How long this thread waits for a picture another thread has started, at most: twice as long as
@@ -50,6 +61,12 @@ const PATIENCE_MS = 250;
  * runs slower too: below this size that takes more than it gives.
  */
 const HAND_OVER_FROM = 48;
+
+/**
+ * A search that has gone on for this long starts the threads, whatever the size of its diagram: by
+ * then they come up in a small part of the time it has taken already.
+ */
+const START_AFTER_MS = 250;
 
 /** The key of `workerData` that marks one of these threads. */
 const MARK = 'davThreads';
@@ -255,21 +272,34 @@ export class Threads {
    * answers again. A `goer` job is only done ahead: the
    * search goes the goer itself where its answer is not in (`Ask.instead`).
    *
-   * Only threads that are up take part: one that has just started takes longer to come up, and runs
-   * slower until it is warm, than a search of a small diagram takes. So, as for drawings, a diagram
-   * smaller than `HAND_OVER_FROM` starts none, but once they are up, every search has them.
+   * Only threads that are up take part, each from when it is up: one that has just started takes
+   * longer to come up, and runs slower until it is warm, than a search of a small diagram takes. So,
+   * as for drawings, a diagram of `HAND_OVER_FROM` nodes or more starts them as its search begins;
+   * a smaller one starts them once its search has gone on for `START_AFTER_MS`. Once they are up,
+   * every search has them.
    */
   search(doer: Doer, steps: Steps<Found>): Found {
-    const started = doer.bare.nodes.length >= this.#from ? this.#start() : (this.#members ?? []);
-    // What the threads said since: which are up (answers to what is over are dropped; no batch is 0).
-    this.#read(0, new Map());
-    const members = started.filter((m) => m.alive && m.up && !m.task);
-    if (members.length === 0) return searchHere(doer, steps);
+    const began = performance.now();
+    if (doer.bare.nodes.length >= this.#from) this.#start();
+    /** The threads that take part in this search. */
+    const members: Member[] = [];
     /** The threads that were late in this search. */
     const late = new Set<Member>();
     const search = ++this.#searches;
     const given: Searching = { search, given: doer.given };
-    for (const m of members) m.port.postMessage(given);
+    /** Takes in the threads that are up and free by now; a search that goes on starts them first. */
+    const join = (): void => {
+      if (!this.#members && performance.now() - began >= START_AFTER_MS) this.#start();
+      for (const m of this.#members ?? []) {
+        if (!m.alive || m.task || members.includes(m)) continue;
+        // What it said since: that it is up (answers to what is over are dropped).
+        while (receiveMessageOnPort(m.port)) m.up = true;
+        if (!m.up) continue;
+        m.port.postMessage(given);
+        members.push(m);
+      }
+    };
+    join();
     const answers = new Map<string, Done | undefined>();
     /** The jobs whose answers came from a thread. */
     const elsewhere = new Set<string>();
@@ -308,14 +338,18 @@ export class Threads {
       for (let turn = steps.next(); ; ) {
         if (turn.done) return turn.value;
         const { need, likely, instead } = turn.value;
+        if (members.length < this.size) join();
         read();
         // One named before and not taken is named again with these: the threads take the last named.
         const named = new Set([need.key]);
-        const jobs = likely.filter(({ key }) => {
-          if (named.has(key) || answers.has(key)) return false;
-          named.add(key);
-          return mine(key);
-        });
+        const jobs =
+          members.length === 0
+            ? []
+            : likely.filter(({ key }) => {
+                if (named.has(key) || answers.has(key)) return false;
+                named.add(key);
+                return mine(key);
+              });
         if (jobs.length > 0) {
           const claims = new Int32Array(new SharedArrayBuffer(4 * jobs.length));
           const batch: Named = { search, jobs, claims };

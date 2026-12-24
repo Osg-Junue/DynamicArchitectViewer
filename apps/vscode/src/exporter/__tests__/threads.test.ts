@@ -95,12 +95,14 @@ said.postMessage('ready');
  * The fixture laid out and exported with modules loaded afresh, so that nothing is remembered
  * from before; with `entry`, the other pictures are handed to two threads running it, at any
  * size, or with `search`, the jobs of the search are. `before` runs first, with the threads
- * registered. `routed`: how many times the layout routed rails on this thread.
+ * registered. `routed`: how many times the layout routed rails on this thread. `from`: the fewest
+ * nodes of a diagram whose search starts the threads as it begins.
  */
 async function exported(
   entry?: URL,
   before?: (planAgain: () => void, drawnElsewhere: () => number) => Promise<void>,
   search = false,
+  from = 0,
 ) {
   vi.resetModules();
   let routed = 0;
@@ -122,7 +124,7 @@ async function exported(
   const { parse } = await import('../../dsl');
   const { exportSvg } = await import('../svg');
   const { exportHtml } = await import('../export');
-  const threads = entry ? new Threads(entry, 2, 0) : undefined;
+  const threads = entry ? new Threads(entry, 2, from) : undefined;
   if (search) registerSearch(threads && ((doer, steps) => threads.search(doer, steps)));
   else
     registerRailsElsewhere(
@@ -251,7 +253,7 @@ describe('the jobs of a search, done ahead on other threads', () => {
           BUILT,
           async (planAgain, doneElsewhere) => {
             // The threads start with the first search handed to them; until they are up this
-            // thread does every job itself.
+            // thread does every job itself. Here they are up and warm before the search looked at.
             for (let i = 0; i < 100 && doneElsewhere() === 0; i++) {
               planAgain();
               await sleep(20);
@@ -268,6 +270,28 @@ describe('the jobs of a search, done ahead on other threads', () => {
     expect(elsewhere.html).toBe(here.html);
   }, 60_000);
 
+  // The search of this diagram takes seconds, a thread some tenths of one to come up.
+  it.each([
+    ['a search that is going on, each from when it is up', 0],
+    ['a search that has gone on for a while, whatever the size of its diagram', 1000],
+  ] as const)(
+    'are done by threads that join %s',
+    async (_, from) => {
+      const here = await exported();
+      // One search and nothing before it: the threads start with it, or once it has gone on.
+      const elsewhere = await until(
+        () => exported(BUILT, undefined, true, from),
+        (result) => result.drawnElsewhere > 0,
+      );
+      expect(elsewhere.drawnElsewhere).toBeGreaterThan(0);
+      expect(elsewhere.layout).toBe(here.layout);
+      expect(elsewhere.svg).toBe(here.svg);
+      expect(elsewhere.still).toBe(here.still);
+      expect(elsewhere.html).toBe(here.html);
+    },
+    120_000,
+  );
+
   it.each([
     ['never answers', 'nothing'],
     ['answers that it failed', 'failed'],
@@ -281,15 +305,10 @@ describe('the jobs of a search, done ahead on other threads', () => {
         const elsewhere = await until(
           async () => {
             heard.said.length = 0;
-            const result = await exported(
-              strayHelper(name, answer),
-              async (planAgain) => {
-                planAgain();
-                for (let i = 0; i < 500 && !heard.said.includes('ready'); i++) await sleep(10);
-                heard.said.length = 0;
-              },
-              true,
-            );
+            // One search and nothing before it: the threads start with it, say they are up at
+            // once, and take the jobs named next; one that is waited for in vain is set aside, and
+            // would take part in no search after it.
+            const result = await exported(strayHelper(name, answer), undefined, true);
             await sleep(100);
             return result;
           },
