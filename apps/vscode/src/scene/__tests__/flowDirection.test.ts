@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 // The layout compares pictures on their drawn lines, as it does in the product.
 import '../registerLayoutEvaluator';
-import { turnsToNextRow } from '../../layout/__tests__/arrows';
+import { linesAstray, linesOfWork } from '../../layout/__tests__/arrows';
 import { leadsAstray } from '../../layout/flow/judge';
 import { ABOVE, BELOW, LEFT, NH, NW, RIGHT } from '../../layout/flow/params';
 import {
@@ -42,27 +42,6 @@ const rect = (layout: Layout, id: string): Rect => {
   if (!r) throw new Error(`nothing drawn for ${id}`);
   return r;
 };
-/** The lines of work of a diagram, as its picture draws them. */
-const work = (document: ReturnType<typeof docOf>, layout: Layout) => {
-  const m = buildModel(document, DEFAULT_FLOW_PARAMS);
-  return m.edges
-    .filter((e) => e.kind === 0 && e.work)
-    .map((e) => ({
-      line: `${m.ids[e.u]} --> ${m.ids[e.v]}`,
-      u: m.ids[e.u] as string,
-      v: m.ids[e.v] as string,
-      from: rect(layout, m.ids[e.u] as string),
-      to: rect(layout, m.ids[e.v] as string),
-      nodes: !m.isGroup[e.u] && !m.isGroup[e.v],
-    }));
-};
-const astray = (document: ReturnType<typeof docOf>, layout: Layout): string[] =>
-  work(document, layout)
-    .filter(
-      (l) => leadsAstray(l.from, l.to, l.nodes) && !turnsToNextRow(document, layout, l.u, l.v),
-    )
-    .map((l) => l.line);
-
 const EXAMPLES = resolve(__dirname, '../../../../../examples');
 const FIXTURES = resolve(__dirname, 'fixtures');
 const diagrams = [EXAMPLES, FIXTURES].flatMap((dir) =>
@@ -77,10 +56,10 @@ describe('a line written -->', () => {
     '%s: none leads to the left without leading down, or straight up',
     (_, text) => {
       const { document, layout, stats } = laidOut(text);
-      expect(astray(document, layout)).toEqual([]);
+      expect(linesAstray(document, layout)).toEqual([]);
       expect(stats.astray).toBe(0);
       // One that leads up ends a pitch or more to the right of its start.
-      for (const { line, from, to, nodes } of work(document, layout))
+      for (const { line, from, to, nodes } of linesOfWork(document, layout))
         if (nodes && to.y < from.y - NH)
           expect(to.x + to.width / 2 - from.x - from.width / 2, line).toBeGreaterThanOrEqual(PITCH);
     },
@@ -89,7 +68,7 @@ describe('a line written -->', () => {
   it('is held to it by the rule: without it some would lead astray', () => {
     const without = diagrams.filter(([, text]) => {
       const { document, layout } = laidOut(text, { ahead: 0 });
-      return astray(document, layout).length > 0;
+      return linesAstray(document, layout).length > 0;
     });
     expect(without.length).toBeGreaterThan(2);
   }, 75_000);
@@ -118,7 +97,7 @@ step "Retry" {
   animate b --> a
 }
 `);
-    expect(astray(document, layout)).toEqual([]);
+    expect(linesAstray(document, layout)).toEqual([]);
     expect(rect(layout, 'a').x).toBeLessThan(rect(layout, 'b').x);
     expect(rect(layout, 'b').x).toBeLessThan(rect(layout, 'c').x);
   });
@@ -155,7 +134,7 @@ step "Work" {
 }
 `);
     expect(loopClosers(document)).toEqual([]);
-    expect(astray(document, layout)).toEqual([]);
+    expect(linesAstray(document, layout)).toEqual([]);
     expect(rect(layout, 'b').x).toBeLessThan(rect(layout, 'a').x);
   });
 
@@ -219,7 +198,7 @@ step "Roll back" {
     expect(read(text)).toContainEqual(['registry', 'deployer', 0, false]);
     expect(closers(text)).toEqual(['chat --> dev']);
     const { document, layout } = laidOut(text);
-    expect(astray(document, layout)).toEqual([]);
+    expect(linesAstray(document, layout)).toEqual([]);
     const across = ['dev', 'repo', 'build', 'registry', 'deployer', 'prod'].map(
       (id) => rect(layout, id).x,
     );

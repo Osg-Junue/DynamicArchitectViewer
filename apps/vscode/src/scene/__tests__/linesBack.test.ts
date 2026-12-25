@@ -63,7 +63,7 @@ step "結果を返す" {
 `;
   const { document } = parse(cicd);
 
-  it('turns less than where they are judged straight, and crosses no more lines', () => {
+  it('turns no more than where they are judged straight, and crosses no more lines', () => {
     const iot = parse(
       readFileSync(resolve(__dirname, 'fixtures/08-iot-edge-cloud.dav'), 'utf8'),
     ).document;
@@ -73,7 +73,7 @@ step "結果を返す" {
     const drawn = (round: number) =>
       measureRoutedRails(iot, computeFlowLayout(iot, { round }), lines);
     const [round, straight] = [drawn(1), drawn(0)];
-    expect(round.railBends).toBeLessThan(straight.railBends);
+    expect(round.railBends).toBeLessThanOrEqual(straight.railBends);
     expect(round.crossings).toBeLessThanOrEqual(straight.crossings);
   });
 

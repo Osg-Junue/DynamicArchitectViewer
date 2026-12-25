@@ -15,6 +15,9 @@ import type { Picture, Shape } from './judge';
 /** How many shakes of a picture are named ahead (`lotsAhead`). */
 export const AHEAD = 12;
 
+/** So many parts the widest shake of a picture sets elsewhere at once: its first ones (`shake`). */
+export const WIDEST = 3;
+
 /**
  * What a job counted: the moves tried, and those taken. They are only noted (`Settled`): the search
  * ends where nothing more comes of it, however much it has done.
@@ -68,8 +71,11 @@ export interface Way {
  * - `on`: one round of moves of a picture on its way (`Doer.goOn`);
  * - `draw`: the lines of a picture, drawn;
  * - `moves`: the moves of a picture finished, those to draw (`Doer.moves`), but none `seen`;
- * - `lot`: a picture shaken with the `at`th lots (`Doer.lot`); drawn unless it was `seen`. `scope`
- *   names the shake (`shake`);
+ * - `lot`: a picture shaken with the `at`th lots (`Doer.lot`): `wide` of its parts are set elsewhere
+ *   at once, after the shakes of it `before`, each as wide as given there, and what stands around them
+ *   is set right without stepping on a picture among the first `barred` of `seen`; drawn unless it was
+ *   `seen`. `scope` names the shake (`shake`), in which a picture is shaken from one shake on: so all
+ *   of it but `seen` follows from `scope`, the picture and `at`;
  * - `goer`: the descent of a goer of `settleDrawn` from where it began (`descentSteps`), the jobs it
  *   asks for done one after another by the same doer. Done ahead only, on another thread (here, the
  *   search goes it).
@@ -79,7 +85,17 @@ export type Job =
   | { key: string; kind: 'on'; way: Way }
   | { key: string; kind: 'draw'; picture: Plain }
   | { key: string; kind: 'moves'; picture: Plain; tried: number[]; seen: number[] }
-  | { key: string; kind: 'lot'; picture: Plain; at: number; seen: number[]; scope: string }
+  | {
+      key: string;
+      kind: 'lot';
+      picture: Plain;
+      at: number;
+      wide: number;
+      before: number[];
+      seen: number[];
+      barred: number;
+      scope: string;
+    }
   | { key: string; kind: 'goer'; from: GoerFrom };
 
 /** What came of a job: what its kind gives, and what it counted. */
@@ -134,25 +150,32 @@ export const drawOf = (picture: Plain): Job => ({
 });
 
 /**
- * The shakes of a picture from the `at`th on, `AHEAD` of them at most, and `most`. Two with one key are
- * the same: `scope` names the shake, and the pictures it shakes have prints of their own. What one
- * gives depends on `seen` only as to whether its picture is drawn: one named before more were drawn
- * draws what the search may not look at.
+ * The shakes of a picture from the `at`th on, one for each of `wides`, as wide as it says; `before`:
+ * how wide the shakes of the picture before them were, from its first on; `barred`: how many of `seen`
+ * were drawn before it was first shaken. Two with one key are the same: `scope` names the shake, in
+ * which a picture is first shaken once, and the pictures it shakes have prints of their own. What one
+ * gives depends on what was `seen` after those barred only as to whether its picture is drawn: one
+ * named before more were drawn draws what the search may not look at.
  */
 export function lotsAhead(
   scope: string,
   picture: Plain,
   at: number,
+  wides: readonly number[],
+  before: readonly number[],
   seen: ReadonlySet<number>,
-  most = AHEAD,
+  barred: number,
 ): Job[] {
   const drawn = [...seen];
-  return Array.from({ length: Math.min(AHEAD, most) }, (_, i) => ({
+  return wides.map((wide, i) => ({
     key: `lot ${scope} ${picture.print} ${at + i}`,
     kind: 'lot',
     picture,
     at: at + i,
+    wide,
+    before: [...before, ...wides.slice(0, i)],
     seen: drawn,
+    barred,
     scope,
   }));
 }

@@ -5,6 +5,7 @@
  */
 
 import {
+  AHEAD,
   type Ask,
   distinct,
   drawOf,
@@ -13,12 +14,19 @@ import {
   type Plain,
   type Settled,
   type Steps,
+  WIDEST,
 } from './jobs';
 import { type Asked, askedOf, byRules, type Counted, countedOf, readsBetter } from './judge';
 import type { FlowParams } from './params';
 
-/** A picture is shaken no more once nothing came of it so many times running. */
-const IDLE = 40;
+/**
+ * A goer after the first begins only while the shakes of the goers before it that came to nothing are
+ * fewer than this, all taken together (`settleDrawn`).
+ */
+const SHAKES = 240;
+
+/** A stage of a shake goes on for this many shakes of no gain at least (`patienceOf`). */
+const PATIENCE = 10;
 
 /** A picture less than this much easier to read (`readingCost`) is not seen to be so. */
 const SEEN = 0.25;
@@ -31,18 +39,24 @@ const SEEN = 0.25;
  * taken where it is seen to ask less of its reader than the one before it (`readingCost`): so a
  * diagram that reads well as it was arranged stays so. From there one part after another is moved
  * again, now whatever the picture is foretold to ask: they are drawn, the one foretold best first,
- * and the first that is seen to ask less is taken, until none does (`descend`). What no single move makes better is then shaken, until nothing comes of it (`shake`).
- * No clock ends either: a picture is worked on to its end, whatever the size of its diagram.
+ * and the first that is seen to ask less is taken, until none does (`descend`). What no single move
+ * makes better is then shaken, until nothing comes of it (`shake`). No clock ends either: a picture
+ * is worked on to its end, whatever the size of its diagram.
  *
  * A picture that loses as it was arranged may read best once its parts are moved: so this is done
- * from each of those drawn (each a goer), and the one that then reads best is taken: all were worked
- * to their end, and of two finished pictures the one that asks less is the one to take, however
- * little less (a tie stays with the first).
+ * from those drawn, one after another (each a goer), the best drawn first, and the one that then
+ * reads best is taken: all were worked to their end, and of two finished pictures the one that asks
+ * less is the one to take, however little less (a tie stays with the first). The goers share the
+ * shakes that come to nothing: one begins only while those of the goers before it are fewer than
+ * `SHAKES`. A small diagram, whose shakes are soon at their end, so goes from every picture drawn; a
+ * large one, where a shake has more parts to go through (`patienceOf`), from the first few, and each
+ * the deeper: there the same work was found to end better in one long search than in several short.
  *
  * A goer's descent goes on from what was drawn before it, but only a little of that matters: whether
  * a picture was drawn before, for the few it comes to. So the goers after the first are named, as the
  * first begins, from what was drawn by then (`Ahead`): another thread may go the descent of each
- * meanwhile. What went ahead is taken where it went as it goes from where the search then is
+ * meanwhile, but for a goer that cannot begin any more however soon the shakes before it end
+ * (`mayBegin`). What went ahead is taken where it went as it goes from where the search then is
  * (`wentAlike`); else it is gone here. Its shake is the search's: many short tries, which several
  * threads do at once (`lotsAhead`).
  */
@@ -50,6 +64,7 @@ export function* settleDrawn(
   first: Plain,
   settled: readonly Plain[],
   prm: FlowParams,
+  parts: number,
 ): Steps<{ picture: Plain; judged: Counted[]; settled: Settled; shaken: Settled }> {
   const top = settled[0] as Plain;
   const d = drawing(top, [], 0);
@@ -72,29 +87,36 @@ export function* settleDrawn(
     const { picture, asked } = goers[goer] as { picture: Plain; asked: Asked };
     return { goer, picture, asked, seen: [...d.seen], rounds: d.rounds };
   };
+  const shaking = descends && prm.shake > 0;
+  const patience = patienceOf(parts);
+  /**
+   * Whether a goer can still begin where the shake of every goer before it ends as soon as a shake
+   * can, after `WIDEST` stages of no gain: only such a one is worth going ahead.
+   */
+  const mayBegin = (goer: number): boolean => !shaking || goer * WIDEST * patience < SHAKES;
   const ahead: Ahead = { jobs: new Map(), in: new Map() };
   if (descends)
-    for (const goer of goers.keys()) if (goer > 0) ahead.jobs.set(goer, goerJob(fromOf(goer)));
+    for (const goer of goers.keys())
+      if (goer > 0 && mayBegin(goer)) ahead.jobs.set(goer, goerJob(fromOf(goer)));
   let end: { picture: Plain; asked: Asked } | undefined;
   const shaken: Settled = { rounds: 0, taken: 0, tried: 0 };
   for (const goer of goers.keys()) {
+    // The shakes that came to nothing so far: those of the goers before this one.
+    if (goer > 0 && shaken.rounds - shaken.taken >= SHAKES) break;
     let best = goers[goer] as { picture: Plain; asked: Asked };
-    let scope = `shake ${goer}`;
     if (descends) {
       const from = fromOf(goer);
-      const went = takenAhead(ahead, from) ?? (yield* descentHere(from, ahead, d));
+      const went = takenAhead(ahead, from) ?? (yield* descentHere(from, ahead));
       d.tried += went.tried;
       d.taken += went.taken;
       d.rounds += went.rounds;
       d.judged.push(...went.judged);
       for (const print of went.drawn) d.seen.add(print);
       best = { picture: went.best, asked: went.least };
-      // The shakes named ahead of a descent gone ahead were named before it was taken.
-      if (went.ahead) scope = `shake ${goer} ahead`;
     }
     // On a copy of what was drawn: the goers after this one are named from what was drawn before it.
-    const steps = shake(scope, best.picture, best.asked, prm, new Set(d.seen));
-    const shook = yield* raced(steps, ahead, goer + 1, d.seen);
+    const steps = shake(`shake ${goer}`, best.picture, best.asked, prm, new Set(d.seen), patience);
+    const shook = yield* raced(steps, ahead, goer + 1);
     for (const print of shook.drawn) d.seen.add(print);
     shaken.rounds += shook.shaken.rounds;
     shaken.taken += shook.shaken.taken;
@@ -206,9 +228,6 @@ interface Shook {
   drawn: number[];
 }
 
-/** A descent gone ahead and taken: its shakes are named apart. */
-type Taken = Descent & { ahead?: true };
-
 type GoerJob = Job & { kind: 'goer' };
 
 const goerJob = (from: GoerFrom): GoerJob => ({ key: `goer ${from.goer}`, kind: 'goer', from });
@@ -263,10 +282,10 @@ interface Ahead {
 }
 
 /** The descent of a goer gone ahead, where it came in and went as it goes from `from`. */
-function takenAhead(ahead: Ahead, from: GoerFrom): Taken | undefined {
+function takenAhead(ahead: Ahead, from: GoerFrom): Descent | undefined {
   const went = ahead.in.get(from.goer);
   const job = ahead.jobs.get(from.goer);
-  return went && job && wentAlike(went, job.from, from) ? { ...went, ahead: true } : undefined;
+  return went && job && wentAlike(went, job.from, from) ? went : undefined;
 }
 
 /** What is taken in place of the job asked, where the descent of the goer named comes in first, and goes. */
@@ -277,28 +296,17 @@ interface Race<T> {
 
 /**
  * An ask, with the goers ahead from `after` on: those whose descents are not in yet named first, and
- * their answers, and `first` before them, asked for `instead`; and the shakes of the descents in (but
- * for one that looked up a picture drawn since, `seen`), after the jobs asked.
+ * their answers, and `first` before them, asked for `instead`. The shake of a goer is not named before
+ * the goer begins: what it keeps off is everything drawn until then (`shake`).
  */
-function withAhead(
-  ask: Ask,
-  ahead: Ahead,
-  after: number,
-  seen: ReadonlySet<number>,
-  first?: string,
-): Ask {
-  const named = [...ahead.jobs.values()].filter(({ from }) => from.goer >= after);
-  const wanted = named.filter(({ from }) => !ahead.in.has(from.goer));
-  const shakes = named.flatMap(({ from }) => {
-    const went = ahead.in.get(from.goer);
-    if (!went || drawnSince(went.looked, from.seen, seen)) return [];
-    const sure = new Set([...seen, ...went.drawn]);
-    return lotsAhead(`shake ${from.goer} ahead`, went.best, 0, sure);
-  });
+function withAhead(ask: Ask, ahead: Ahead, after: number, first?: string): Ask {
+  const wanted = [...ahead.jobs.values()].filter(
+    ({ from }) => from.goer >= after && !ahead.in.has(from.goer),
+  );
   const instead = [...(first ? [first] : []), ...wanted.map(({ key }) => key)];
   return {
     need: ask.need,
-    likely: [...wanted, ...ask.likely, ...shakes],
+    likely: [...wanted, ...ask.likely],
     ...(instead.length > 0 && { instead }),
   };
 }
@@ -308,17 +316,11 @@ function withAhead(
  * theirs kept as it is handed in place of a job asked for; or, where the descent `race` waits for
  * comes in first, and is taken, what it takes.
  */
-function* raced<T>(
-  steps: Steps<T>,
-  ahead: Ahead,
-  after: number,
-  seen: ReadonlySet<number>,
-  race?: Race<T>,
-): Steps<T> {
+function* raced<T>(steps: Steps<T>, ahead: Ahead, after: number, race?: Race<T>): Steps<T> {
   let first = race;
   for (let turn = steps.next(); ; ) {
     if (turn.done) return turn.value;
-    const done = yield withAhead(turn.value, ahead, after, seen, first?.key);
+    const done = yield withAhead(turn.value, ahead, after, first?.key);
     const { went } = done;
     if (!went) {
       turn = steps.next(done);
@@ -337,16 +339,13 @@ function* raced<T>(
  * A goer's descent, gone here, the goers after it gone ahead beside it (`raced`); or, where its own
  * descent gone ahead comes in meanwhile and went as it goes from here, that one.
  */
-function* descentHere(from: GoerFrom, ahead: Ahead, d: Pick<Drawing, 'seen'>): Steps<Taken> {
+function* descentHere(from: GoerFrom, ahead: Ahead): Steps<Descent> {
   const job = ahead.jobs.get(from.goer);
-  const race: Race<Taken> | undefined =
+  const race: Race<Descent> | undefined =
     job && !ahead.in.has(from.goer)
-      ? {
-          key: job.key,
-          take: (went) => (wentAlike(went, job.from, from) ? { ...went, ahead: true } : undefined),
-        }
+      ? { key: job.key, take: (went) => (wentAlike(went, job.from, from) ? went : undefined) }
       : undefined;
-  return yield* raced(descentSteps(from), ahead, from.goer + 1, d.seen, race);
+  return yield* raced(descentSteps(from), ahead, from.goer + 1, race);
 }
 
 /** One part after another is moved from the best, while a move is seen to make it read better. */
@@ -360,8 +359,8 @@ function* descend(d: Drawing, goer: number): Steps<void> {
       tried,
       seen: [...d.seen],
     };
-    // Where none of its moves is taken, the picture is shaken next.
-    const done = yield { need, likely: lotsAhead(`shake ${goer}`, d.best, 0, d.seen) };
+    // Its shake is not named ahead: it keeps off what this round draws as well (`shake`).
+    const done = yield { need, likely: [] };
     d.tried += done.count.tried;
     tried = done.tried as number[];
     for (const print of done.looked as number[]) d.looked.add(print);
@@ -371,15 +370,55 @@ function* descend(d: Drawing, goer: number): Steps<void> {
 }
 
 /**
+ * For how many shakes of no gain a stage of a shake goes on, in a diagram of so many parts (`steps`):
+ * as many as set every part elsewhere once at the widest, and `PATIENCE` at least. So a large
+ * diagram, where more can come of it, is shaken longer.
+ */
+const patienceOf = (parts: number): number => Math.max(PATIENCE, Math.ceil(parts / WIDEST));
+
+/** Where a shake stands: how wide its shakes are, and how many of them came to nothing running. */
+interface Stage {
+  wide: number;
+  idle: number;
+}
+
+/**
+ * The stage after `idle` shakes of no gain at `wide`: the same while they are fewer than `patience`,
+ * then the next narrower one from its beginning; none after the narrowest.
+ */
+const stageOf = (wide: number, idle: number, patience: number): Stage | undefined =>
+  idle < patience ? { wide, idle } : wide > 1 ? { wide: wide - 1, idle: 0 } : undefined;
+
+/** How wide the next shakes are from `stage` on while nothing comes of them: `AHEAD` of them at most. */
+function widesAhead(stage: Stage, patience: number): number[] {
+  const wides: number[] = [];
+  for (
+    let s: Stage | undefined = stage;
+    s && wides.length < AHEAD;
+    s = stageOf(s.wide, s.idle + 1, patience)
+  )
+    wides.push(s.wide);
+  return wides;
+}
+
+/**
  * Shakes a picture: where no single move makes it better, several at once may. Again and again a few
  * parts are set elsewhere (`Doer.lot`), whatever that costs, and what stands around them is moved one
  * part after another as in `settle`; in the first round the parts shaken stay where they were put, or
  * they would only be put back. What comes of it is drawn, unless it was before (`seen`, which it adds
  * to), and taken where it reads better than the best so far (`readsBetter`; `first` asks `asked`).
- * Which parts are shaken was found to matter little, and how often to matter much: so they are drawn
- * by lot, until nothing came of it `IDLE` times running, and by nothing else: a large diagram, where
- * more can come of it, is shaken longer. The picture stays as it was where the gain is not seen.
- * `scope` names the shake (`lotsAhead`). With `prm.shake` 0, or no last moves at all, none is shaken.
+ *
+ * The shakes narrow as they go: `WIDEST` parts at once at first, and one fewer each time nothing came
+ * of them for a whole stage (`patienceOf`), never more again; after such a stage of single parts the
+ * shake is at its end. Which parts are shaken is drawn by lot, of those not shaken yet in the best so
+ * far first: so every part has its turn before one has two. And what stands around them is never
+ * moved on to a picture drawn before the best so far became that (`lotsAhead`): what was looked at is
+ * not come back to. Each of the three alone was measured to be worth no more than as many shakes
+ * fewer; together they came to pictures that ask as little with about two thirds of the work.
+ *
+ * The picture stays as it was where the gain is not seen. `scope` names the shake (`lotsAhead`);
+ * `patience`: how long a stage goes on (`patienceOf`). With `prm.shake` 0, or no last moves at all,
+ * none is shaken.
  */
 function* shake(
   scope: string,
@@ -387,6 +426,7 @@ function* shake(
   asked: Asked,
   prm: FlowParams,
   seen: Set<number>,
+  patience: number,
 ): Steps<Shook> {
   let best = first;
   let least = asked;
@@ -394,14 +434,22 @@ function* shake(
   let tried = 0;
   const drawn: number[] = [];
   const shaking = prm.settle > 0 && prm.shake > 0;
-  for (let idle = 0, at = 0; shaking && idle < IDLE; idle++, at++) {
+  /** How wide the shakes of the best so far were, from its first on. */
+  let before: number[] = [];
+  /** How many of `seen` were drawn before the best so far became that. */
+  let barred = seen.size;
+  let stage = shaking ? stageOf(WIDEST, 0, patience) : undefined;
+  for (let at = 0; stage; at++) {
+    const { wide, idle } = stage;
     shakes.rounds++;
     // Most shakes change nothing: those after this one are likely shakes of the same picture.
-    const named = lotsAhead(scope, best, at, seen, IDLE - idle);
+    const named = lotsAhead(scope, best, at, widesAhead(stage, patience), before, seen, barred);
     const [need, ...likely] = named as [Job, ...Job[]];
     const done = yield { need, likely };
     if (done.none) break;
     tried += done.count.tried;
+    before.push(wide);
+    stage = stageOf(wide, idle + 1, patience);
     const picture = done.picture as Plain;
     if (seen.has(picture.print) || byRules(picture.stats, best.stats) > 0) continue;
     seen.add(picture.print);
@@ -411,8 +459,10 @@ function* shake(
     if (!readsBetter(next, least, 1e-6)) continue;
     best = picture;
     least = next;
-    idle = -1;
     shakes.taken++;
+    before = [];
+    barred = seen.size;
+    stage = { wide, idle: 0 };
   }
   const better = readsBetter(least, asked, SEEN);
   return {

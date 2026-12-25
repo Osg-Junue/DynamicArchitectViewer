@@ -13,15 +13,12 @@ import {
 import type { Kept } from './arrangement';
 import { descentSteps } from './drawn';
 import { Engine, type EngineOptions } from './engine';
-import type { Count, Done, Job, Plain, Way } from './jobs';
+import { type Count, type Done, type Job, type Plain, type Way, WIDEST } from './jobs';
 import { asksOf, byRules, type Picture, pictureOf, rulesOf, type Shape, shapeOf } from './judge';
 import { buildModel, type Model } from './model';
 import type { FlowParams } from './params';
 import type { Move } from './search';
 import { searchHere } from './searchHere';
-
-/** At most so many parts are set elsewhere at once when a picture is shaken (`Doer.lot`). */
-const SHAKEN = 4;
 
 /**
  * A layout as a number: two pictures with the same layout have the same print, and two with others
@@ -50,16 +47,12 @@ function* lots(): Generator<number, never> {
   }
 }
 
-/** The lots of each shake of a picture, in turn from one row: how many parts are shaken, and which. */
+/** The lots of each shake of a picture, in turn from one row: one for each part it may set elsewhere. */
 const shakeLots: number[][] = [];
 const lot = lots();
 function lotsOf(at: number): readonly number[] {
-  while (shakeLots.length <= at) {
-    const many = lot.next().value;
-    const row = [many];
-    for (let i = Math.floor(many * SHAKEN); i >= 0; i--) row.push(lot.next().value);
-    shakeLots.push(row);
-  }
+  while (shakeLots.length <= at)
+    shakeLots.push(Array.from({ length: WIDEST }, () => lot.next().value));
   return shakeLots[at] as number[];
 }
 
@@ -87,6 +80,18 @@ const FINISHED_BOXES = 100_000;
 /** A finished picture paired with its immutable arrangement snapshot once kept. */
 type KeptPicture = Picture & { kept?: Kept };
 
+/**
+ * The moves of a picture that is shaken (`Engine.moves`), and what its shakes so far took of them: how
+ * wide each was, the parts they set elsewhere, and the moves they made (`Doer.picks`).
+ */
+interface Shaken {
+  base: string;
+  moves: ReturnType<Engine['moves']>;
+  wides: number[];
+  parts: Set<number>;
+  made: Set<number>;
+}
+
 /** A picture on its way in an engine (`Doer.goOn`). */
 interface Going {
   picture: KeptPicture;
@@ -98,7 +103,8 @@ interface Going {
 /**
  * Does the jobs of the search of one diagram (`steps`), each from what the job holds alone, in one
  * engine: a picture handed over is first taken into it. What it keeps from one job to the next (the
- * pictures finished, the moves of the picture shaken last) only spares the work of finding it again.
+ * pictures finished, the moves of the picture shaken last and what its shakes took of them) only
+ * spares the work of finding it again.
  */
 export class Doer {
   readonly m: Model;
@@ -108,8 +114,8 @@ export class Doer {
   /** The pictures finished last, by their arrangement (`Engine.signature`), the oldest first. */
   private readonly finished = new Map<string, Finished>();
   private readonly finishedMost: number;
-  /** The moves of the picture shaken last. */
-  private shaken: { base: string; moves: ReturnType<Engine['moves']> } | undefined;
+  /** The picture shaken last. */
+  private shaken: Shaken | undefined;
   private count: Count = { tried: 0, taken: 0 };
 
   /**
@@ -151,7 +157,7 @@ export class Doer {
       case 'moves':
         return { ...this.moves(job.picture, job.tried, job.seen), count };
       case 'lot':
-        return { ...this.lot(job.picture, job.at, job.seen, job.scope), count };
+        return { ...this.lot(job), count };
       case 'goer':
         return { went: searchHere(this, descentSteps(job.from)), count };
     }
@@ -290,9 +296,9 @@ export class Doer {
    * and taken where the picture keeps the rules better, or as well and is foretold to ask less. The
    * search cannot say which of them are worth it: what it asks for is not what a reader asks for. With
    * `only`, the few places of these parts that cost it least, and then also of those around one that
-   * was moved: what was shaken is only set right again.
+   * was moved: what was shaken is only set right again. No move is taken to a picture `barred`.
    */
-  private goOn(way: Going, only?: Set<number>): void {
+  private goOn(way: Going, only?: Set<number>, barred?: ReadonlySet<number>): void {
     const { prm, count } = this;
     way.picture.restore();
     way.ended = true;
@@ -309,7 +315,8 @@ export class Doer {
       move.apply();
       const told = this.finishTold();
       const rules = byRules(told.stats, stats);
-      if (rules < 0 || (rules === 0 && told.asks < way.asks - prm.settleGain)) {
+      const better = rules < 0 || (rules === 0 && told.asks < way.asks - prm.settleGain);
+      if (better && !(barred && this.barredFrom(told, barred))) {
         way.picture = this.keepTold(told);
         way.asks = told.asks;
         way.ended = false;
@@ -321,6 +328,12 @@ export class Doer {
         way.picture.restore();
       }
     }
+  }
+
+  /** Whether a picture finished is one of those `barred`, by its print. */
+  private barredFrom(told: Finished, barred: ReadonlySet<number>): boolean {
+    told.print ??= printOf(told.layout);
+    return barred.has(told.print);
   }
 
   /**
@@ -366,27 +379,29 @@ export class Doer {
   }
 
   /**
-   * A picture shaken with the `at`th lots (`shake`): up to `SHAKEN` of its moves (`Engine.moves`) made
-   * at once, then the parts around them moved one after another, those shaken not in the first round.
-   * Drawn where it keeps the rules as well and was not `seen`.
+   * A picture shaken with the `at`th lots (`shake`): `wide` of its moves (`Engine.moves`) made at once
+   * (`picks`), then the parts around them moved one after another, those shaken not in the first
+   * round, and none to a picture drawn before this one was first shaken (the first `barred` of
+   * `seen`): what was drawn is not come back to, so the shake ends at a picture not looked at yet, or
+   * where it began. Drawn where it keeps the rules as well and was not `seen`.
    */
-  private lot(
-    from: Plain,
-    at: number,
-    seen: readonly number[],
-    scope: string,
-  ): Omit<Done, 'count'> {
+  private lot({
+    picture: from,
+    at,
+    wide,
+    before,
+    seen,
+    barred,
+    scope,
+  }: Job & { kind: 'lot' }): Omit<Done, 'count'> {
     const { eng, count } = this;
-    const base = `${scope} ${from.print}`;
     eng.take(from.kept);
-    if (this.shaken?.base !== base) this.shaken = { base, moves: eng.moves() };
-    const { moves } = this.shaken;
-    if (moves.length === 0) return { none: true };
+    const picks = this.picks(`${scope} ${from.print}`, at, wide, before);
+    if (!picks) return { none: true };
     const shaken: number[] = [];
     /** The boxes whose stages were set: a second move would undo the first. */
     const set = new Set<number>();
-    for (const lot of lotsOf(at).slice(1)) {
-      const { part, stages, apply } = moves[Math.floor(lot * moves.length)] as Move;
+    for (const { part, stages, apply } of picks) {
       if (stages !== undefined && set.has(stages)) continue;
       if (stages !== undefined) set.add(stages);
       apply();
@@ -398,12 +413,66 @@ export class Doer {
     count.tried++;
     const around = eng.around(shaken);
     const others = new Set([...around].filter((b) => !shaken.includes(b)));
-    this.goOn(way, others);
+    const drawnBefore = new Set(seen.slice(0, barred));
+    this.goOn(way, others, drawnBefore);
     for (const b of others) around.add(b);
     way.ended = false;
-    while (!way.ended) this.goOn(way, around);
+    while (!way.ended) this.goOn(way, around, drawnBefore);
     const picture = this.handOver(way.picture, from.origin, way.asks);
     const drawn = !seen.includes(picture.print) && byRules(picture.stats, from.stats) <= 0;
     return { picture, lines: drawn ? this.draw(picture.layout) : undefined };
+  }
+
+  /**
+   * The moves the `at`th shake of the picture the engine holds makes, `wide` of them, each by its
+   * lot: of the parts no shake of the picture has set elsewhere yet while there are such, so that
+   * every part is shaken before one is shaken twice; then of the moves none has made; then of all.
+   * What the shakes `before` took (each as wide as given) depends on their lots alone: it is found
+   * again from them where it is not kept from the last shake of the same picture (`base`). `undefined`
+   * where the picture has no move.
+   */
+  private picks(
+    base: string,
+    at: number,
+    wide: number,
+    before: readonly number[],
+  ): Move[] | undefined {
+    const kept = this.shaken?.base === base ? this.shaken : undefined;
+    const goesOn =
+      kept !== undefined &&
+      kept.wides.length <= before.length &&
+      kept.wides.every((w, i) => w === before[i]);
+    const shaken: Shaken = goesOn
+      ? kept
+      : {
+          base,
+          moves: kept?.moves ?? this.eng.moves(),
+          wides: [],
+          parts: new Set(),
+          made: new Set(),
+        };
+    this.shaken = shaken;
+    const { moves, wides, parts, made } = shaken;
+    if (moves.length === 0) return undefined;
+    const all = moves.map((_, i) => i);
+    const take = (lots: readonly number[]): Move[] =>
+      lots.map((lot) => {
+        const fresh = all.filter((i) => !parts.has((moves[i] as Move).part));
+        const unmade = fresh.length > 0 ? fresh : all.filter((i) => !made.has(i));
+        const among = unmade.length > 0 ? unmade : all;
+        const pick = among[Math.floor(lot * among.length)] as number;
+        const move = moves[pick] as Move;
+        parts.add(move.part);
+        made.add(pick);
+        return move;
+      });
+    const first = at - before.length;
+    while (wides.length < before.length) {
+      const w = before[wides.length] as number;
+      take(lotsOf(first + wides.length).slice(0, w));
+      wides.push(w);
+    }
+    wides.push(wide);
+    return take(lotsOf(at).slice(0, wide));
   }
 }

@@ -409,7 +409,7 @@ step "Sign in" {
 }
 ```
 
-![Web and Mobile app side by side in the Clients zone, the Edge zone to the right of it; Mobile app leads straight to Front door, and Web over the top of it; the lines of both to Sign-in leave downward, run together and share one arrowhead](figures/two-clients.svg)
+![Web above Mobile app in the Clients zone, the Edge zone to the right of it; Web leads straight to Front door, and Mobile app straight to Sign-in; Web's line to Sign-in comes down onto Mobile app's, and the two run together and share one arrowhead; Mobile app's line to Front door leaves that row upward](figures/two-clients.svg)
 
 A line that runs straight from one such end to another belongs to the trunk at each of them. Lines never share a track where that would read as a connection that is not written. Lines that only meet end to end can still read so: two lines into one node that come onto their trunk from both sides make one straight line, and a third line on it reads as joined to the far end. Lines that do not even meet can too: a line into a node and the next one out of it, both turning off one straight line beside the node a few units apart, read as one line that passes the node. And two lines of one style that cross where no gap can be cut in either, in the corners of both or by an arrowhead, read as joined there, a reader going on from the one onto the other. So every drawing is read as it is drawn, gaps and rounded corners included, and a line that makes such a reading is led again, off that line; of two pictures, the one whose lines read as fewer connections that are not written is taken.
 

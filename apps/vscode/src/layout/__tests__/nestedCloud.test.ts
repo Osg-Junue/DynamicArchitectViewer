@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Rect, rectContains, rectOverlaps } from '../index';
 import { zoneMinWidth } from '../metrics';
+import { linesAstray } from './arrows';
 
 /** Single-top-level AWS-style VPC with two isomorphic Availability Zones and static egress return paths. */
 const SINGLE_TOP_MULTI_AZ_VPC = `
@@ -288,7 +289,7 @@ describe('nested cloud architecture layout', () => {
     expect(computeLayout(doc)).toEqual(layout);
   });
 
-  it('lays out multi-account enterprise cloud with horizontal tiers, auxiliary separation, and symmetric AZs', () => {
+  it('lays out multi-account enterprise cloud by the rule of the arrows, with auxiliary separation and symmetric AZs', () => {
     const t0 = performance.now();
     const { doc, layout } = assertContainmentAndDisjointSiblings(MULTI_ACCOUNT_ENTERPRISE);
     const elapsedMs = performance.now() - t0;
@@ -298,9 +299,9 @@ describe('nested cloud architecture layout', () => {
     const dataAcct = must(layout.groups.data_acct, 'data_acct');
     const secAcct = must(layout.groups.sec_acct, 'sec_acct');
 
-    // Primary accounts progress strictly left-to-right.
-    expect(netHub.x).toBeLessThan(workloads.x);
-    expect(workloads.x).toBeLessThan(dataAcct.x);
+    // The work leads on from one primary account to the next by the rule of the arrows: to the
+    // right, down, or up on its way to the right. Which of these it is, the search decides.
+    expect(linesAstray(doc, layout)).toEqual([]);
 
     // Auxiliary Security/Observability account keeps out of the way from one primary account to the
     // next: it reaches into no strip between two of them that stand side by side.

@@ -1,6 +1,8 @@
 // What the rule of the arrows (docs/layout/rules.md) leaves open, for the tests that hold a picture to it.
 
 import type { DavDocument } from '../../model/types';
+import { leadsAstray } from '../flow/judge';
+import { buildModel, DEFAULT_FLOW_PARAMS } from '../flow2d';
 import type { Layout, Rect } from '../index';
 
 /** Whether the steps write the line between two nodes `<->`: a request and its answer, which may run either way. */
@@ -37,4 +39,34 @@ export function turnsToNextRow(doc: DavDocument, layout: Layout, u: string, v: s
     beside(from).every((r) => r.x < from.x) &&
     beside(to).every((r) => r.x > to.x)
   );
+}
+
+/** The lines of work of a diagram (`-->`), as its picture draws them. */
+export function linesOfWork(doc: DavDocument, layout: Layout) {
+  const m = buildModel(doc, DEFAULT_FLOW_PARAMS);
+  const rect = (id: string): Rect => {
+    const r = layout.nodes[id] ?? layout.groups[id];
+    if (!r) throw new Error(`nothing drawn for ${id}`);
+    return r;
+  };
+  return m.edges
+    .filter((e) => e.kind === 0 && e.work)
+    .map((e) => ({
+      line: `${m.ids[e.u]} --> ${m.ids[e.v]}`,
+      u: m.ids[e.u] as string,
+      v: m.ids[e.v] as string,
+      from: rect(m.ids[e.u] as string),
+      to: rect(m.ids[e.v] as string),
+      nodes: !m.isGroup[e.u] && !m.isGroup[e.v],
+    }));
+}
+
+/**
+ * The lines of work that a picture leads against the rule of the arrows: to the left without leading
+ * down, or straight up; but for one that turns to the next row (`turnsToNextRow`).
+ */
+export function linesAstray(doc: DavDocument, layout: Layout): string[] {
+  return linesOfWork(doc, layout)
+    .filter((l) => leadsAstray(l.from, l.to, l.nodes) && !turnsToNextRow(doc, layout, l.u, l.v))
+    .map((l) => l.line);
 }

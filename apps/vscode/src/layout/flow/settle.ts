@@ -40,8 +40,11 @@ export interface Found {
  *    is foretold to ask less of its reader (`settle`). Where a line then still leads against the
  *    arrows in all of them, the same is done from the starts in `FlowParams.strict`.
  * 3. The lines of those that promise most are drawn, and one is taken by them (`settleDrawn`).
+ *
+ * `parts`: how many boxes the diagram searched has but the whole; those of its other pieces, which
+ * are laid out apart, are none of them. The shakes go by it (`patienceOf` in `drawn.ts`).
  */
-export function* steps(first: Plain, prm: FlowParams): Steps<Found> {
+export function* steps(first: Plain, prm: FlowParams, parts: number): Steps<Found> {
   const pictures = distinct([first, ...(yield* starts(prm.starts.length, false, [first]))]);
   const told = yield* settle(pictures, first, prm);
   let settled = told.pictures;
@@ -50,7 +53,7 @@ export function* steps(first: Plain, prm: FlowParams): Steps<Found> {
     const more = yield* settle(strict, first, prm);
     settled = distinct([...settled, ...more.pictures]).sort((a, b) => byRules(a.stats, b.stats));
   }
-  const drawn = yield* settleDrawn(first, settled, prm);
+  const drawn = yield* settleDrawn(first, settled, prm, parts);
   const { picture, judged, shaken } = drawn;
   return {
     picture,

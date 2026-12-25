@@ -27,6 +27,7 @@ weighed:
 | Start at the top (#174) | starts in the lower half 180 → 111 of 840 | taken | the flow reads from where the work begins |
 | Stop the search after 10 idle tries, not 40 | time on small diagrams ×0.41, crossings +0.2% | turned down | a few pictures lost their flow or order; that weighs more than time |
 | Half the shake | crossings +2.4% | turned down | more pictures worse than better |
+| Shakes that narrow, take the parts in turn and keep off what was drawn; the pictures gone from share 240 shakes of no gain | time ×0.55 over eleven diagrams of 10 to 60 nodes (×0.8–0.9 up to 20 nodes, about ×0.4 at 117); the layout's own cost +0.6% | taken | blind judges found the 36 changed pictures 9 better, 18 even, 9 worse, as another draw of the lots gives; each of the three alone, or simply fewer shakes, cost what it saved |
 | A score fitted to judges' votes | AI judges 53:14 for it | turned down | the maintainer's own picks were even (7/6/7): tuning to AI votes is not tuning to a reader |
 | More search on more threads | blind judges 45:43 | turned down | more search that no one sees is only time |
 | A hard rule, or a penalty, against upward flow in one diagram | crossings +4% to +16% | turned down | neither fixed the diagram cleanly, and both cost every other one |

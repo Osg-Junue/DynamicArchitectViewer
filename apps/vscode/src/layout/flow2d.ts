@@ -144,7 +144,9 @@ function begin(doc: DavDocument, params: Partial<FlowParams>, options?: EngineOp
   const begun: Begun = { first, prm, options, noted };
   if (!pieceLined[0] || !getRailEvaluator()) return begun;
   const doer = new Doer(bare, prm, first.eng.prm.fold, options, model);
-  return { ...begun, search: { doer, steps: steps(doer.handOver(first), prm) } };
+  // The boxes of the diagram in use: a part that nothing joins to it changes nothing of its search.
+  const parts = first.eng.boxesOf(0).length - 1;
+  return { ...begun, search: { doer, steps: steps(doer.handOver(first), prm, parts) } };
 }
 
 /** The arrangement taken: the first picture, or the one the search `found`. */

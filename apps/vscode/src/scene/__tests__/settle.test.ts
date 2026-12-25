@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
 import { computeLayout, type Layout } from '../../layout';
 import { likeBroken } from '../../layout/__tests__/drawnAlike';
+import { doerOf, type Given } from '../../layout/flow/doer';
 import { estimate } from '../../layout/flow/estimate';
+import { type Job, WIDEST } from '../../layout/flow/jobs';
 import {
   aboveOf,
   byRules,
@@ -13,6 +15,7 @@ import {
   shapeOf,
 } from '../../layout/flow/judge';
 import {
+  arrangeFlow,
   buildModel,
   computeFlowLayout,
   DEFAULT_FLOW_PARAMS,
@@ -326,6 +329,127 @@ step "Flow" {
     // Unconnected sibling stays in the bottom isolated row below connected siblings.
     expect(lonely.y).toBeGreaterThan(waf.y);
     expect(lonely.y).toBeGreaterThan(api.y);
+  });
+});
+
+type Lot = Job & { kind: 'lot' };
+
+/**
+ * A search done here, job by job: the shakes it asks for, each with the print of what came of it; how
+ * many pictures it could go from (the goers named ahead, and the first); and what its doer was made
+ * from.
+ */
+function shakesOf(dsl: string): {
+  lots: Array<{ job: Lot; print: number | undefined }>;
+  goers: number;
+  given: Given;
+} {
+  const { document } = flowOf(dsl);
+  const lots: Array<{ job: Lot; print: number | undefined }> = [];
+  let goers = 1;
+  let given: Given | undefined;
+  arrangeFlow(document, {}, undefined, (doer, steps) => {
+    given = doer.given;
+    for (let turn = steps.next(); ; ) {
+      if (turn.done) return turn.value;
+      const { need, likely } = turn.value;
+      for (const job of likely) if (job.kind === 'goer') goers = Math.max(goers, job.from.goer + 1);
+      const done = doer.do(need);
+      if (need.kind === 'lot') lots.push({ job: need, print: done.picture?.print });
+      turn = steps.next(done);
+    }
+  });
+  return { lots, goers, given: given as Given };
+}
+
+describe('the shakes of a picture', () => {
+  const EVENT_BUS = LARGE_DIAGRAMS.find(([file]) => file.startsWith('04-event-bus'))?.[1] ?? '';
+  let run: ReturnType<typeof shakesOf>;
+  /** The shakes of each picture gone from, in turn. */
+  const byGoer = (): Lot[][] => {
+    const scopes = [...new Set(run.lots.map(({ job }) => job.scope))];
+    return scopes.map((scope) =>
+      run.lots.filter(({ job }) => job.scope === scope).map(({ job }) => job),
+    );
+  };
+  /** A stage: as many shakes as set every part elsewhere once at the widest, ten at least. */
+  const stageOf = (lot: Lot): number =>
+    Math.max(10, Math.ceil((lot.picture.kept.P.length - 1) / WIDEST));
+  beforeAll(() => {
+    run = shakesOf(EVENT_BUS);
+  }, 240_000);
+
+  it('narrow as they go: three parts at once, then two, then one, each until nothing came of a whole stage', () => {
+    expect(byGoer().length).toBeGreaterThan(1);
+    for (const lots of byGoer()) {
+      const stage = stageOf(lots[0] as Lot);
+      expect(lots[0]).toMatchObject({ at: 0, wide: WIDEST, before: [] });
+      // the shakes of one picture at one width, run by run
+      const runs: Lot[][] = [];
+      for (const lot of lots) {
+        const last = runs.at(-1);
+        const [was] = last ?? [];
+        if (last && was?.picture.print === lot.picture.print && was.wide === lot.wide)
+          last.push(lot);
+        else runs.push([lot]);
+      }
+      for (const [i, shakes] of runs.entries()) {
+        const [here] = shakes as [Lot];
+        const [next] = runs[i + 1] ?? [];
+        expect(shakes.length).toBeLessThanOrEqual(stage);
+        if (!next) {
+          // the end: a whole stage of single parts
+          expect(here.wide).toBe(1);
+          expect(shakes).toHaveLength(stage);
+        } else if (next.picture.print === here.picture.print) {
+          // nothing came of a whole stage: one part fewer
+          expect(shakes).toHaveLength(stage);
+          expect(next.wide).toBe(here.wide - 1);
+        } else {
+          // a better picture: shaken as wide as the one before it, never wider again
+          expect(next.wide).toBe(here.wide);
+        }
+      }
+    }
+  });
+
+  it('each say how wide those of their picture before them were, and what was drawn before it was the best', () => {
+    for (const lots of byGoer()) {
+      const first = new Map<number, Lot>();
+      const wides = new Map<number, number[]>();
+      for (const lot of lots) {
+        const { print } = lot.picture;
+        const before = wides.get(print) ?? [];
+        expect(lot.before, lot.key).toEqual(before);
+        wides.set(print, [...before, lot.wide]);
+        const began = first.get(print) ?? lot;
+        first.set(print, began);
+        expect(lot.barred, lot.key).toBe(began.seen.length);
+        expect(lot.seen.slice(0, lot.barred), lot.key).toEqual(began.seen);
+      }
+    }
+  });
+
+  it('are shared by the pictures gone from: the next is begun only while those that came to nothing are fewer than 240', () => {
+    const spent: number[] = [];
+    let nothing = 0;
+    for (const lots of byGoer()) {
+      spent.push(nothing);
+      const gains = lots.filter(
+        (lot, i) => i > 0 && lot.picture.print !== lots[i - 1]?.picture.print,
+      ).length;
+      nothing += lots.length - gains;
+    }
+    for (const before of spent) expect(before).toBeLessThan(240);
+    // a picture not gone from: no shakes were left for it
+    if (spent.length < run.goers) expect(nothing).toBeGreaterThanOrEqual(240);
+  });
+
+  it('each give the same from a doer that did none of those before it', () => {
+    const doer = doerOf(run.given);
+    const some = [...run.lots].reverse().filter((_, i) => i % 23 === 0);
+    expect(some.length).toBeGreaterThan(5);
+    for (const { job, print } of some) expect(doer.do(job).picture?.print, job.key).toBe(print);
   });
 });
 
