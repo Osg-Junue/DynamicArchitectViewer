@@ -3588,6 +3588,15 @@ var Bn = gn.width, Vn = gn.height, Hn = 16, Un = 16 + gn.width / 2, Wn = {
 	zy2;
 	zHas;
 	zoned;
+	reachX1;
+	reachY1;
+	reachX2;
+	reachY2;
+	reachAt;
+	reachSize;
+	reachZones;
+	reachUsed = 0;
+	line = 0;
 	place;
 	bits;
 	endAx;
@@ -3615,7 +3624,7 @@ var Bn = gn.width, Vn = gn.height, Hn = 16, Un = 16 + gn.width / 2, Wn = {
 		}
 		this.zx1 = new Float64Array(i), this.zy1 = new Float64Array(i), this.zx2 = new Float64Array(i), this.zy2 = new Float64Array(i), this.zHas = new Uint8Array(i);
 		let a = ($n + 4 * i) * n, o = () => new Float64Array(t), s = () => new Float64Array(n), c = () => new Float64Array(a);
-		this.down = new Int32Array(t), this.downY = o(), this.downX = o(), this.across = new Int32Array(t), this.acrossX = o(), this.acrossY = o(), this.left = o(), this.top = o(), this.centerX = o(), this.centerY = o(), this.nodeDownLo = new Int32Array(t), this.nodeDownHi = new Int32Array(t), this.nodeAcrossLo = new Int32Array(t), this.nodeAcrossHi = new Int32Array(t), this.u = new Int32Array(n), this.v = new Int32Array(n), this.flow = new Uint8Array(n), this.ax = s(), this.ay = s(), this.bx = s(), this.by = s(), this.span = s(), this.edgeOf = new Int32Array(n), this.far = s(), this.endAx = s(), this.endAy = s(), this.endBx = s(), this.endBy = s(), this.order = new Int32Array(n), this.kindAt = new Int32Array(er * n), this.kindSize = new Uint8Array(er * n), this.laid = new Int32Array(n), this.x1 = s(), this.y1 = s(), this.x2 = s(), this.y2 = s(), this.nearWay = new Int32Array(n), this.nearShared = new Uint8Array(n), this.nearX1 = s(), this.nearY1 = s(), this.nearX2 = s(), this.nearY2 = s(), this.nearFrom = new Int32Array(n), this.nearTo = new Int32Array(n), this.nearPiece = new Float64Array(16 * n), this.pass0Start = new Int32Array(n), this.pass0Len = new Int32Array(n), this.pass0Ways = new Int32Array(Math.min(pr, Math.max(1, Math.floor(n * (n - 1) / 2)))), this.cost = c(), this.length = c(), this.met = new Int32Array(a), this.zoned = new Int32Array(a), this.wx1 = c(), this.wy1 = c(), this.wx2 = c(), this.wy2 = c(), this.leaves = new Uint8Array(a), this.arrives = new Uint8Array(a), this.pieces = new Uint8Array(a), this.piece = new Float64Array(16 * a), this.inOrder = new Int32Array(a), this.comesIn = new Uint8Array(t), this.leadsOn = new Uint8Array(t), this.place = new Float64Array(ur * t), this.bits = new Int32Array(this.place.buffer);
+		this.down = new Int32Array(t), this.downY = o(), this.downX = o(), this.across = new Int32Array(t), this.acrossX = o(), this.acrossY = o(), this.left = o(), this.top = o(), this.centerX = o(), this.centerY = o(), this.nodeDownLo = new Int32Array(t), this.nodeDownHi = new Int32Array(t), this.nodeAcrossLo = new Int32Array(t), this.nodeAcrossHi = new Int32Array(t), this.u = new Int32Array(n), this.v = new Int32Array(n), this.flow = new Uint8Array(n), this.ax = s(), this.ay = s(), this.bx = s(), this.by = s(), this.span = s(), this.edgeOf = new Int32Array(n), this.far = s(), this.endAx = s(), this.endAy = s(), this.endBx = s(), this.endBy = s(), this.order = new Int32Array(n), this.kindAt = new Int32Array(er * n), this.kindSize = new Uint8Array(er * n), this.laid = new Int32Array(n), this.x1 = s(), this.y1 = s(), this.x2 = s(), this.y2 = s(), this.nearWay = new Int32Array(n), this.nearShared = new Uint8Array(n), this.nearX1 = s(), this.nearY1 = s(), this.nearX2 = s(), this.nearY2 = s(), this.nearFrom = new Int32Array(n), this.nearTo = new Int32Array(n), this.nearPiece = new Float64Array(16 * n), this.pass0Start = new Int32Array(n), this.pass0Len = new Int32Array(n), this.pass0Ways = new Int32Array(Math.min(pr, Math.max(1, Math.floor(n * (n - 1) / 2)))), this.cost = c(), this.length = c(), this.met = new Int32Array(a), this.zoned = new Int32Array(a), this.reachX1 = s(), this.reachY1 = s(), this.reachX2 = s(), this.reachY2 = s(), this.reachAt = new Int32Array(n), this.reachSize = new Int32Array(n), this.reachZones = new Int32Array(n * i), this.wx1 = c(), this.wy1 = c(), this.wx2 = c(), this.wy2 = c(), this.leaves = new Uint8Array(a), this.arrives = new Uint8Array(a), this.pieces = new Uint8Array(a), this.piece = new Float64Array(16 * a), this.inOrder = new Int32Array(a), this.comesIn = new Uint8Array(t), this.leadsOn = new Uint8Array(t), this.place = new Float64Array(ur * t), this.bits = new Int32Array(this.place.buffer);
 	}
 	asks(e, t) {
 		let n = this.setPlace(e);
@@ -3659,7 +3668,7 @@ var Bn = gn.width, Vn = gn.height, Hn = 16, Un = 16 + gn.width / 2, Wn = {
 	count() {
 		this.setNodes(), this.setZones();
 		let e = this.setLines(), t = 0;
-		this.pass0Used = 0;
+		this.pass0Used = 0, this.reachUsed = 0;
 		for (let t = 0; t < 2; t++) for (let n = 0; n < e; n++) this.lay(n, e, t);
 		let { laid: n, comesIn: r, leadsOn: i, x1: a, y1: o, x2: s, y2: c, piece: l } = this, u = 0, d = 0, f = 0, p = 0, m = 0, h = 0, g = 0;
 		for (let _ = 0; _ < e; _++) {
@@ -3703,6 +3712,39 @@ var Bn = gn.width, Vn = gn.height, Hn = 16, Un = 16 + gn.width / 2, Wn = {
 			let c = ur * e[s];
 			o[s] = +!!t[c], n[s] = t[c + 1], r[s] = t[c + 2], i[s] = t[c + 1] + t[c + 3], a[s] = t[c + 2] + t[c + 4];
 		}
+	}
+	reachOf(e) {
+		let { zones: t, inZone: n, zx1: r, zy1: i, zx2: a, zy2: o, zHas: s, reachZones: c } = this, l = t.length, u = this.ax[e], d = this.ay[e], f = this.bx[e], p = this.by[e], m = this.u[e] * l, h = this.v[e] * l, g = Math.min(u, f) - Q, _ = Math.max(u, f) + Q, v = Math.min(d, p) - Q, y = Math.max(d, p) + Q, b = g, x = _, S = v, C = y, w = this.reachUsed, T = w;
+		for (let e = 0; e < l; e++) {
+			if (!s[e] || n[m + e] || n[h + e]) continue;
+			c[T++] = e;
+			let t = r[e], l = i[e], u = a[e], d = o[e];
+			u <= g || t >= _ || d <= v || l >= y || (b = Math.min(b, t - Zn - 1), x = Math.max(x, u + Zn + 1), S = Math.min(S, l - Zn - 1), C = Math.max(C, d + Zn + 1));
+		}
+		let E = w;
+		for (let e = w; e < T; e++) {
+			let t = c[e];
+			a[t] <= b || r[t] >= x || o[t] <= S || i[t] >= C || (c[E++] = t);
+		}
+		this.reachX1[e] = b, this.reachY1[e] = S, this.reachX2[e] = x, this.reachY2[e] = C, this.reachAt[e] = w, this.reachSize[e] = E - w, this.reachUsed = E;
+	}
+	zonesNear(e) {
+		let { zx1: t, zy1: n, zx2: r, zy2: i, piece: a, reachZones: o } = this, s = this.reachAt[this.line], c = s + this.reachSize[this.line];
+		if (s === c) return 0;
+		let l = this.wx1[e], u = this.wy1[e], d = this.wx2[e], f = this.wy2[e], p = 16 * e, m = p + $ * this.pieces[e], h = 0;
+		for (let e = s; e < c; e++) {
+			let s = o[e], c = t[s], g = r[s];
+			if (d <= c || l >= g) continue;
+			let _ = n[s], v = i[s];
+			if (!(f <= _ || u >= v)) for (let e = p; e < m; e += $) {
+				let t = a[e + 1], n = a[e + 2], r = a[e + 3];
+				if (a[e] === 1 ? t > _ && t < v && r > c && n < g : t > c && t < g && r > _ && n < v) {
+					h++;
+					break;
+				}
+			}
+		}
+		return h;
 	}
 	zonesOf(e, t, n) {
 		let { zones: r, inZone: i, zx1: a, zy1: o, zx2: s, zy2: c, zHas: l, piece: u } = this, d = r.length, f = $ * (Qn * e + this.pieces[e]), p = 0;
@@ -3848,7 +3890,7 @@ var Bn = gn.width, Vn = gn.height, Hn = 16, Un = 16 + gn.width / 2, Wn = {
 		this.add(this.ax[e], n, 3, t, n, t, r, this.bx[e], r);
 	}
 	lay(e, t, n) {
-		this.setNear(e, n === 0 ? e : t);
+		n === 0 && this.reachOf(e), this.line = e, this.setNear(e, n === 0 ? e : t);
 		let r = this.nNear;
 		if (n === 0) {
 			if (this.pass0Used + r <= this.pass0Ways.length) {
@@ -3887,37 +3929,23 @@ var Bn = gn.width, Vn = gn.height, Hn = 16, Un = 16 + gn.width / 2, Wn = {
 		this.laid[e] = l, this.x1[e] = this.wx1[l] - Yn, this.y1[e] = this.wy1[l] - Yn, this.x2[e] = this.wx2[l] + Yn, this.y2[e] = this.wy2[l] + Yn;
 	}
 	setNear(e, t) {
-		let { x1: n, y1: r, x2: i, y2: a, laid: o, u: s, v: c, pieces: l, piece: u, nearWay: d, nearShared: f, nearX1: p, nearY1: m, nearX2: h, nearY2: g, nearFrom: _, nearTo: v, nearPiece: y } = this, b = this.ax[e], x = this.ay[e], S = this.bx[e], C = this.by[e], w = s[e], T = c[e], E = Math.min(b, S) - Q, D = Math.max(b, S) + Q, O = Math.min(x, C) - Q, k = Math.max(x, C) + Q;
-		{
-			let { zones: e, inZone: t, zx1: n, zy1: r, zx2: i, zy2: a, zHas: o } = this, s = e.length, [c, l, u, d] = [
-				E,
-				D,
-				O,
-				k
-			];
-			for (let e = 0; e < s; e++) {
-				if (!o[e] || t[w * s + e] || t[T * s + e]) continue;
-				let f = n[e], p = r[e], m = i[e], h = a[e];
-				m <= c || f >= l || h <= u || p >= d || (E = Math.min(E, f - Zn - 1), D = Math.max(D, m + Zn + 1), O = Math.min(O, p - Zn - 1), k = Math.max(k, h + Zn + 1));
-			}
-		}
-		let A = 0, j = 0;
-		for (let b = 0; b < t; b++) {
-			if (b === e || !(n[b] < D && i[b] > E) || !(r[b] < k && a[b] > O)) continue;
-			let t = o[b], x = s[b], S = c[b], C = +(w === x || w === S || T === x || T === S), M = C ? 0 : Yn, N = 16 * t, P = N + $ * l[t], F = j, I = 1e400, L = 1e400, R = -1e400, z = -1e400;
+		let { x1: n, y1: r, x2: i, y2: a, laid: o, u: s, v: c, pieces: l, piece: u, nearWay: d, nearShared: f, nearX1: p, nearY1: m, nearX2: h, nearY2: g, nearFrom: _, nearTo: v, nearPiece: y } = this, b = s[e], x = c[e], S = this.reachX1[e], C = this.reachX2[e], w = this.reachY1[e], T = this.reachY2[e], E = 0, D = 0;
+		for (let O = 0; O < t; O++) {
+			if (O === e || !(n[O] < C && i[O] > S) || !(r[O] < T && a[O] > w)) continue;
+			let t = o[O], k = s[O], A = c[O], j = +(b === k || b === A || x === k || x === A), M = j ? 0 : Yn, N = 16 * t, P = N + $ * l[t], F = D, I = 1e400, L = 1e400, R = -1e400, z = -1e400;
 			for (let e = N; e < P; e += $) {
 				let t = u[e + 2], n = u[e + 3];
 				if (!(n - t > 4)) continue;
 				let r = u[e], i = u[e + 1], a, o, s, c;
-				r === 1 ? (a = t + 2, s = n - 2, o = i - M, c = i + M) : (a = i - M, s = i + M, o = t + 2, c = n - 2), a < D && s > E && o < k && c > O && (a < I && (I = a), o < L && (L = o), s > R && (R = s), c > z && (z = c), y[j] = r, y[j + 1] = i, y[j + 2] = t, y[j + 3] = n, j += $);
+				r === 1 ? (a = t + 2, s = n - 2, o = i - M, c = i + M) : (a = i - M, s = i + M, o = t + 2, c = n - 2), a < C && s > S && o < T && c > w && (a < I && (I = a), o < L && (L = o), s > R && (R = s), c > z && (z = c), y[D] = r, y[D + 1] = i, y[D + 2] = t, y[D + 3] = n, D += $);
 			}
-			j !== F && (d[A] = t, f[A] = C, p[A] = I, m[A] = L, h[A] = R, g[A] = z, _[A] = F, v[A] = j, A++);
+			D !== F && (d[E] = t, f[E] = j, p[E] = I, m[E] = L, h[E] = R, g[E] = z, _[E] = F, v[E] = D, E++);
 		}
-		this.nNear = A;
+		this.nNear = E;
 	}
 	costOf(e, t, n) {
 		let { nNear: r, nearShared: i, nearX1: a, nearY1: o, nearX2: s, nearY2: c, nearFrom: l, nearTo: u } = this;
-		this.met[t] < 0 && (this.met[t] = this.meets(t, this.u[e], this.v[e])), this.zoned[t] < 0 && (this.zoned[t] = this.zonesOf(t, this.u[e], this.v[e]));
+		this.met[t] < 0 && (this.met[t] = this.meets(t, this.u[e], this.v[e])), this.zoned[t] < 0 && (this.zoned[t] = this.zonesNear(t));
 		let d = this.cost[t] + Xn.met * this.met[t] + Xn.zone * this.zoned[t];
 		if (d >= n || r === 0) return d;
 		let f = this.wx1[t], p = this.wy1[t], m = this.wx2[t], h = this.wy2[t], g = 16 * t, _ = g + $ * this.pieces[t];

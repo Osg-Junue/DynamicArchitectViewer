@@ -207,6 +207,21 @@ class Forecast {
   private readonly zHas: Uint8Array;
   /** The zones a way runs through that its line has nothing to do with (-1 until they are counted). */
   private readonly zoned: Int32Array;
+  /**
+   * The box no way of a line leads out of (`reachOf`): its ends and `ASIDE`, and past the zones in the way; and
+   * the zones that reach into it and that neither of its ends is in, from `reachAt` of `reachZones`,
+   * `reachSize` of them: the only ones a way of the line can run through (`zonesNear`).
+   */
+  private readonly reachX1: Float64Array;
+  private readonly reachY1: Float64Array;
+  private readonly reachX2: Float64Array;
+  private readonly reachY2: Float64Array;
+  private readonly reachAt: Int32Array;
+  private readonly reachSize: Int32Array;
+  private readonly reachZones: Int32Array;
+  private reachUsed = 0;
+  /** The line whose ways are being looked at (`lay`). */
+  private line = 0;
 
   /**
    * Where the boxes of the picture asked of now stand, `BOX` numbers each (all 0 for a box it does not
@@ -313,6 +328,13 @@ class Forecast {
     this.length = perWay();
     this.met = new Int32Array(ways);
     this.zoned = new Int32Array(ways);
+    this.reachX1 = perLine();
+    this.reachY1 = perLine();
+    this.reachX2 = perLine();
+    this.reachY2 = perLine();
+    this.reachAt = new Int32Array(lines);
+    this.reachSize = new Int32Array(lines);
+    this.reachZones = new Int32Array(lines * nz);
     this.wx1 = perWay();
     this.wy1 = perWay();
     this.wx2 = perWay();
@@ -430,6 +452,7 @@ class Forecast {
     const lines = this.setLines();
     let length = 0;
     this.pass0Used = 0;
+    this.reachUsed = 0;
     for (let pass = 0; pass < 2; pass++) for (let i = 0; i < lines; i++) this.lay(i, lines, pass);
 
     const { laid, comesIn, leadsOn, x1, y1, x2, y2, piece } = this;
@@ -536,6 +559,104 @@ class Forecast {
       zx2[z] = (place[k + 1] as number) + (place[k + 3] as number);
       zy2[z] = (place[k + 2] as number) + (place[k + 4] as number);
     }
+  }
+
+  /**
+   * Notes the box no way of line i leads out of, and the zones that reach into it that neither of its ends
+   * is in. A way leads no further than `ASIDE` past the ends of its line, or, past a zone in the way, as far as
+   * just outside its border (`waysOf`).
+   */
+  private reachOf(i: number): void {
+    const { zones, inZone, zx1, zy1, zx2, zy2, zHas, reachZones } = this;
+    const nz = zones.length;
+    const ax = this.ax[i] as number;
+    const ay = this.ay[i] as number;
+    const bx = this.bx[i] as number;
+    const by = this.by[i] as number;
+    const ui = (this.u[i] as number) * nz;
+    const vi = (this.v[i] as number) * nz;
+    const l0 = Math.min(ax, bx) - ASIDE;
+    const r0 = Math.max(ax, bx) + ASIDE;
+    const t0 = Math.min(ay, by) - ASIDE;
+    const b0 = Math.max(ay, by) + ASIDE;
+    let left = l0;
+    let right = r0;
+    let top = t0;
+    let bottom = b0;
+    const at = this.reachUsed;
+    let n = at;
+    // the zones neither end is in, first all of them; those in the way widen the box
+    for (let z = 0; z < nz; z++) {
+      if (!zHas[z] || inZone[ui + z] || inZone[vi + z]) continue;
+      reachZones[n++] = z;
+      const zl = zx1[z] as number;
+      const zt = zy1[z] as number;
+      const zr = zx2[z] as number;
+      const zb = zy2[z] as number;
+      if (zr <= l0 || zl >= r0 || zb <= t0 || zt >= b0) continue;
+      left = Math.min(left, zl - ZONE_MARGIN - 1);
+      right = Math.max(right, zr + ZONE_MARGIN + 1);
+      top = Math.min(top, zt - ZONE_MARGIN - 1);
+      bottom = Math.max(bottom, zb + ZONE_MARGIN + 1);
+    }
+    // then only those that reach into the box
+    let kept = at;
+    for (let k = at; k < n; k++) {
+      const z = reachZones[k] as number;
+      if (
+        (zx2[z] as number) <= left ||
+        (zx1[z] as number) >= right ||
+        (zy2[z] as number) <= top ||
+        (zy1[z] as number) >= bottom
+      )
+        continue;
+      reachZones[kept++] = z;
+    }
+    this.reachX1[i] = left;
+    this.reachY1[i] = top;
+    this.reachX2[i] = right;
+    this.reachY2[i] = bottom;
+    this.reachAt[i] = at;
+    this.reachSize[i] = kept - at;
+    this.reachUsed = kept;
+  }
+
+  /** `zonesOf` for a way of the line being laid (`line`): over the zones that reach into its box alone. */
+  private zonesNear(way: number): number {
+    const { zx1, zy1, zx2, zy2, piece, reachZones } = this;
+    const from = this.reachAt[this.line] as number;
+    const to = from + (this.reachSize[this.line] as number);
+    if (from === to) return 0;
+    const wx1 = this.wx1[way] as number;
+    const wy1 = this.wy1[way] as number;
+    const wx2 = this.wx2[way] as number;
+    const wy2 = this.wy2[way] as number;
+    const start = SIDES * PIECES * way;
+    const end = start + SIDES * (this.pieces[way] as number);
+    let n = 0;
+    for (let c = from; c < to; c++) {
+      const z = reachZones[c] as number;
+      const left = zx1[z] as number;
+      const right = zx2[z] as number;
+      if (wx2 <= left || wx1 >= right) continue;
+      const top = zy1[z] as number;
+      const bottom = zy2[z] as number;
+      if (wy2 <= top || wy1 >= bottom) continue;
+      for (let k = start; k < end; k += SIDES) {
+        const at = piece[k + 1] as number;
+        const lo = piece[k + 2] as number;
+        const hi = piece[k + 3] as number;
+        const through =
+          piece[k] === 1
+            ? at > top && at < bottom && hi > left && lo < right
+            : at > left && at < right && hi > top && lo < bottom;
+        if (through) {
+          n++;
+          break;
+        }
+      }
+    }
+    return n;
   }
 
   /** How many zones that neither u nor v is in a way runs through, as the drawing counts them. */
@@ -929,6 +1050,8 @@ class Forecast {
   /** Lays line i by the way that costs least beside the lines laid so far. */
   private lay(i: number, lines: number, pass: number): void {
     // In the first pass the lines after i are not laid yet: they come near none.
+    if (pass === 0) this.reachOf(i);
+    this.line = i;
     this.setNear(i, pass === 0 ? i : lines);
     const nNear = this.nNear;
     if (pass === 0) {
@@ -1011,34 +1134,12 @@ class Forecast {
       nearTo,
       nearPiece,
     } = this;
-    const ax = this.ax[i] as number;
-    const ay = this.ay[i] as number;
-    const bx = this.bx[i] as number;
-    const by = this.by[i] as number;
     const ui = u[i] as number;
     const vi = v[i] as number;
-    let left = Math.min(ax, bx) - ASIDE;
-    let right = Math.max(ax, bx) + ASIDE;
-    let top = Math.min(ay, by) - ASIDE;
-    let bottom = Math.max(ay, by) + ASIDE;
-    // a way past a zone in the way leads as far as just outside its border (`waysOf`)
-    {
-      const { zones, inZone, zx1, zy1, zx2, zy2, zHas } = this;
-      const nz = zones.length;
-      const [l0, r0, t0, b0] = [left, right, top, bottom];
-      for (let z = 0; z < nz; z++) {
-        if (!zHas[z] || inZone[ui * nz + z] || inZone[vi * nz + z]) continue;
-        const zl = zx1[z] as number;
-        const zt = zy1[z] as number;
-        const zr = zx2[z] as number;
-        const zb = zy2[z] as number;
-        if (zr <= l0 || zl >= r0 || zb <= t0 || zt >= b0) continue;
-        left = Math.min(left, zl - ZONE_MARGIN - 1);
-        right = Math.max(right, zr + ZONE_MARGIN + 1);
-        top = Math.min(top, zt - ZONE_MARGIN - 1);
-        bottom = Math.max(bottom, zb + ZONE_MARGIN + 1);
-      }
-    }
+    const left = this.reachX1[i] as number;
+    const right = this.reachX2[i] as number;
+    const top = this.reachY1[i] as number;
+    const bottom = this.reachY2[i] as number;
     let n = 0;
     let pAt = 0;
     for (let j = 0; j < upTo; j++) {
@@ -1111,8 +1212,7 @@ class Forecast {
     const { nNear, nearShared, nearX1, nearY1, nearX2, nearY2, nearFrom, nearTo } = this;
     if ((this.met[way] as number) < 0)
       this.met[way] = this.meets(way, this.u[i] as number, this.v[i] as number);
-    if ((this.zoned[way] as number) < 0)
-      this.zoned[way] = this.zonesOf(way, this.u[i] as number, this.v[i] as number);
+    if ((this.zoned[way] as number) < 0) this.zoned[way] = this.zonesNear(way);
     let cost =
       (this.cost[way] as number) +
       CHOOSE.met * (this.met[way] as number) +
