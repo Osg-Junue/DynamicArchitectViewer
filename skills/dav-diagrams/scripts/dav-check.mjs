@@ -5213,7 +5213,7 @@ function da(e, t, n, r) {
 		titleEnd: o,
 		labelNeed: fa
 	};
-	let c = i(void 0, n.pairs.length === 0);
+	let c = i(void 0, !0);
 	e.names = a;
 	let l = c && {
 		lines: ma(e, t, c, n.pairs),
@@ -5302,6 +5302,7 @@ var ba = class {
 	list;
 	kinship;
 	columns;
+	acrossOnly;
 	n;
 	places;
 	across;
@@ -5318,7 +5319,7 @@ var ba = class {
 	lined;
 	ordered;
 	constructor(e, t, n, r, i, { lines: a, order: o }, s = !1) {
-		this.eng = e, this.list = t, this.kinship = n, this.columns = i;
+		this.eng = e, this.list = t, this.kinship = n, this.columns = i, this.acrossOnly = s;
 		let { m: c } = e;
 		this.n = c.n;
 		let l = () => new Float64Array(c.n);
@@ -5337,7 +5338,7 @@ var ba = class {
 		let { cons: f, circle: p } = e.rulesX(0, t, r, d);
 		this.circle = p === !0, this.ordered = o !== void 0;
 		for (let [e, t] of o ?? []) f.tail.push(2 * e), f.head.push(2 * t), f.len.push(0), f.nearBorder.push(0), f.extent.push(0), f.soft.push(1);
-		this.rules = f, this.dropped = new Uint8Array(f.tail.length), this.pullsAcross = this.pulls(!1), this.pullsDown = s ? void 0 : this.pulls(!0);
+		this.rules = f, this.dropped = new Uint8Array(f.tail.length), this.pullsAcross = this.pulls(!1), this.pullsDown = s && n.pairs.length === 0 ? void 0 : this.pulls(!0);
 	}
 	pinsInLine(e, t) {
 		if (!e || e.size === 0) return t;
@@ -5467,13 +5468,18 @@ var ba = class {
 			pulledAcross: o[0],
 			pulledDown: 0
 		}, !0;
-		let f = r.headersOf(i, u, d);
-		this.rulesDown?.headers.every((e, t) => e === f[t]) || (this.rulesDown = {
-			headers: f,
-			rules: r.consY(i, u, d, f)
-		});
-		let { rules: p } = this.rulesDown;
-		if (c?.down === t && c.rules === p) {
+		let { rulesDown: f } = this;
+		if (l && c.rulesDown) f = c.rulesDown;
+		else {
+			let e = r.headersOf(i, u, d);
+			f?.headers.every((t, n) => t === e[n]) || (f = {
+				headers: e,
+				rules: r.consY(i, u, d, e)
+			});
+		}
+		this.rulesDown = f;
+		let { rules: p } = f;
+		if (c?.down === t && c.rulesDown?.rules === p) {
 			o[1] = c.pulledDown;
 			for (let e of i) a.left[e] = u[e], a.right[e] = d[e];
 		} else {
@@ -5484,7 +5490,7 @@ var ba = class {
 		return this.at = {
 			across: e,
 			down: t,
-			rules: p,
+			rulesDown: f,
 			pulledAcross: o[0],
 			pulledDown: o[1]
 		}, !0;
@@ -5497,7 +5503,7 @@ var ba = class {
 			let i = t.pinSide[n];
 			return i < 0 || i >= 2 !== e;
 		}), o = /* @__PURE__ */ new Set();
-		for (this.sharing = !0;;) {
+		for (this.sharing = !0; !(e && this.acrossOnly && this.at?.across === this.across);) {
 			let t = sa(a, i, o);
 			if (!t) break;
 			this.makeOne(t.nodes, e) || o.add(t.key);

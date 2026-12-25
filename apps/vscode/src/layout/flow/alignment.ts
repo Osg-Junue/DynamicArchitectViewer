@@ -261,8 +261,8 @@ export function align(
     titleEnd: none,
     labelNeed: NO_LABELS,
   };
-  // Only where groups are made alike do the places across hang on those down (`Alignment.tie`).
-  const bare = solve(undefined, kinship.pairs.length === 0);
+  // Of these places only those across are read (`inLine`, `inOrder`).
+  const bare = solve(undefined, true);
   eng.names = written;
   // What cannot hold together with the room the texts ask for gives way to the texts.
   const kept = bare && {
@@ -509,7 +509,13 @@ class Alignment {
    * already (`settle`).
    */
   private at:
-    | { across: Ties; down?: Ties; rules?: Cons; pulledAcross: number; pulledDown: number }
+    | {
+        across: Ties;
+        down?: Ties;
+        rulesDown?: { headers: Float64Array; rules: Cons };
+        pulledAcross: number;
+        pulledDown: number;
+      }
     | undefined;
   /** The columns made one turn the rules across in a circle. */
   private readonly circle: boolean;
@@ -528,10 +534,11 @@ class Alignment {
     private readonly columns: boolean,
     { lines, order }: Kept,
     /**
-     * Only the places across are asked for: those down are not worked out. The places across are
-     * the same, as nothing but the ties of groups made alike reads those down (`tie`).
+     * Only the places across are asked for. Those down are worked out only where groups are made
+     * alike, whose ties read them (`tie`), and the rows are shared no further than the places
+     * across hang on it (`shareTracks`).
      */
-    acrossOnly = false,
+    private readonly acrossOnly = false,
   ) {
     const { m } = eng;
     this.n = m.n;
@@ -566,7 +573,7 @@ class Alignment {
     this.rules = cons;
     this.dropped = new Uint8Array(cons.tail.length);
     this.pullsAcross = this.pulls(false);
-    this.pullsDown = acrossOnly ? undefined : this.pulls(true);
+    this.pullsDown = acrossOnly && kinship.pairs.length === 0 ? undefined : this.pulls(true);
   }
 
   /**
@@ -816,12 +823,20 @@ class Alignment {
       this.at = { across, pulledAcross: pulled[0], pulledDown: 0 };
       return true;
     }
-    const headers = eng.headersOf(list, left, right);
-    if (!this.rulesDown?.headers.every((h, i) => h === headers[i]))
-      this.rulesDown = { headers, rules: eng.consY(list, left, right, headers) };
-    const { rules } = this.rulesDown;
+    let { rulesDown } = this;
+    if (sameAcross && at.rulesDown) {
+      // The places across stand, and the headers with them: the rules down are those they were
+      // worked out under.
+      rulesDown = at.rulesDown;
+    } else {
+      const headers = eng.headersOf(list, left, right);
+      if (!rulesDown?.headers.every((h, i) => h === headers[i]))
+        rulesDown = { headers, rules: eng.consY(list, left, right, headers) };
+    }
+    this.rulesDown = rulesDown;
+    const { rules } = rulesDown;
     // The places down were worked out under these very ties and rules: they are the answer again.
-    if (at?.down === down && at.rules === rules) {
+    if (at?.down === down && at.rulesDown?.rules === rules) {
       pulled[1] = at.pulledDown;
       for (const b of list) {
         places.left[b] = left[b] as number;
@@ -837,7 +852,7 @@ class Alignment {
         places.bottom[b] = m.isGroup[b] ? (y[2 * b + 1] as number) : (y[2 * b] as number) + NH;
       }
     }
-    this.at = { across, down, rules, pulledAcross: pulled[0], pulledDown: pulled[1] };
+    this.at = { across, down, rulesDown, pulledAcross: pulled[0], pulledDown: pulled[1] };
     return true;
   }
 
@@ -863,6 +878,12 @@ class Alignment {
     const apart = new Set<string>();
     this.sharing = true;
     for (;;) {
+      // A trial for a row leaves the places across as they are, but for one case: ties across that
+      // came without a solution (`tie`, where all stood so already) and under which no place was
+      // worked out since. A trial for a row then works the places across out again under them, and
+      // they stay where it is taken. So where only the places across are asked for, the rows are
+      // tried no longer than that.
+      if (vertical && this.acrossOnly && this.at?.across === this.across) break;
       const next = nearestTracks(nodes, at, apart);
       if (!next) break;
       if (!this.makeOne(next.nodes, vertical)) apart.add(next.key);
