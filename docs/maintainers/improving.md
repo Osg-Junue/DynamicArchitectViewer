@@ -34,6 +34,7 @@ weighed:
 | Exact speed-ups (#175) | same pictures, 0.745 of the time | taken | small exact gains add up; each is wanted |
 | Search on two threads in the preview (#176) | same pictures, 0.66–0.79 of the wait | taken | at most two threads: more gained little and take the machine's cores |
 | More exact speed-ups, found by an agent on its own (#179) | same pictures, 0.945 of the time | taken | as #175 |
+| Ties made in the solution that stands, where every solve of the final places began from nothing | same pictures; time ×0.90 up to 15 nodes, ×0.89 at 16 to 30, ×0.76 at 31 to 45, ×0.75 at 46 to 70, ×0.58 over 70 | taken | exact: where several places are best, the solver's own answer is kept |
 | A cost in the forecast against lines that run back up or left | crossings +5.3%, starts low 111 → 114 | turned down | it fixed some pictures and broke others (06-airline-large, logistics-medium); fan-outs paid twice |
 | Keep rails 4.1 apart at loops and in narrow tracks (#180) | lines on one track 14 → 0, in 4 of 840 diagrams | taken | seven rails that read as one band became lines that can be followed; nothing else moved |
 

@@ -8,10 +8,11 @@
  */
 import { GROUP_HEADER } from '../metrics';
 import type { TwinPair } from './alike';
-import { networkSimplex } from './networkSimplex';
+import { networkSimplex, SLOTS, standingKept } from './networkSimplex';
 import * as P from './params';
 import { partsOf, partsOfFollower } from './piles';
 import type { Cons, Rules } from './rules';
+import type { Standing } from './standing';
 
 // Module copies: read as imports in the inner loops, they cost a fifth more where the code runs unbundled,
 // as in the tests (see `packing.ts`).
@@ -114,15 +115,8 @@ export function kinshipOf(eng: Rules): Kinship {
   return { copyMaps, copyLines: lines.slice(own), pairs: pairsInOrder(eng, here) };
 }
 
-/**
- * Of the rows (or columns) these nodes stand in, by where each stands (`at`), the two next to one
- * another that are nearest, less than `NEAR` apart and not found to stay so (`apart`, by their keys).
- */
-function nearestTracks(
-  nodes: number[],
-  at: Float64Array,
-  apart: ReadonlySet<string>,
-): { nodes: number[]; key: string } | undefined {
+/** The rows (or columns) these nodes stand in, by where each stands (`at`), in their order. */
+function tracksOf(nodes: number[], at: Float64Array): number[][] {
   const place = (k: number): number => at[k] as number;
   nodes.sort((a, b) => place(a) - place(b) || a - b);
   const tracks: number[][] = [];
@@ -131,19 +125,41 @@ function nearestTracks(
     if (last && place(k) - place(last[0] as number) < 1) last.push(k);
     else tracks.push([k]);
   }
-  let nearest: { nodes: number[]; key: string } | undefined;
+  return tracks;
+}
+
+/**
+ * Of these rows (or columns), the two next to one another that are nearest, less than `NEAR` apart
+ * and not found to stay so (`apart`, by their keys). `keys` holds the keys written for these rows so
+ * far, each by the second of its two rows.
+ */
+function nearestTracks(
+  tracks: number[][],
+  at: Float64Array,
+  apart: ReadonlySet<string>,
+  keys: Array<string | undefined>,
+): { nodes: number[]; key: string } | undefined {
+  let nearest = -1;
   let least = NEAR;
   for (let i = 1; i < tracks.length; i++) {
     const a = tracks[i - 1] as number[];
     const b = tracks[i] as number[];
-    const gap = place(b[0] as number) - place(a[0] as number);
+    const gap = (at[b[0] as number] as number) - (at[a[0] as number] as number);
     if (gap >= least) continue;
-    const key = `${a.join()}|${b.join()}`;
+    let key = keys[i];
+    if (key === undefined) {
+      key = `${a.join()}|${b.join()}`;
+      keys[i] = key;
+    }
     if (apart.has(key)) continue;
-    nearest = { nodes: [...a, ...b], key };
+    nearest = i;
     least = gap;
   }
-  return nearest;
+  if (nearest < 0) return undefined;
+  return {
+    nodes: [...(tracks[nearest - 1] as number[]), ...(tracks[nearest] as number[])],
+    key: keys[nearest] as string,
+  };
 }
 
 function pullOf(eng: Rules, e: { kind: number; main: boolean }): number {
@@ -272,6 +288,7 @@ export function align(
   const places = (kept && solve(kept)) || (solve() as Places);
   eng.copyMaps = undefined;
   eng.withLabels = false;
+  letGo();
   return places;
 }
 
@@ -395,13 +412,28 @@ function inLine(
  * from `anchor[v]`, which hangs on none itself, so a tie never loosens one made before.
  */
 class Ties {
+  /** The ties these were copied from (`copy`): they hold all of those, and more. */
+  private from: Ties | undefined;
+
   constructor(
     readonly anchor: Int32Array,
     readonly off: Float64Array = new Float64Array(anchor.length),
   ) {}
 
   copy(): Ties {
-    return new Ties(this.anchor.slice(), this.off.slice());
+    const more = new Ties(this.anchor.slice(), this.off.slice());
+    more.from = this;
+    return more;
+  }
+
+  /** Whether these are `other`, or were copied from it, at first hand or through a few others. */
+  holdsAll(other: Ties): boolean {
+    let ties: Ties | undefined = this;
+    for (let hand = 0; ties && hand < 8; hand++) {
+      if (ties === other) return true;
+      ties = ties.from;
+    }
+    return false;
   }
 
   /**
@@ -450,7 +482,7 @@ interface Pulls {
 }
 
 /**
- * The graph one axis is solved on (`Alignment.minimize`): its edges, and the number each variable is
+ * The graph one axis is solved on (`Alignment.solveAnew`): its edges, and the number each variable is
  * given in it. Kept from one solution to the next rather than made anew, as the search asks for two
  * solutions of each picture it finishes, and handed to `networkSimplex` as they are, without a copy;
  * grown where a larger one comes. Each solution writes all it reads of them.
@@ -463,7 +495,11 @@ interface GraphRoom {
   index: Int32Array;
 }
 
-let graph: GraphRoom = roomOf(256, 256);
+/**
+ * The graphs, one for each slot of the solver (an axis each: `SLOTS`) and one more: the graph a solve
+ * of a slot was made on stays as it is until the next solve of that slot.
+ */
+const graphs: GraphRoom[] = [];
 
 function roomOf(edges: number, vars: number): GraphRoom {
   return {
@@ -475,11 +511,67 @@ function roomOf(edges: number, vars: number): GraphRoom {
   };
 }
 
-/** Room for a graph of so many edges, on so many variables. */
-function graphRoom(edges: number, vars: number): GraphRoom {
-  if (edges > graph.tail.length || vars > graph.index.length)
-    graph = roomOf(Math.max(edges, 2 * graph.tail.length), Math.max(vars, 2 * graph.index.length));
-  return graph;
+/** Room for a graph of so many edges, on so many variables, in a slot. */
+function graphRoom(edges: number, vars: number, slot: number): GraphRoom {
+  let room = graphs[slot];
+  if (!room || edges > room.tail.length || vars > room.index.length) {
+    room = roomOf(
+      Math.max(edges, 2 * (room ? room.tail.length : 128)),
+      Math.max(vars, 2 * (room ? room.index.length : 128)),
+    );
+    graphs[slot] = room;
+  }
+  return room;
+}
+
+/**
+ * The solution of one axis that stands, to go on from (`Alignment.goOn`): whose it is, and what it is
+ * the solution of. It is what the last solve of the axis made from nothing ended at, and is taken out
+ * of the solver's room (`standing`) only when something is gone on from it, as most solves never are.
+ */
+interface Stood {
+  owner: Alignment | undefined;
+  rules: Cons | undefined;
+  /** The ties it is the solution under. */
+  ties: Ties | undefined;
+  /** The ties of the copy it keeps to come back to, once it has gone on. */
+  before: Ties | undefined;
+  /** What else changes the problem, counted, as it was (`Alignment.versions`). */
+  version: number;
+  /** How many variables there were, those of the pulls with them. */
+  vars: number;
+  standing: Standing | undefined;
+  /**
+   * As it was taken: the node of each variable of a box (of the variable it was tied to; none, below
+   * 0, where that took no part), how far the variable stood after it, and the variable of each node.
+   */
+  nodeOf: Int32Array;
+  offOf: Float64Array;
+  varOf: Int32Array;
+}
+
+const stood: Stood[] = [0, 1].map(() => ({
+  owner: undefined,
+  rules: undefined,
+  ties: undefined,
+  before: undefined,
+  version: 0,
+  vars: 0,
+  standing: undefined,
+  nodeOf: new Int32Array(0),
+  offOf: new Float64Array(0),
+  varOf: new Int32Array(0),
+}));
+
+/** Lets go of what stands: of the alignment it was worked out for, and all that hangs on it. */
+function letGo(): void {
+  for (const kept of stood) {
+    kept.owner = undefined;
+    kept.rules = undefined;
+    kept.ties = undefined;
+    kept.before = undefined;
+    kept.standing = undefined;
+  }
 }
 
 /** One solution, from the rules of the arrangement as it stands. */
@@ -691,9 +783,16 @@ class Alignment {
       }
     };
     look(this.pullsAcross, places.left, places.right, 2 * PAD);
+    const across = any;
+    any = false;
     if (this.pullsDown) look(this.pullsDown, places.top, places.bottom, 2 * PAD + GROUP_HEADER);
-    // What pulls has changed: the places are the solution of what was asked before.
+    const down = any;
+    any = across || down;
+    // What pulls has changed: the places are the solution of what was asked before. Along an axis
+    // whose pulls are as they were, the solution stands (`goOn`).
     if (any) this.at = undefined;
+    if (across) this.versions[0] = (this.versions[0] as number) + 1;
+    if (down) this.versions[1] = (this.versions[1] as number) + 1;
     return any;
   }
 
@@ -706,18 +805,121 @@ class Alignment {
    * The least of all pulls along one axis, under the rules `c` and what is tied. Nothing where they
    * cannot hold together. With `yielded`, a soft rule whose ends are tied to one another otherwise is
    * left out and noted there: the ties of groups written `like` come first.
+   *
+   * Most of what is asked is the solution that stands along the axis with a few more ties: those are
+   * made in it (`goOn`). Else all places are worked out from nothing (`solveAnew`).
    */
   private minimize(
     c: Cons,
     pulls: Pulls,
-    { anchor, off }: Ties,
+    ties: Ties,
     yielded?: number[],
   ): Float64Array | undefined {
-    const vertical = pulls === this.pullsDown;
+    let went = this.goOn(c, pulls, ties, yielded);
+    const { trialFrom } = this;
+    if (went === undefined && trialFrom && this.trialDown === (pulls === this.pullsDown)) {
+      // A row or a column is tried with nothing standing to go on from: what stood before the trial
+      // is solved first, once, and the trials go on from that.
+      const axis = this.trialDown ? 1 : 0;
+      if (this.unkept[axis] !== trialFrom && this.solveAnew(c, pulls, trialFrom)) {
+        went = this.goOn(c, pulls, ties, yielded);
+        if (went === undefined) this.unkept[axis] = trialFrom;
+      }
+    }
+    if (went !== undefined) return went || undefined;
+    return this.solveAnew(c, pulls, ties, yielded);
+  }
+
+  /**
+   * `minimize`, with all places worked out from nothing. What the solver ends at stands for the axis
+   * from then on, unless `toStand` says not to.
+   */
+  private solveAnew(
+    c: Cons,
+    pulls: Pulls,
+    ties: Ties,
+    yielded?: number[],
+    toStand = true,
+  ): Float64Array | undefined {
+    const axis = pulls === this.pullsDown ? 1 : 0;
     const bound = 2 * this.n;
+    const slot = toStand ? axis : SLOTS;
+    if (toStand) {
+      // The graph of the slot is written anew: what waited in the solver's room to be taken no
+      // longer has its graph. What was taken has its own.
+      const kept = stood[axis] as Stood;
+      if (!kept.standing) kept.owner = undefined;
+    }
+    if (!this.graphOf(c, pulls, ties, yielded, slot)) return undefined;
+    const { tail, head, len, pull, index } = graphs[slot] as GraphRoom;
+    const { anchor, off } = ties;
+    const m = this.edges;
+    const count = this.vars;
+    // The rules must not turn in a circle once boxes are made rigid; groups written `like` are
+    // rigid, so rules may turn in a circle no longer than 0 there. So they may where what stands in
+    // one line is one: such a line leads from one box made rigid into the next and on, and the rules
+    // between them come back to where they began.
+    const x = networkSimplex(
+      count,
+      tail.subarray(0, m),
+      head.subarray(0, m),
+      len.subarray(0, m),
+      pull.subarray(0, m),
+      4 * count + 200,
+      !yielded && !this.lined && !this.sharing,
+      toStand ? axis : -1,
+    );
+    if (!x) return undefined;
+    if (toStand) {
+      // What the solver ended at stands, to go on from (`goOn`); it stays in the solver's room till then.
+      const kept = stood[axis] as Stood;
+      kept.owner = this;
+      kept.rules = c;
+      kept.ties = ties;
+      kept.before = undefined;
+      kept.version = this.versions[axis] as number;
+      kept.vars = pulls.count;
+      kept.standing = undefined;
+    }
+    let pulled = 0;
+    for (let e = 0; e < m; e++)
+      if (pull[e])
+        pulled +=
+          (pull[e] as number) *
+          ((x[head[e] as number] as number) -
+            (x[tail[e] as number] as number) -
+            (len[e] as number));
+    this.pulled[axis] = pulled;
+    const out = new Float64Array(bound);
+    for (let v = 0; v < bound; v++) {
+      const i = index[anchor[v] as number] as number;
+      if (i >= 0) out[v] = (x[i] as number) + (off[v] as number);
+    }
+    const x0 = out[0] as number;
+    for (let v = 0; v < bound; v++) out[v] = (out[v] as number) - x0;
+    return out;
+  }
+
+  /** How many edges and variables the graph last made has (`graphOf`). */
+  private edges = 0;
+  private vars = 0;
+
+  /**
+   * The graph of one axis under these ties, into the graph of a slot: its edges, and the number of
+   * each variable that takes part. False where a rule cannot hold under them.
+   */
+  private graphOf(
+    c: Cons,
+    pulls: Pulls,
+    { anchor, off }: Ties,
+    yielded: number[] | undefined,
+    slot: number,
+  ): boolean {
+    const vertical = pulls === this.pullsDown;
     const { tail, head, len, pull, index } = graphRoom(
       c.tail.length + pulls.tail.length,
       pulls.count,
+      slot,
     );
     let m = 0;
     for (let e = 0; e < c.tail.length; e++) {
@@ -729,7 +931,7 @@ class Alignment {
       if (anchor[t] === anchor[h]) {
         // both ends hang on the same variable: the rule either holds already or cannot hold
         if (l <= 1e-6) continue;
-        if (!yielded || !c.soft[e]) return undefined;
+        if (!yielded || !c.soft[e]) return false;
         yielded.push(e);
         continue;
       }
@@ -763,37 +965,169 @@ class Alignment {
     // numbered as they first come: all the tails in order, then all the heads
     for (let e = 0; e < m; e++) tail[e] = id(tail[e] as number);
     for (let e = 0; e < m; e++) head[e] = id(head[e] as number);
-    // The rules must not turn in a circle once boxes are made rigid; groups written `like` are
-    // rigid, so rules may turn in a circle no longer than 0 there. So they may where what stands in
-    // one line is one: such a line leads from one box made rigid into the next and on, and the rules
-    // between them come back to where they began.
-    const x = networkSimplex(
-      count,
-      tail.subarray(0, m),
-      head.subarray(0, m),
-      len.subarray(0, m),
-      pull.subarray(0, m),
-      4 * count + 200,
-      !yielded && !this.lined && !this.sharing,
-    );
-    if (!x) return undefined;
-    let pulled = 0;
-    for (let e = 0; e < m; e++)
-      if (pull[e])
-        pulled +=
-          (pull[e] as number) *
-          ((x[head[e] as number] as number) -
-            (x[tail[e] as number] as number) -
-            (len[e] as number));
-    this.pulled[vertical ? 1 : 0] = pulled;
+    this.edges = m;
+    this.vars = count;
+    return true;
+  }
+
+  /**
+   * Counts, for each axis, what changes its problem besides its ties: across, the rules given up and
+   * the groups not to be stretched; down, the groups not to be stretched. What stands is the
+   * solution of the problem as it was when it was solved.
+   */
+  private readonly versions = [0, 0];
+  /** While a row or a column is tried (`makeOne`): the ties of its axis before the trial, and which axis. */
+  private trialFrom: Ties | undefined;
+  private trialDown = false;
+  /** For each axis, the ties whose solution could not be kept standing to go on from, if any. */
+  private readonly unkept: Array<Ties | undefined> = [undefined, undefined];
+  /** The rules across that may give way (`givesWay`). */
+  private softRules: number[] | undefined;
+
+  /**
+   * The places of one axis under these ties, gone on to from the solution that stands along the axis
+   * rather than solved anew: the ties that the standing solution does not hold yet are made in it
+   * (`Standing`). As `solveAnew` gives them, to the last bit; false where the ties cannot hold; nothing
+   * where it is not done so, and `minimize` solves anew.
+   *
+   * What stands is the solution of the same rules and pulls under ties that these were copied from.
+   * Once it has gone on it keeps a copy of where it came from: the next ask is often not one more step
+   * from it but another from the same start, as after a trial that was not taken.
+   *
+   * Of several best solutions, the solver ends at one that depends on its way. So where the places
+   * gone on to are not the only best ones, they are worked out anew all the same: what stands is a
+   * best solution to go on from, and the places are the solver's own.
+   */
+  private goOn(
+    c: Cons,
+    pulls: Pulls,
+    ties: Ties,
+    yielded: number[] | undefined,
+  ): Float64Array | false | undefined {
+    const axis = pulls === this.pullsDown ? 1 : 0;
+    const kept = stood[axis] as Stood;
+    if (kept.owner !== this || kept.rules !== c || kept.version !== this.versions[axis])
+      return undefined;
+    // Where a rule gives way under these ties, the problem is another one.
+    if (yielded && this.givesWay(c, ties)) return undefined;
+    let from = kept.ties as Ties;
+    const back = !ties.holdsAll(from);
+    if (back) {
+      if (!kept.before || !ties.holdsAll(kept.before)) return undefined;
+      from = kept.before;
+    }
+    let st = kept.standing;
+    if (st) {
+      if (back) st.restore();
+    } else {
+      st = standingKept(axis);
+      if (!st) {
+        kept.owner = undefined;
+        return undefined;
+      }
+      kept.standing = st;
+      this.name(kept, axis);
+    }
+    kept.ties = from;
+    kept.before = from;
+    st.begin();
+    const bound = 2 * this.n;
+    const { nodeOf, offOf } = kept;
+    const { anchor, off } = ties;
+    /** Whether the ties hold; nothing where that is not found out here. */
+    let holds: boolean | undefined = true;
+    if (from !== ties) {
+      const { anchor: wasAnchor, off: wasOff } = from;
+      for (let v = 0; v < bound && holds; v++) {
+        const to = anchor[v] as number;
+        if (to === wasAnchor[v] && off[v] === wasOff[v]) continue;
+        // A variable that takes no part in the graph (a node has no right side of its own): its tie
+        // changes no place.
+        const a = nodeOf[v] as number;
+        if (a < 0) continue;
+        // What it is tied to stood for itself when the solution was taken: at no distance from its node.
+        const b = nodeOf[to] as number;
+        if (b < 0) holds = undefined;
+        else holds = st.tie(a, b, (off[v] as number) - (offOf[v] as number));
+      }
+      if (holds) holds = st.repair(4 * st.nv + 200);
+    }
+    // Where no rule may lead round in a circle, none does: as the solver finds before it solves anew.
+    if (holds && !yielded && !this.lined && !this.sharing && st.circles()) holds = false;
+    if (!holds) {
+      st.restore();
+      if (holds === undefined) kept.owner = undefined;
+      return holds;
+    }
+    kept.ties = ties;
+    if (!st.only()) {
+      if (yielded) yielded.length = 0;
+      return this.solveAnew(c, pulls, ties, yielded, false) ?? false;
+    }
+    this.pulled[axis] = st.pulled();
+    // read as `solveAnew` reads the solver's places: from the least of the variables that stand for
+    // themselves, each variable by the one it is tied to
+    const { places, nv } = st;
+    const { varOf } = kept;
+    let least = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < nv; i++) {
+      const v = varOf[i] as number;
+      if (v < bound && anchor[v] !== v) continue;
+      if ((places[i] as number) < least) least = places[i] as number;
+    }
     const out = new Float64Array(bound);
     for (let v = 0; v < bound; v++) {
-      const i = index[anchor[v] as number] as number;
-      if (i >= 0) out[v] = (x[i] as number) + (off[v] as number);
+      const i = nodeOf[anchor[v] as number] as number;
+      if (i >= 0) out[v] = (places[i] as number) - least + (off[v] as number);
     }
     const x0 = out[0] as number;
     for (let v = 0; v < bound; v++) out[v] = (out[v] as number) - x0;
     return out;
+  }
+
+  /**
+   * Notes, for a solution just taken to stand, which of its nodes each variable is: by the graph of
+   * its slot, which is as the solve left it, and the ties it was solved under.
+   */
+  private name(kept: Stood, axis: number): void {
+    const { index } = graphs[axis] as GraphRoom;
+    const { anchor, off } = kept.ties as Ties;
+    const bound = 2 * this.n;
+    if (kept.nodeOf.length < bound) {
+      kept.nodeOf = new Int32Array(2 * bound);
+      kept.offOf = new Float64Array(2 * bound);
+    }
+    if (kept.varOf.length < kept.vars) kept.varOf = new Int32Array(2 * kept.vars);
+    const { nodeOf, offOf, varOf } = kept;
+    for (let v = 0; v < bound; v++) {
+      nodeOf[v] = index[anchor[v] as number] as number;
+      offOf[v] = off[v] as number;
+    }
+    for (let v = 0; v < kept.vars; v++) {
+      const i = index[v] as number;
+      if (i >= 0) varOf[i] = v;
+    }
+  }
+
+  /**
+   * Whether a rule that may give way does under these ties: it is left short between two variables
+   * tied to one another (as `graphOf` finds, which leaves it out then).
+   */
+  private givesWay(c: Cons, { anchor, off }: Ties): boolean {
+    let soft = this.softRules;
+    if (!soft || c !== this.rules) {
+      soft = [];
+      for (let e = 0; e < c.soft.length; e++) if (c.soft[e]) soft.push(e);
+      if (c === this.rules) this.softRules = soft;
+    }
+    for (const e of soft) {
+      if (this.dropped[e]) continue;
+      const t = c.tail[e] as number;
+      const h = c.head[e] as number;
+      if (anchor[t] !== anchor[h]) continue;
+      if ((c.len[e] as number) + (off[t] as number) - (off[h] as number) > 1e-6) return true;
+    }
+    return false;
   }
 
   /** Works the places out under these ties, across and then down; false, and nothing changed, where they cannot hold. */
@@ -877,6 +1211,9 @@ class Alignment {
     });
     const apart = new Set<string>();
     this.sharing = true;
+    // The rows as the places stand: the same ones after a trial that was not taken.
+    let tracks: number[][] | undefined;
+    let keys: Array<string | undefined> = [];
     for (;;) {
       // A trial for a row leaves the places across as they are, but for one case: ties across that
       // came without a solution (`tie`, where all stood so already) and under which no place was
@@ -884,12 +1221,20 @@ class Alignment {
       // they stay where it is taken. So where only the places across are asked for, the rows are
       // tried no longer than that.
       if (vertical && this.acrossOnly && this.at?.across === this.across) break;
-      const next = nearestTracks(nodes, at, apart);
+      if (!tracks) {
+        tracks = tracksOf(nodes, at);
+        keys = [];
+      }
+      const next = nearestTracks(tracks, at, apart, keys);
       if (!next) break;
-      if (!this.makeOne(next.nodes, vertical)) apart.add(next.key);
+      if (this.makeOne(next.nodes, vertical)) tracks = undefined;
+      else apart.add(next.key);
     }
     this.sharing = false;
   }
+
+  /** The places as they stood before a row or a column was tried (`makeOne`). */
+  private was: Float64Array[] | undefined;
 
   /** Sets these nodes in one row, or one column, if that can be and costs no more than `PULL.track`. */
   private makeOne(nodes: readonly number[], vertical: boolean): boolean {
@@ -901,16 +1246,27 @@ class Alignment {
     const base = 2 * (nodes[0] as number);
     if (!nodes.every((k) => axis.tie(2 * k, base, 0))) return false;
     const [wasAcross, wasDown] = pulled;
+    // the places as they stand, to give back where the trial is not taken
+    let was = this.was;
+    if (!was) {
+      was = [0, 1, 2, 3].map(() => new Float64Array(this.n));
+      this.was = was;
+    }
     const sides = [places.left, places.right, places.top, places.bottom];
-    const old = sides.map((side) => side.slice());
-    if (this.settle(across, down) && pulled[0] + pulled[1] <= wasAcross + wasDown + PULL.track) {
+    for (let i = 0; i < 4; i++) (was[i] as Float64Array).set(sides[i] as Float64Array);
+    this.trialFrom = vertical ? this.down : this.across;
+    this.trialDown = vertical;
+    const taken =
+      this.settle(across, down) && pulled[0] + pulled[1] <= wasAcross + wasDown + PULL.track;
+    this.trialFrom = undefined;
+    if (taken) {
       this.across = across;
       this.down = down;
       return true;
     }
     pulled[0] = wasAcross;
     pulled[1] = wasDown;
-    for (const [i, side] of sides.entries()) side.set(old[i] as Float64Array);
+    for (let i = 0; i < 4; i++) (sides[i] as Float64Array).set(was[i] as Float64Array);
     this.at = at;
     return false;
   }
@@ -1040,6 +1396,15 @@ class Alignment {
     if (!holds) return false;
     if (!already && !this.settle(across, down, tp.written ? yielded : undefined)) return false;
     for (const e of yielded) this.dropped[e] = 1;
+    if (yielded.length > 0) {
+      // The problem across is another one now; what stands under these very ties was solved without
+      // those rules, and is its solution.
+      const was = this.versions[0] as number;
+      this.versions[0] = was + 1;
+      const kept = stood[0] as Stood;
+      if (kept.owner === this && kept.ties === across && kept.version === was)
+        kept.version = was + 1;
+    }
     this.across = across;
     this.down = down;
     return true;
@@ -1067,8 +1432,10 @@ class Alignment {
       }
       if (given.length === 0) continue;
       for (const e of given) dropped[e] = 1;
+      this.versions[0] = (this.versions[0] as number) + 1;
       if (this.tie(pair, false, true)) return;
       for (const e of given) dropped[e] = 0;
+      this.versions[0] = (this.versions[0] as number) + 1;
     }
   }
 

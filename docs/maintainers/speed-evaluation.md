@@ -10,7 +10,9 @@ The search goes on until it ends by itself (where no move is seen to make the pi
 nothing more comes of shaking it), not for a time or an amount of work. A step that does the
 same work faster leaves every picture as it was, to the byte. That is the kind of
 speed-up this project takes without judging pictures, and it is wanted even when it is small: several
-small exact gains made the layout take three quarters of the time (#175).
+small exact gains made the layout take three quarters of the time (#175), and making the ties of the
+final places in the solution that stands, where each solve began from nothing, three quarters of it
+from 31 nodes on and six tenths over 70.
 
 A change that searches less (fewer tries, a smaller shake, an earlier stop) changes pictures. It is a
 layout change, and is judged by its pictures as [Evaluating a layout change](layout-evaluation.md)
