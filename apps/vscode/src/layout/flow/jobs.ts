@@ -9,7 +9,6 @@
 import type { Layout } from '../metrics';
 import type { RailMeasure } from '../routerHook';
 import type { Kept } from './arrangement';
-import type { Descent, GoerFrom } from './drawn';
 import type { Picture, Shape } from './judge';
 
 /** How many shakes of a picture are named ahead (`lotsAhead`). */
@@ -17,6 +16,12 @@ export const AHEAD = 12;
 
 /** So many parts the widest shake of a picture sets elsewhere at once: its first ones (`shake`). */
 export const WIDEST = 3;
+
+/**
+ * A round of moves of a drawn picture is so many jobs (`movesOf`), each finishing every so-manieth of
+ * its moves: none of them depends on another, so the threads there are share the round.
+ */
+export const MOVES_PARTS = 24;
 
 /**
  * What a job counted: the moves tried, and those taken. They are only noted (`Settled`): the search
@@ -70,21 +75,27 @@ export interface Way {
  * - `start`: the diagram arranged with the costs of a start (`FlowParams.starts`, or `strict`);
  * - `on`: one round of moves of a picture on its way (`Doer.goOn`);
  * - `draw`: the lines of a picture, drawn;
- * - `moves`: the moves of a picture finished, those to draw (`Doer.moves`), but none `seen`;
+ * - `moves`: a part of a round of moves of a picture (`movesOf`): every `MOVES_PARTS`th of its moves
+ *   but those `tried`, from the `part`th on, each finished (`Doer.moves`). `round` names the round;
  * - `lot`: a picture shaken with the `at`th lots (`Doer.lot`): `wide` of its parts are set elsewhere
  *   at once, after the shakes of it `before`, each as wide as given there, and what stands around them
  *   is set right without stepping on a picture among the first `barred` of `seen`; drawn unless it was
  *   `seen`. `scope` names the shake (`shake`), in which a picture is shaken from one shake on: so all
- *   of it but `seen` follows from `scope`, the picture and `at`;
- * - `goer`: the descent of a goer of `settleDrawn` from where it began (`descentSteps`), the jobs it
- *   asks for done one after another by the same doer. Done ahead only, on another thread (here, the
- *   search goes it).
+ *   of it but `seen` follows from `scope`, the picture and `at`.
  */
 export type Job =
   | { key: string; kind: 'start'; at: number; strict: boolean }
   | { key: string; kind: 'on'; way: Way }
   | { key: string; kind: 'draw'; picture: Plain }
-  | { key: string; kind: 'moves'; picture: Plain; tried: number[]; seen: number[] }
+  | {
+      key: string;
+      kind: 'moves';
+      picture: Plain;
+      tried: number[];
+      seen: number[];
+      round: string;
+      part: number;
+    }
   | {
       key: string;
       kind: 'lot';
@@ -95,8 +106,7 @@ export type Job =
       seen: number[];
       barred: number;
       scope: string;
-    }
-  | { key: string; kind: 'goer'; from: GoerFrom };
+    };
 
 /** What came of a job: what its kind gives, and what it counted. */
 export interface Done {
@@ -106,27 +116,45 @@ export interface Done {
   way?: Way;
   /** Of `draw`, and of `lot` where its picture is to be drawn: its lines, where they can be drawn. */
   lines?: RailMeasure | undefined;
-  /** Of `moves`: the pictures to draw, the best foretold first; the moves now tried; and the prints
-   * of those that keep the rules as well, each looked up among those `seen`. */
-  next?: Plain[];
-  tried?: number[];
-  looked?: number[];
+  /** Of `moves`: what came of each move of the part, in their order. */
+  moved?: Moved[];
   /** Of `lot`: the picture has no move. */
   none?: boolean;
-  /** Of a `goer`: what came of its descent. */
-  went?: Descent;
+  /**
+   * Where it is handed in place of what was asked for: the key of the job it came of, the one the
+   * steps beside the search ask for (`Ask.beside`).
+   */
+  of?: string;
   count: Count;
+}
+
+/** What came of a move of a picture finished (`Doer.moves`). */
+export interface Moved {
+  /** How much more the move costs the search: by this it is told from the others (`Engine.moves`). */
+  more: number;
+  /** The print of the picture it made, where that keeps the rules as well as the one moved. */
+  print: number | undefined;
+  /** That picture, unless it was `seen`, or made by a move of the same part before this one. */
+  picture: Plain | undefined;
 }
 
 /**
  * What the search asks for: a job, and the jobs it will most likely ask for after it; and, with
- * `instead`, answers of jobs named before (by their keys, the first wanted first) that it takes in
- * place of this one's, where one is in already.
+ * `beside`, what steps that go on beside it ask for now (the next goer's descent, gone ahead:
+ * `settleDrawn`). Whoever does the jobs does the search's own first. Where the job such steps ask for
+ * is done, what came of it may be handed in place of the one asked for, and says so (`Done.of`): the
+ * search then asks for its own again. Where it is never done, they only go no further.
  */
 export interface Ask {
   need: Job;
   likely: Job[];
-  instead?: string[];
+  beside?: Beside;
+}
+
+/** What steps that go on beside the search ask for now, and the jobs likely after it. */
+export interface Beside {
+  need: Job;
+  likely: Job[];
 }
 
 /**
@@ -140,6 +168,56 @@ export interface Settled {
   rounds: number;
   tried: number;
   taken: number;
+}
+
+/**
+ * A round of moves of a picture, a job for each part (`Doer.moves`): `tried`, the moves left out;
+ * `seen`, the pictures not to draw again. `round` names it: two rounds with one name are the same.
+ */
+export function movesOf(round: string, picture: Plain, tried: number[], seen: number[]): Job[] {
+  return Array.from({ length: MOVES_PARTS }, (_, part) => ({
+    key: `${round} ${part}`,
+    kind: 'moves',
+    picture,
+    tried,
+    seen,
+    round,
+    part,
+  }));
+}
+
+/**
+ * What came of a round of moves, from what came of its parts (in their order): as one thread finds it
+ * going through the moves in turn. The pictures to draw, each the first that a move made of its
+ * layout, the one foretold to ask least first; the moves now tried: those `before`, and those that
+ * made no such picture; and the prints of the pictures that keep the rules as well, each looked up
+ * among those `seen`.
+ */
+export function movesMerged(
+  parts: ReadonlyArray<readonly Moved[]>,
+  before: readonly number[],
+  seen: readonly number[],
+): { next: Plain[]; tried: number[]; looked: number[] } {
+  const known = new Set(seen);
+  const tried = new Set(before);
+  const next: Plain[] = [];
+  const looked: number[] = [];
+  // The moves in their order: the first of each part, then the second of each, and so on.
+  for (let i = 0; parts.some((part) => i < part.length); i++) {
+    for (const part of parts) {
+      const moved = part[i];
+      if (!moved) continue;
+      const { more, print, picture } = moved;
+      if (print !== undefined) looked.push(print);
+      // No move before it made this picture, so none of its own part did: the part handed it over.
+      if (print !== undefined && !known.has(print)) {
+        known.add(print);
+        next.push(picture as Plain);
+      } else tried.add(more);
+    }
+  }
+  next.sort((a, b) => a.asks - b.asks);
+  return { next, tried: [...tried], looked };
 }
 
 /** The drawing of a picture: its lines depend on its layout alone. */

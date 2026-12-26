@@ -11,14 +11,21 @@ import {
   type RailsHandedOver,
 } from '../routerHook';
 import type { Kept } from './arrangement';
-import { descentSteps } from './drawn';
 import { Engine, type EngineOptions } from './engine';
-import { type Count, type Done, type Job, type Plain, type Way, WIDEST } from './jobs';
+import {
+  type Count,
+  type Done,
+  type Job,
+  MOVES_PARTS,
+  type Moved,
+  type Plain,
+  type Way,
+  WIDEST,
+} from './jobs';
 import { asksOf, byRules, type Picture, pictureOf, rulesOf, type Shape, shapeOf } from './judge';
 import { buildModel, type Model } from './model';
 import type { FlowParams } from './params';
 import type { Move } from './search';
-import { searchHere } from './searchHere';
 
 /**
  * A layout as a number: two pictures with the same layout have the same print, and two with others
@@ -103,8 +110,8 @@ interface Going {
 /**
  * Does the jobs of the search of one diagram (`steps`), each from what the job holds alone, in one
  * engine: a picture handed over is first taken into it. What it keeps from one job to the next (the
- * pictures finished, the moves of the picture shaken last and what its shakes took of them) only
- * spares the work of finding it again.
+ * pictures finished, the moves of the picture shaken last and what its shakes took of them, the moves
+ * of the round it did a part of last) only spares the work of finding it again.
  */
 export class Doer {
   readonly m: Model;
@@ -116,6 +123,8 @@ export class Doer {
   private readonly finishedMost: number;
   /** The picture shaken last. */
   private shaken: Shaken | undefined;
+  /** The round of moves it did a part of last (`moves`): its picture, and that one's moves. */
+  private round: { name: string; now: KeptPicture; moves: ReturnType<Engine['moves']> } | undefined;
   private count: Count = { tried: 0, taken: 0 };
 
   /**
@@ -155,11 +164,9 @@ export class Doer {
       case 'draw':
         return { lines: this.draw(job.picture.layout), count };
       case 'moves':
-        return { ...this.moves(job.picture, job.tried, job.seen), count };
+        return { moved: this.moves(job), count };
       case 'lot':
         return { ...this.lot(job), count };
-      case 'goer':
-        return { went: searchHere(this, descentSteps(job.from)), count };
     }
   }
 
@@ -337,45 +344,49 @@ export class Doer {
   }
 
   /**
-   * The moves of a picture (`Engine.moves`) finished: those that keep the rules as well and were not
-   * drawn before (`seen`), the one foretold to ask least first; and the moves `tried`, with those that
-   * made no such picture.
+   * A part of a round of moves of a picture (`movesOf`): of its moves (`Engine.moves`, but those
+   * `tried`), every `MOVES_PARTS`th from the `part`th on, each finished from the picture. Of each, the
+   * print of the picture it made where that keeps the rules as well, and the picture itself where it
+   * was not drawn before (`seen`) nor made by a move of this part before it: `movesMerged` puts the
+   * parts together. The moves of a round are listed once for all its parts that are done here.
    */
-  private moves(
-    from: Plain,
-    before: readonly number[],
-    seen: readonly number[],
-  ): Omit<Done, 'count'> {
+  private moves({
+    picture: from,
+    tried,
+    seen,
+    round: name,
+    part,
+  }: Job & { kind: 'moves' }): Moved[] {
     const { eng, count } = this;
-    const now = this.pictureOf(from);
-    now.restore();
+    let { round } = this;
+    if (round?.name !== name) {
+      const now = this.pictureOf(from);
+      now.restore();
+      round = { name, now, moves: eng.moves(new Set(tried)) };
+      this.round = round;
+    }
+    const { now, moves } = round;
     const known = new Set(seen);
-    const tried = new Set(before);
-    const next: Array<{ picture: KeptPicture; asks: number; print: number }> = [];
-    const looked: number[] = [];
-    for (const move of eng.moves(tried)) {
+    const moved: Moved[] = [];
+    for (let i = part; i < moves.length; i += MOVES_PARTS) {
+      const move = moves[i] as (typeof moves)[number];
       count.tried++;
+      // From the picture: the move before, or another job, has left the engine elsewhere.
+      now.restore();
       move.apply();
       const told = this.finishTold();
       // Of the pictures that keep the rules as well, those not drawn before.
       const keeps = byRules(told.stats, now.stats) <= 0;
       if (keeps) told.print ??= printOf(told.layout);
       const print = keeps ? told.print : undefined;
-      if (print !== undefined) looked.push(print);
-      if (print !== undefined && !known.has(print)) {
-        known.add(print);
-        next.push({ picture: this.keepTold(told), asks: told.asks, print });
-      } else tried.add(move.more);
-      now.restore();
+      const fresh = print !== undefined && !known.has(print);
+      if (fresh) known.add(print);
+      const picture = fresh
+        ? this.handOver(this.keepTold(told), from.origin, told.asks, print)
+        : undefined;
+      moved.push({ more: move.more, print, picture });
     }
-    next.sort((a, b) => a.asks - b.asks);
-    return {
-      next: next.map(({ picture, asks, print }) =>
-        this.handOver(picture, from.origin, asks, print),
-      ),
-      tried: [...tried],
-      looked,
-    };
+    return moved;
   }
 
   /**

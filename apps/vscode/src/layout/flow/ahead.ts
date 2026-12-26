@@ -11,7 +11,6 @@
  * no `SharedArrayBuffer`. Node's threads wait for each other (`Threads.search` in `exporter/threads.ts`).
  */
 import { type Doer, doerOf, type Given } from './doer';
-import { descentSteps } from './drawn';
 import type { Done, Job } from './jobs';
 import type { SearchAsync } from './searchHere';
 
@@ -69,9 +68,10 @@ let searches = 0;
  * it gave (over the gallery, in Chromium). A job handed but not begun that the search names no more is
  * dropped. With no helper, every job is done here, in the order it is asked for, as `searchHere` does.
  *
- * A `goer` job is a long one, and only ever done elsewhere: a helper that has one is handed no other
- * behind it, and this thread never does one, as the search goes the goer itself where its answer is
- * not in (`Ask.instead`). A helper that fails a job answers so, and the job is done here.
+ * What steps beside the search ask for (`Ask.beside`: the next goer's descent, gone ahead) is handed
+ * to a helper that has none of the search's own jobs to take, and never done or waited for here. What
+ * came of the job they ask for is handed to the search in place of the one it asked for, as soon as it
+ * is in (`Done.of`). A helper that fails a job answers so, and the job is done here.
  */
 export function searchAhead(ports: readonly HelperPort[]): SearchAsync {
   return async (doer, search) => {
@@ -79,7 +79,6 @@ export function searchAhead(ports: readonly HelperPort[]): SearchAsync {
     const helpers: Helper[] = ports.map((port) => ({ port, handed: [], lost: false }));
     /** What came of the jobs the helpers answered: `undefined` where one failed. */
     const answers = new Map<string, Done | undefined>();
-    const kinds = new Map<string, Job['kind']>();
     /** The helpers that have answered in this search. */
     const warm = new Set<Helper>();
     /** Wakes this thread where it waits for the answer to `key`. */
@@ -97,8 +96,6 @@ export function searchAhead(ports: readonly HelperPort[]): SearchAsync {
       tell(helper.port, { diagram, given: doer.given });
     }
     const holder = (key: string) => helpers.find((h) => !h.lost && h.handed.includes(key));
-    /** A helper with a goer: it is handed nothing more behind it. */
-    const going = (helper: Helper): boolean => helper.handed.some((k) => kinds.get(k) === 'goer');
     let longest = 0;
     const here = (job: Job): Done => {
       const t = performance.now();
@@ -109,12 +106,24 @@ export function searchAhead(ports: readonly HelperPort[]): SearchAsync {
     try {
       for (let turn = search.next(); ; ) {
         if (turn.done) return turn.value;
-        const { need, likely, instead } = turn.value;
         // What the helpers answered meanwhile is read before anything is handed or done.
         if (helpers.some((h) => h.handed.length > 0)) await tick();
+        // What the steps beside the search asked for is handed in place of the need's, as long as
+        // it is in (`beside` in `drawn.ts`); one that failed elsewhere is done here.
+        for (let { beside } = turn.value; beside && answers.has(beside.need.key); ) {
+          const { key } = beside.need;
+          const done = answers.get(key) ?? here(beside.need);
+          answers.delete(key);
+          turn = search.next({ ...done, of: key });
+          if (turn.done) return turn.value;
+          ({ beside } = turn.value);
+        }
+        const { need, likely, beside } = turn.value;
+        /** What steps beside the search ask for, and the jobs likely after it: after the search's own. */
+        const aside = beside ? [beside.need, ...beside.likely] : [];
         // A job handed but not begun that is named no more is not wanted (a shake of a picture that
         // was taken over, say): the helper goes on to the next sooner.
-        const named = new Set([need.key, ...likely.map(({ key }) => key), ...(instead ?? [])]);
+        const named = new Set([need, ...likely, ...aside].map(({ key }) => key));
         for (const h of helpers) {
           for (const key of h.handed.slice(1)) {
             if (named.has(key)) continue;
@@ -127,38 +136,27 @@ export function searchAhead(ports: readonly HelperPort[]): SearchAsync {
         // thread does its own next one meanwhile. Shakes are many, short and alike: taken in turns,
         // the two keep each other busy; handed in a row, the helper ran ahead and this thread waited
         // for each. While it has another job asked under way, this thread does the next likely job it
-        // has not been handed.
+        // has not been handed, and that one is not handed to it then.
         const alone = helpers.filter((h) => !h.lost && up.has(h.port)).length === 1;
         const busy = holder(need.key);
         const turnHere =
           alone && busy && warm.has(busy) && busy.handed[0] === need.key && !answers.has(need.key)
             ? likely.find(
                 (job) =>
-                  job.kind !== 'goer' &&
                   !answers.has(job.key) &&
                   !holder(job.key) &&
                   (need.kind !== 'lot' || mineToo(job)),
               )
             : undefined;
-        for (const job of likely) {
-          if (alone && mineToo(job)) continue;
+        for (const job of [...likely, ...aside]) {
+          if ((alone && mineToo(job)) || job === turnHere) continue;
           if (job.key === need.key || answers.has(job.key) || holder(job.key)) continue;
           const free = helpers
-            .filter((h) => !h.lost && h.handed.length < DEPTH && !going(h))
+            .filter((h) => !h.lost && h.handed.length < DEPTH)
             .sort((a, b) => a.handed.length - b.handed.length)[0];
           if (!free) break;
           free.handed.push(job.key);
-          kinds.set(job.key, job.kind);
           tell(free.port, { diagram, job });
-        }
-        // An answer the search takes in place of the need's, where it is in: the search tells whether
-        // it serves (`raced` in `drawn.ts`).
-        const ready = instead?.find((key) => answers.get(key)?.went);
-        if (ready !== undefined) {
-          const done = answers.get(ready) as Done;
-          answers.delete(ready);
-          turn = search.next(done);
-          continue;
         }
         let done = answers.get(need.key);
         const helper = done ? undefined : holder(need.key);
@@ -217,35 +215,21 @@ interface Helper {
 /**
  * Makes this thread a helper of the search at the other end of `port`: it does the jobs it is handed
  * there, in turn, but for those not wanted any more, and answers what came of each, or that it failed.
- * A doer that failed a job may be left halfway: the next job has a new one. A goer's descent
- * (`descentSteps`) is gone a job at a time, each in a turn of its own: it ends where it is not wanted
- * any more.
+ * A doer that failed a job may be left halfway: the next job has a new one.
  */
 export function serveSearch(port: HelperPort): void {
   let diagram = -1;
   let given: Given | undefined;
   let doer: Doer | undefined;
   const jobs: Job[] = [];
-  const dropped = new Set<string>();
-  /** Still wanted: the job, of the search the helper serves. */
-  const wanted = (of: number, key: string): boolean => of === diagram && !dropped.has(key);
-  /** Does a job, unless it stops being wanted (a goer): `null` then; `undefined` where it failed. */
-  const serve = async (job: Job): Promise<Done | undefined | null> => {
-    const of = diagram;
+  /** Does a job: `undefined` where it failed. */
+  const serve = (job: Job): Done | undefined => {
     try {
       doer ??= doerOf(given as Given);
-      if (job.kind !== 'goer') return doer.do(job);
-      const by = doer;
-      const steps = descentSteps(job.from);
-      for (let turn = steps.next(); ; ) {
-        if (turn.done) return { went: turn.value, count: none };
-        await tick();
-        if (!wanted(of, job.key)) return null;
-        turn = steps.next(by.do(turn.value.need));
-      }
+      return doer.do(job);
     } catch {
       // done again where it is asked for, which reports what went wrong
-      if (of === diagram) doer = undefined;
+      doer = undefined;
       return undefined;
     }
   };
@@ -255,15 +239,13 @@ export function serveSearch(port: HelperPort): void {
   const go = (): void => {
     if (busy || jobs.length === 0) return;
     busy = true;
-    void tick().then(async () => {
+    void tick().then(() => {
       const job = jobs.shift();
-      if (job && wanted(diagram, job.key)) {
-        const of = diagram;
+      if (job) {
         const t = performance.now();
-        const done = await serve(job);
+        const done = serve(job);
         const ms = performance.now() - t;
-        if (done !== null && of === diagram)
-          port.postMessage({ diagram: of, key: job.key, done, ms } satisfies FromHelper);
+        port.postMessage({ diagram, key: job.key, done, ms } satisfies FromHelper);
       }
       busy = false;
       go();
@@ -276,17 +258,12 @@ export function serveSearch(port: HelperPort): void {
       given = told.given;
       doer = undefined;
       jobs.length = 0;
-      dropped.clear();
     } else if (told.diagram !== diagram) return;
-    else if ('job' in told) {
-      // one dropped before may be wanted again
-      dropped.delete(told.job.key);
-      jobs.push(told.job);
-    } else if ('drop' in told) {
-      // not begun: out of the queue; under way (a goer): it stops
+    else if ('job' in told) jobs.push(told.job);
+    else if ('drop' in told) {
+      // not begun: out of the queue
       const at = jobs.findIndex(({ key }) => key === told.drop);
       if (at >= 0) jobs.splice(at, 1);
-      else dropped.add(told.drop);
     } else {
       // over: nothing more is wanted of it, and its doer only takes room
       diagram = -1;
@@ -302,9 +279,6 @@ const tell = (port: HelperPort, message: ToHelper): void => port.postMessage(mes
 
 /** A shake this thread does itself where it shares the shakes with one helper: every other one. */
 const mineToo = (job: Job): boolean => job.kind === 'lot' && job.at % 2 === 0;
-
-/** What a goer counted as a job: what it did is in what came of it (`Descent`). */
-const none = { tried: 0, taken: 0 };
 
 /**
  * A turn of this thread: the messages that came in before it are read first. A browser reads the

@@ -1,6 +1,6 @@
 /**
- * Other threads of a Node process: the search of a layout has them do the jobs it names as likely
- * while this thread does the one it asks for (`Threads.search`), a layout searched here draws the
+ * Other threads of a Node process: the search of a layout has them do the jobs it names
+ * (`Threads.search`), a layout searched here draws the
  * pictures it compares on them (`RailsElsewhere`), and the `dav` command exports several diagrams on
  * them at once. Only the command line and the thread an export from VS Code runs on start them; the
  * preview and the player never load this module.
@@ -11,6 +11,7 @@
  * they are given. Where no thread can be started, or one fails, the work is done here, as before.
  */
 import { availableParallelism } from 'node:os';
+import { deserialize, serialize } from 'node:v8';
 import {
   MessageChannel,
   type MessagePort,
@@ -21,7 +22,6 @@ import {
 } from 'node:worker_threads';
 import '../scene/registerLayoutEvaluator';
 import { type Doer, doerOf, type Given } from '../layout/flow/doer';
-import { descentSteps } from '../layout/flow/drawn';
 import type { Done, Job, Steps } from '../layout/flow/jobs';
 import { registerSearch } from '../layout/flow/searchHere';
 import type { Found } from '../layout/flow/settle';
@@ -68,6 +68,24 @@ const HAND_OVER_FROM = 48;
  */
 const START_AFTER_MS = 250;
 
+/**
+ * A thread that has held a job of a search for so many times as long as the longest such job took on
+ * the searching thread is late: the job is done there (`Threads.search`).
+ */
+const LATE_AFTER = 3;
+
+/**
+ * Where a thread is free, the searching thread leaves it the job it asks for: for one part in so many
+ * of the time such a job takes it, before it does the job itself (`Threads.search`).
+ */
+const LEFT_FOR = 10;
+
+/**
+ * A free thread takes a job about this long after it was posted. Where the searching thread would
+ * leave a job for no longer, no thread could take it in that time: it does the job itself, at once.
+ */
+const TAKEN_IN_MS = 0.05;
+
 /** The key of `workerData` that marks one of these threads. */
 const MARK = 'davThreads';
 
@@ -79,7 +97,7 @@ const HERE = -1;
 interface ThreadData {
   /** Where the pictures it is handed come, and where it answers. */
   port: MessagePort;
-  /** Counted up each time a thread answers. */
+  /** Counted up each time a thread answers, or takes a job of a search. */
   signal: SharedArrayBuffer;
   index: number;
 }
@@ -107,12 +125,60 @@ interface Searching {
   given: Given;
 }
 
-/** The jobs a search named last as likely, for every thread to take those that no other has taken. */
+/**
+ * Jobs a search named, for every thread to take those that no other has taken. Each job is posted
+ * once, with the others of its rank that were first named with it.
+ */
 interface Named {
   search: number;
-  jobs: Job[];
+  /** 0: the search's own jobs; 1: those of the steps that go on beside it (`Ask.beside`). */
+  rank: number;
+  /** The jobs, each written once (`serialize`), one after another, in memory the threads share. */
+  bytes: Uint8Array;
+  /** Where each job ends in `bytes`. */
+  ends: number[];
   /** For each job, who does it: `FREE`, `HERE`, or the thread's index plus 1. */
   claims: Int32Array;
+  /** For each job a thread has taken: when it took it (`clock`). */
+  since: Float64Array;
+}
+
+/** Where a job that was posted stands: its place in its batch (`Named`), and the batch's rank. */
+interface Posted {
+  claims: Int32Array;
+  since: Float64Array;
+  i: number;
+  rank: number;
+}
+
+/** The time of day in ms, the same on every thread. */
+const clock = (): number => performance.timeOrigin + performance.now();
+
+/**
+ * Jobs as a batch to post. Each is written once, and read by the one thread that takes it: posted as
+ * they are, every thread they are posted to would be handed a copy of every job.
+ */
+function batchOf(search: number, rank: number, jobs: readonly Job[]): Named {
+  const written = jobs.map((job) => serialize(job));
+  const ends: number[] = [];
+  let size = 0;
+  for (const { length } of written) {
+    size += length;
+    ends.push(size);
+  }
+  const bytes = new Uint8Array(new SharedArrayBuffer(size));
+  written.forEach((one, i) => {
+    bytes.set(one, ends[i - 1] ?? 0);
+  });
+  const claims = new Int32Array(new SharedArrayBuffer(4 * jobs.length));
+  const since = new Float64Array(new SharedArrayBuffer(8 * jobs.length));
+  return { search, rank, bytes, ends, claims, since };
+}
+
+/** Whether a batch still holds a job no one has taken. */
+function holdsFree({ claims }: Named): boolean {
+  for (let i = 0; i < claims.length; i++) if (Atomics.load(claims, i) === FREE) return true;
+  return false;
 }
 
 /** What a thread says once it serves (`serveThreads`): it is up. */
@@ -261,16 +327,28 @@ export class Threads {
   }
 
   /**
-   * The search of a layout (`steps`), with the threads that are free doing the jobs it names as likely:
-   * each takes the next of those named last that no other has taken (`claims`). This thread does the
-   * job asked for, unless a thread has taken it; then it waits for that one, meanwhile doing the next
-   * likely job no thread has taken. A job gives the same on any thread (`Doer`), and the search takes
-   * what came of each in the order it asks for them: so the picture is the one this thread finds alone
-   * (`searchHere`), as it is where no thread is free. A job whose thread fails, or is late
-   * (`PATIENCE_MS`, and three times the longest job done here), is done here; a thread that was late
-   * is handed nothing more in this search, nor waited for, nor taken into a search after it until it
-   * answers again. A `goer` job is only done ahead: the
-   * search goes the goer itself where its answer is not in (`Ask.instead`).
+   * The search of a layout (`steps`), with the threads doing the jobs it names. A job is posted once,
+   * when it is first named: one likely to follow, one that steps beside the search ask for
+   * (`Ask.beside`), or the one asked for where it is left to a thread. One that is named no more
+   * before a thread took it is taken back. Each thread takes the first job no other has taken
+   * (`claims`): the search's own before those of the steps beside it, and of either those posted
+   * first.
+   *
+   * This thread does the job asked for, unless a thread has it; then it waits for that one. It alone
+   * reads what the threads answer and names what follows, so a long job here holds all of them up,
+   * and it keeps out of one where it can. Where a thread that has answered in this search is free,
+   * it leaves the job asked for to the threads, for a part of the time such a job takes here
+   * (`LEFT_FOR`), before it does the job itself: but not a job so short that no thread could take it
+   * in that time (`TAKEN_IN_MS`). And while it waits for a job, it does the next likely one only where
+   * no thread is free. What came of the job the steps beside the search ask for is handed to the
+   * search as soon as it is in, in place of the one it asked for (`Done.of`); such a job is never done
+   * here ahead, as it may never be wanted.
+   *
+   * A job gives the same on any thread (`Doer`), and the search takes what came of each in the order
+   * it asks for them: so the picture is the one this thread finds alone (`searchHere`), as it is where
+   * no thread is free. A job whose thread fails is done here, and so is one whose thread is late
+   * (`LATE_AFTER`). A thread that is late is not waited for, in this search or one after it, until it
+   * answers again.
    *
    * Only threads that are up take part, each from when it is up: one that has just started takes
    * longer to come up, and runs slower until it is warm, than a search of a small diagram takes. So,
@@ -283,10 +361,17 @@ export class Threads {
     if (doer.bare.nodes.length >= this.#from) this.#start();
     /** The threads that take part in this search. */
     const members: Member[] = [];
-    /** The threads that were late in this search. */
+    /** The threads that are late, each until it answers. */
     const late = new Set<Member>();
+    /**
+     * The threads that have answered a job of this search: each has made its doer and been through a
+     * job. One that has not takes many times as long as this thread for its first job.
+     */
+    const warm = new Set<Member>();
     const search = ++this.#searches;
     const given: Searching = { search, given: doer.given };
+    /** The batches posted that may still hold a job no one has taken: for a thread that joins later. */
+    let open: Named[] = [];
     /** Takes in the threads that are up and free by now; a search that goes on starts them first. */
     const join = (): void => {
       if (!this.#members && performance.now() - began >= START_AFTER_MS) this.#start();
@@ -296,6 +381,8 @@ export class Threads {
         while (receiveMessageOnPort(m.port)) m.up = true;
         if (!m.up) continue;
         m.port.postMessage(given);
+        open = open.filter(holdsFree);
+        for (const batch of open) m.port.postMessage(batch);
         members.push(m);
       }
     };
@@ -303,17 +390,33 @@ export class Threads {
     const answers = new Map<string, Done | undefined>();
     /** The jobs whose answers came from a thread. */
     const elsewhere = new Set<string>();
-    /** Where each job named was posted last: who takes it is noted there. */
-    const posted = new Map<string, { claims: Int32Array; i: number }>();
+    /**
+     * Where each job that was posted and is not answered stands: who takes it is noted there. One
+     * taken back is here no more.
+     */
+    const posted = new Map<string, Posted>();
+    /** Posts jobs of one rank to the threads of the search, in the order they are to be taken. */
+    const post = (rank: number, jobs: readonly Job[]): void => {
+      const batch = batchOf(search, rank, jobs);
+      const { claims, since } = batch;
+      for (const m of members) m.port.postMessage(batch);
+      jobs.forEach(({ key }, i) => {
+        posted.set(key, { claims, since, i, rank });
+      });
+      if (members.length < this.size) open = [...open.filter(holdsFree), batch];
+    };
     const read = (): void => {
       for (const m of members) {
         for (let got = receiveMessageOnPort(m.port); got; got = receiveMessageOnPort(m.port)) {
           const answer = got.message as Partial<JobDone & Up>;
-          // whatever it answers, it is up (again)
+          // whatever it answers, it is up (again), and waited for again
           m.up = true;
+          late.delete(m);
           if (answer.search !== search || answer.key === undefined) continue;
+          warm.add(m);
           answers.set(answer.key, answer.done);
           elsewhere.add(answer.key);
+          posted.delete(answer.key);
         }
       }
     };
@@ -322,78 +425,136 @@ export class Threads {
       const at = posted.get(key);
       return !at || Atomics.compareExchange(at.claims, at.i, FREE, HERE) === FREE;
     };
+    /** The thread that has taken a job, unless it is late. */
     const taker = (key: string): Member | undefined => {
       const at = posted.get(key);
-      const index = at ? (Atomics.load(at.claims, at.i) as number) - 1 : -1;
+      const index = at ? Atomics.load(at.claims, at.i) - 1 : -1;
       return members.find((m) => m.index === index && !late.has(m));
     };
+    /** Whether a job is posted and no one has taken it. */
+    const isFree = (key: string): boolean => {
+      const at = posted.get(key);
+      return at !== undefined && Atomics.load(at.claims, at.i) === FREE;
+    };
+    /** Whether one of these threads (those of the search, if not given) has no job in hand. */
+    const freeThread = (among: Iterable<Member> = members): boolean => {
+      const busy = new Set<number>();
+      for (const { claims, i } of posted.values()) {
+        const by = Atomics.load(claims, i);
+        if (by > 0) busy.add(by - 1);
+      }
+      for (const m of among) if (m.alive && !busy.has(m.index)) return true;
+      return false;
+    };
+    /** The longest job done here in this search: of any kind, and of each kind. */
     let longest = 0;
+    const longestOf = new Map<Job['kind'], number>();
     const here = (job: Job): Done => {
       const t = performance.now();
       const done = doer.do(job);
-      longest = Math.max(longest, performance.now() - t);
+      const took = performance.now() - t;
+      longest = Math.max(longest, took);
+      longestOf.set(job.kind, Math.max(longestOf.get(job.kind) ?? 0, took));
       return done;
     };
+    /** How long such a job takes here: the longest of its kind so far, or of any where none was done. */
+    const such = (job: Job): number => longestOf.get(job.kind) ?? longest;
     try {
       for (let turn = steps.next(); ; ) {
         if (turn.done) return turn.value;
-        const { need, likely, instead } = turn.value;
         if (members.length < this.size) join();
         read();
-        // One named before and not taken is named again with these: the threads take the last named.
-        const named = new Set([need.key]);
-        const jobs =
-          members.length === 0
-            ? []
-            : likely.filter(({ key }) => {
-                if (named.has(key) || answers.has(key)) return false;
-                named.add(key);
-                return mine(key);
-              });
-        if (jobs.length > 0) {
-          const claims = new Int32Array(new SharedArrayBuffer(4 * jobs.length));
-          const batch: Named = { search, jobs, claims };
-          for (const m of members) if (!late.has(m)) m.port.postMessage(batch);
-          jobs.forEach(({ key }, i) => {
-            posted.set(key, { claims, i });
-          });
+        // What the steps beside the search asked for is handed in place of the need's, as long as
+        // it is in (`beside` in `drawn.ts`): the search asks for its own again each time, and what
+        // is named changes only where those steps come to what they ask for next. One that failed
+        // elsewhere is done here.
+        for (let { beside } = turn.value; beside && answers.has(beside.need.key); ) {
+          const { key } = beside.need;
+          const done = answers.get(key);
+          if (done && elsewhere.has(key)) this.doneElsewhere++;
+          answers.delete(key);
+          turn = steps.next({ ...(done ?? here(beside.need)), of: key });
+          if (turn.done) return turn.value;
+          ({ beside } = turn.value);
         }
-        // An answer the search takes in place of the need's, where it is in: the search tells whether
-        // it serves (`raced` in `drawn.ts`).
-        const ready = instead?.find((key) => answers.get(key)?.went);
-        if (ready !== undefined) {
-          const done = answers.get(ready) as Done;
-          answers.delete(ready);
-          this.doneElsewhere++;
-          turn = steps.next(done);
-          continue;
+        const { need, likely, beside } = turn.value;
+        // The jobs named now, each once, in the order they are to be taken, with its rank: the
+        // search's own 0, those of the steps beside it 1.
+        const named = new Map<string, { job: Job; rank: number }>();
+        for (const job of [need, ...likely])
+          if (!named.has(job.key)) named.set(job.key, { job, rank: 0 });
+        if (beside)
+          for (const job of [beside.need, ...beside.likely])
+            if (!named.has(job.key)) named.set(job.key, { job, rank: 1 });
+        // A job posted before that is named no more, or under another rank now, is taken back where
+        // no thread has taken it: none starts it, and it is posted anew where it is named again.
+        for (const [key, { claims, i, rank }] of posted) {
+          if (named.get(key)?.rank === rank) continue;
+          // Taken back, or this thread's already; one a thread has is answered yet.
+          if (Atomics.compareExchange(claims, i, FREE, HERE) <= FREE) posted.delete(key);
+        }
+        if (members.length > 0) {
+          // The job asked for is posted only where it is left to a thread (below): where one that
+          // has answered in this search is free, and for long enough for a thread to take it. So
+          // not before this thread has done a job, and knows how long that is.
+          const left = such(need) / LEFT_FOR > TAKEN_IN_MS && freeThread(warm);
+          const fresh: [Job[], Job[]] = [[], []];
+          for (const [key, { job, rank }] of named) {
+            if (answers.has(key) || posted.has(key) || (key === need.key && !left)) continue;
+            (fresh[rank] as Job[]).push(job);
+          }
+          for (const [rank, jobs] of fresh.entries()) if (jobs.length > 0) post(rank, jobs);
+        }
+        // The job asked for that no one has taken is left to a free thread, for a part of the time
+        // it takes here: this thread then stays free to read what comes in and to name what follows.
+        // Only where one that has answered in this search is free: while the threads have only just
+        // started, each would keep this thread waiting for many times as long as the job takes here.
+        if (!answers.has(need.key) && isFree(need.key) && freeThread(warm)) {
+          const until = performance.now() + such(need) / LEFT_FOR;
+          for (
+            let wait = until - performance.now();
+            wait > TAKEN_IN_MS;
+            wait = until - performance.now()
+          ) {
+            const seen = Atomics.load(this.#signal, 0);
+            if (!isFree(need.key)) break;
+            Atomics.wait(this.#signal, 0, seen, wait);
+          }
         }
         if (!answers.has(need.key) && !mine(need.key)) {
-          let patience = 3 * longest + PATIENCE_MS;
+          // A thread has it. When it took it is noted in the batch; until that is read, no earlier
+          // than this thread began to wait.
+          const at = posted.get(need.key) as Posted;
+          const waiting = clock();
+          let handed = false;
           for (;;) {
             const seen = Atomics.load(this.#signal, 0);
             read();
             const taken = taker(need.key);
             if (answers.has(need.key) || !taken?.alive) break;
-            const next = likely.find(
-              ({ key, kind }) =>
-                key !== need.key && kind !== 'goer' && !answers.has(key) && mine(key),
-            );
+            // What the steps beside the search asked for came in meanwhile: it is handed on first.
+            handed = beside !== undefined && answers.has(beside.need.key);
+            if (handed) break;
+            // Where no thread is free, this one does the next job of the search's own that none has
+            // taken. What the steps beside it ask for is left to the threads.
+            const next = freeThread()
+              ? undefined
+              : likely.find(({ key }) => key !== need.key && !answers.has(key) && mine(key));
             if (next) {
               answers.set(next.key, here(next));
               continue;
             }
-            if (patience <= 0) {
-              // Set aside: handed nothing more in this search, and in none after it until it answers.
+            const wait = LATE_AFTER * such(need) - (clock() - (at.since[at.i] || waiting));
+            if (wait <= 0) {
+              // Late: set aside, in this search and in those after it, until it answers.
               late.add(taken);
               taken.up = false;
               this.waitedOut++;
               break;
             }
-            const t = performance.now();
-            Atomics.wait(this.#signal, 0, seen, patience);
-            patience -= performance.now() - t;
+            Atomics.wait(this.#signal, 0, seen, wait);
           }
+          if (handed) continue;
         }
         let done = answers.get(need.key);
         if (done && elsewhere.has(need.key)) this.doneElsewhere++;
@@ -531,38 +692,53 @@ export function serveThreads(
   };
   /**
    * The search whose jobs this thread does, what its doer is made from, and the doer, once made (one
-   * that failed a job may be left halfway: the next job has a new one); and the jobs it named last.
+   * that failed a job may be left halfway: the next job has a new one).
    */
   let searching: { search: number; given: Given; doer?: Doer | undefined } | undefined;
-  let named: Named | undefined;
+  /**
+   * The batches of its jobs that may still hold one no thread has taken, each from where it may: the
+   * search's own before those of the steps beside it, and of either those posted first.
+   */
+  let queue: Array<{ batch: Named; from: number }> = [];
   const take = (told: Pictures | Searching | Named): void => {
     if ('given' in told) {
       searching = { search: told.search, given: told.given };
-      named = undefined;
-    } else if ('jobs' in told) {
-      if (told.search === searching?.search) named = told;
+      queue = [];
+    } else if ('bytes' in told) {
+      if (told.search !== searching?.search) return;
+      let at = queue.length;
+      while (at > 0 && (queue[at - 1] as { batch: Named }).batch.rank > told.rank) at--;
+      queue.splice(at, 0, { batch: told, from: 0 });
     } else drawAll(told);
+  };
+  /** Takes the first job no thread has taken, of the first batch that holds one. */
+  const claim = (): Job | undefined => {
+    for (let first = queue[0]; first; first = queue[0]) {
+      const { bytes, ends, claims, since } = first.batch;
+      for (let i = first.from; i < ends.length; i++) {
+        if (Atomics.compareExchange(claims, i, FREE, index + 1) !== FREE) continue;
+        first.from = i + 1;
+        since[i] = clock();
+        // The searching thread may be waiting for a thread to take it.
+        Atomics.add(signal, 0, 1);
+        Atomics.notify(signal, 0);
+        return deserialize(bytes.slice(ends[i - 1] ?? 0, ends[i])) as Job;
+      }
+      // every job of it is taken
+      queue.shift();
+    }
+    return undefined;
   };
   /** Reads what came in meanwhile. */
   const readAll = (): void => {
     for (let got = receiveMessageOnPort(port); got; got = receiveMessageOnPort(port))
       take(got.message as Pictures | Searching | Named);
   };
-  /**
-   * Does a job of the search: `undefined` where it failed. A goer's descent is gone a job at a time:
-   * it ends (`undefined`) where another search began meanwhile.
-   */
+  /** Does a job of the search: `undefined` where it failed. */
   const serve = (job: Job, of: NonNullable<typeof searching>): Done | undefined => {
     try {
       of.doer ??= doerOf(of.given);
-      if (job.kind !== 'goer') return of.doer.do(job);
-      const steps = descentSteps(job.from);
-      for (let turn = steps.next(); ; ) {
-        if (turn.done) return { went: turn.value, count: { tried: 0, taken: 0 } };
-        readAll();
-        if (searching !== of) return undefined;
-        turn = steps.next(of.doer.do(turn.value.need));
-      }
+      return of.doer.do(job);
     } catch {
       // done again where it is asked for, which reports what went wrong
       of.doer = undefined;
@@ -571,20 +747,15 @@ export function serveThreads(
   };
   port.on('message', (told: Pictures | Searching | Named) => {
     take(told);
-    // The next job no other thread has taken, of those named last, until there is none; what came
-    // in meanwhile is read first.
+    // The next job no other thread has taken, until there is none; what came in meanwhile is read
+    // first.
     for (;;) {
       readAll();
-      if (!searching || !named) return;
-      const { search, jobs, claims } = named;
-      let i = 0;
-      while (i < jobs.length && Atomics.compareExchange(claims, i, FREE, index + 1) !== FREE) i++;
-      const job = jobs[i];
-      if (!job) {
-        named = undefined;
-        return;
-      }
-      answered({ search, key: job.key, done: serve(job, searching) } satisfies JobDone);
+      const of = searching;
+      if (!of) return;
+      const job = claim();
+      if (!job) return;
+      answered({ search: of.search, key: job.key, done: serve(job, of) } satisfies JobDone);
     }
   });
   answered({ up: true });

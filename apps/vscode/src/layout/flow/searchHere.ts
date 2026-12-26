@@ -29,7 +29,8 @@ export const registeredSearch = (): Search => registered ?? searchHere;
 /**
  * Does the search on this thread, each job when it is asked for. A drawing asked for is handed to
  * `drawInTurn` with the drawings named after it: where other threads can draw, they draw those
- * meanwhile. No other job is done ahead, so no answer is handed `instead` of the one asked for.
+ * meanwhile. No other job is done ahead: what steps beside the search ask for (`Ask.beside`) is left,
+ * and they go no further.
  */
 export function searchHere<T>(doer: Doer, search: Steps<T>): T {
   let drawings: { keys: string[]; handed: RailsHandedOver } | undefined;

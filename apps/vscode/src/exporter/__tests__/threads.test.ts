@@ -60,23 +60,26 @@ function listen(name: string): { said: string[]; close: () => void } {
 }
 
 /**
- * A thread that takes every job of a search it is handed, as the thread it is, and then answers as
- * `answer` says: `nothing`, or that each failed.
+ * A thread that takes every job of a search that is posted to it (each batch holds its jobs written
+ * one after another, `Named` in `threads.ts`), as the thread it is, and then answers as `answer`
+ * says: `nothing`, or that each failed.
  */
 function strayHelper(name: string, answer: 'nothing' | 'failed'): URL {
   const file = join(dir, `${name}.mjs`);
   writeFileSync(
     file,
-    `import { BroadcastChannel, workerData } from 'node:worker_threads';
+    `import { deserialize } from 'node:v8';
+import { BroadcastChannel, workerData } from 'node:worker_threads';
 const { port, signal, index } = workerData.davThreads;
 const said = new BroadcastChannel('${name}');
-port.on('message', ({ search, jobs, claims }) => {
-  if (!jobs) return;
-  for (let i = 0; i < jobs.length; i++) {
+port.on('message', ({ search, bytes, ends, claims }) => {
+  if (!bytes) return;
+  for (let i = 0; i < ends.length; i++) {
     if (Atomics.compareExchange(claims, i, 0, index + 1) !== 0) continue;
     said.postMessage('took');
     if (${JSON.stringify(answer)} === 'failed') {
-      port.postMessage({ search, key: jobs[i].key, done: undefined });
+      const { key } = deserialize(bytes.slice(i > 0 ? ends[i - 1] : 0, ends[i]));
+      port.postMessage({ search, key, done: undefined });
       Atomics.add(new Int32Array(signal), 0, 1);
       Atomics.notify(new Int32Array(signal), 0);
     }

@@ -6,6 +6,7 @@ import type { DavDocument } from '../../model/types';
 import { type HelperPort, searchAhead, serveSearch } from '../flow/ahead';
 import { doerOf, type Given } from '../flow/doer';
 import type { Ask, Done, Job, Plain } from '../flow/jobs';
+import type { Search } from '../flow/searchHere';
 import { type Arranged, arrangeFlow, arrangeFlowAsync } from '../flow2d';
 
 // Each doer a helper makes is counted (`made`); it is made as it is.
@@ -93,9 +94,9 @@ describe('the search with helpers that do its likely jobs ahead (searchAhead)', 
         const helpers = Array.from({ length: count }, () => helper());
         const ahead = await arrangeFlowAsync(doc, {}, undefined, searchAhead(helpers));
         expect(found(ahead), `${count} helpers`).toBe(here);
-        // the helpers did some of the jobs, and the second goer's descent
+        // the helpers did some of the jobs, parts of the second goer's descent among them
         if (count > 0) expect(answered.length).toBeGreaterThan(0);
-        if (count > 0) expect(answered.map(({ key }) => key)).toContain('goer 1');
+        if (count > 0) expect(answered.some(({ key }) => key.startsWith('moves 1 '))).toBe(true);
       }
     },
     60_000,
@@ -129,6 +130,103 @@ describe('the search with helpers that do its likely jobs ahead (searchAhead)', 
     const followed = answered.slice(0, -1).filter(({ done }) => done === undefined).length;
     expect(made() - before).toBeGreaterThan(followed);
   }, 60_000);
+});
+
+describe('the descent of the next goer, gone ahead beside the search (Ask.beside)', () => {
+  /**
+   * The search done here as with threads that do jobs ahead: the jobs likely after the one that the
+   * steps beside the search ask for are done at once, and what came of each is kept by its key, and
+   * taken where a job of that key is asked for. The job those steps ask for is done before the
+   * search's own: after every `every` jobs of its own, `most` of them at most. `count.handed`: how
+   * many were handed in place of the job asked for (`Done.of`).
+   */
+  const aheadByKey =
+    (most: number, every: number, count: { handed: number }): Search =>
+    (doer, steps) => {
+      const answers = new Map<string, Done>();
+      const doneOf = (job: Job): Done => {
+        const had = answers.get(job.key);
+        answers.delete(job.key);
+        return had ?? doer.do(job);
+      };
+      let own = 0;
+      let left = most;
+      for (let turn = steps.next(); ; ) {
+        if (turn.done) return turn.value;
+        const { need, beside } = turn.value;
+        if (beside) {
+          for (const job of beside.likely)
+            if (!answers.has(job.key)) answers.set(job.key, doer.do(job));
+          if (own % every === 0 && left > 0) {
+            left--;
+            count.handed++;
+            turn = steps.next({ ...doneOf(beside.need), of: beside.need.key });
+            continue;
+          }
+        }
+        own++;
+        left = most;
+        turn = steps.next(doneOf(need));
+      }
+    };
+
+  // To its end before the shake beside it goes on; a job or two of it for each of the shake's, so
+  // that it is on its way when the search comes to it; and one for every five, so that it has hardly
+  // begun.
+  const paces = [
+    ['to its end at once', Number.POSITIVE_INFINITY, 1],
+    ['job by job with the shake', 1, 1],
+    ['two jobs for each of the shake', 2, 1],
+    ['a job for every five of the shake', 1, 5],
+  ] as const;
+
+  /**
+   * Seven nodes: the pictures the search goes from meet, so a descent gone ahead looks up pictures
+   * the shake beside it draws, and is of no use: where it has ended, where it is on its way, and
+   * where it goes on as the search's own, at the first three paces.
+   */
+  const MEETING = `
+group vpc "Payment VPC" {
+  group app_sub "Private App Subnet" {
+    node engine "Payment Engine"
+    node risk "Risk Orchestrator"
+  }
+  group data_sub "Isolated Data Subnet" {
+    node db "Aurora Primary" [icon: database]
+    node replica "Aurora Replica" [icon: database]
+  }
+  node vgw "Virtual Private GW" [icon: router, mount: border]
+}
+group dc "Corporate Data Center" {
+  node cgw "Customer GW" [icon: router]
+  node core "Core Banking"
+}
+step "Settle" {
+  animate engine --> risk : "Score"
+  animate risk --> db : "Write"
+  static db ..> replica : "Replicate"
+  animate engine --> vgw : "Private Route"
+  animate vgw --> cgw : "Direct Connect"
+  animate cgw --> core : "Post Ledger"
+}
+`;
+
+  it.each([
+    ['01-ec-microservices', () => fixture('01-ec-microservices')] as const,
+    ['a diagram whose pictures meet', () => parse(MEETING).document] as const,
+  ])(
+    'finds the picture found without it, however far it went (%s)',
+    (_, doc) => {
+      const here = found(arrangeFlow(doc()));
+      for (const [pace, most, every] of paces) {
+        const count = { handed: 0 };
+        const ahead = arrangeFlow(doc(), {}, undefined, aheadByKey(most, every, count));
+        expect(found(ahead), pace).toBe(here);
+        expect(count.handed, pace).toBeGreaterThan(0);
+      }
+    },
+    120_000,
+  );
 });
 
 describe('a helper (serveSearch)', () => {

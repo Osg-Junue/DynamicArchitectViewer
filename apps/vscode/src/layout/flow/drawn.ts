@@ -1,7 +1,7 @@
 /**
  * The last word of the search (`steps` in `settle.ts`): the pictures that promise most are drawn,
- * moved and shaken, and taken by their drawn lines (`settleDrawn`); and how the pictures that go on
- * from there (the goers) go ahead on other threads.
+ * moved and shaken, and taken by their drawn lines (`settleDrawn`); and how, of the pictures that go on
+ * from there (the goers), the next goes ahead beside the search.
  */
 
 import {
@@ -11,6 +11,9 @@ import {
   drawOf,
   type Job,
   lotsAhead,
+  type Moved,
+  movesMerged,
+  movesOf,
   type Plain,
   type Settled,
   type Steps,
@@ -53,12 +56,13 @@ const SEEN = 0.25;
  * the deeper: there the same work was found to end better in one long search than in several short.
  *
  * A goer's descent goes on from what was drawn before it, but only a little of that matters: whether
- * a picture was drawn before, for the few it comes to. So the goers after the first are named, as the
- * first begins, from what was drawn by then (`Ahead`): another thread may go the descent of each
- * meanwhile, but for a goer that cannot begin any more however soon the shakes before it end
- * (`mayBegin`). What went ahead is taken where it went as it goes from where the search then is
- * (`wentAlike`); else it is gone here. Its shake is the search's: many short tries, which several
- * threads do at once (`lotsAhead`).
+ * a picture was drawn before, for the few it comes to. So while a goer is shaken, the descent of the
+ * next goes ahead beside the search, from what was drawn as the shake began (`goBeside`): threads with
+ * none of the search's own jobs to do go it meanwhile (`Ask.beside`), unless that goer cannot begin
+ * any more however soon the shake ends (`nextMayBegin`). What went ahead is taken where it went as it
+ * goes from where the search then is (`descentOf`); else it is gone from there. A shake is the
+ * search's own: many short tries, which several threads do at once (`lotsAhead`), as they do the
+ * moves of a round of a descent (`movesOf`).
  */
 export function* settleDrawn(
   first: Plain,
@@ -67,7 +71,7 @@ export function* settleDrawn(
   parts: number,
 ): Steps<{ picture: Plain; judged: Counted[]; settled: Settled; shaken: Settled }> {
   const top = settled[0] as Plain;
-  const d = drawing(top, [], 0);
+  const d = drawing(top, []);
   /** The pictures drawn first, with what each asks. */
   const met: Array<{ picture: Plain; asked: Asked }> = [];
   const asSeldom = ({ stats }: Plain): boolean => byRules(stats, top.stats) <= 0;
@@ -82,41 +86,42 @@ export function* settleDrawn(
   const goers = descends
     ? [from, ...met.filter(({ picture }) => picture !== from.picture).sort(order)]
     : [from];
-  /** Where each goer descends from: its picture, and what the search holds as it begins. */
+  /** Where each goer descends from: its picture, and what the search has drawn as it begins. */
   const fromOf = (goer: number): GoerFrom => {
     const { picture, asked } = goers[goer] as { picture: Plain; asked: Asked };
-    return { goer, picture, asked, seen: [...d.seen], rounds: d.rounds };
+    return { goer, picture, asked, seen: [...d.seen] };
   };
   const shaking = descends && prm.shake > 0;
   const patience = patienceOf(parts);
-  /**
-   * Whether a goer can still begin where the shake of every goer before it ends as soon as a shake
-   * can, after `WIDEST` stages of no gain: only such a one is worth going ahead.
-   */
-  const mayBegin = (goer: number): boolean => !shaking || goer * WIDEST * patience < SHAKES;
-  const ahead: Ahead = { jobs: new Map(), in: new Map() };
-  if (descends)
-    for (const goer of goers.keys())
-      if (goer > 0 && mayBegin(goer)) ahead.jobs.set(goer, goerJob(fromOf(goer)));
+  const ahead: Ahead = { gone: undefined, off: false };
   let end: { picture: Plain; asked: Asked } | undefined;
   const shaken: Settled = { rounds: 0, taken: 0, tried: 0 };
+  /**
+   * Whether the next goer can still begin where the shake about to begin ends as soon as a shake can,
+   * after `WIDEST` stages of no gain: only then is its descent worth going ahead.
+   */
+  const nextMayBegin = (): boolean =>
+    !shaking || shaken.rounds - shaken.taken + WIDEST * patience < SHAKES;
   for (const goer of goers.keys()) {
     // The shakes that came to nothing so far: those of the goers before this one.
     if (goer > 0 && shaken.rounds - shaken.taken >= SHAKES) break;
     let best = goers[goer] as { picture: Plain; asked: Asked };
     if (descends) {
-      const from = fromOf(goer);
-      const went = takenAhead(ahead, from) ?? (yield* descentHere(from, ahead));
+      const went = yield* descentOf(fromOf(goer), ahead);
       d.tried += went.tried;
       d.taken += went.taken;
       d.rounds += went.rounds;
       d.judged.push(...went.judged);
       for (const print of went.drawn) d.seen.add(print);
       best = { picture: went.best, asked: went.least };
+      // The next goer's descent goes ahead beside this one's shake, from what is drawn by now: only
+      // what the shake draws can make it another descent than the one the search comes to.
+      if (goer + 1 < goers.length && !ahead.off && nextMayBegin())
+        goBeside(ahead, fromOf(goer + 1));
     }
-    // On a copy of what was drawn: the goers after this one are named from what was drawn before it.
+    // On a copy of what was drawn: what the shake draws is added once it has ended.
     const steps = shake(`shake ${goer}`, best.picture, best.asked, prm, new Set(d.seen), patience);
-    const shook = yield* raced(steps, ahead, goer + 1);
+    const shook = yield* beside(steps, ahead);
     for (const print of shook.drawn) d.seen.add(print);
     shaken.rounds += shook.shaken.rounds;
     shaken.taken += shook.shaken.taken;
@@ -140,7 +145,7 @@ interface Drawing {
   /** The moves finished, and the rounds that took one. */
   tried: number;
   taken: number;
-  /** The rounds of moves so far: each names its job. */
+  /** The rounds of moves so far: each names its jobs. */
   rounds: number;
   /** The prints looked up in `seen`: a picture drawn meanwhile elsewhere matters only if among them. */
   looked: Set<number>;
@@ -149,7 +154,6 @@ interface Drawing {
 const drawing = (
   best: Plain,
   seen: readonly number[],
-  rounds: number,
   least: Asked = { misread: Number.POSITIVE_INFINITY, cost: Number.POSITIVE_INFINITY },
 ): Drawing => ({
   best,
@@ -158,7 +162,7 @@ const drawing = (
   seen: new Set(seen),
   tried: 0,
   taken: 0,
-  rounds,
+  rounds: 0,
   looked: new Set(),
 });
 
@@ -192,20 +196,17 @@ function* choose(
 
 /**
  * Where a goer of `settleDrawn` descends from (`descentSteps`): its picture and what that asks, and
- * what the search held as it began: the pictures drawn, and the rounds gone. All plain data, for
- * another thread.
+ * the pictures the search had drawn as it began.
  */
-export interface GoerFrom {
+interface GoerFrom {
   goer: number;
   picture: Plain;
   asked: Asked;
   seen: number[];
-  rounds: number;
 }
 
 /** What came of a goer's descent (`descentSteps`), as `settleDrawn` takes it. */
-export interface Descent {
-  goer: number;
+interface Descent {
   /** The picture it ended with, and what it asks. */
   best: Plain;
   least: Asked;
@@ -228,24 +229,25 @@ interface Shook {
   drawn: number[];
 }
 
-type GoerJob = Job & { kind: 'goer' };
+/** The state a goer's descent goes on from. */
+const drawingOf = ({ picture, asked, seen }: GoerFrom): Drawing => drawing(picture, seen, asked);
 
-const goerJob = (from: GoerFrom): GoerJob => ({ key: `goer ${from.goer}`, kind: 'goer', from });
-
-/** A goer's descent (`descend`), from `from` alone. */
-export function* descentSteps(from: GoerFrom): Steps<Descent> {
-  const { goer, picture, asked, seen, rounds } = from;
-  const d = drawing(picture, seen, rounds, asked);
-  yield* descend(d, goer);
+/**
+ * A goer's descent (`descend`), from `from` alone; `d`: its state, where that is looked at meanwhile.
+ * Its rounds are named by the goer and by how many pictures were drawn as it began: two descents of a
+ * goer have one name only where they began from the same, and then they are the same.
+ */
+function* descentSteps(from: GoerFrom, d: Drawing = drawingOf(from)): Steps<Descent> {
+  const { goer, seen } = from;
+  yield* descend(d, `${goer} ${seen.length}`);
   return {
-    goer,
     best: d.best,
     least: d.least,
     judged: d.judged,
     drawn: [...d.seen].slice(seen.length),
     tried: d.tried,
     taken: d.taken,
-    rounds: d.rounds - rounds,
+    rounds: d.rounds,
     looked: [...d.looked],
   };
 }
@@ -253,8 +255,7 @@ export function* descentSteps(from: GoerFrom): Steps<Descent> {
 /**
  * Whether a descent that went from `was` went as it goes from `now`: it looked up none of the pictures
  * drawn since. The goer is the same, and nothing else of what it goes from differs (`fromOf` in
- * `settleDrawn`), but `rounds`, which only names its jobs: so every job it asked for and every answer
- * it took is the same.
+ * `settleDrawn`): so every round of its moves came to the same, and it drew and took the same.
  */
 function wentAlike(went: Descent, was: GoerFrom, now: GoerFrom): boolean {
   return !drawnSince(went.looked, was.seen, now.seen);
@@ -262,7 +263,7 @@ function wentAlike(went: Descent, was: GoerFrom, now: GoerFrom): boolean {
 
 /** Whether any of the prints `looked` up was drawn by now (`seen`) but not before (`known`). */
 function drawnSince(
-  looked: readonly number[],
+  looked: Iterable<number>,
   known: readonly number[],
   seen: Iterable<number>,
 ): boolean {
@@ -273,98 +274,118 @@ function drawnSince(
 }
 
 /**
- * The goers after the first, named as the first begins (`settleDrawn`), and the descents of those that
- * came in.
+ * A goer's descent gone ahead, beside the search (`Ask.beside`): where it went from, its state and
+ * its steps; what it asks for now, or, once it has ended, what came of it.
+ */
+interface GoneAhead {
+  from: GoerFrom;
+  d: Drawing;
+  steps: Steps<Descent>;
+  ask: Ask | undefined;
+  went: Descent | undefined;
+}
+
+/**
+ * The descent of the next goer, where it goes ahead beside the search. `off`: one that went ahead was
+ * of no use, as it had looked up a picture the search drew meanwhile: where pictures meet so, going
+ * ahead is work for nothing, and no descent goes ahead any more.
  */
 interface Ahead {
-  jobs: Map<number, GoerJob>;
-  in: Map<number, Descent>;
+  gone: GoneAhead | undefined;
+  off: boolean;
 }
 
-/** The descent of a goer gone ahead, where it came in and went as it goes from `from`. */
-function takenAhead(ahead: Ahead, from: GoerFrom): Descent | undefined {
-  const went = ahead.in.get(from.goer);
-  const job = ahead.jobs.get(from.goer);
-  return went && job && wentAlike(went, job.from, from) ? went : undefined;
+/** A descent gone ahead takes what its steps came to: what they ask for next, or what came of them. */
+function takeStep(gone: GoneAhead, turn: IteratorResult<Ask, Descent>): void {
+  gone.ask = turn.done ? undefined : turn.value;
+  gone.went = turn.done ? turn.value : undefined;
 }
 
-/** What is taken in place of the job asked, where the descent of the goer named comes in first, and goes. */
-interface Race<T> {
-  key: string;
-  take: (went: Descent) => T | undefined;
-}
-
-/**
- * An ask, with the goers ahead from `after` on: those whose descents are not in yet named first, and
- * their answers, and `first` before them, asked for `instead`. The shake of a goer is not named before
- * the goer begins: what it keeps off is everything drawn until then (`shake`).
- */
-function withAhead(ask: Ask, ahead: Ahead, after: number, first?: string): Ask {
-  const wanted = [...ahead.jobs.values()].filter(
-    ({ from }) => from.goer >= after && !ahead.in.has(from.goer),
-  );
-  const instead = [...(first ? [first] : []), ...wanted.map(({ key }) => key)];
-  return {
-    need: ask.need,
-    likely: [...wanted, ...ask.likely],
-    ...(instead.length > 0 && { instead }),
+/** A goer's descent begins beside the search, from `from`. */
+function goBeside(ahead: Ahead, from: GoerFrom): void {
+  const d = drawingOf(from);
+  const gone: GoneAhead = {
+    from,
+    d,
+    steps: descentSteps(from, d),
+    ask: undefined,
+    went: undefined,
   };
+  takeStep(gone, gone.steps.next());
+  ahead.gone = gone;
 }
 
 /**
- * The search goes on with `steps`, with the goers ahead from `after` on (`withAhead`), each descent of
- * theirs kept as it is handed in place of a job asked for; or, where the descent `race` waits for
- * comes in first, and is taken, what it takes.
+ * The search goes on with `steps`, the descent gone ahead going on beside it: with each ask, what that
+ * one asks for now is named (`Ask.beside`). An answer handed in place of the one asked for
+ * (`Done.of`) is that one's: it goes on a step, and the search asks for its own again.
  */
-function* raced<T>(steps: Steps<T>, ahead: Ahead, after: number, race?: Race<T>): Steps<T> {
-  let first = race;
+function* beside<T>(steps: Steps<T>, ahead: Ahead): Steps<T> {
   for (let turn = steps.next(); ; ) {
     if (turn.done) return turn.value;
-    const done = yield withAhead(turn.value, ahead, after, first?.key);
-    const { went } = done;
-    if (!went) {
-      turn = steps.next(done);
-      continue;
-    }
-    if (first?.key === `goer ${went.goer}`) {
-      const taken = first.take(went);
-      if (taken) return taken;
-      first = undefined;
-    }
-    ahead.in.set(went.goer, went);
+    const { need, likely } = turn.value;
+    const { gone } = ahead;
+    const asked = gone?.ask;
+    const done = yield asked
+      ? { need, likely, beside: { need: asked.need, likely: asked.likely } }
+      : { need, likely };
+    if (done.of === undefined) turn = steps.next(done);
+    else if (gone && asked?.need.key === done.of) takeStep(gone, gone.steps.next(done));
+  }
+}
+
+/** Steps that go on from what they ask for now. */
+function* goneOn<T>(steps: Steps<T>, ask: Ask): Steps<T> {
+  for (let turn: IteratorResult<Ask, T> = { done: false, value: ask }; ; ) {
+    if (turn.done) return turn.value;
+    turn = steps.next(yield turn.value);
   }
 }
 
 /**
- * A goer's descent, gone here, the goers after it gone ahead beside it (`raced`); or, where its own
- * descent gone ahead comes in meanwhile and went as it goes from here, that one.
+ * A goer's descent, as the search comes to it. One that went ahead to its end is taken where it went
+ * as it goes from here (`wentAlike`). One still on its way beside the search that has gone a round or
+ * more goes on as the search's own, so far as it goes from here, and is taken where it then ended so
+ * too. Else the descent is gone from here: one that has not gone a round loses nothing by that, and
+ * knows from its first round what was drawn since.
  */
-function* descentHere(from: GoerFrom, ahead: Ahead): Steps<Descent> {
-  const job = ahead.jobs.get(from.goer);
-  const race: Race<Descent> | undefined =
-    job && !ahead.in.has(from.goer)
-      ? { key: job.key, take: (went) => (wentAlike(went, job.from, from) ? went : undefined) }
-      : undefined;
-  return yield* raced(descentSteps(from), ahead, from.goer + 1, race);
+function* descentOf(from: GoerFrom, ahead: Ahead): Steps<Descent> {
+  const { gone } = ahead;
+  ahead.gone = undefined;
+  if (gone) {
+    if (gone.went && wentAlike(gone.went, gone.from, from)) return gone.went;
+    // It looked up a picture drawn since: it went another way than it goes from here.
+    if (gone.went || drawnSince(gone.d.looked, gone.from.seen, from.seen)) ahead.off = true;
+    else if (gone.ask && gone.d.rounds > 0) {
+      const went = yield* goneOn(gone.steps, gone.ask);
+      if (wentAlike(went, gone.from, from)) return went;
+      ahead.off = true;
+    }
+  }
+  return yield* descentSteps(from);
 }
 
-/** One part after another is moved from the best, while a move is seen to make it read better. */
-function* descend(d: Drawing, goer: number): Steps<void> {
+/**
+ * One part after another is moved from the best, while a move is seen to make it read better. `name`
+ * names the descent: each round of its moves is named by it and the round's number.
+ */
+function* descend(d: Drawing, name: string): Steps<void> {
   let tried: number[] = [];
   for (let any = true; any; d.rounds++) {
-    const need: Job = {
-      key: `moves ${goer} ${d.rounds}`,
-      kind: 'moves',
-      picture: d.best,
-      tried,
-      seen: [...d.seen],
-    };
+    const seen = [...d.seen];
+    // The moves of the round, in parts: with each, those after it are named, for other threads.
     // Its shake is not named ahead: it keeps off what this round draws as well (`shake`).
-    const done = yield { need, likely: [] };
-    d.tried += done.count.tried;
-    tried = done.tried as number[];
-    for (const print of done.looked as number[]) d.looked.add(print);
-    any = yield* choose(d, done.next as Plain[]);
+    const parts = movesOf(`moves ${name} ${d.rounds}`, d.best, tried, seen);
+    const moved: Moved[][] = [];
+    for (const [i, need] of parts.entries()) {
+      const done = yield { need, likely: parts.slice(i + 1) };
+      d.tried += done.count.tried;
+      moved.push(done.moved as Moved[]);
+    }
+    const round = movesMerged(moved, tried, seen);
+    tried = round.tried;
+    for (const print of round.looked) d.looked.add(print);
+    any = yield* choose(d, round.next);
     if (any) d.taken++;
   }
 }

@@ -4,7 +4,7 @@ import { computeLayout, type Layout } from '../../layout';
 import { likeBroken } from '../../layout/__tests__/drawnAlike';
 import { doerOf, type Given } from '../../layout/flow/doer';
 import { estimate } from '../../layout/flow/estimate';
-import { type Job, WIDEST } from '../../layout/flow/jobs';
+import { type Job, MOVES_PARTS, WIDEST } from '../../layout/flow/jobs';
 import {
   aboveOf,
   byRules,
@@ -333,37 +333,54 @@ step "Flow" {
 });
 
 type Lot = Job & { kind: 'lot' };
+type Moves = Job & { kind: 'moves' };
 
 /**
- * A search done here, job by job: the shakes it asks for, each with the print of what came of it; how
- * many pictures it could go from (the goers named ahead, and the first); and what its doer was made
- * from.
+ * A search done here, job by job: the shakes it asks for, each with the print of what came of it; the
+ * parts of the rounds of moves it asks for, each with the prints of the pictures its moves made; how
+ * many pictures it could go from (those it shook, and one more where the descent of the next went
+ * ahead beside the last shake: `Ask.beside`); and what its doer was made from.
  */
 function shakesOf(dsl: string): {
   lots: Array<{ job: Lot; print: number | undefined }>;
+  moves: Array<{ job: Moves; prints: Array<number | undefined> }>;
   goers: number;
   given: Given;
 } {
   const { document } = flowOf(dsl);
   const lots: Array<{ job: Lot; print: number | undefined }> = [];
-  let goers = 1;
+  const moves: Array<{ job: Moves; prints: Array<number | undefined> }> = [];
+  /** Whether the descent of the next goer went ahead beside the shake asked for last. */
+  let nextAhead = false;
   let given: Given | undefined;
   arrangeFlow(document, {}, undefined, (doer, steps) => {
     given = doer.given;
     for (let turn = steps.next(); ; ) {
       if (turn.done) return turn.value;
-      const { need, likely } = turn.value;
-      for (const job of likely) if (job.kind === 'goer') goers = Math.max(goers, job.from.goer + 1);
+      const { need, beside } = turn.value;
       const done = doer.do(need);
-      if (need.kind === 'lot') lots.push({ job: need, print: done.picture?.print });
+      if (need.kind === 'lot') {
+        lots.push({ job: need, print: done.picture?.print });
+        nextAhead = beside !== undefined;
+      }
+      if (need.kind === 'moves')
+        moves.push({ job: need, prints: (done.moved ?? []).map(({ print }) => print) });
       turn = steps.next(done);
     }
   });
-  return { lots, goers, given: given as Given };
+  const shaken = new Set(lots.map(({ job }) => job.scope)).size;
+  return { lots, moves, goers: shaken + (nextAhead ? 1 : 0), given: given as Given };
 }
 
+/** The search of the event-bus diagram, done once for all the tests that look at its jobs. */
+const EVENT_BUS = LARGE_DIAGRAMS.find(([file]) => file.startsWith('04-event-bus'))?.[1] ?? '';
+let searched: ReturnType<typeof shakesOf> | undefined;
+const eventBusSearch = (): ReturnType<typeof shakesOf> => {
+  searched ??= shakesOf(EVENT_BUS);
+  return searched;
+};
+
 describe('the shakes of a picture', () => {
-  const EVENT_BUS = LARGE_DIAGRAMS.find(([file]) => file.startsWith('04-event-bus'))?.[1] ?? '';
   let run: ReturnType<typeof shakesOf>;
   /** The shakes of each picture gone from, in turn. */
   const byGoer = (): Lot[][] => {
@@ -376,7 +393,7 @@ describe('the shakes of a picture', () => {
   const stageOf = (lot: Lot): number =>
     Math.max(10, Math.ceil((lot.picture.kept.P.length - 1) / WIDEST));
   beforeAll(() => {
-    run = shakesOf(EVENT_BUS);
+    run = eventBusSearch();
   }, 240_000);
 
   it('narrow as they go: three parts at once, then two, then one, each until nothing came of a whole stage', () => {
@@ -450,6 +467,41 @@ describe('the shakes of a picture', () => {
     const some = [...run.lots].reverse().filter((_, i) => i % 23 === 0);
     expect(some.length).toBeGreaterThan(5);
     for (const { job, print } of some) expect(doer.do(job).picture?.print, job.key).toBe(print);
+  });
+});
+
+describe('a round of moves of a drawn picture', () => {
+  let run: ReturnType<typeof shakesOf>;
+  beforeAll(() => {
+    run = eventBusSearch();
+  }, 240_000);
+
+  it('is asked for in parts, which finish every move of the round between them', () => {
+    const rounds = new Map<string, Moves[]>();
+    for (const { job } of run.moves) rounds.set(job.round, [...(rounds.get(job.round) ?? []), job]);
+    expect(rounds.size).toBeGreaterThan(1);
+    for (const [round, parts] of rounds) {
+      expect(
+        parts.map(({ part }) => part),
+        round,
+      ).toEqual(Array.from({ length: MOVES_PARTS }, (_, i) => i));
+      expect(new Set(parts.map(({ key }) => key)).size, round).toBe(MOVES_PARTS);
+    }
+    // some round has more moves than parts: a part then finishes several
+    expect(run.moves.some(({ prints }) => prints.length > 1)).toBe(true);
+  });
+
+  it('gives the same in each part from a doer that did none before it, in any order', () => {
+    const doer = doerOf(run.given);
+    // Backwards, several parts of one round one after another: the doer lists the moves of a round
+    // once, for all the parts of it that it does.
+    const some = [...run.moves].reverse().filter((_, i) => i % 5 === 0);
+    expect(some.length).toBeGreaterThan(MOVES_PARTS);
+    for (const { job, prints } of some)
+      expect(
+        doer.do(job).moved?.map(({ print }) => print),
+        job.key,
+      ).toEqual(prints);
   });
 });
 
