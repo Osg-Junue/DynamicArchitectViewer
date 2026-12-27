@@ -54,7 +54,7 @@ step "Traffic" {
   // The entry stands at the top left, and its line down to the second zone runs past the left of
   // the bus, whose name asks for more room than those of the zones. The three zones are one pile,
   // in line on both sides, and each node of the bus stands straight between the two it has lines
-  // with (`inLine` in `layout/flow/alignment.ts`).
+  // with (`layout/flow/grid.ts`).
   it('stands between them, its nodes in one row under and over the nodes they have lines with', () => {
     const layout = layoutOf(twoZonesAndBus);
     const a = layout.groups.az_a;

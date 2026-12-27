@@ -87,11 +87,10 @@ export class Arrangement {
   protected allListed = false;
   /**
    * The names and labels the final coordinates keep room for: those of the diagram, or others while
-   * pictures are compared (`unnamed` in `flow2d.ts`). The search reads none (`withLabels`), so typing
-   * one rearranges nothing.
+   * pictures are compared (`unnamed` in `flow2d.ts`). The search reads none, so typing one rearranges
+   * nothing.
    */
   names: Names;
-  withLabels = false;
   /** For each piece, whether it is one row of work: one node leads on to the next, and no line branches off. */
   private oneRow: boolean[] = [];
   /** The piece in use. */
@@ -120,7 +119,7 @@ export class Arrangement {
   readonly copies: Array<[number, number]>;
   readonly alike: Array<[number, number]>;
   readonly piles: number[][];
-  protected readonly free: Uint8Array;
+  readonly free: Uint8Array;
   protected readonly pilePairs: Array<[number, number]>;
   /** The search packs each pile as one column, and the final coordinates make its variables one, wherever it stands as a column (`liveColumns`). */
   protected readonly columns: Column[];
@@ -297,19 +296,6 @@ export class Arrangement {
     return (
       (m.tin[s] as number) <= (m.tin[b] as number) && (m.tout[b] as number) <= (m.tout[s] as number)
     );
-  }
-
-  /** The nodes that stand on that side of the group (0 left, 1 right, 2 top, 3 bottom). */
-  pinsOn(g: number, side: number): number[] {
-    return (this.pinsOf[g] ?? []).filter((k) => this.pinSide[k] === side && this.active[k]);
-  }
-
-  /** Whether a node stands on that side of the group. */
-  hasPin(g: number, side: number): boolean {
-    const pins = this.pinsOf[g];
-    if (!pins) return false;
-    for (const k of pins) if (this.pinSide[k] === side) return true;
-    return false;
   }
 
   /**
@@ -773,11 +759,6 @@ export class Arrangement {
     let top = b;
     while ((this.m.parent[top] as number) > 0) top = this.m.parent[top] as number;
     return this.piece[top] as number;
-  }
-
-  /** Whether one of these pairs of groups stands in the piece in use. */
-  anyInUse(pairs: ReadonlyArray<readonly [number, number]>): boolean {
-    return pairs.some(([a]) => this.pieceOf(a) === this.used);
   }
 
   /**

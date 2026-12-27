@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../../dsl';
-import type { Places } from '../flow/alignment';
+import type { Places } from '../flow/grid';
 import { buildModel, computeFlowLayout, DEFAULT_FLOW_PARAMS, Engine } from '../flow2d';
 import { computeLayout, type Layout } from '../index';
 import { likeBroken } from './drawnAlike';

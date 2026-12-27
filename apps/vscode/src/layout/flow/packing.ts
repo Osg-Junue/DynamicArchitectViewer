@@ -481,7 +481,7 @@ export class Packing extends Rules {
   }
 
   /**
-   * Zero-allocation fast path for rulesX during search (lean=true, withLabels=false).
+   * Zero-allocation fast path for rulesX during search.
    * Uses hierarchical cached Hasse-reduced X-constraints and skips CSR/reach/raise whenever all
    * vertical flow/static edges already satisfy x[2*v] >= x[2*u] (a pitch more for a line of work
    * that leads up). `s` is a group (the root is one).
@@ -841,7 +841,7 @@ export class Packing extends Rules {
     const gr = this.gr;
     const gy = this.gy;
     const gb = this.gb;
-    if (!this.withLabels && this.fastX && this.intGapY) {
+    if (this.fastX && this.intGapY) {
       const sameList = this.fillBoxes(s);
       const listLen = this.listLen;
       const list = this.listBuf;
@@ -940,16 +940,13 @@ export class Packing extends Rules {
     const list = this.boxesOf(s);
     this.listLen = list.length;
     for (let i = 0; i < list.length; i++) this.listBuf[i] = list[i] as number;
-    // Only the places are wanted here: what the final coordinates read of a rule is left out.
-    this.lean = true;
-    const x = this.rulesX(s, list).x;
+    const x = this.rulesX(s, list);
     const x0 = x[2 * s] as number;
     for (const b of list) {
       gx[b] = (x[2 * b] as number) - x0;
       gr[b] = isGroup[b] ? (x[2 * b + 1] as number) - x0 : (x[2 * b] as number) - x0 + NW;
     }
-    if (!this.withLabels && this.intGapY) {
-      this.lean = false;
+    if (this.intGapY) {
       if (this.yDirty[s]) this.updateY(s);
       const yH = this.yH;
       const yRel = this.yRel;
@@ -971,9 +968,7 @@ export class Packing extends Rules {
         }
       }
     } else {
-      const cy = this.consY(list, gx, gr);
-      this.lean = false;
-      const y = this.longest(cy);
+      const y = this.longest(this.consY(list));
       const y0 = y[2 * s] as number;
       for (const b of list) {
         gy[b] = (y[2 * b] as number) - y0;

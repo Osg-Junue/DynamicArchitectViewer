@@ -1,8 +1,8 @@
 /** The final coordinates of an arrangement (`Engine.finish`). */
-import { type Layout, ORIGIN, type Rect, rectRecord, zoneNeededWidth } from '../metrics';
-import { align, type Kinship, kinshipOf, type Places } from './alignment';
+import { type Layout, ORIGIN, type Rect, rectRecord } from '../metrics';
+import { Grid, type Places } from './grid';
 import { leadsAstray } from './judge';
-import { ABOVE, CY, NH, NW, PIN_CLEAR, PIN_CORNER } from './params';
+import { ABOVE, NH, NW } from './params';
 import { partsOfFollower } from './piles';
 import { Search } from './search';
 
@@ -26,38 +26,11 @@ export class Engine extends Search {
    * (`FlowParams.ahead`, `leadsAstray`), read on its rectangles.
    */
   astray = 0;
-  /** How many groups the last `finish` drew with a node on their border amiss (`bordersAmiss`). */
-  amiss = 0;
-  /** What groups drawn alike ask of the final coordinates, for each piece: worked out once. */
-  private readonly kinship: Array<Kinship | undefined> = [];
-
-  /**
-   * The groups with a node on their border that stands amiss: on the top or bottom, within
-   * `PIN_CORNER` of a corner or past it, or on the top under the group's name; on the left or right,
-   * above or below the frame.
-   */
-  private bordersAmiss(list: readonly number[], places: Places): number[] {
-    const { m } = this;
-    return list.filter((g) => {
-      const pins = g === 0 ? undefined : this.pinsOf[g];
-      if (!pins) return false;
-      const frame = rectOf(places, g);
-      const nameEnd = zoneNeededWidth(this.names.labels[g] as string, m.hasIcon[g] === 1) - 12;
-      return pins.some((k) => {
-        if (!this.active[k] || m.phantom[k]) return false;
-        const x = (places.left[k] as number) + NW / 2 - frame.x;
-        const y = (places.top[k] as number) + CY - frame.y;
-        const side = this.pinSide[k] as number;
-        if (side < 2) return y < -0.5 || y > frame.height + 0.5;
-        const clear = side === 2 ? Math.max(PIN_CORNER, nameEnd + PIN_CLEAR) : PIN_CORNER;
-        return x < clear - 0.5 || frame.width - x < PIN_CORNER - 0.5;
-      });
-    });
-  }
+  private grid: Grid | undefined;
 
   /**
    * How many times the finished rectangles break the rule of groups written `like`, whatever the
-   * ties of `align` were meant to make: a pair written `like` not drawn at one width, or not at one
+   * grid was meant to make: a pair written `like` not drawn at one width, or not at one
    * height where neither of the two may end sooner (`Rules.endsFree`), or with a part of the copy
    * elsewhere in it than its counterpart in the original; a pair that is to stand one above the
    * other and does, but not in one column (a pair out of order is `unstacked`). A group drawn with
@@ -126,44 +99,37 @@ export class Engine extends Search {
   }
 
   /**
-   * The final coordinates (`alignment.ts`), as rectangles; notes what came of the rules in them.
-   *
-   * With `repairPins` (asked only of the picture taken, where a node on a border stands `amiss` in
-   * it), the groups with such a node are laid out again with the nodes on their left and right sides
-   * in one line each, and those on the top and bottom kept between those sides, clear of corners and
-   * the name; and again while that leaves others.
+   * The final coordinates, as rectangles: the places of the arrangement on the grid (`grid.ts`);
+   * notes what came of the rules in them. Every picture is finished so, those that are compared and
+   * the one that is shown.
    */
-  finish(repairPins = false): Layout {
+  finish(): Layout {
     const { m } = this;
     const list = this.boxesOf(0);
     this.setMembers(list);
-    const kinship = this.kinship[this.used] ?? kinshipOf(this);
-    this.kinship[this.used] = kinship;
-    let places = align(this, list, kinship);
-    const repair = new Set<number>();
-    /** A group, and those drawn like it: the same is asked of them all. */
-    const add = (g: number): void => {
-      if (repair.has(g)) return;
-      repair.add(g);
-      for (const f of m.followers.get(g) ?? []) if (this.has(f.target)) add(f.target);
-      const lead = this.leadOf[g] as number;
-      if (lead >= 0 && this.has(lead)) add(lead);
-    };
-    while (repairPins) {
-      const before = repair.size;
-      for (const g of this.bordersAmiss(list, places)) add(g);
-      if (repair.size === before) break;
-      places = align(this, list, kinship, repair);
-    }
-    this.amiss = this.bordersAmiss(list, places).length;
+    // The boxes are marked anew: what the packing kept of its last list no longer holds (`Packing.fillBoxes`).
+    this.lastSolveFast = false;
+    this.lastCostValid = false;
+    this.grid ??= new Grid(this);
+    const places = this.grid.places(list);
     this.misdrawn = this.misdrawnAlike(places);
     this.astray = this.linesAstray(places);
+    // The picture begins where the first thing drawn stands, with its texts and the room of its
+    // loop above it: an empty place is not drawn.
+    let x0 = Number.POSITIVE_INFINITY;
+    let y0 = Number.POSITIVE_INFINITY;
+    for (const b of list) {
+      if (b === 0 || m.phantom[b]) continue;
+      const over = m.isGroup[b] ? 0 : (this.names.over[b] as number);
+      x0 = Math.min(x0, (places.left[b] as number) - over);
+      y0 = Math.min(y0, (places.top[b] as number) - (m.loop[b] as number));
+    }
     const nodes = rectRecord();
     const groups = rectRecord();
     for (const b of list) {
       if (b === 0 || m.phantom[b]) continue;
       const { x, y, width, height } = rectOf(places, b);
-      const rect = { x: ORIGIN.x + x, y: ORIGIN.y + y, width, height };
+      const rect = { x: ORIGIN.x + x - x0, y: ORIGIN.y + y - y0, width, height };
       const id = this.names.ids[b] as string;
       if (m.isGroup[b]) groups[id] = rect;
       else {

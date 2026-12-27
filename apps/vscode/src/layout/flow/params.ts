@@ -7,8 +7,6 @@ export const CY = 50;
 /** How far to each side of its middle a node stands in the way of a line: its station, and most of its name. */
 export const BODY = 48;
 export const PAD = GROUP_PADDING;
-/** How far in from the outer rule a side is drawn when nodes stand on it: through their stations. */
-export const PIN_INSET = GROUP_PADDING + NODE_SIZE.width / 2;
 /** From a corner of the frame to the middle of a node that stands on its top or bottom side. */
 export const PIN_CORNER = 44;
 /** From the end of a group's name to the middle of a node that stands on its top side. */
@@ -85,7 +83,7 @@ export interface FlowParams {
   staticDir: number;
   /** Gap between two boxes joined by a line that ends at a box itself. */
   gapLinked: number;
-  /** Weight, in the final coordinates, of the main line onward of a node (`Edge.main`; `PULL` in `alignment.ts`). */
+  /** Weight, in the cells of the final places, of the main line onward of a node (`Edge.main`; `PULL` in `grid.ts`). */
   mainAlign: number;
   /** Cost of a node where the flow turns: it comes in across and only leads on down, or the reverse. */
   flowTurn: number;

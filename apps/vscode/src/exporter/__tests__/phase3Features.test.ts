@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, parse } from '../../dsl';
 import { computeLayout, type Layout, type Rect, rectOverlaps, stationRect } from '../../layout';
 import { CY, NW, PIN_CLEAR, PIN_CORNER } from '../../layout/flow/params';
-import { buildModel, computeFlowLayout, DEFAULT_FLOW_PARAMS, Engine } from '../../layout/flow2d';
+import { buildModel, DEFAULT_FLOW_PARAMS, Engine } from '../../layout/flow2d';
 import { zoneMinWidth, zoneNeededWidth } from '../../layout/metrics';
 import { ICON_META } from '../../model/icons';
 import { ZONE_ICON_OFFSET, ZONE_LABEL_INSET } from '../../model/text';
@@ -728,10 +728,12 @@ step "s" {
     }
   });
 
-  it('repairs top and bottom border pins onto the rendered edge, clear of corners and header names', () => {
-    const assertAllBorderPinsValid = (dsl: string, label: string): Map<string, Set<string>> => {
-      const doc = parse(dsl).document;
-      const layout = computeLayout(doc);
+  it('stands the nodes of a border on the drawn edge, clear of corners and header names', () => {
+    const assertBorderPinsValid = (
+      doc: DavDocument,
+      layout: Layout,
+      label: string,
+    ): Map<string, Set<string>> => {
       const sidesByGroup = new Map<string, Set<string>>();
       for (const gDecl of doc.groups) {
         const pins = doc.nodes.filter((n) => n.mount === 'border' && n.parentId === gDecl.id);
@@ -775,6 +777,18 @@ step "s" {
         sidesByGroup.set(gDecl.id, sides);
       }
       return sidesByGroup;
+    };
+    /** The picture a diagram is given, and the first arrangement of it, before any search. */
+    const assertAllBorderPinsValid = (dsl: string, label: string): Map<string, Set<string>> => {
+      const doc = parse(dsl).document;
+      const eng = new Engine(buildModel(doc, DEFAULT_FLOW_PARAMS), DEFAULT_FLOW_PARAMS);
+      eng.arrangeAll();
+      eng.improveAll();
+      const first = eng.finish();
+      // an engine draws one piece at a time of a diagram in pieces
+      const groups = doc.groups.filter(({ id }) => first.groups[id]);
+      assertBorderPinsValid({ ...doc, groups }, first, `${label}, first arrangement`);
+      return assertBorderPinsValid(doc, computeLayout(doc), label);
     };
 
     const repros: ReadonlyArray<readonly [string, string]> = [
@@ -954,28 +968,6 @@ step "Flow" {
     });
     expect(both.length, 'pins on horizontal and vertical borders of one zone').toBeGreaterThan(1);
 
-    // Only a picture with a pin defect is laid out again under the rules of the repair, which would
-    // hold the other parts of any other apart as well.
-    const repaired = (dsl: string, label: string): boolean => {
-      const plain = Engine.prototype.finish;
-      let again = false;
-      const finish = vi.spyOn(Engine.prototype, 'finish').mockImplementation(function (
-        this: Engine,
-        pinned?: boolean,
-      ) {
-        if (pinned) {
-          again = true;
-          expect(this.amiss, `${label}: pins amiss before the repair`).toBeGreaterThan(0);
-        }
-        return plain.call(this, pinned);
-      });
-      try {
-        computeFlowLayout(parse(dsl).document);
-      } finally {
-        finish.mockRestore();
-      }
-      return again;
-    };
     const p180 = `title "r1-4 pins 180"
 
 node e0 "Ext 0" [icon: function]
@@ -1213,18 +1205,7 @@ step "Flow" {
       return out.join('\n');
     };
 
-    // Which pictures have a pin defect hangs on the arrangement: of these, one at least has, and one
-    // at least has none.
-    const again = [
-      repaired(p180, 'p180'),
-      repaired(p58, 'p58'),
-      ...[7, 11, 12, 3].map((seed) => repaired(makeMultiKind(seed), `r1-seed-${seed}`)),
-    ];
-    expect(new Set(again)).toEqual(new Set([true, false]));
-
     let mixedCount = 0;
-    let defectFreeChecked = 0;
-    let repairedCount = 0;
     for (let seed = 1; seed <= 60; seed++) {
       const dsl = makeMultiKind(seed);
       const sidesMap = assertAllBorderPinsValid(dsl, `r1-seed-${seed}`);
@@ -1234,26 +1215,8 @@ step "Flow" {
           break;
         }
       }
-      // Verify finish(true) is a strict no-op on every defect-free arrangement.
-      const doc = parse(dsl).document;
-      const prm = { ...DEFAULT_FLOW_PARAMS };
-      const eng = new Engine(buildModel(doc, prm), prm);
-      eng.arrangeAll();
-      eng.improveAll();
-      const raw = eng.finish(false);
-      const { amiss } = eng;
-      const repaired = eng.finish(true);
-      if (amiss === 0) {
-        defectFreeChecked++;
-        expect(repaired, `seed-${seed} defect-free drift`).toEqual(raw);
-      } else {
-        repairedCount++;
-        expect(eng.amiss, `seed-${seed} repaired defect`).toBe(0);
-      }
     }
     expect(mixedCount).toBeGreaterThan(0);
-    expect(defectFreeChecked).toBeGreaterThan(0);
-    expect(repairedCount).toBeGreaterThan(0);
-    // some 70 diagrams laid out, most of them with lines back, each then tried a second way
+    // some 70 diagrams laid out, most of them with lines back
   }, 210_000);
 });

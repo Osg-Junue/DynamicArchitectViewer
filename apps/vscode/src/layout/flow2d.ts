@@ -5,8 +5,8 @@
  * 1. Every group is a box. The children of a box are arranged relative to each other (left of /
  *    above), so that the flow runs to the right or down and the lines are short.
  * 2. Nodes that stand at the same place in the flow form one straight row or column.
- * 3. The coordinates are then set by an exact L1 alignment (network simplex), so that connected
- *    stations line up and nothing is spread further than it has to be.
+ * 3. The parts are then set on one grid of columns and rows that all boxes share (`grid.ts`), so that
+ *    connected stations line up and nothing is spread further than it has to be.
  */
 import type { DavDocument } from '../model/types';
 import { Doer } from './flow/doer';
@@ -270,9 +270,7 @@ function withOtherPieces(
     const { unstacked, astray } = rulesOf(e);
     rules.unstacked += unstacked;
     rules.astray += astray;
-    // Nodes on borders are put right only here: a diagram without such a defect is never laid out
-    // under more rules.
-    return e.amiss > 0 ? e.finish(true) : layout;
+    return layout;
   };
   const mainFirst = eng.pieceLined[0] === true;
   const main = mainFirst ? finish(eng) : { nodes: rectRecord(), groups: rectRecord() };

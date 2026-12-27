@@ -94,7 +94,7 @@ export class Search extends Costs {
    * which every cache goes on from; the callers read none of it before the next `solve`.
    */
   private evaluateKnown(scope: number, cutoff: number): number {
-    if (this.withLabels || !this.fastX || !this.intGapY) return this.evaluate(scope, cutoff);
+    if (!this.fastX || !this.intGapY) return this.evaluate(scope, cutoff);
     const len = this.knownKey(scope);
     if (len < 0) return this.evaluate(scope, cutoff);
     const { known, keyBuf: key, keyHash: hash } = this;

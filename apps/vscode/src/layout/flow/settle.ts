@@ -2,7 +2,7 @@
  * The search for the picture of a diagram, from its first arrangement on (`arrangeFlow`).
  *
  * The search judges a place on boxes packed to the top left and on straight lines. Where the parts
- * stand in the end is only known once the coordinates are worked out. So the diagram is also arranged
+ * stand in the end is only known once the final places are worked out. So the diagram is also arranged
  * from other starts, and in each of these pictures the places that cost the search little more than
  * the one taken, or less, are each finished, and taken where the picture is foretold to ask less of
  * its reader (`settle`). That is told without drawing, as a drawing takes as long as some forty such

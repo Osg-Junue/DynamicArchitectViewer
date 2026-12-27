@@ -1,8 +1,7 @@
-/** The exact L1 alignment that sets the final coordinates. */
-import { Standing } from './standing';
+/** The exact solve that sets the cells the parts of a picture stand in (`grid.ts`). */
 
 /** The rules as a graph: edge e asks that x[head] - x[tail] >= len, and its length costs `weight`. */
-export interface Net {
+interface Net {
   nv: number;
   m: number;
   tail: Int32Array;
@@ -24,7 +23,7 @@ export interface Net {
  * about a third of the time of a call, and the search asks for two solutions of each picture it
  * finishes, thousands of times. Grown where a larger graph comes (`roomFor`); each call sets every
  * part it reads (only the positions it returns are new each time). One call at a time: nothing here
- * calls itself again. There is one for each slot a solve can be made in (`roomFor`).
+ * calls itself again.
  */
 class Room {
   readonly outStart: Int32Array;
@@ -102,42 +101,19 @@ class Room {
   }
 }
 
-/**
- * How many slots a solve can be made in, each with a room to itself: what a solve ended at stays in
- * the room of its slot until the next solve of that slot, and can be kept standing meanwhile
- * (`standingKept`). A solve that names no slot is made in one more room, after them.
- */
-export const SLOTS = 2;
+let room = new Room(64, 256);
 
-const rooms: Room[] = [];
-
-/** Room for a graph of nv nodes and m edges, in a slot. */
-function roomFor(nv: number, m: number, slot: number): Room {
-  let room = rooms[slot];
-  if (!room || nv > room.nodes || m > room.edges) {
-    room = new Room(
-      Math.max(nv, 2 * (room ? room.nodes : 32)),
-      Math.max(m, 2 * (room ? room.edges : 128)),
-    );
-    rooms[slot] = room;
-  }
+/** Room for a graph of nv nodes and m edges. */
+function roomFor(nv: number, m: number): Room {
+  if (nv > room.nodes || m > room.edges)
+    room = new Room(Math.max(nv, 2 * room.nodes), Math.max(m, 2 * room.edges));
   return room;
 }
-
-/** The solutions kept standing, one a slot: their arrays are kept from one to the next, as the rooms are. */
-const standing: Standing[] = [];
-/**
- * What the last solve of a slot ended at, where it ended at best places, until it is taken
- * (`standingKept`): its graph, and its places with every edge of the tree tight.
- */
-const endedNet: Array<Net | undefined> = [];
-const endedPlaces: Float64Array[] = [];
 
 /**
  * Minimizes sum(weight * (x[head] - x[tail])) subject to x[head] - x[tail] >= len on a connected
  * constraint graph (Gansner et al., network simplex). Returns the positions, or nothing where the
- * rules cannot hold together: they turn in a circle longer than 0, or any circle when
- * `forbidCycle` is set.
+ * rules cannot hold together: they turn in a circle longer than 0.
  */
 export function networkSimplex(
   nv: number,
@@ -146,49 +122,17 @@ export function networkSimplex(
   lens: ArrayLike<number>,
   weights: ArrayLike<number>,
   maxIter: number,
-  forbidCycle = false,
-  /**
-   * The slot the solve is made in (below `SLOTS`), or none: what a solve of a slot ends at can be
-   * kept standing until the next solve of that slot (`standingKept`).
-   */
-  slot = -1,
 ): Float64Array | null {
-  const kept = slot >= 0;
-  const work = roomFor(nv, tails.length, kept ? slot : SLOTS);
+  const work = roomFor(nv, tails.length);
   const net = netOf(nv, tails, heads, lens, weights, work);
-  const x = longestPaths(net, forbidCycle, work);
-  if (kept) endedNet[slot] = undefined;
+  const x = longestPaths(net, work);
   if (!x || nv <= 1 || net.m === 0) return x;
   if (!tightTree(net, x, work)) return x; // not connected: left where the longest paths put it
-  const ended = new Tree(net, x, work).improve(maxIter);
-  if (kept && ended) {
-    endedNet[slot] = net;
-    endedPlaces[slot] = x;
-  }
-  // all places move as one: every edge of the tree stays tight
+  new Tree(net, x, work).improve(maxIter);
   let min = Number.POSITIVE_INFINITY;
   for (let i = 0; i < nv; i++) if ((x[i] as number) < min) min = x[i] as number;
   for (let i = 0; i < nv; i++) x[i] = (x[i] as number) - min;
   return x;
-}
-
-/**
- * What the last `networkSimplex` of this slot ended at, kept standing to be gone on from
- * (`Standing`): taken out of the slot's room now, once. Nothing where that solve did not end at
- * best places (the rules could not hold together, the graph was not connected, the pivots ran
- * out), or where it was taken before.
- */
-export function standingKept(slot: number): Standing | undefined {
-  const net = endedNet[slot];
-  if (!net) return undefined;
-  endedNet[slot] = undefined;
-  let kept = standing[slot];
-  if (!kept) {
-    kept = new Standing();
-    standing[slot] = kept;
-  }
-  kept.take(net, endedPlaces[slot] as Float64Array, rooms[slot] as Room);
-  return kept;
 }
 
 function netOf(
@@ -240,7 +184,7 @@ function netOf(
 }
 
 /** A feasible start: each node as near as the rules let it. Nothing where they cannot hold together. */
-function longestPaths(net: Net, forbidCycle: boolean, work: Room): Float64Array | null {
+function longestPaths(net: Net, work: Room): Float64Array | null {
   const { indeg, queue: q } = work;
   const { nv, len, outStart, outEdge, outHead } = net;
   const x = new Float64Array(nv);
@@ -262,7 +206,6 @@ function longestPaths(net: Net, forbidCycle: boolean, work: Room): Float64Array 
     }
   }
   if (count < nv) {
-    if (forbidCycle) return null;
     // Rules in a circle (parts of a box set at fixed places): a circle longer than 0 never settles.
     if (!settleCircles(net, x, work)) return null;
   }
@@ -633,11 +576,8 @@ class Tree {
     return n;
   }
 
-  /**
-   * Pivots while an edge of the tree has a negative cut value, at most `most` times. True where none
-   * has one any more: the places are best ones.
-   */
-  improve(most: number): boolean {
+  /** Pivots while an edge of the tree has a negative cut value, at most `most` times. */
+  improve(most: number): void {
     const { nv, tail, head, len, outStart, outEdge, outHead, inStart, inEdge, inTail } = this.net;
     const { x, par, parEdge, depth, cut, list, mark } = this;
     /** No edge above a node before this one has a negative cut value. */
@@ -645,7 +585,7 @@ class Tree {
     for (let pivot = 1; pivot <= most; pivot++) {
       let leave = from;
       while (leave < nv && (cut[parEdge[leave] as number] as number) >= -1e-9) leave++;
-      if (leave >= nv) return true;
+      if (leave >= nv) return;
       from = leave;
       const te = parEdge[leave] as number;
       const inside = this.below(leave);
@@ -724,7 +664,7 @@ class Tree {
           }
         }
       }
-      if (enter < 0) return false;
+      if (enter < 0) return;
       const value = cut[te] as number;
       let a = tail[enter] as number;
       let b = head[enter] as number;
@@ -743,7 +683,6 @@ class Tree {
       cut[te] = 0;
       this.rehang(root, over, enter, leave, inside);
     }
-    return false;
   }
 
   /** Hangs the part of the tree below `leave` from its node `root` instead, by edge `e` below `over`. */
