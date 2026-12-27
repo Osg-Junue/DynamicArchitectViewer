@@ -441,8 +441,8 @@ describe('the shakes of a picture', () => {
     );
   };
   /** A stage: as many shakes as set every part elsewhere once at the widest, ten at least. */
-  const stageOf = (lot: Lot): number =>
-    Math.max(10, Math.ceil((lot.picture.kept.P.length - 1) / WIDEST));
+  const stageOf = (): number =>
+    Math.max(10, Math.ceil((buildModel(run.given.bare, run.given.prm).n - 1) / WIDEST));
   beforeAll(() => {
     run = eventBusSearch();
   }, 240_000);
@@ -450,7 +450,7 @@ describe('the shakes of a picture', () => {
   it('narrow as they go: three parts at once, then two, then one, each until nothing came of a whole stage', () => {
     expect(byGoer().length).toBeGreaterThan(1);
     for (const lots of byGoer()) {
-      const stage = stageOf(lots[0] as Lot);
+      const stage = stageOf();
       expect(lots[0]).toMatchObject({ at: 0, wide: WIDEST, before: [] });
       // the shakes of one picture at one width, run by run
       const runs: Lot[][] = [];
