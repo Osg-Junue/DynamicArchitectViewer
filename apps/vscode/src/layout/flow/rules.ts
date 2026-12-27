@@ -154,7 +154,7 @@ export class Rules extends Arrangement {
   }
 
   /** Whether box k is an empty place that does not hold the bottom of g, the group it stands in (`endsSooner`). */
-  private hangsUnder(k: number, g: number): boolean {
+  hangsUnder(k: number, g: number): boolean {
     return this.m.parent[k] === g && this.m.phantom[k] === 1 && this.endsSooner(g);
   }
 

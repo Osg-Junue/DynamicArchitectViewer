@@ -1441,7 +1441,10 @@ class Alignment {
 
   /**
    * The nodes on one side of a box stand in line, and the side is drawn through the middle of their
-   * stations. An empty place kept for a group drawn alike counts as a node.
+   * stations. An empty place kept for a group drawn alike counts as a node, but for one: an empty
+   * place on the bottom side of a group that ends sooner than its empty places (`Rules.hangsUnder`)
+   * stands below the frame, where the leading group has its node, and the side is not drawn down to
+   * it: the group round it ends where what it holds ends, and the frame would reach out of it.
    */
   private drawBorders(): void {
     const { eng, list } = this;
@@ -1454,7 +1457,7 @@ class Alignment {
       for (const k of lefts) left[k] = l - NW / 2;
       for (const k of rights) left[k] = r - NW / 2;
       const tops = eng.pinsOn(g, 2);
-      const bottoms = eng.pinsOn(g, 3);
+      const bottoms = eng.pinsOn(g, 3).filter((k) => !eng.hangsUnder(k, g));
       const y = Math.min(...tops.map((k) => top[k] as number));
       const z = Math.max(...bottoms.map((k) => top[k] as number));
       for (const k of tops) top[k] = y;

@@ -4908,7 +4908,7 @@ var Rr = class {
 			c.length > 0 && (n[o] = t), l.length > 0 && (r[o] = s);
 			for (let e of c) n[e] = t - mr / 2;
 			for (let e of l) n[e] = s - mr / 2;
-			let u = e.pinsOn(o, 2), d = e.pinsOn(o, 3), f = Math.min(...u.map((e) => i[e])), p = Math.max(...d.map((e) => i[e]));
+			let u = e.pinsOn(o, 2), d = e.pinsOn(o, 3).filter((t) => !e.hangsUnder(t, o)), f = Math.min(...u.map((e) => i[e])), p = Math.max(...d.map((e) => i[e]));
 			for (let e of u) i[e] = f;
 			for (let e of d) i[e] = p;
 			u.length > 0 && (i[o] = f + fr), d.length > 0 && (a[o] = p + fr);

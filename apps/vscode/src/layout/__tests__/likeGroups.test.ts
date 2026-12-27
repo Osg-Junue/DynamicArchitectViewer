@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { computeCompletions, format, formatDiagnostic, parse } from '../../dsl';
 import { buildModel } from '../flow/model';
 import { DEFAULT_FLOW_PARAMS } from '../flow/params';
+import { arrangeFlow, finishFlow } from '../flow2d';
 import { computeLayout, type Layout, type Rect, rectContains } from '../index';
 import { resolveLikeClasses } from '../likeGroups';
 import { STATION_CENTER } from '../metrics';
@@ -1818,6 +1819,102 @@ describe('group like: where the last of a pile ends', () => {
     const bentInside = structuredClone(layout);
     (bentInside.groups.osaka_vpc as Rect).height -= left;
     expect(likeBroken(document, bentInside).notAlike).toHaveLength(1);
+  });
+
+  it('keeps the frame of a group in the last of a pile inside it, whichever side its original has a node on', () => {
+    // The VPC of the original has two nodes on its border, the copy's one: the copy keeps an empty
+    // place for the other. Where that node stands on the bottom side of the original's VPC, the empty
+    // place stands below what the copy's VPC holds, and the copy, the last of its pile, ends above it.
+    const { document, diagnostics } = parse(`node hub "Hub" [icon: hub]
+node users "Users" [icon: users]
+group region "Region" {
+  group training "Training Account" {
+    group train_vpc "Training VPC" {
+      node attach "Attachment" [icon: hub, mount: border]
+      node train_a "Train A" [icon: server]
+      node train_b "Train B" [icon: server]
+      node vpce "VPC Endpoint" [icon: hub, mount: border]
+    }
+    group orch "Pipeline" {
+      node ecr "Registry" [icon: storage]
+      node models "Models" [icon: storage]
+    }
+  }
+  group inference like training "Inference Account" {
+    group infer_vpc "Inference VPC" {
+      node igw "Gateway" [icon: gateway, mount: border]
+      node serve_a "Serve A" [icon: server]
+      node serve_b "Serve B" [icon: server]
+    }
+    group api "API" {
+      node gw "API Gateway" [icon: gateway]
+      node waf "WAF" [icon: firewall]
+    }
+  }
+}
+step "Flow" {
+  animate hub --> attach
+  animate attach --> train_a
+  animate train_a --> train_b
+  animate train_b --> vpce
+  animate vpce --> ecr
+  animate vpce --> models
+  animate users --> waf
+  animate waf --> gw
+  animate gw --> igw
+  animate igw --> serve_a
+  animate serve_a --> serve_b
+}`);
+    expect(diagnostics).toEqual([]);
+    const arranged = arrangeFlow(document, { starts: [], strict: [], settle: 0, shake: 0 });
+    const { eng } = arranged.picture;
+    /** The layout of the arrangement the engine holds, by the names written. */
+    const laid = (): Layout =>
+      finishFlow({ ...arranged, picture: { ...arranged.picture, restore: () => {} } }, document);
+    /** How many pairs of frames overlap without one holding the other. */
+    const astray = (frames: Rect[]): number => {
+      const holds = (p: Rect, q: Rect): boolean =>
+        p.x <= q.x + 0.5 &&
+        p.y <= q.y + 0.5 &&
+        p.x + p.width >= q.x + q.width - 0.5 &&
+        p.y + p.height >= q.y + q.height - 0.5;
+      const meet = (p: Rect, q: Rect): boolean =>
+        p.x < q.x + q.width - 0.5 &&
+        q.x < p.x + p.width - 0.5 &&
+        p.y < q.y + q.height - 0.5 &&
+        q.y < p.y + p.height - 0.5;
+      let n = 0;
+      for (const [i, p] of frames.entries())
+        for (const q of frames.slice(i + 1)) if (meet(p, q) && !holds(p, q) && !holds(q, p)) n++;
+      return n;
+    };
+    arranged.picture.restore();
+    const onBorders = eng.pinsOf.flatMap((pins, of) =>
+      (pins ?? []).filter((k) => !eng.m.phantom[k]).map((pin) => ({ pin, of })),
+    );
+    expect(onBorders).toHaveLength(3);
+    let sooner = 0;
+    // The diagram as it is first arranged and after every single move of it; in each, every node on
+    // a border set on each side in turn.
+    for (const move of [undefined, ...eng.moves()]) {
+      arranged.picture.restore();
+      if (move) eng.make(move.how);
+      const from = eng.kept();
+      for (const { pin, of } of onBorders) {
+        for (const side of [0, 1, 2, 3]) {
+          eng.take(from);
+          eng.make({ pin, of, side });
+          const { groups } = laid();
+          const where = `${move ? JSON.stringify(move.how) : 'as first arranged'}, node ${pin} on side ${side}`;
+          expect(astray(Object.values(groups)), where).toBe(0);
+          // the case meant: the copy's VPC ends above the empty place it keeps for a node on the
+          // bottom side of the original's
+          const lower = (groups.train_vpc as Rect).height - (groups.infer_vpc as Rect).height;
+          if (lower > 10) sooner++;
+        }
+      }
+    }
+    expect(sooner).toBeGreaterThan(0);
   });
 
   it('keeps the size of a group that stands above its original', () => {
