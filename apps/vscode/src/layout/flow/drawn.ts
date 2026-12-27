@@ -35,16 +35,26 @@ const PATIENCE = 10;
 const SEEN = 0.25;
 
 /**
+ * A picture that a single move made is drawn only where it is foretold to ask no more than this much
+ * above the picture moved (`descend`). The forecast is not the drawing, but it is not that far off: of
+ * 18,404 such pictures drawn in the searches of 18 diagrams, the 170 that read better had been
+ * foretold at most 2.9 above, and over 109 test diagrams every picture is the same with 8 as with no
+ * such bound (with 5, one of them changes).
+ */
+export const FAR = 8;
+
+/**
  * The picture to take, by the drawn lines: `first`, as it was arranged, or one of those settled, the
  * best foretold first.
  *
  * Drawn are the first one, and all the others that break the rules as seldom as the best. Each is
  * taken where it is seen to ask less of its reader than the one before it (`readingCost`): so a
  * diagram that reads well as it was arranged stays so. From there one part after another is moved
- * again, now whatever the picture is foretold to ask: they are drawn, the one foretold best first,
- * and the first that is seen to ask less is taken, until none does (`descend`). What no single move
- * makes better is then shaken, until nothing comes of it (`shake`). No clock ends either: a picture
- * is worked on to its end, whatever the size of its diagram.
+ * again, now whatever the search says of the move: those foretold within `FAR` of the picture moved
+ * are drawn, the one foretold best first, and the first that is seen to ask less is taken, until none
+ * does (`descend`). What no single move makes better is then shaken, until nothing comes of it
+ * (`shake`). No clock ends either: a picture is worked on to its end, whatever the size of its
+ * diagram.
  *
  * A picture that loses as it was arranged may read best once its parts are moved: so this is done
  * from those drawn, one after another (each a goer), the best drawn first, and the one that then
@@ -385,7 +395,12 @@ function* descend(d: Drawing, name: string): Steps<void> {
     const round = movesMerged(moved, tried, seen);
     tried = round.tried;
     for (const print of round.looked) d.looked.add(print);
-    any = yield* choose(d, round.next);
+    // Those foretold far above the picture moved are not drawn (`FAR`). They come last in the order
+    // of the forecast, so where one of the others is taken they were not come to anyway; where none
+    // is, the round has looked at them all, and they count as drawn: what follows keeps off them.
+    const near = round.next.filter(({ asks }) => asks <= d.best.asks + FAR);
+    any = yield* choose(d, near);
+    if (!any) for (const { print } of round.next) d.seen.add(print);
     if (any) d.taken++;
   }
 }

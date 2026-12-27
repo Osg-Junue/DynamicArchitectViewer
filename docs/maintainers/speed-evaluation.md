@@ -30,6 +30,14 @@ was once stopped at, the same for every size of diagram, was such a cut too: fro
 ended the search before it ended by itself, and the picture taken was where the search happened to
 stand.
 
+One cut goes by the forecast: of the pictures that single moves of a drawn picture make, only those
+foretold to ask no more than 8 above it are drawn ([the rules](../layout/rules.md), 9). A drawing
+takes as long as some forty forecasts, and of 18,404 such pictures drawn in the searches of 18
+diagrams the 170 that read better had been foretold at most 2.9 above. It is not exact, and it was
+taken on what it does to pictures: over 109 diagrams none changed (with the bound at 5, one did). Such
+a bound is measured that way: the pictures it changes are counted and looked at, and it is set well
+clear of the first that does.
+
 ## The tools
 
 ```sh
@@ -48,8 +56,11 @@ npm run eval:layout -- preview develop . --every 2                # the preview'
   diagrams miss some cases.
 - **`preview <A> <B>`** runs the preview's search in Chromium as the webview does (workers from blobs,
   no `SharedArrayBuffer`), both versions in one page, in turn, on each number of `--threads`. Every
-  layout is checked against Node's. Use it for any change to how the search is spread over threads
-  (`layout/flow/ahead.ts`, `editor/searchHelpers.ts`, `exporter/threads.ts`).
+  layout is checked against Node's layout of A, and what each search noted (its rounds, tries and
+  drawings) against the same version's first run: threads may not change what a search does, and a
+  version that comes to the same layouts by another search is said to. Use it for any change to how
+  the search is spread over threads (`layout/flow/ahead.ts`, `editor/searchHelpers.ts`,
+  `exporter/threads.ts`).
 
 Output goes to `tools/layout-eval/out/speed/`, `out/preview/` and `out/profile/`.
 

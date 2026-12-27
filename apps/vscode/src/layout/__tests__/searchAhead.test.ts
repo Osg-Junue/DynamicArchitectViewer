@@ -68,15 +68,18 @@ function helper(
 /** A picture that cannot be taken into an engine: the doer of a job with it fails. */
 const unkept = (picture: Plain): Plain => ({ ...picture, kept: null as unknown as Plain['kept'] });
 
-/** Shakes, and rounds of moves, as a helper is told them: with pictures it cannot take. */
+/**
+ * Shakes, and rounds of moves (their listings and their tries), as a helper is told them: with
+ * pictures it cannot take.
+ */
 const broken = (message: unknown): unknown => {
   const { job } = message as { job?: Job };
+  const none = null as unknown as Plain['kept'];
   if (job?.kind === 'lot')
     return { ...(message as object), job: { ...job, picture: unkept(job.picture) } };
-  if (job?.kind === 'on') {
-    const way = { ...job.way, picture: unkept(job.way.picture) };
-    return { ...(message as object), job: { ...job, way } };
-  }
+  if (job?.kind === 'list') return { ...(message as object), job: { ...job, kept: none } };
+  if (job?.kind === 'try')
+    return { ...(message as object), job: { ...job, from: { ...job.from, kept: none } } };
   return message;
 };
 

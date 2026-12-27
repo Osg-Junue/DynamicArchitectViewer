@@ -28,7 +28,7 @@ onmessage = ({ data }) => {
     const arranged = k > 0
       ? await L.arrangeFlowAsync(doc, {}, undefined, L.searchAhead(helpers.slice(0, k)))
       : L.arrangeFlow(doc);
-    postMessage({ id: data.id, ms: performance.now() - t0, text: JSON.stringify([arranged.picture.layout, arranged.noted]) });
+    postMessage({ id: data.id, ms: performance.now() - t0, layout: JSON.stringify(arranged.picture.layout), noted: JSON.stringify(arranged.noted) });
   });
 };
 postMessage({ up: 1 });`;
@@ -54,7 +54,7 @@ window.rest = (which) => Promise.all(sets[which].helpers.map((h) => new Promise(
 window.arrange = (which, src, helped) => new Promise((ok) => {
   const mine = ++id; const t0 = performance.now();
   const { searcher } = sets[which];
-  searcher.onmessage = ({ data }) => { if (data.id === mine) ok({ wait: performance.now() - t0, text: data.text }); };
+  searcher.onmessage = ({ data }) => { if (data.id === mine) ok({ wait: performance.now() - t0, layout: data.layout, noted: data.noted }); };
   searcher.postMessage({ id: mine, src, helped });
 });
 window.ready = true;</script>`;
@@ -97,10 +97,20 @@ export async function preview(a, b, items, { threads = [1, 2], reps = 1 } = {}) 
     const src = readFileSync(it.file, 'utf8');
     const r = L.parse(src);
     if (errorsOf(r).length) continue;
-    const node = JSON.stringify(
-      (({ picture, noted }) => [picture.layout, noted])(L.arrangeFlow(r.document)),
-    );
-    const row = { name: it.name, nodes: r.document.nodes.length, t: [{}, {}], differs: [] };
+    const node = (({ picture, noted }) => ({
+      layout: JSON.stringify(picture.layout),
+      noted: JSON.stringify(noted),
+    }))(L.arrangeFlow(r.document));
+    const row = {
+      name: it.name,
+      nodes: r.document.nodes.length,
+      t: [{}, {}],
+      differs: [],
+      strays: [],
+    };
+    // What the search of each version noted (its rounds, tries and drawings): A's as Node notes it,
+    // B's as its first run does. A layout can be the same and the search that came to it another.
+    const went = [node.noted, undefined];
     for (let rep = 0; rep < reps; rep++) {
       for (let j = 0; j < runs.length; j++) {
         const [w, t] = runs[(i + rep + j) % runs.length];
@@ -108,9 +118,13 @@ export async function preview(a, b, items, { threads = [1, 2], reps = 1 } = {}) 
         const got = await arrange(w, src, t);
         row.t[w][t] ??= [];
         row.t[w][t].push(got.wait);
-        if (got.text !== node) row.differs.push(`${w ? 'B' : 'A'} on ${t}`);
+        const at = `${w ? 'B' : 'A'} on ${t}`;
+        if (got.layout !== node.layout) row.differs.push(at);
+        went[w] ??= got.noted;
+        if (got.noted !== went[w]) row.strays.push(at);
       }
     }
+    row.other = went[1] !== node.noted;
     rows.push(row);
   }
   await browser.close();
@@ -126,17 +140,30 @@ export function previewSummary(a, b, { rows, runs }) {
   const ms = (r, w, t) => median(r.t[w][t]);
   const threadsOf = (w) => runs.filter(([x]) => x === w).map(([, t]) => t);
   const differ = rows.filter((r) => r.differs.length);
+  const stray = rows.filter((r) => r.strays.length);
+  const other = rows.filter((r) => r.other);
+  const named = (list, of) =>
+    list
+      .slice(0, 20)
+      .map((r) => `${r.name} (${of(r).join(', ')})`)
+      .join(', ');
   const lines = [
     `# Preview: ${a.label} → ${b.label}`,
     '',
     `${rows.length} diagrams in Chromium, as the webview runs the search (workers from blobs, no SharedArrayBuffer).`,
     '',
     differ.length
-      ? `**${differ.length} differ** from Node's layout of A: ${differ
-          .slice(0, 20)
-          .map((r) => `${r.name} (${r.differs.join(', ')})`)
-          .join(', ')}`
+      ? `**${differ.length} differ** from Node's layout of A: ${named(differ, (r) => r.differs)}`
       : "**Every layout is the same as Node's layout of A**, on every thread count.",
+    '',
+    stray.length
+      ? `**In ${stray.length} a version searched another way on some thread count** (what its search noted differs: A's from Node's, B's from its first run's): ${named(stray, (r) => r.strays)}`
+      : 'What a search noted (its rounds, tries and drawings) is the same on every thread count of a version.',
+    ...(other.length
+      ? [
+          `B came to ${other.length} of these ${rows.length} layouts by another search than A (what it noted differs): a change of the search itself, not only of its speed.`,
+        ]
+      : []),
     '',
   ];
   const head = ['Nodes', 'Diagrams', 'A ms (1)', 'B ms (1)', 'B/A on 1'];

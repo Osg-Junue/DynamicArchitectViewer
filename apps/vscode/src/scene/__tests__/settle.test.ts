@@ -3,15 +3,27 @@ import { parse } from '../../dsl';
 import { computeLayout, type Layout } from '../../layout';
 import { likeBroken } from '../../layout/__tests__/drawnAlike';
 import { doerOf, type Given } from '../../layout/flow/doer';
+import { FAR } from '../../layout/flow/drawn';
 import { estimate } from '../../layout/flow/estimate';
-import { type Job, MOVES_PARTS, WIDEST } from '../../layout/flow/jobs';
+import {
+  type Done,
+  type From,
+  type Job,
+  type Listed,
+  MOVES_PARTS,
+  type Moved,
+  type Plain,
+  WIDEST,
+} from '../../layout/flow/jobs';
 import {
   aboveOf,
+  asksOf,
   byRules,
   climbOf,
   type Drawn,
   readingCost,
   readsBetter,
+  rulesOf,
   shapeOf,
 } from '../../layout/flow/judge';
 import {
@@ -334,22 +346,45 @@ step "Flow" {
 
 type Lot = Job & { kind: 'lot' };
 type Moves = Job & { kind: 'moves' };
+type List = Job & { kind: 'list' };
+type Try = Job & { kind: 'try' };
+
+/**
+ * A round of moves of a drawn picture, as the search went it: the picture moved, what its moves made,
+ * the pictures then drawn, and, where a shake followed it (no move of it was taken), what counted as
+ * drawn when that shake began.
+ */
+interface DrawnRound {
+  name: string;
+  from: Plain;
+  made: Moved[];
+  drawn: Plain[];
+  after?: number[];
+}
 
 /**
  * A search done here, job by job: the shakes it asks for, each with the print of what came of it; the
- * parts of the rounds of moves it asks for, each with the prints of the pictures its moves made; how
- * many pictures it could go from (those it shook, and one more where the descent of the next went
- * ahead beside the last shake: `Ask.beside`); and what its doer was made from.
+ * parts of the rounds of moves it asks for, each with the prints of the pictures its moves made; the
+ * listings and the tries of the rounds its pictures go on their way, each with what came of it, in
+ * the order asked for; the rounds of moves of its drawn pictures, each with what was drawn after it
+ * (`DrawnRound`); how many pictures it could go from (those it shook, and one more where the descent
+ * of the next went ahead beside the last shake: `Ask.beside`); and what its doer was made from.
  */
 function shakesOf(dsl: string): {
   lots: Array<{ job: Lot; print: number | undefined }>;
   moves: Array<{ job: Moves; prints: Array<number | undefined> }>;
+  settling: Array<{ job: List | Try; done: Done }>;
+  rounds: DrawnRound[];
   goers: number;
   given: Given;
 } {
   const { document } = flowOf(dsl);
   const lots: Array<{ job: Lot; print: number | undefined }> = [];
   const moves: Array<{ job: Moves; prints: Array<number | undefined> }> = [];
+  const settling: Array<{ job: List | Try; done: Done }> = [];
+  const rounds: DrawnRound[] = [];
+  /** The round of moves of a drawn picture whose drawings are asked for now. */
+  let round: DrawnRound | undefined;
   /** Whether the descent of the next goer went ahead beside the shake asked for last. */
   let nextAhead = false;
   let given: Given | undefined;
@@ -362,14 +397,30 @@ function shakesOf(dsl: string): {
       if (need.kind === 'lot') {
         lots.push({ job: need, print: done.picture?.print });
         nextAhead = beside !== undefined;
+        if (round) round.after = need.seen;
       }
-      if (need.kind === 'moves')
+      if (need.kind === 'moves') {
         moves.push({ job: need, prints: (done.moved ?? []).map(({ print }) => print) });
+        if (round?.name !== need.round) {
+          round = { name: need.round, from: need.picture, made: [], drawn: [] };
+          rounds.push(round);
+        }
+        round.made.push(...(done.moved ?? []));
+      } else if (need.kind === 'draw') round?.drawn.push(need.picture);
+      else round = undefined;
+      if (need.kind === 'list' || need.kind === 'try') settling.push({ job: need, done });
       turn = steps.next(done);
     }
   });
   const shaken = new Set(lots.map(({ job }) => job.scope)).size;
-  return { lots, moves, goers: shaken + (nextAhead ? 1 : 0), given: given as Given };
+  return {
+    lots,
+    moves,
+    settling,
+    rounds,
+    goers: shaken + (nextAhead ? 1 : 0),
+    given: given as Given,
+  };
 }
 
 /** The search of the event-bus diagram, done once for all the tests that look at its jobs. */
@@ -502,6 +553,178 @@ describe('a round of moves of a drawn picture', () => {
         doer.do(job).moved?.map(({ print }) => print),
         job.key,
       ).toEqual(prints);
+  });
+
+  it('draws only the pictures foretold near the one moved, and counts the others as drawn where it takes none', () => {
+    let far = 0;
+    let ended = 0;
+    for (const { name, from, made, drawn, after } of run.rounds) {
+      const prints = made.flatMap(({ print }) => (print === undefined ? [] : [print]));
+      for (const picture of drawn) {
+        expect(prints, name).toContain(picture.print);
+        expect(picture.asks, name).toBeLessThanOrEqual(from.asks + FAR);
+      }
+      if (!after) continue;
+      // No move of the round was taken, and the picture is shaken: all the round made counts as drawn.
+      ended++;
+      for (const print of prints) expect(after, name).toContain(print);
+      far += made.filter(({ picture }) => picture && picture.asks > from.asks + FAR).length;
+    }
+    expect(ended).toBeGreaterThan(1);
+    // some of them were never drawn: foretold too far above the picture moved
+    expect(far).toBeGreaterThan(0);
+  });
+});
+
+describe('a round of moves of a picture on its way', () => {
+  let run: ReturnType<typeof shakesOf>;
+  beforeAll(() => {
+    run = eventBusSearch();
+  }, 240_000);
+
+  /** The rounds asked for, in turn: the listing of each, and its tries. */
+  const rounds = (): Array<{
+    list: { job: List; done: Done };
+    tries: Array<{ job: Try; done: Done }>;
+  }> => {
+    const all: ReturnType<typeof rounds> = [];
+    for (const { job, done } of run.settling) {
+      if (job.kind === 'list') all.push({ list: { job, done }, tries: [] });
+      else all.at(-1)?.tries.push({ job, done });
+    }
+    return all;
+  };
+
+  /**
+   * A round as one thread goes it in one engine, move by move: each move of the picture but those
+   * `tried`, the cheapest for the search first, is made from the picture as the moves taken before it
+   * have left it, finished, and taken where the picture keeps the rules better, or as well and is
+   * foretold to ask less; a move that sets the stages of a box that a move taken before it set is
+   * left out. Gives the picture it ends with (with its places where a move was taken), the moves
+   * then tried for nothing, and what it counted.
+   */
+  const roundHere = ({ bare, prm, fold, options }: Given, from: From, tried: number[]) => {
+    const model = buildModel(bare, prm);
+    const eng = new Engine(model, { ...prm, fold }, options);
+    eng.take(from.kept);
+    let now: Pick<Plain, 'kept' | 'stats' | 'asks'> & { layout?: Layout } = from;
+    const left = new Set(tried);
+    const set = new Set<number>();
+    const count = { tried: 0, taken: 0 };
+    for (const move of eng.moves(left)) {
+      if (move.stages !== undefined && set.has(move.stages)) continue;
+      count.tried++;
+      move.apply();
+      const layout = eng.finish();
+      const shape = { ...shapeOf(model, layout, prm), unlike: eng.unlike };
+      const stats = rulesOf(eng);
+      const asks = asksOf(model, { layout, ...shape }, prm);
+      const rules = byRules(stats, now.stats);
+      if (rules < 0 || (rules === 0 && asks < now.asks - prm.settleGain)) {
+        now = { layout, kept: eng.kept(), stats, asks };
+        if (move.stages !== undefined) set.add(move.stages);
+        count.taken++;
+      } else {
+        left.add(move.more);
+        eng.take(now.kept);
+      }
+    }
+    return { now, tried: [...left], count };
+  };
+
+  it('is asked for as a listing and tries, each try from the picture the moves taken before it made', () => {
+    expect(rounds().length).toBeGreaterThan(5);
+    let most = 0;
+    for (const { list, tries } of rounds()) {
+      const name = list.job.key.replace(/^list /, '');
+      /** Where each move stands in the listing. */
+      const places = new Map((list.done.listed as Listed[]).map(({ how }, i) => [how, i]));
+      let { kept } = list.job;
+      let judged: Pick<Plain, 'stats' | 'asks'> | undefined;
+      let taken = 0;
+      let last = -1;
+      let place = -1;
+      const keys = new Set<string>();
+      for (const { job, done } of tries) {
+        // named by the round, the moves taken in it so far, and the place of its move in the round
+        const [, at] = job.key.match(new RegExp(`^try ${name} ${taken} ([0-9]+)$`)) ?? [];
+        expect(at, job.key).toBeDefined();
+        expect(Number(at), job.key).toBeGreaterThan(last);
+        last = Number(at);
+        keys.add(job.key);
+        // made from the picture as the moves taken before it have left it
+        expect(job.from.kept, job.key).toBe(kept);
+        if (judged) {
+          expect(job.from.stats, job.key).toBe(judged.stats);
+          expect(job.from.asks, job.key).toBe(judged.asks);
+        }
+        // its move is one of the listing, after the one tried before it
+        const here = places.get(job.how);
+        expect(here, job.key).toBeDefined();
+        expect(here as number, job.key).toBeGreaterThan(place);
+        place = here as number;
+        expect(done.count, job.key).toEqual({ tried: 1, taken: done.picture ? 1 : 0 });
+        if (!done.picture) continue;
+        ({ kept } = done.picture);
+        judged = done.picture;
+        taken++;
+      }
+      expect(keys.size, name).toBe(tries.length);
+      most = Math.max(most, taken);
+    }
+    // some round took several moves: its later tries went from the pictures they made
+    expect(most).toBeGreaterThan(2);
+  });
+
+  it('comes to what one thread finds going through the moves of the picture in turn', () => {
+    /** The moves tried on each way so far and not taken, by the start it came from. */
+    const triedOf = new Map<number, number[]>();
+    let taken = 0;
+    for (const { list, tries } of rounds()) {
+      const [first] = tries;
+      if (!first) continue;
+      const { origin } = first.job.from;
+      const before = triedOf.get(origin) ?? [];
+      const here = roundHere(run.given, first.job.from, before);
+      // What the tries came to: the picture of the last that was taken, what they counted between
+      // them, and the moves they tried for nothing, each told by the listing.
+      const moreOf = new Map((list.done.listed as Listed[]).map(({ how, more }) => [how, more]));
+      const tried = [...before];
+      const count = { tried: 0, taken: 0 };
+      let now: Plain | undefined;
+      for (const { job, done } of tries) {
+        count.tried += done.count.tried;
+        count.taken += done.count.taken;
+        if (done.picture) now = done.picture;
+        else tried.push(moreOf.get(job.how) as number);
+      }
+      expect(count, list.job.key).toEqual(here.count);
+      expect(tried, list.job.key).toEqual(here.tried);
+      expect(now?.layout, list.job.key).toEqual(here.now.layout);
+      if (now) {
+        expect(now.kept, list.job.key).toEqual(here.now.kept);
+        expect(now.asks, list.job.key).toBe(here.now.asks);
+        expect(now.stats, list.job.key).toEqual(here.now.stats);
+      }
+      triedOf.set(origin, tried);
+      taken += count.taken;
+    }
+    expect(taken).toBeGreaterThan(10);
+  }, 120_000);
+
+  it('gives the same in each listing and each try from a doer that did none before it', () => {
+    const doer = doerOf(run.given);
+    const some = [...run.settling]
+      .reverse()
+      .filter(({ job, done }, i) => job.kind === 'list' || done.picture || i % 7 === 0);
+    expect(some.filter(({ done }) => done.picture).length).toBeGreaterThan(2);
+    for (const { job, done } of some) {
+      const again = doer.do(job);
+      expect(again.count, job.key).toEqual(done.count);
+      expect(again.picture?.print, job.key).toBe(done.picture?.print);
+      expect(again.picture?.kept, job.key).toEqual(done.picture?.kept);
+      expect(again.listed, job.key).toEqual(done.listed);
+    }
   });
 });
 

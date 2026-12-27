@@ -16,10 +16,24 @@ import { hair, Shortlist } from './shortlist';
 /** A box is folded into no more rows than this. */
 const MOST_ROWS = 12;
 
+/**
+ * How a move is made, as plain data: any engine of the same diagram makes the move from it
+ * (`Search.make`), so one thread can hand it to another. The box `turn` laid in stages the other way,
+ * `to`; the node `pin` on the border of the box `of` on another `side`; the `child` of the box `of`,
+ * laid out freely, at another `place`; or the box `of` in other `stages`, all of them.
+ */
+export type How =
+  | { turn: number; to: number }
+  | { pin: number; of: number; side: number }
+  | { child: number; of: number; place: Place }
+  | { stages: number[][]; of: number };
+
 /** A part set in another place (`Engine.partsIn`). */
 export interface Move {
   /** The box it sets elsewhere, or lays the other way. */
   part: number;
+  /** How it is made (`Search.make`). */
+  how: How;
   /** Makes the move from the arrangement as it stands. */
   apply: () => void;
   /** The box whose stages it sets, all of them as they stood when it was found. */
@@ -847,6 +861,30 @@ export class Search extends Costs {
     return near;
   }
 
+  /** Makes a move from the arrangement as it stands. */
+  make(how: How): void {
+    if ('turn' in how) {
+      this.orient[how.turn] = how.to;
+      this.setLayered(how.turn);
+    } else if ('pin' in how) {
+      this.pinSide[how.pin] = how.side;
+      this.reindex(how.of);
+    } else if ('child' in how) {
+      this.takeOut(how.of, how.child);
+      this.putAt(how.of, how.child, how.place);
+    } else {
+      this.ranks[how.of] = how.stages;
+      this.setLayered(how.of);
+    }
+  }
+
+  /** The move of a part made so; `stages`: the box whose stages it sets. */
+  private moveOf(part: number, how: How, stages?: number): Move {
+    const move: Move = { part, how, apply: () => this.make(how) };
+    if (stages !== undefined) move.stages = stages;
+    return move;
+  }
+
   /** Makes each of these moves in turn and offers it to `list`. The last one stays. */
   private tryEach(moves: Iterable<Move>, list: Shortlist<Move>): void {
     this.knownFor();
@@ -865,7 +903,7 @@ export class Search extends Costs {
     };
     const [other] = this.variants(g).filter((v) => v >= 0 && v !== was);
     if (other === undefined) return;
-    this.tryEach([{ part: g, apply: () => turn(other) }], list);
+    this.tryEach([this.moveOf(g, { turn: g, to: other })], list);
     turn(was);
   }
 
@@ -878,7 +916,7 @@ export class Search extends Costs {
     };
     const sides = [0, 1, 2, 3].filter((side) => side !== was);
     this.tryEach(
-      sides.map((side) => ({ part: k, apply: () => put(side) })),
+      sides.map((side) => this.moveOf(k, { pin: k, of: g, side })),
       list,
     );
     put(was);
@@ -887,13 +925,7 @@ export class Search extends Costs {
   /** Child c of a box laid out freely at another place. */
   private placesFree(g: number, c: number, list: Shortlist<Move>): void {
     const was = this.takeOut(g, c);
-    const move = (place: Place): Move => ({
-      part: c,
-      apply: () => {
-        this.takeOut(g, c);
-        this.putAt(g, c, place);
-      },
-    });
+    const move = (place: Place): Move => this.moveOf(c, { child: c, of: g, place });
     this.tryPlaces(g, c, 0, list, move, was);
     this.putAt(g, c, was);
   }
@@ -932,7 +964,7 @@ export class Search extends Costs {
       (next) => back(next) <= most,
     );
     this.tryEach(
-      others.map((next) => ({ part: c, apply: () => stand(next), stages: g })),
+      others.map((next) => this.moveOf(c, { stages: next, of: g }, g)),
       list,
     );
     stand(ranks);

@@ -10,6 +10,7 @@ import type { Layout } from '../metrics';
 import type { RailMeasure } from '../routerHook';
 import type { Kept } from './arrangement';
 import type { Picture, Shape } from './judge';
+import type { How } from './search';
 
 /** How many shakes of a picture are named ahead (`lotsAhead`). */
 export const AHEAD = 12;
@@ -59,21 +60,31 @@ export function distinct(pictures: readonly Plain[]): Plain[] {
   });
 }
 
-/** A picture on its way (`settle`). */
-export interface Way {
-  picture: Plain;
-  /** The moves tried on it and not taken, each by how much more it cost the search (`Engine.moves`). */
-  tried: number[];
-  /** No move was taken in the last round. */
-  ended: boolean;
-  /** How many rounds it went: with its start, it tells the way from any other (`Job`). */
-  rounds: number;
+/**
+ * A picture as a move of it is tried (`Doer.try`): how it is arranged, and what the picture the move
+ * makes is held against. Its places are left out: a round asks for a try of each of its moves,
+ * hundreds of them from one picture.
+ */
+export type From = Pick<Plain, 'kept' | 'stats' | 'asks' | 'origin'>;
+
+/** A move of a picture, as it is listed for the search (`Doer.list`). */
+export interface Listed {
+  /** How much more the move costs the search: by this it is told from the others (`Engine.moves`). */
+  more: number;
+  /** How it is made: handed to whoever tries it (`Doer.try`). */
+  how: How;
+  /** The box whose stages it sets, all of them as they stood when it was listed. */
+  stages?: number;
 }
 
 /**
  * A job of the search. Two jobs with one `key` are the same and give the same. The kinds:
  * - `start`: the diagram arranged with the costs of a start (`FlowParams.starts`, or `strict`);
- * - `on`: one round of moves of a picture on its way (`Doer.goOn`);
+ * - `list`: the moves of a picture on its way, arranged as `kept`, those that cost the search least
+ *   first (`Doer.list`);
+ * - `try`: one of these moves, made from the picture as the moves taken before it in its round have
+ *   left it (`from`), and finished (`Doer.try`): a round asks for them in turn (`roundOf` in
+ *   `settle.ts`), and none depends on another that was not taken;
  * - `draw`: the lines of a picture, drawn;
  * - `moves`: a part of a round of moves of a picture (`movesOf`): every `MOVES_PARTS`th of its moves
  *   but those `tried`, from the `part`th on, each finished (`Doer.moves`). `round` names the round;
@@ -85,7 +96,8 @@ export interface Way {
  */
 export type Job =
   | { key: string; kind: 'start'; at: number; strict: boolean }
-  | { key: string; kind: 'on'; way: Way }
+  | { key: string; kind: 'list'; kept: Kept }
+  | { key: string; kind: 'try'; from: From; how: How }
   | { key: string; kind: 'draw'; picture: Plain }
   | {
       key: string;
@@ -110,10 +122,10 @@ export type Job =
 
 /** What came of a job: what its kind gives, and what it counted. */
 export interface Done {
-  /** Of `start` and `lot`: the picture. */
+  /** Of `start` and `lot`: the picture; of `try`: the one its move made, where the move is taken. */
   picture?: Plain;
-  /** Of `on`: the way, as it went on. */
-  way?: Way;
+  /** Of `list`: the moves, in their order. */
+  listed?: Listed[];
   /** Of `draw`, and of `lot` where its picture is to be drawn: its lines, where they can be drawn. */
   lines?: RailMeasure | undefined;
   /** Of `moves`: what came of each move of the part, in their order. */

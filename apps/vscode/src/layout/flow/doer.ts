@@ -16,10 +16,10 @@ import {
   type Count,
   type Done,
   type Job,
+  type Listed,
   MOVES_PARTS,
   type Moved,
   type Plain,
-  type Way,
   WIDEST,
 } from './jobs';
 import { asksOf, byRules, type Picture, pictureOf, rulesOf, type Shape, shapeOf } from './judge';
@@ -99,7 +99,7 @@ interface Shaken {
   made: Set<number>;
 }
 
-/** A picture on its way in an engine (`Doer.goOn`). */
+/** A picture that was shaken, as it is set right in an engine (`Doer.goOn`). */
 interface Going {
   picture: KeptPicture;
   asks: number;
@@ -159,8 +159,12 @@ export class Doer {
     switch (job.kind) {
       case 'start':
         return { picture: this.start(job.at, job.strict), count };
-      case 'on':
-        return { way: this.on(job.way), count };
+      case 'list':
+        return { listed: this.list(job.kept), count };
+      case 'try': {
+        const picture = this.try(job);
+        return picture ? { picture, count } : { count };
+      }
       case 'draw':
         return { lines: this.draw(job.picture.layout), count };
       case 'moves':
@@ -278,43 +282,55 @@ export class Doer {
     return this.handOver(pictureOf(eng, p), 1 + at + (strict ? prm.starts.length : 0));
   }
 
-  /** One round of moves of a picture on its way (`goOn`). */
-  private on(way: Way): Way {
-    const going: Going = {
-      picture: this.pictureOf(way.picture),
-      asks: way.picture.asks,
-      tried: new Set(way.tried),
-      ended: way.ended,
-    };
-    this.goOn(going);
-    const { picture, asks, tried, ended } = going;
-    return {
-      picture:
-        this.count.taken > 0 ? this.handOver(picture, way.picture.origin, asks) : way.picture,
-      tried: [...tried],
-      ended,
-      rounds: way.rounds + 1,
-    };
+  /**
+   * The moves of a picture on its way, each a place that a part may stand in (`Engine.moves`), those
+   * that cost the search least first: as plain data, so that any thread can try any of them (`try`).
+   */
+  private list(kept: Kept): Listed[] {
+    const { eng } = this;
+    eng.take(kept);
+    return eng
+      .moves()
+      .map(({ more, how, stages }) =>
+        stages === undefined ? { more, how } : { more, how, stages },
+      );
   }
 
   /**
-   * One round of a picture: each place that a part may stand in (`Engine.moves`) is finished, those
-   * that cost the search least first, each from the arrangement as those taken before it have left it,
-   * and taken where the picture keeps the rules better, or as well and is foretold to ask less. The
-   * search cannot say which of them are worth it: what it asks for is not what a reader asks for. With
-   * `only`, the few places of these parts that cost it least, and then also of those around one that
-   * was moved: what was shaken is only set right again. No move is taken to a picture `barred`.
+   * A move of a picture on its way (`roundOf` in `settle.ts`), made from the picture and finished. It
+   * is taken where the picture it makes keeps the rules better, or as well and is foretold to ask
+   * less: that picture is then given. The search cannot say which moves are worth a try: what it asks
+   * for is not what a reader asks for.
    */
-  private goOn(way: Going, only?: Set<number>, barred?: ReadonlySet<number>): void {
+  private try({ from, how }: Job & { kind: 'try' }): Plain | undefined {
+    const { eng, prm, count } = this;
+    count.tried++;
+    // From the picture: the job before this one has left the engine elsewhere.
+    eng.take(from.kept);
+    eng.make(how);
+    const told = this.finishTold();
+    const rules = byRules(told.stats, from.stats);
+    const better = rules < 0 || (rules === 0 && told.asks < from.asks - prm.settleGain);
+    if (!better) return undefined;
+    count.taken++;
+    return this.handOver(this.keepTold(told), from.origin, told.asks);
+  }
+
+  /**
+   * One round of setting right a picture that was shaken (`lot`): the few places of the parts `only`
+   * that cost the search least (`Engine.moves`), and then also of those around one that was moved, are
+   * each finished, the cheapest first, each from the arrangement as those taken before it have left
+   * it, and taken where the picture keeps the rules better, or as well and is foretold to ask less. No
+   * move is taken to a picture `barred`.
+   */
+  private goOn(way: Going, only: Set<number>, barred: ReadonlySet<number>): void {
     const { prm, count } = this;
     way.picture.restore();
     way.ended = true;
     /** The boxes whose stages were set in this round: a move found before it would undo that. */
     const set = new Set<number>();
     const { eng: from } = way.picture;
-    const moves = only
-      ? from.moves(way.tried, only, prm.settleTries, prm.settlePlaces)
-      : from.moves(way.tried);
+    const moves = from.moves(way.tried, only, prm.settleTries, prm.settlePlaces);
     for (const move of moves) {
       if (move.stages !== undefined && set.has(move.stages)) continue;
       count.tried++;
@@ -323,12 +339,12 @@ export class Doer {
       const told = this.finishTold();
       const rules = byRules(told.stats, stats);
       const better = rules < 0 || (rules === 0 && told.asks < way.asks - prm.settleGain);
-      if (better && !(barred && this.barredFrom(told, barred))) {
+      if (better && !this.barredFrom(told, barred)) {
         way.picture = this.keepTold(told);
         way.asks = told.asks;
         way.ended = false;
         if (move.stages !== undefined) set.add(move.stages);
-        if (only) for (const b of eng.around([move.part])) only.add(b);
+        for (const b of eng.around([move.part])) only.add(b);
         count.taken++;
       } else {
         way.tried.add(move.more);
