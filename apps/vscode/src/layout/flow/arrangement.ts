@@ -45,6 +45,13 @@ export interface Place {
   v: number;
 }
 
+/** Direct cell coordinates of an arrangement on the shared grid (`gridState.ts`). */
+export interface CellSnap {
+  col: Int32Array;
+  row: Int32Array;
+  side: Int8Array;
+}
+
 /**
  * An arrangement noted (`Arrangement.kept`): two arrays of whole numbers. A job of the search holds
  * the arrangement of its picture, and a search hands on tens of thousands of jobs: written for another
@@ -62,6 +69,8 @@ export interface Kept {
    * are boxes, one after another in one.
    */
   arrays: Int32Array;
+  /** Optional direct cell coordinates on the shared grid when placed by grid-native search. */
+  cells?: CellSnap;
 }
 
 /**
@@ -134,6 +143,9 @@ export class Arrangement {
   private readonly placedArrays: ReadonlyArray<Int32Array | Uint8Array | Int8Array>;
   private readonly keptArrays: ReadonlyArray<Int32Array | Uint8Array | Int8Array>;
   private readonly sigUnits: Uint16Array | undefined;
+  /** Direct cell coordinates when placed by the grid-native search; cleared by normal arrangement edits. */
+  gridCells: CellSnap | undefined = undefined;
+  private readonly cellSigUnits: Uint16Array | undefined;
 
   constructor(m: Model, prm: FlowParams) {
     this.m = m;
@@ -180,6 +192,7 @@ export class Arrangement {
     ];
     this.keptArrays = [...this.placedArrays, this.rowsOfGroups];
     this.sigUnits = n < 0xd000 ? new Uint16Array(this.placedArrays.length * n) : undefined;
+    this.cellSigUnits = n < 0xd000 ? new Uint16Array(3 * n) : undefined;
     this.pinsOf = new Array(n).fill(undefined);
     this.placeOnBorders();
     this.rootIso = new Uint8Array(n);
@@ -318,7 +331,14 @@ export class Arrangement {
    * into its own orders: it is indexed from the leader of its leader, so no pass can draw a copy
    * otherwise than its original.
    */
+  /** Sets direct grid cell coordinates and syncs border pin sides. */
+  setGridCells(cells: CellSnap | undefined): void {
+    this.gridCells = cells;
+    if (cells) this.pinSide.set(cells.side);
+  }
+
   reindex(g: number): void {
+    this.gridCells = undefined;
     let lead = g;
     while ((this.leadOf[lead] as number) >= 0) lead = this.leadOf[lead] as number;
     this.index(lead);
@@ -390,8 +410,18 @@ export class Arrangement {
    * and every array is as long as there are boxes. Far quicker than writing the numbers out.
    */
   signature(): string {
-    const arrays = this.placedArrays;
     const n = this.m.n;
+    if (this.gridCells) {
+      const { col, row, side } = this.gridCells;
+      const cu = this.cellSigUnits;
+      if (!cu) return `G:${col.join()}|${row.join()}|${side.join()}`;
+      let k = 0;
+      for (let b = 0; b < n; b++) cu[k++] = (col[b] as number) + 2;
+      for (let b = 0; b < n; b++) cu[k++] = (row[b] as number) + 2;
+      for (let b = 0; b < n; b++) cu[k++] = (side[b] as number) + 2;
+      return `G${asText.decode(cu)}`;
+    }
+    const arrays = this.placedArrays;
     const units = this.sigUnits;
     if (!units) return arrays.map((a) => a.join()).join(';');
     let k = 0;
@@ -438,11 +468,15 @@ export class Arrangement {
       if (alone) put(alone);
       else lists[k++] = -1;
     }
+    if (this.gridCells) {
+      const { col, row, side } = this.gridCells;
+      return { lists, arrays, cells: { col: col.slice(), row: row.slice(), side: side.slice() } };
+    }
     return { lists, arrays };
   }
 
   /** Arranges the diagram as `kept` notes it: here, or in another engine of the same diagram. */
-  take({ lists, arrays }: Kept): void {
+  take({ lists, arrays, cells }: Kept): void {
     // A list that stands as it was noted is left: mostly a move changed one box or two. No two boxes
     // share a list, none is one of `kept` (each is taken as a copy), and none is changed in place but
     // the orders (`P`, `M`) of one box.
@@ -509,6 +543,15 @@ export class Arrangement {
           else if ((parent[b] as number) >= 0) this.dirtyYGroup(parent[b] as number);
         }
       }
+    }
+    if (cells) {
+      this.setGridCells({
+        col: cells.col.slice(),
+        row: cells.row.slice(),
+        side: cells.side.slice(),
+      });
+    } else {
+      this.gridCells = undefined;
     }
   }
 
@@ -790,6 +833,7 @@ export class Arrangement {
 
   /** Makes one piece the thing being laid out: the top-level parts of every other piece are set aside. */
   usePiece(i: number): void {
+    this.gridCells = undefined;
     for (const c of this.m.kids[0] as number[]) {
       const on = this.piece[c] === i;
       this.rootIso[c] = on ? 0 : 1;

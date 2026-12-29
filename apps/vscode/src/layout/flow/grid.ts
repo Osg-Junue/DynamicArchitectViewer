@@ -23,6 +23,7 @@
  *    is the picture without them, stretched.
  */
 import { EMPTY_GROUP_CONTENT, headerHeightOf, zoneLabelWidth } from '../metrics';
+import type { CellSnap } from './arrangement';
 import { BOX_LINKED, type Edge, LINKED } from './model';
 import { networkSimplex } from './networkSimplex';
 import * as P from './params';
@@ -457,6 +458,8 @@ export class Grid {
   /** How many columns and rows the grid at hand has. */
   private columns = 0;
   private lines = 0;
+  /** Whether the current spans were populated directly from `CellSnap` rather than `Arrangement`. */
+  private fromCells = false;
 
   constructor(private readonly eng: Rules) {
     const { m, leadOf } = eng;
@@ -534,6 +537,7 @@ export class Grid {
 
   /** The places of the boxes of `list`, the boxes laid out (`Arrangement.boxesOf`). */
   places(list: number[]): Places {
+    this.fromCells = false;
     this.cells(list);
     const n = this.n;
     const places: Places = {
@@ -545,6 +549,187 @@ export class Grid {
     this.across(list, places);
     this.down(list, places);
     return places;
+  }
+
+  /**
+   * The places of the boxes of `list` directly from integer grid cells (`CellSnap`), skipping the
+   * cell-assignment `networkSimplex` solve and reusing exact `across` and `down` pixel spacing.
+   */
+  placesFromCells(list: number[], snap: CellSnap): Places {
+    this.fromCells = true;
+    this.cellsFromSnap(list, snap);
+    const n = this.n;
+    const places: Places = {
+      left: new Float64Array(n),
+      right: new Float64Array(n),
+      top: new Float64Array(n),
+      bottom: new Float64Array(n),
+    };
+    this.across(list, places);
+    this.down(list, places);
+    return places;
+  }
+
+  /** Extracts the integer cell coordinates of the last `places` or `placesFromCells` call. */
+  extractCells(list: number[]): CellSnap {
+    const n = this.n;
+    const col = new Int32Array(n).fill(-1);
+    const row = new Int32Array(n).fill(-1);
+    const side = this.eng.pinSide.slice();
+    for (const b of list) {
+      if ((this.kidsOf[b] as number[]).length === 0) {
+        col[b] = this.c0[b] as number;
+        row[b] = this.r0[b] as number;
+      }
+    }
+    return { col, row, side };
+  }
+
+  /** Cell spans computed by the last `places` / `placesFromCells` call. */
+  spans(): {
+    c0: Int32Array;
+    c1: Int32Array;
+    r0: Int32Array;
+    r1: Int32Array;
+    on: Uint8Array;
+  } {
+    return { c0: this.c0, c1: this.c1, r0: this.r0, r1: this.r1, on: this.on };
+  }
+
+  /** Whether group `g` may end before its trailing phantom places, read on cell bounds. */
+  endsFreeCells(g: number): boolean {
+    const { eng, on, r0, r1 } = this;
+    const { m } = eng;
+    for (let x = g; x > 0; x = m.parent[x] as number) {
+      if (!m.inLike[x]) continue;
+      for (const peer of eng.peers.get(x) ?? []) {
+        if (!peer.written || !on[peer.box] || m.parent[peer.box] !== m.parent[x]) continue;
+        if ((r0[peer.box] as number) > (r1[x] as number)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Populates `c0`, `c1`, `r0`, `r1`, `sooner`, `hangs`, `off`, `columns`, `lines` from `CellSnap`. */
+  private cellsFromSnap(list: number[], snap: CellSnap): void {
+    const { eng, n, on, kidsOf, sooner, hangs, off, c0, c1, r0, r1 } = this;
+    const { m } = eng;
+    on.fill(0);
+    for (const b of list) on[b] = 1;
+    const all = list.length === n;
+    const colAt = new Map<number, number>();
+    const rowAt = new Map<number, number>();
+    for (const b of list) {
+      let kids = NONE;
+      if (m.isGroup[b]) {
+        kids = m.kids[b] as number[];
+        if (!all) kids = kids.filter((k) => on[k]);
+      }
+      kidsOf[b] = kids;
+      sooner[b] = 0;
+      hangs[b] = 0;
+      off[b] = 0;
+      if (kids.length === 0) {
+        colAt.set(snap.col[b] as number, 0);
+        rowAt.set(snap.row[b] as number, 0);
+      }
+    }
+    const compress = (at: Map<number, number>): number => {
+      const vals = [...at.keys()].sort((a, b) => a - b);
+      for (let i = 0; i < vals.length; i++) at.set(vals[i] as number, i);
+      return vals.length;
+    };
+    this.columns = compress(colAt);
+    this.lines = compress(rowAt);
+    // First bottom-up pass: raw bounds including phantoms so `endsFreeCells` can inspect rows.
+    for (let i = list.length - 1; i >= 0; i--) {
+      const b = list[i] as number;
+      const kids = kidsOf[b] as number[];
+      if (kids.length === 0) {
+        const c = colAt.get(snap.col[b] as number) as number;
+        const r = rowAt.get(snap.row[b] as number) as number;
+        c0[b] = c;
+        c1[b] = c;
+        r0[b] = r;
+        r1[b] = r;
+        continue;
+      }
+      let left = Number.POSITIVE_INFINITY;
+      let right = -1;
+      let top = Number.POSITIVE_INFINITY;
+      let bottom = -1;
+      for (const k of kids) {
+        if ((c0[k] as number) < left) left = c0[k] as number;
+        if ((c1[k] as number) > right) right = c1[k] as number;
+        if ((r0[k] as number) < top) top = r0[k] as number;
+        if ((r1[k] as number) > bottom) bottom = r1[k] as number;
+      }
+      c0[b] = left;
+      c1[b] = right;
+      r0[b] = top;
+      r1[b] = bottom;
+    }
+    // Mark groups whose trailing empty places do not hold their bottom, and the phantoms that hang.
+    let anySooner = false;
+    for (const g of list) {
+      if (g === 0 || m.phantom[g]) continue;
+      const kids = kidsOf[g] as number[];
+      let empty = false;
+      let own = false;
+      for (const k of kids) {
+        if (m.phantom[k]) empty = true;
+        else own = true;
+      }
+      if (!empty || !own || !this.endsFreeCells(g)) continue;
+      sooner[g] = 1;
+      anySooner = true;
+      for (const k of kids) {
+        if (!m.phantom[k]) continue;
+        let above = false;
+        for (const p of kids) {
+          if (m.phantom[p]) continue;
+          if ((r0[p] as number) > (r1[k] as number)) {
+            above = true;
+            break;
+          }
+        }
+        if (!above) hangs[k] = 1;
+      }
+    }
+    if (!anySooner) return;
+    // Compute group own-bottom (excluding hanging phantoms) and top-down `off`.
+    const ownBot = new Int32Array(n).fill(-1);
+    for (const g of list) {
+      if (!sooner[g]) continue;
+      let bot = -1;
+      for (const k of kidsOf[g] as number[]) {
+        if (!hangs[k] && (r1[k] as number) > bot) bot = r1[k] as number;
+      }
+      ownBot[g] = bot;
+    }
+    for (const b of list) {
+      if (b === 0) continue;
+      const p = m.parent[b] as number;
+      const below = hangs[b] === 1 && (r0[b] as number) > (ownBot[p] as number);
+      off[b] = off[p] === 1 || below ? 1 : 0;
+    }
+    // Recompute bottom-up vertical bounds skipping `off` / hanging phantoms.
+    for (let i = list.length - 1; i >= 0; i--) {
+      const b = list[i] as number;
+      const kids = kidsOf[b] as number[];
+      if (kids.length === 0) continue;
+      let top = Number.POSITIVE_INFINITY;
+      let bottom = -1;
+      for (const k of kids) {
+        if (off[k] && !off[b]) continue;
+        if ((r0[k] as number) < top) top = r0[k] as number;
+        if (!(sooner[b] && hangs[k]) && (r1[k] as number) > bottom) bottom = r1[k] as number;
+      }
+      if (bottom >= 0) {
+        r0[b] = top;
+        r1[b] = bottom;
+      }
+    }
   }
 
   /** How hard a line pulls. */
@@ -963,9 +1148,11 @@ export class Grid {
       return ((m.pairs[a * m.n + b] as number) & BOX_LINKED) !== 0 ? prm.gapLinked : prm.gapBox;
     // Rows of a folded box stand apart like the stages of a flow that runs down. Else two nodes one
     // above the other keep the pitch of a row unless a line runs between them.
-    const apart = eng.layered[g]
-      ? eng.orient[g] === 1 || eng.bandOf[a] !== eng.bandOf[b]
-      : ((m.pairs[a * m.n + b] as number) & LINKED) !== 0;
+    const apart = this.fromCells
+      ? ((m.pairs[a * m.n + b] as number) & LINKED) !== 0
+      : eng.layered[g]
+        ? eng.orient[g] === 1 || eng.bandOf[a] !== eng.bandOf[b]
+        : ((m.pairs[a * m.n + b] as number) & LINKED) !== 0;
     const base = apart ? prm.gapFlowY : prm.gapPeerY;
     return Math.max(base, names.stopsNeed.get(a < b ? a * m.n + b : b * m.n + a) ?? 0);
   }
@@ -1065,8 +1252,15 @@ export class Grid {
     for (const ei of m.rulesEdges[0] as Int32Array) {
       const e = m.edges[ei] as Edge;
       if (!on[e.u] || !on[e.v]) continue;
-      const r = eng.rel(e.cu, e.cv);
-      if (r !== ABOVE && r !== BELOW) continue;
+      let r: number;
+      if (this.fromCells) {
+        if ((this.r1[e.cu] as number) < (this.r0[e.cv] as number)) r = ABOVE;
+        else if ((this.r1[e.cv] as number) < (this.r0[e.cu] as number)) r = BELOW;
+        else continue;
+      } else {
+        r = eng.rel(e.cu, e.cv);
+        if (r !== ABOVE && r !== BELOW) continue;
+      }
       const lower = r === ABOVE ? e.v : e.u;
       const stop = r === ABOVE ? e.cv : e.cu;
       for (
@@ -1215,8 +1409,16 @@ export class Grid {
           if (!ab && (c1[b] as number) >= (c0[a] as number)) continue;
           const before = ab ? a : b;
           const after = ab ? b : a;
-          const r = eng.rel(a, b);
-          const gap = this.gapX(a, b, r !== ABOVE && r !== BELOW);
+          let beside: boolean;
+          if (this.fromCells) {
+            beside =
+              (this.r0[a] as number) <= (this.r1[b] as number) &&
+              (this.r0[b] as number) <= (this.r1[a] as number);
+          } else {
+            const r = eng.rel(a, b);
+            beside = r !== ABOVE && r !== BELOW;
+          }
+          const gap = this.gapX(a, b, beside);
           step(
             c1[before] as number,
             c0[after] as number,

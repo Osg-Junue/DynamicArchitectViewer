@@ -10,8 +10,19 @@ import {
   type RailMeasure,
   type RailsHandedOver,
 } from '../routerHook';
-import type { Kept } from './arrangement';
+import type { CellSnap, Kept } from './arrangement';
 import { Engine, type EngineOptions } from './engine';
+import { estimatePass0 } from './estimate';
+import { dagRemake } from './gridMoves';
+import {
+  generateDrawnPolishCandidates,
+  polishWithPass0,
+  runGridChain,
+  shakeLot,
+} from './gridSearch';
+import { buildStartBySlot, growInPlace, IN_PLACE_PRESETS, type InPlacePreset } from './gridStarts';
+import { buildGridMeta, type GridMeta, GridState } from './gridState';
+import { GZ } from './gz';
 import {
   type Count,
   type Done,
@@ -107,6 +118,8 @@ interface Going {
   ended: boolean;
 }
 
+const tapRank = (p: Plain): number => p.asks + 10 * p.stats.astray + 200 * p.stats.unstacked;
+
 /**
  * Does the jobs of the search of one diagram (`steps`), each from what the job holds alone, in one
  * engine: a picture handed over is first taken into it. What it keeps from one job to the next (the
@@ -126,6 +139,10 @@ export class Doer {
   /** The round of moves it did a part of last (`moves`): its picture, and that one's moves. */
   private round: { name: string; now: KeptPicture; moves: ReturnType<Engine['moves']> } | undefined;
   private count: Count = { tried: 0, taken: 0 };
+  /** Lazily cached `GridMeta` & `first` cells for parallel grid-native search jobs. */
+  private gridMeta: GridMeta | undefined;
+  private apartMeta: GridMeta | undefined;
+  private firstCellsCache: CellSnap | undefined;
 
   /**
    * `bare`: the diagram without names (`unnamed`); `prm`: the search's; `fold`: the engine's, as the
@@ -171,7 +188,242 @@ export class Doer {
         return { moved: this.moves(job), count };
       case 'lot':
         return { ...this.lot(job), count };
+      case 'gridStart':
+        return { picture: this.gridStart(job.first, job.slot), count };
+      case 'gridChain': {
+        const { pictures, shaken, temp } = this.gridChain(job);
+        return temp === undefined ? { pictures, count, shaken } : { pictures, count, shaken, temp };
+      }
+      case 'gridPolish': {
+        const { picture, shaken } = this.gridPolish(job);
+        return { picture, count, shaken };
+      }
+      case 'gridDrawnCands':
+        return { pictures: this.gridDrawnCands(job), count };
+      case 'gridLot':
+        return { ...this.gridLot(job), count };
     }
+  }
+
+  /** The same tables with the copies of a pile as units of their own, for all but the starts. */
+  private ensureApartMeta(): GridMeta {
+    if (!GZ.apart) return this.ensureGridMeta();
+    if (!this.apartMeta) this.apartMeta = buildGridMeta(this.eng, true);
+    return this.apartMeta;
+  }
+
+  private ensureGridMeta(): GridMeta {
+    if (!this.gridMeta) {
+      this.gridMeta = buildGridMeta(this.eng);
+    }
+    return this.gridMeta;
+  }
+
+  private handOverGrid(st: GridState, origin: number, knownAsks?: number): Plain {
+    const { eng, prm } = this;
+    eng.setGridCells(st.snap());
+    const layout = eng.finish();
+    const shape = { ...shapeOf(eng.m, layout, prm), unlike: eng.unlike };
+    const stats = rulesOf(eng);
+    const kept = eng.kept();
+    const asks =
+      knownAsks ??
+      estimatePass0(eng.m, layout, prm.estimate) +
+        (12 * (shape.over - 1) +
+          5 * shape.room +
+          0.3 * shape.tracks +
+          0.25 * shape.turned +
+          0.5 * shape.parted +
+          0.3 * shape.down +
+          0.5 * shape.unlike);
+    return { layout, ...shape, stats, kept, asks, print: printOf(layout), origin };
+  }
+
+  private gridStart(first: Kept, slot: number): Plain {
+    const meta = this.ensureGridMeta();
+    if (!this.firstCellsCache) {
+      this.eng.take(first);
+      this.eng.finish();
+      this.firstCellsCache = this.eng.extractCells();
+    }
+    // Hybrid diverse start portfolio (8 parallel slots = 1 wave on 8 threads!):
+    // - slot 0: `first` (default flow-ordered arrangement)
+    // - slots 1..3: native flow-first hierarchical `prm.starts` (wide 16:9 VPCs, low work-left!)
+    // - slots 4..7: node-by-node in-place beam growers (`heavy-down`, `none`, `right`, `flow-right`)
+    let st: GridState | undefined;
+    // EXPERIMENT (gz1, not for the product): an arrangement given from outside stands in a start's place.
+    const gz = (
+      globalThis as {
+        __GZ_START?: Record<
+          number,
+          { kept: Kept; cells?: CellSnap; remake?: boolean; scramble?: boolean }
+        >;
+      }
+    ).__GZ_START?.[slot];
+    if (gz) {
+      // handover5: the cells themselves where they are given; else those of the arrangement, finished again
+      let snap = gz.cells;
+      if (!snap) {
+        const gEng = new Engine(this.m, { ...this.eng.prm }, this.options);
+        gEng.take(gz.kept);
+        gEng.finish();
+        snap = gEng.extractCells();
+      }
+      const cand = GridState.fromSnap(meta, snap);
+      ((globalThis as { __GZ_LOG?: unknown[] }).__GZ_LOG ??= []).push({
+        start: slot,
+        cells: !!gz.cells,
+        valid: cand.validate(),
+      });
+      if (cand.validate() === '' || (cand.legalizeFrom(0, -1, -1) && cand.validate() === '')) {
+        if (gz.remake) {
+          for (const g of meta.leafGroups) {
+            const w = (cand.c1[g] as number) - (cand.c0[g] as number);
+            const h = (cand.r1[g] as number) - (cand.r0[g] as number);
+            const bak = cand.clone();
+            if (!dagRemake(cand, g, w >= h ? 0 : 1, 0) || cand.validate() !== '')
+              cand.copyFrom(bak);
+          }
+        }
+        if (gz.scramble) {
+          // the nodes of every box of nodes change places among the cells they hold (the boxes stay)
+          for (const g of meta.leafGroups) {
+            const ks = (meta.coreKids[g] as number[]).filter(
+              (c) => !meta.m.phantom[c] && !meta.inWrittenFollower[c],
+            );
+            const cells = ks.map((c) => [cand.col[c] as number, cand.row[c] as number] as const);
+            const by = Math.ceil(ks.length / 2);
+            for (let i = 0; i < ks.length; i++) {
+              const to = cells[(i + by) % ks.length] as readonly [number, number];
+              cand.col[ks[i] as number] = to[0];
+              cand.row[ks[i] as number] = to[1];
+            }
+          }
+          cand.recomputeSpans();
+          cand.syncWrittenLike();
+          if (cand.validate() !== '') cand.legalizeFrom(0, -1, -1);
+        }
+        st = cand;
+      }
+    } else if (slot === 0) {
+      st = buildStartBySlot(meta, this.firstCellsCache, 0);
+    } else if (slot >= 1 && slot <= 3 && this.prm.starts.length > 0) {
+      const nativeMap = [0, 1, 3];
+      const idx = (nativeMap[slot - 1] as number) % this.prm.starts.length;
+      const p = this.eng.prm;
+      const sEng = new Engine(this.m, { ...p, ...this.prm.starts[idx] }, this.options);
+      sEng.arrangeAll();
+      sEng.improveAll(1);
+      if (sEng.stackLike()) sEng.improveAll(1);
+      Object.assign(sEng.prm, p);
+      sEng.finish();
+      const cand = GridState.fromSnap(meta, sEng.extractCells());
+      if (cand.validate() === '' || (cand.legalizeFrom(0, -1, -1) && cand.validate() === '')) {
+        st = cand;
+      }
+    } else if (slot >= 4 && slot <= 7 && !meta.lockedGroups[0]) {
+      // Even slots (4: none, 6: right) run direct steepest descent; odd slots (5: heavy-down, 7: flow-right) run SA escape!
+      const presetMap = [1, 0, 2, 5]; // none, heavy-down, right, flow-right
+      const preset = IN_PLACE_PRESETS[presetMap[slot - 4] as number] as InPlacePreset;
+      st = growInPlace(meta, this.firstCellsCache.side, preset);
+    }
+    if (st?.validate() !== '') {
+      st = meta.lockedGroups[0]
+        ? GridState.fromSnap(meta, this.firstCellsCache)
+        : buildStartBySlot(meta, this.firstCellsCache, slot);
+    }
+    return this.handOverGrid(st, slot);
+  }
+
+  private gridChain(job: Job & { kind: 'gridChain' }): {
+    pictures: Plain[];
+    shaken: Count;
+    temp?: number | undefined;
+  } {
+    const meta = this.ensureApartMeta();
+    const start = GridState.fromSnap(meta, job.snap);
+    const res = runGridChain(meta, start, job.seed, {
+      maxSettleRounds: 5,
+      partMost: 32,
+      shakes: job.shakes,
+      shakeMost: 16,
+      maxElites: 2,
+      maxTries: job.maxTries,
+      saSteps: job.sa,
+      anneal: job.anneal,
+      saFrom: job.saFrom,
+      saStop: job.saStop,
+      saTemp: job.saTemp,
+      saStride: job.saStride,
+      saWork: job.saWork,
+    });
+    this.count.tried += res.tried;
+    this.count.taken += res.taken;
+    return {
+      pictures: [
+        ...res.elites.map((el) => this.handOverGrid(GridState.fromSnap(meta, el.snap), job.origin)),
+        ...(res.taps ?? [])
+          .map((snap) => this.handOverGrid(GridState.fromSnap(meta, snap), job.origin))
+          .sort((a, b) => tapRank(a) - tapRank(b))
+          .slice(0, GZ.tapKeep ?? 3),
+      ],
+      shaken: { tried: res.shakenTried, taken: res.shakenTaken },
+      temp: res.temp,
+    };
+  }
+
+  private gridPolish(job: Job & { kind: 'gridPolish' }): { picture: Plain; shaken: Count } {
+    const meta = this.ensureApartMeta();
+    const start = GridState.fromSnap(meta, job.snap);
+    const res = polishWithPass0(this.eng, meta, start, this.prm, {
+      rounds: 5,
+      partMost: 26,
+      topK: 3,
+      maxPass0Evals: job.maxPass0Evals,
+      seed: job.seed,
+      shakes: job.shakes,
+    });
+    this.count.tried += res.cellTried + res.pass0Tried;
+    this.count.taken += res.taken;
+    return {
+      picture: this.handOverGrid(res.st, job.origin, res.asks),
+      shaken: { tried: res.shakenTried, taken: res.shakenTaken },
+    };
+  }
+
+  private gridDrawnCands(job: Job & { kind: 'gridDrawnCands' }): Plain[] {
+    const meta = this.ensureApartMeta();
+    const base = GridState.fromSnap(meta, job.snap);
+    const { cands, tried } = generateDrawnPolishCandidates(
+      this.eng,
+      meta,
+      base,
+      this.prm,
+      job.maxCands,
+      5.0,
+      job.share,
+    );
+    this.count.tried += tried;
+    return cands.map(({ st, asks }) => this.handOverGrid(st, job.origin, asks));
+  }
+
+  /**
+   * A picture shaken on the grid with the `at`th lot (`shakeLot`), and drawn where it keeps the rules
+   * as well and is another picture.
+   */
+  private gridLot(job: Job & { kind: 'gridLot' }): Omit<Done, 'count'> {
+    const meta = this.ensureApartMeta();
+    const start = GridState.fromSnap(meta, job.snap);
+    const res = shakeLot(meta, start, job.at, job.wide, {
+      rounds: GZ.lotRepair ?? 3,
+      most: GZ.lotMost ?? 16,
+      maxTries: GZ.lotTries ?? 4000,
+    });
+    if (!res) return { none: true };
+    this.count.tried += res.tried;
+    const picture = this.handOverGrid(res.st, job.origin);
+    const drawn = picture.print !== job.print && byRules(picture.stats, job.stats) <= 0;
+    return { picture, lines: drawn ? this.draw(picture.layout) : undefined };
   }
 
   /** A picture finished, as it is handed over; `origin`: the start it came from. */

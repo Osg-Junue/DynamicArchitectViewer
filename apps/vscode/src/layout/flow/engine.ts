@@ -1,5 +1,6 @@
 /** The final coordinates of an arrangement (`Engine.finish`). */
 import { type Layout, ORIGIN, type Rect, rectRecord } from '../metrics';
+import type { CellSnap } from './arrangement';
 import { Grid, type Places } from './grid';
 import { leadsAstray } from './judge';
 import { ABOVE, NH, NW } from './params';
@@ -27,6 +28,37 @@ export class Engine extends Search {
    */
   astray = 0;
   private grid: Grid | undefined;
+
+  override endsFree(g: number): boolean {
+    if (this.gridCells && this.grid) return this.grid.endsFreeCells(g);
+    return super.endsFree(g);
+  }
+
+  /** Whether box `g` is a locked single row of work or folded text-like chain (not scrambled). */
+  isLockedGroup(g: number): boolean {
+    return this.isRow(g) || (this.orient[g] as number) >= 2 || this.rowsOfGroups[g] === 1;
+  }
+
+  override unstacked(): number {
+    if (this.gridCells && this.grid) {
+      if (this.alike.length === 0) return 0;
+      const { c0, c1, r0, r1, on } = this.grid.spans();
+      let apart = 0;
+      for (const [a, b] of this.alike) {
+        if (!on[a] || !on[b]) continue;
+        if ((r1[a] as number) >= (r0[b] as number) || c0[a] !== c0[b] || c1[a] !== c1[b]) apart++;
+      }
+      return apart;
+    }
+    return super.unstacked();
+  }
+
+  /** Extracts the grid cells of the last `finish()` (calling `finish()` if needed). */
+  extractCells(): CellSnap {
+    const list = this.boxesOf(0);
+    if (!this.grid) this.finish();
+    return (this.grid as Grid).extractCells(list);
+  }
 
   /**
    * How many times the finished rectangles break the rule of groups written `like`, whatever the
@@ -66,7 +98,11 @@ export class Engine extends Search {
       else this.unlike++;
     }
     for (const [p, q] of this.alike) {
-      if (!this.has(p) || !this.has(q) || this.rel(p, q) !== ABOVE) continue;
+      if (!this.has(p) || !this.has(q)) continue;
+      if (this.gridCells && this.grid) {
+        const { r0, r1 } = this.grid.spans();
+        if ((r1[p] as number) >= (r0[q] as number)) continue;
+      } else if (this.rel(p, q) !== ABOVE) continue;
       const a = rectOf(places, p);
       const b = rectOf(places, q);
       const inColumn = drawn(a) && drawn(b) && near(a.x, b.x) && near(a.width, b.width);
@@ -90,7 +126,9 @@ export class Engine extends Search {
     if (this.prm.ahead <= 0) return 0;
     let count = 0;
     for (const [ei, { u, v, work, kind }] of m.edges.entries()) {
-      if (!work || kind !== 0 || !this.has(u) || !this.has(v) || this.isTurn(ei)) continue;
+      if (!work || kind !== 0 || !this.has(u) || !this.has(v)) continue;
+      if ((!this.gridCells || this.isLockedGroup(m.eLca[ei] as number)) && this.isTurn(ei))
+        continue;
       if (this.inside(u, v) || this.inside(v, u)) continue;
       const nodes = !m.isGroup[u] && !m.isGroup[v];
       if (leadsAstray(rectOf(places, u), rectOf(places, v), nodes)) count++;
@@ -111,7 +149,9 @@ export class Engine extends Search {
     this.lastSolveFast = false;
     this.lastCostValid = false;
     this.grid ??= new Grid(this);
-    const places = this.grid.places(list);
+    const places = this.gridCells
+      ? this.grid.placesFromCells(list, this.gridCells)
+      : this.grid.places(list);
     this.misdrawn = this.misdrawnAlike(places);
     this.astray = this.linesAstray(places);
     // The picture begins where the first thing drawn stands, with its texts and the room of its

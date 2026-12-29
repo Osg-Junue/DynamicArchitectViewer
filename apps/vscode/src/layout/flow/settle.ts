@@ -11,23 +11,24 @@
  * The search is told as steps, the jobs it asks for (`jobs.ts`): the picture taken is the same
  * wherever they are done.
  */
-import { settleDrawn } from './drawn';
 import {
   type Count,
   distinct,
   drawOf,
-  type From,
   type Job,
-  type Listed,
   type Plain,
   type Settled,
   type Steps,
 } from './jobs';
-import { byRules, type Counted } from './judge';
+import { type Asked, askedOf, byRules, type Counted, countedOf, readsBetter } from './judge';
+import { GZ } from './gz';
 import type { FlowParams } from './params';
 
 /** Which of two keeps the rules better, or as well and is foretold to ask less. */
 const better = (a: Plain, b: Plain): number => byRules(a.stats, b.stats) || a.asks - b.asks;
+
+/** Soft-astray ranking for choosing Stage-2 basins (never drops a far better a=1 basin!). */
+const basinRank = (p: Plain): number => p.asks + 10 * p.stats.astray + 200 * p.stats.unstacked;
 
 /** What the search found: the picture to take, and what was noted on the way to it. */
 export interface Found {
@@ -41,197 +42,492 @@ export interface Found {
   judged: Counted[];
 }
 
+/** Number of parallel diverse starts and Stage-1 `CellJudge` hybrid chains. */
+const GRID_CHAINS = 8;
+/** Wave 2A: distinct basins given bounded Pass-0 settle in parallel. */
+const GRID_POLISH_WAVE1 = 5;
+/** Wave 2B: top distinct Wave-2A winners deepened with extra Pass-0 rounds + Pass-0 shakes in parallel. */
+const GRID_POLISH_WAVE2 = 3;
+/** Maximum distinct elites drawn in Stage 3A. */
+const GRID_DRAWS = 8;
+/** Maximum Pass-0-reranked neighbor candidates drawn in Stage 3B tight drawn polish. */
+const GRID_POLISH_DRAWS = 8;
+
+/** Minimum reading-cost gain required to switch away from `first` (matches `drawn.ts` `SEEN`). */
+const SEEN = 0.25;
+
 /**
- * The search of a diagram from its first picture on. It ends where nothing more comes of it: no clock
- * stops it, so a large diagram is searched as far as a small one, and takes as much longer.
+ * Unified 4-Stage Elastic Grid-Native Search (`W2 + B1`) — ONE algorithm for all diagram sizes
+ * and kinds, 100% deterministic across 1–8 threads:
  *
- * 1. The diagram is arranged from each of the starts in `FlowParams.starts`.
- * 2. From each of these pictures and the first, one part after another is moved while the picture
- *    is foretold to ask less of its reader (`settle`). Where a line then still leads against the
- *    arrows in all of them, the same is done from the starts in `FlowParams.strict`.
- * 3. The lines of those that promise most are drawn, and one is taken by them (`settleDrawn`).
- *
- * `parts`: how many boxes the diagram searched has but the whole; those of its other pieces, which
- * are laid out apart, are none of them. The shakes go by it (`patienceOf` in `drawn.ts`).
+ * 0. `gridStart` (8 parallel): `first` + 3 native flow-first hierarchical `prm.starts` + 4 in-place
+ *    beam growers (`heavy-down`, `none`, `right`, `flow-right`).
+ * 1. `gridChain` (8 parallel): fast incremental `CellJudge` (Pass-0 + trunks + port faces) steepest
+ *    descent + non-destructive Macro-SA escape + `around`-scoped shakes.
+ * 2. `gridPolish` (Wave 2A: 5 parallel -> Wave 2B: top 3 parallel): two-stage `CellJudge`-filtered
+ *    exact `Grid.placesFromCells + estimatePass0` settle + Pass-0-verified shakes (zero `Packing`,
+ *    zero `networkSimplex`).
+ * 3. `draw` (<= 8 + 8 parallel): real router selection (holding `first` unless clearly better by
+ *    `SEEN = 0.25`) + Pass-0-reranked drawn polish.
  */
 export function* steps(first: Plain, prm: FlowParams, parts: number): Steps<Found> {
-  const pictures = distinct([first, ...(yield* starts(prm.starts.length, false, [first]))]);
-  const told = yield* settle(pictures, first, prm);
-  let settled = told.pictures;
-  if (settled[0]?.stats.astray && prm.strict.length > 0) {
-    const strict = distinct(yield* starts(prm.strict.length, true, []));
-    const more = yield* settle(strict, first, prm);
-    settled = distinct([...settled, ...more.pictures]).sort((a, b) => byRules(a.stats, b.stats));
+  const zero: Settled = { rounds: 0, tried: 0, taken: 0 };
+
+  // Respect explicit `{ settle: 0 }`: evaluate configured `prm.starts` (and `prm.strict` when every
+  // arrangement still breaks the arrow rule), then choose by drawn lines with zero grid moves.
+  if (prm.settle <= 0 || parts <= 0) {
+    const startPics: Plain[] = [first];
+    if (prm.starts.length > 0) {
+      const jobs: Job[] = Array.from({ length: prm.starts.length }, (_, at) => ({
+        key: `start ${at}`,
+        kind: 'start',
+        at,
+        strict: false,
+      }));
+      for (let i = 0; i < jobs.length; i++) {
+        const { picture } = yield { need: jobs[i] as Job, likely: jobs.slice(i + 1) };
+        if (picture) startPics.push(picture);
+      }
+    }
+    let pool = distinct(startPics).sort(better);
+    if (pool[0]?.stats.astray && prm.strict.length > 0) {
+      const sJobs: Job[] = Array.from({ length: prm.strict.length }, (_, at) => ({
+        key: `strict ${at}`,
+        kind: 'start',
+        at,
+        strict: true,
+      }));
+      for (let i = 0; i < sJobs.length; i++) {
+        const { picture } = yield { need: sJobs[i] as Job, likely: sJobs.slice(i + 1) };
+        if (picture) pool.push(picture);
+      }
+      pool = distinct(pool).sort(better);
+    }
+    const minStats = (pool[0] as Plain).stats;
+    const toDraw = pool.filter((p) => byRules(p.stats, minStats) <= 0);
+    // Keep `first` at index 0 when it ties on rules so `SEEN` protects it.
+    const ordered = toDraw.includes(first) ? [first, ...toDraw.filter((p) => p !== first)] : toDraw;
+    const dJobs = ordered.map(drawOf);
+    const judged: Counted[] = [];
+    let bestPic = ordered[0] as Plain;
+    let bestAsked: Asked | undefined;
+    for (let i = 0; i < dJobs.length; i++) {
+      const pic = ordered[i] as Plain;
+      const { lines } = yield { need: dJobs[i] as Job, likely: dJobs.slice(i + 1) };
+      if (!lines) continue;
+      const drawnObj = { ...pic, lines };
+      const asked = askedOf(drawnObj);
+      let took = false;
+      if (!bestAsked) {
+        bestPic = pic;
+        bestAsked = asked;
+        took = true;
+      } else {
+        const r = byRules(pic.stats, bestPic.stats);
+        const by = bestPic === first ? SEEN : 0;
+        if (r < 0 || (r === 0 && readsBetter(asked, bestAsked, by))) {
+          bestPic = pic;
+          bestAsked = asked;
+          took = true;
+        }
+      }
+      judged.push({ ...countedOf(drawnObj), taken: took });
+    }
+    return {
+      picture: bestPic,
+      from: pool.length,
+      settled: zero,
+      drawn: zero,
+      shaken: zero,
+      judged,
+    };
   }
-  const drawn = yield* settleDrawn(first, settled, prm, parts);
-  const { picture, judged, shaken } = drawn;
+
+  // Stage 0: parallel hybrid diverse grid starts (respects explicit `prm.starts: []` -> `first` only).
+  // Yield heaviest slots first (7..0) so `Threads.search` calibrates `longestOf['gridStart']`
+  // from a full `growInPlace` job rather than instant slot 0 (`first`), avoiding false late timeouts!
+  const startSlots = prm.starts.length > 0 ? GRID_CHAINS : 1;
+  const startJobs: Job[] = Array.from({ length: startSlots }, (_, i) => {
+    const slot = startSlots - 1 - i;
+    return {
+      key: `gstart ${slot}`,
+      kind: 'gridStart',
+      first: first.kept,
+      slot,
+    };
+  });
+  const startBySlot: Array<Plain | undefined> = new Array(startSlots).fill(undefined);
+  for (let i = 0; i < startJobs.length; i++) {
+    const done = yield { need: startJobs[i] as Job, likely: startJobs.slice(i + 1) };
+    if (done.picture) startBySlot[startSlots - 1 - i] = done.picture;
+  }
+  const startPics = startBySlot.filter((p): p is Plain => p !== undefined);
+  const uniqueStarts = distinct(startPics);
+  const chainInputs = uniqueStarts.length > 0 ? uniqueStarts : startPics;
+
+  // Stage 1: parallel `CellJudge` hybrid chains (1 per start slot, wrapping with distinct seeds)
+  const chainMaxTries = Math.round(Math.max(1800, Math.round((parts + 1) * 16)) * (GZ.chain ?? 1));
+  const chainShakes = prm.shake > 0 ? (GZ.chainShakes ?? 6) : 0;
+  const polishShakes = prm.shake > 0 ? (GZ.polishShakes ?? 10) : 0;
+  const chainCount = prm.starts.length > 0 ? GRID_CHAINS : 1;
+  const saSteps = GZ.sa !== undefined ? Math.round((GZ.saBase ?? 0) + (parts + 1) * GZ.sa) : undefined;
+  const plan = (GZ as unknown as { plan?: Array<[number, number, number, number]> }).plan;
+  const phases = saSteps !== undefined ? Math.max(1, plan?.length ?? GZ.phases ?? 1) : 1;
+  const shares = (GZ as unknown as { shares?: number[] }).shares ?? [];
+  /** The share of the work of the annealing that a part of it is given, where it goes by its work. */
+  const workOf = (ph: number): { saWork?: number } =>
+    (GZ as unknown as { work?: number[] }).work ? { saWork: shares[ph] ?? 1 / phases } : {};
+  const settledCount: Count = { tried: 0, taken: 0 };
+  const shakenCount: Count = { tried: 0, taken: 0 };
+  /** What each chain goes on from: at first the starts, each in its slot. */
+  let sources: Array<{ pic: Plain; temp?: number | undefined }> = [];
+  const firstCount = phases > 1 && chainCount > 1 ? Math.max(1, plan?.[0]?.[1] ?? GZ.n1 ?? chainCount) : chainCount;
+  for (let ci = 0; ci < firstCount; ci++) {
+    const src = chainInputs[ci % chainInputs.length];
+    if (src?.kept.cells) sources.push({ pic: src });
+  }
+  const cut = (ph: number): number =>
+    ph <= 0
+      ? 0
+      : ph >= phases
+        ? (saSteps as number)
+        : Math.floor((saSteps as number) * (plan ? (plan[ph - 1] as [number, number, number, number])[0] : GZ.p1 !== undefined && phases === 2 ? GZ.p1 : ph / phases));
+  // The annealing in parts: after each part but the last, the chains that stand best are gone on
+  // with, each by several chains with lots of their own (the others end there).
+  for (let ph = 0; ph + 1 < phases && saSteps !== undefined && sources.length > 0; ph++) {
+    const partJobs: Job[] = sources.map(({ pic, temp }, ci) => ({
+      key: `gchain ${ph} ${ci}`,
+      kind: 'gridChain',
+      snap: pic.kept.cells as NonNullable<Plain['kept']['cells']>,
+      seed: 1336 + ci * 997 + ph * 104729 + (GZ.seed ?? 0) * 15434,
+      origin: pic.origin,
+      maxTries: chainMaxTries,
+      shakes: 0,
+      sa: saSteps,
+      anneal: true,
+      saFrom: cut(ph),
+      saStop: cut(ph + 1),
+      ...workOf(ph),
+      ...(plan ? { saStride: (plan[ph] as number[])[2] as number } : {}),
+      ...(temp !== undefined ? { saTemp: temp } : {}),
+    }));
+    const stood: Array<{ pic: Plain; temp?: number | undefined }> = [];
+    for (let i = 0; i < partJobs.length; i++) {
+      const done = yield { need: partJobs[i] as Job, likely: partJobs.slice(i + 1) };
+      settledCount.tried += done.count.tried;
+      settledCount.taken += done.count.taken;
+      const pic = done.pictures?.[0];
+      if (pic) stood.push({ pic, temp: done.temp });
+    }
+    const keep = Math.max(1, Math.min(stood.length, plan?.[ph]?.[3] ?? GZ.keep ?? 4));
+    const ranked = stood
+      .map((x, i) => ({ x, i }))
+      .sort((a, b) => basinRank(a.x.pic) - basinRank(b.x.pic) || a.i - b.i)
+      .slice(0, keep)
+      .map(({ x }) => x);
+    const next =
+      plan?.[ph + 1]?.[1] ?? (ph + 2 >= phases ? Math.max(1, GZ.n2 ?? chainCount) : sources.length);
+    sources = Array.from(
+      { length: chainCount > 1 ? next : 1 },
+      (_, ci) => ranked[ci % ranked.length] as (typeof ranked)[number],
+    );
+  }
+  const chainJobs: Job[] = [];
+  for (let ci = 0; ci < sources.length; ci++) {
+    const { pic: src, temp } = sources[ci] as (typeof sources)[number];
+    chainJobs.push({
+      key: `gchain ${ci}`,
+      kind: 'gridChain',
+      snap: src.kept.cells as NonNullable<Plain['kept']['cells']>,
+      seed: 1336 + ci * 997 + (phases > 1 ? (phases - 1) * 104729 : 0) + (GZ.seed ?? 0) * 15434,
+      origin: src.origin,
+      maxTries: chainMaxTries,
+      shakes: chainShakes,
+      ...(saSteps !== undefined ? { sa: saSteps } : {}),
+      ...(GZ.saAll ? { anneal: GZ.saAll >= 2 ? ci > 0 : true } : {}),
+      ...(phases > 1 ? { saFrom: cut(phases - 1) } : {}),
+      ...workOf(phases - 1),
+      ...(plan ? { saStride: (plan[phases - 1] as number[])[2] as number } : {}),
+      ...(temp !== undefined ? { saTemp: temp } : {}),
+    });
+  }
+
+  const candidatePool: Plain[] = [...uniqueStarts];
+  for (let i = 0; i < chainJobs.length; i++) {
+    const done = yield { need: chainJobs[i] as Job, likely: chainJobs.slice(i + 1) };
+    settledCount.tried += done.count.tried;
+    settledCount.taken += done.count.taken;
+    if (done.shaken) {
+      shakenCount.tried += done.shaken.tried;
+      shakenCount.taken += done.shaken.taken;
+    }
+    if (done.pictures) candidatePool.push(...done.pictures);
+  }
+
+  // Stage 2A: 5 parallel exact Pass-0 pixel polish jobs on top 5 distinct basins (soft astray rank!)
+  const rankedBasins = distinct(candidatePool).sort((a, b) => basinRank(a) - basinRank(b));
+  const wave1Basins = rankedBasins.slice(0, GZ.wave1 ?? GRID_POLISH_WAVE1);
+  // The last choice goes by the rules first, so the pictures that keep them best have half of the
+  // places at least: the others are gone on with only as far as they may come to keep them as well.
+  const keeping = distinct(candidatePool).sort(better);
+  const inWave = new Set(wave1Basins.map((p) => p.print));
+  let kept = wave1Basins.filter((p) => byRules(p.stats, (keeping[0] as Plain).stats) === 0).length;
+  for (let i = wave1Basins.length - 1, n = 0; i >= 0 && kept * 2 < wave1Basins.length; ) {
+    while (n < keeping.length && inWave.has((keeping[n] as Plain).print)) n++;
+    const next = keeping[n];
+    if (!next || byRules(next.stats, (keeping[0] as Plain).stats) !== 0) break;
+    while (i >= 0 && byRules((wave1Basins[i] as Plain).stats, (keeping[0] as Plain).stats) === 0) i--;
+    if (i < 0) break;
+    wave1Basins[i--] = next;
+    inWave.add(next.print);
+    kept++;
+  }
+  const wave1Evals = Math.round(Math.max(180, Math.round((parts + 1) * 2.8)) * (GZ.evals ?? 1));
+  const polishJobs1: Job[] = [];
+  for (let pi = 0; pi < wave1Basins.length; pi++) {
+    const b = wave1Basins[pi] as Plain;
+    if (!b.kept.cells) continue;
+    polishJobs1.push({
+      key: `gpolish1 ${pi}`,
+      kind: 'gridPolish',
+      snap: b.kept.cells,
+      origin: b.origin,
+      seed: 7919 + pi * 1009,
+      maxPass0Evals: wave1Evals,
+      shakes: polishShakes,
+    });
+  }
+
+  const polishedPics: Plain[] = [];
+  for (let i = 0; i < polishJobs1.length; i++) {
+    const done = yield { need: polishJobs1[i] as Job, likely: polishJobs1.slice(i + 1) };
+    settledCount.tried += done.count.tried;
+    settledCount.taken += done.count.taken;
+    if (done.shaken) {
+      shakenCount.tried += done.shaken.tried;
+      shakenCount.taken += done.shaken.taken;
+    }
+    if (done.picture) polishedPics.push(done.picture);
+  }
+
+  // Stage 2B: Deepen top 3 distinct Wave-2A winners in parallel (extra Pass-0 rounds + macro shakes!)
+  const wave2Winners = distinct(polishedPics)
+    .sort(better)
+    .slice(0, GZ.wave2 ?? GRID_POLISH_WAVE2);
+  const wave2Evals = Math.round(Math.max(160, Math.round((parts + 1) * 2.2)) * (GZ.evals ?? 1));
+  const polishJobs2: Job[] = [];
+  for (let pi = 0; pi < wave2Winners.length; pi++) {
+    const b = wave2Winners[pi] as Plain;
+    if (!b.kept.cells) continue;
+    polishJobs2.push({
+      key: `gpolish2 ${pi}`,
+      kind: 'gridPolish',
+      snap: b.kept.cells,
+      origin: b.origin,
+      seed: 19001 + pi * 2027,
+      maxPass0Evals: wave2Evals,
+      shakes: polishShakes,
+    });
+  }
+  for (let i = 0; i < polishJobs2.length; i++) {
+    const done = yield { need: polishJobs2[i] as Job, likely: polishJobs2.slice(i + 1) };
+    settledCount.tried += done.count.tried;
+    settledCount.taken += done.count.taken;
+    if (done.shaken) {
+      shakenCount.tried += done.shaken.tried;
+      shakenCount.taken += done.shaken.taken;
+    }
+    if (done.picture) polishedPics.push(done.picture);
+  }
+  const polishJobs = [...polishJobs1, ...polishJobs2];
+
+  // Stage 3A: Parallel real router draws — draw `first` FIRST (when it ties on rules) and only
+  // switch off `first` when another layout reads better by at least `SEEN = 0.25` (matching `drawn.ts`).
+  const allFinal = distinct([...polishedPics, ...rankedBasins.slice(0, 6)]).sort(better);
+  const bestRules = allFinal[0]?.stats ?? first.stats;
+  const drawList: Plain[] = [];
+  const drawSeen = new Set<number>();
+  const addDraw = (p: Plain): void => {
+    if (drawList.length >= GRID_DRAWS || drawSeen.has(p.print)) return;
+    drawSeen.add(p.print);
+    drawList.push(p);
+  };
+  if (byRules(first.stats, bestRules) <= 0) addDraw(first);
+  for (const p of allFinal) {
+    if (byRules(p.stats, bestRules) <= 0) addDraw(p);
+  }
+  for (const p of allFinal) addDraw(p);
+  if (drawList.length === 0) addDraw(first);
+
+  const drawJobs = drawList.map(drawOf);
+  const judged: Counted[] = [];
+  const drawnSeen = new Set<number>();
+  let bestPic: Plain = drawList[0] as Plain;
+  let bestAsked: Asked | undefined;
+
+  for (let i = 0; i < drawJobs.length; i++) {
+    const pic = drawList[i] as Plain;
+    const { lines } = yield { need: drawJobs[i] as Job, likely: drawJobs.slice(i + 1) };
+    drawnSeen.add(pic.print);
+    if (!lines) continue;
+    const drawnObj = { ...pic, lines };
+    const asked = askedOf(drawnObj);
+    let took = false;
+    if (!bestAsked) {
+      bestPic = pic;
+      bestAsked = asked;
+      took = true;
+    } else {
+      const r = byRules(pic.stats, bestPic.stats);
+      const by = bestPic === first ? SEEN : 0;
+      if (r < 0 || (r === 0 && readsBetter(asked, bestAsked, by))) {
+        bestPic = pic;
+        bestAsked = asked;
+        took = true;
+      }
+    }
+    judged.push({ ...countedOf(drawnObj), taken: took });
+  }
+
+  // Stage 3B: 1 tight parallel round of Pass-0-reranked Drawn Polish around Stage-3A winner (<= 8 draws!)
+  const drawnCount: Count = { tried: 0, taken: 0 };
+  const drRounds = GZ.drRounds ?? 0;
+  const drDraws = GZ.drDraws ?? 16;
+  let stale = 0;
+  for (let round = 0; round < drRounds && bestAsked && bestPic.kept.cells && stale < 2; round++) {
+    const base: Plain = bestPic;
+    const candJobs: Job[] = Array.from({ length: 8 }, (_, i) => ({
+      key: `gdrawn ${base.print} ${stale} ${i}`,
+      kind: 'gridDrawnCands',
+      snap: base.kept.cells as NonNullable<Plain['kept']['cells']>,
+      origin: base.origin,
+      maxCands: Math.ceil((drDraws * (stale + 1) * 2) / 8),
+      share: i,
+    }));
+    const near: Plain[] = [];
+    for (let i = 0; i < candJobs.length; i++) {
+      const done = yield { need: candJobs[i] as Job, likely: candJobs.slice(i + 1) };
+      drawnCount.tried += done.count.tried;
+      near.push(...(done.pictures ?? []));
+    }
+    const cands = distinct(near)
+      .filter((p) => !drawnSeen.has(p.print) && byRules(p.stats, base.stats) <= 0)
+      .sort((x, y) => byRules(x.stats, y.stats) || x.asks - y.asks)
+      .slice(0, drDraws);
+    const jobs = cands.map(drawOf);
+    let took = false;
+    for (let i = 0; i < jobs.length; i++) {
+      const pic = cands[i] as Plain;
+      const { lines } = yield { need: jobs[i] as Job, likely: jobs.slice(i + 1) };
+      drawnSeen.add(pic.print);
+      if (!lines) continue;
+      const drawnObj = { ...pic, lines };
+      const asked = askedOf(drawnObj);
+      const r = byRules(pic.stats, bestPic.stats);
+      const takes = r < 0 || (r === 0 && readsBetter(asked, bestAsked, bestPic === first ? SEEN : 0.1));
+      if (takes) {
+        bestPic = pic;
+        bestAsked = asked;
+        took = true;
+        drawnCount.taken++;
+      }
+      judged.push({ ...countedOf(drawnObj), taken: takes });
+    }
+    stale = took ? 0 : stale + 1;
+  }
+  if (drRounds === 0 && bestAsked && bestPic.kept.cells) {
+    const candJob: Job = {
+      key: `gdrawn ${bestPic.print}`,
+      kind: 'gridDrawnCands',
+      snap: bestPic.kept.cells,
+      origin: bestPic.origin,
+      maxCands: GRID_POLISH_DRAWS,
+    };
+    const candRes = yield { need: candJob, likely: [] };
+    drawnCount.tried += candRes.count.tried;
+    const polishCands = distinct(candRes.pictures ?? [])
+      .filter((p) => !drawnSeen.has(p.print) && byRules(p.stats, bestPic.stats) <= 0)
+      .slice(0, GRID_POLISH_DRAWS);
+    const pDrawJobs = polishCands.map(drawOf);
+    for (let i = 0; i < pDrawJobs.length; i++) {
+      const pic = polishCands[i] as Plain;
+      const { lines } = yield { need: pDrawJobs[i] as Job, likely: pDrawJobs.slice(i + 1) };
+      drawnSeen.add(pic.print);
+      if (!lines) continue;
+      const drawnObj = { ...pic, lines };
+      const asked = askedOf(drawnObj);
+      const r = byRules(pic.stats, bestPic.stats);
+      const by = bestPic === first ? SEEN : 0.1;
+      const took = r < 0 || (r === 0 && readsBetter(asked, bestAsked, by));
+      if (took) {
+        bestPic = pic;
+        bestAsked = asked;
+        drawnCount.taken++;
+      }
+      judged.push({ ...countedOf(drawnObj), taken: took });
+    }
+  }
+
+  // Stage 4: the picture taken is shaken on the grid, a round of lots at a time, each lot drawn: the
+  // first that reads better is gone on from (its own lots from the first on).
+  const lotRounds = prm.shake > 0 ? (GZ.lotRounds ?? 0) : 0;
+  const lotsPer = GZ.lots ?? 8;
+  let lotAt = 0;
+  let lotsTaken = 0;
+  for (let round = 0; round < lotRounds && bestAsked && bestPic.kept.cells; round++) {
+    const base: Plain = bestPic;
+    const lotJobs: Job[] = Array.from({ length: lotsPer }, (_, i) => ({
+      key: `glot ${base.print} ${lotAt + i}`,
+      kind: 'gridLot',
+      snap: base.kept.cells as NonNullable<Plain['kept']['cells']>,
+      origin: base.origin,
+      print: base.print,
+      stats: base.stats,
+      at: lotAt + i,
+      wide: (lotAt + i) % 2 === 0 ? (GZ.lotWide ?? 2) : 1,
+    }));
+    let took = false;
+    for (let i = 0; i < lotJobs.length; i++) {
+      const done = yield { need: lotJobs[i] as Job, likely: lotJobs.slice(i + 1) };
+      shakenCount.tried += done.count.tried;
+      const pic = done.picture;
+      if (!pic || !done.lines || drawnSeen.has(pic.print)) continue;
+      drawnSeen.add(pic.print);
+      const drawnObj = { ...pic, lines: done.lines };
+      const asked = askedOf(drawnObj);
+      const r = byRules(pic.stats, bestPic.stats);
+      const by = bestPic === first ? SEEN : (GZ.lotBy ?? 0.1);
+      const takes = r < 0 || (r === 0 && readsBetter(asked, bestAsked, by));
+      if (takes) {
+        bestPic = pic;
+        bestAsked = asked;
+        took = true;
+        lotsTaken++;
+      }
+      judged.push({ ...countedOf(drawnObj), taken: takes });
+    }
+    lotAt = took ? 0 : lotAt + lotsPer;
+  }
+  shakenCount.taken += lotsTaken;
+
   return {
-    picture,
-    from: pictures.length,
-    settled: told.settled,
-    drawn: drawn.settled,
-    shaken,
+    picture: bestPic,
+    from: uniqueStarts.length,
+    settled: {
+      rounds: polishJobs.length,
+      tried: settledCount.tried,
+      taken: settledCount.taken,
+    },
+    drawn: {
+      rounds: drawnCount.taken > 0 ? 1 : 0,
+      tried: drawnCount.tried,
+      taken: drawnCount.taken,
+    },
+    shaken: {
+      rounds: prm.shake > 0 ? chainJobs.length * chainShakes + polishJobs.length : 0,
+      tried: shakenCount.tried,
+      taken: shakenCount.taken,
+    },
     judged,
   };
-}
-
-/** A picture on its way (`settle`). */
-interface Way {
-  picture: Plain;
-  /** The moves tried on it and not taken, each by how much more it cost the search (`Engine.moves`). */
-  tried: number[];
-  /** No move was taken in the last round. */
-  ended: boolean;
-  /** How many rounds it went: with its start, it tells the way from any other (`Job`). */
-  rounds: number;
-}
-
-/**
- * With a try of a round, those after it are named so many at a time: to the end of the next so many
- * (`roundOf`). So whoever hands them to other threads hands so many at once, and at least so many are
- * named ahead.
- */
-const TRIES_AHEAD = 24;
-
-/** A picture as it sets out on its way (`settle`). */
-const wayOf = (picture: Plain): Way => ({ picture, tried: [], ended: false, rounds: 0 });
-
-/** The moves of the next round of a way, listed: of its picture as it stands. */
-const listOf = ({ picture, rounds }: Way): Job => ({
-  key: `list ${picture.origin}.${rounds}`,
-  kind: 'list',
-  kept: picture.kept,
-});
-
-/** A picture as its moves are tried: without its places (`From`). */
-const fromOf = ({ kept, stats, asks, origin }: Plain): From => ({ kept, stats, asks, origin });
-
-/**
- * The next round of a way: each move of its picture (`Doer.list`) but those tried before is made and
- * finished, those that cost the search least first, each from the picture as the moves taken before
- * it in this round have left it, and taken where the picture then keeps the rules better, or as well
- * and is foretold to ask less (`Doer.try`). A move that sets the stages of a box whose stages a move
- * taken in this round has set is left out: found before that one, it would undo it.
- *
- * Few of the moves are taken, so most are tried from the same picture, and none of these depends on
- * another. So with each try, those after it from the same picture are named (`TRIES_AHEAD`): other
- * threads try them meanwhile. Once a move is taken, the moves after it are asked for anew, from the
- * picture it made. A try is named by the round, by how many moves were taken in it before, and by
- * the place of its move among the round's: two tries with one name try the same move from the same
- * picture. `then`: what is likely asked for after the round.
- *
- * Gives the picture the round ends with, the moves tried on the way for nothing, and what the round
- * counted.
- */
-function* roundOf(
-  way: Way,
-  then: readonly Job[],
-): Steps<{ picture: Plain; tried: number[]; count: Count }> {
-  const name = `${way.picture.origin}.${way.rounds}`;
-  const { listed } = yield { need: listOf(way), likely: [...then] };
-  const tried = new Set(way.tried);
-  // What costs as much more as a move tried before is the same move again, and left out.
-  const moves = (listed as Listed[]).filter(({ more }) => !tried.has(more));
-  const count: Count = { tried: 0, taken: 0 };
-  /** The boxes whose stages were set in this round. */
-  const set = new Set<number>();
-  let { picture } = way;
-  for (let next = 0; next < moves.length; ) {
-    /** The moves still to try from the picture, by their places in the round. */
-    const left: number[] = [];
-    for (let at = next; at < moves.length; at++) {
-      const { stages } = moves[at] as Listed;
-      if (stages === undefined || !set.has(stages)) left.push(at);
-    }
-    const from = fromOf(picture);
-    const tries = left.map(
-      (at): Job => ({
-        key: `try ${name} ${count.taken} ${at}`,
-        kind: 'try',
-        from,
-        how: (moves[at] as Listed).how,
-      }),
-    );
-    next = moves.length;
-    for (const [i, need] of tries.entries()) {
-      const end = Math.min(tries.length, (Math.floor(i / TRIES_AHEAD) + 2) * TRIES_AHEAD);
-      const done = yield { need, likely: [...tries.slice(i + 1, end), ...then] };
-      count.tried += done.count.tried;
-      const at = left[i] as number;
-      const { more, stages } = moves[at] as Listed;
-      if (!done.picture) {
-        tried.add(more);
-        continue;
-      }
-      // Taken: what is left of the round goes on from the picture it made.
-      if (stages !== undefined) set.add(stages);
-      picture = done.picture;
-      count.taken++;
-      next = at + 1;
-      break;
-    }
-  }
-  return { picture, tried: [...tried], count };
-}
-
-/**
- * The diagram arranged from each of the `n` starts, or the strict ones. Meanwhile, the moves of the
- * pictures `before` and of those arranged so far may be listed (`settle`).
- */
-function* starts(n: number, strict: boolean, before: readonly Plain[]): Steps<Plain[]> {
-  const which = strict ? 'strict' : 'start';
-  const jobs = Array.from(
-    { length: n },
-    (_, at): Job => ({ key: `${which} ${at}`, kind: 'start', at, strict }),
-  );
-  const laid: Plain[] = [];
-  for (const [at, need] of jobs.entries()) {
-    const going = distinct([...before, ...laid]).map((picture) => listOf(wayOf(picture)));
-    const { picture } = yield { need, likely: [...jobs.slice(at + 1), ...going] };
-    laid.push(picture as Plain);
-  }
-  return laid;
-}
-
-/**
- * Moves one part after another in each of the pictures. They go on in turn, round by round, each
- * until a round takes no move of it (`roundOf`); after `prm.settle` rounds, or where no picture took a
- * move, they have settled. Returns them all where they ended, the best foretold first. `first` is only
- * named: it is likely drawn afterwards.
- */
-function* settle(
-  pictures: readonly Plain[],
-  first: Plain,
-  prm: FlowParams,
-): Steps<{ pictures: Plain[]; settled: Settled }> {
-  let ways = pictures.map(wayOf);
-  const byPicture = (a: Way, b: Way): number => better(a.picture, b.picture);
-  let rounds = 0;
-  let tried = 0;
-  let taken = 0;
-  for (let before = -1; rounds < prm.settle && taken > before; rounds++) {
-    before = taken;
-    ways.sort(byPicture);
-    // Two that have come to the same picture go on as one.
-    const apart = new Set(distinct(ways.map(({ picture }) => picture)));
-    ways = ways.filter(({ picture }) => apart.has(picture));
-    for (const [i, way] of ways.entries()) {
-      if (way.ended) continue;
-      // The rounds the others go next are listed meanwhile, and the pictures of those that have ended
-      // are likely drawn next: every thread there is tries the moves of this round, and the drawing
-      // of a picture that moves on would be for nothing.
-      const going = [...ways.slice(i + 1), ...ways.slice(0, i)].filter((w) => !w.ended);
-      const drawn = [first, ...ways.filter((w) => w.ended).map((w) => w.picture)];
-      const then = [...going.map(listOf), ...distinct(drawn).map(drawOf)];
-      const round = yield* roundOf(way, then);
-      tried += round.count.tried;
-      taken += round.count.taken;
-      way.picture = round.picture;
-      way.tried = round.tried;
-      way.ended = round.count.taken === 0;
-      way.rounds++;
-    }
-  }
-  ways.sort(byPicture);
-  return { pictures: ways.map((way) => way.picture), settled: { rounds, tried, taken } };
 }

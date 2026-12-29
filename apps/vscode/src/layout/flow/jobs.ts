@@ -8,7 +8,7 @@
  */
 import type { Layout } from '../metrics';
 import type { RailMeasure } from '../routerHook';
-import type { Kept } from './arrangement';
+import type { CellSnap, Kept } from './arrangement';
 import type { Picture, Shape } from './judge';
 import type { How } from './search';
 
@@ -118,12 +118,62 @@ export type Job =
       seen: number[];
       barred: number;
       scope: string;
+    }
+  | { key: string; kind: 'gridStart'; first: Kept; slot: number }
+  | {
+      key: string;
+      kind: 'gridChain';
+      snap: CellSnap;
+      seed: number;
+      origin: number;
+      maxTries: number;
+      shakes: number;
+      /** The steps of its annealing, where it has a count of its own; whether it anneals. */
+      sa?: number;
+      anneal?: boolean;
+      /** A part of the annealing: from this step on, at this temperature, up to that step. */
+      saFrom?: number;
+      saStop?: number;
+      saTemp?: number;
+      saStride?: number;
+      saWork?: number;
+    }
+  | {
+      key: string;
+      kind: 'gridPolish';
+      snap: CellSnap;
+      origin: number;
+      seed: number;
+      maxPass0Evals: number;
+      shakes: number;
+    }
+  | {
+      key: string;
+      kind: 'gridDrawnCands';
+      snap: CellSnap;
+      origin: number;
+      maxCands: number;
+      /** Only every eighth of the parts, from this one on. */
+      share?: number;
+    }
+  | {
+      key: string;
+      kind: 'gridLot';
+      snap: CellSnap;
+      origin: number;
+      /** The print and the rules of the picture shaken: what the shake makes is drawn where it keeps them. */
+      print: number;
+      stats: Picture['stats'];
+      at: number;
+      wide: number;
     };
 
 /** What came of a job: what its kind gives, and what it counted. */
 export interface Done {
-  /** Of `start` and `lot`: the picture; of `try`: the one its move made, where the move is taken. */
+  /** Of `start`, `lot`, `gridStart`, `gridPolish`: the picture; of `try`: the one its move made, where taken. */
   picture?: Plain;
+  /** Of `gridChain` and `gridDrawnCands`: multiple distinct candidate pictures. */
+  pictures?: Plain[];
   /** Of `list`: the moves, in their order. */
   listed?: Listed[];
   /** Of `draw`, and of `lot` where its picture is to be drawn: its lines, where they can be drawn. */
@@ -138,6 +188,10 @@ export interface Done {
    */
   of?: string;
   count: Count;
+  /** Optional shake counters reported by `gridChain` / `gridPolish`. */
+  shaken?: Count;
+  /** Of `gridChain` ended in the middle of its annealing: the temperature it was at. */
+  temp?: number;
 }
 
 /** What came of a move of a picture finished (`Doer.moves`). */
