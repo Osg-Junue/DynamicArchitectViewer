@@ -100,16 +100,12 @@ export interface Lane {
   /** 1 where a stretch runs parallel to and within `BORDER_CLEARANCE` of any zone border segment. */
   border: Uint8Array;
   /**
-   * How far off the stretch's line its lanes may be set and keep what the spread keeps off the nodes,
-   * names, walls and zone borders beside it (`soft` in `routeSpread.ts`): towards the lower
-   * coordinate (above a level stretch, left of an upright one), and towards the higher. At most
-   * `BUNDLE_WIDTH`; less than 0 where something stands nearer to the line than that.
+   * Interleaved room clearances per stretch (`[s*4 + 0..3]` = `room0, room1, firm0, firm1`):
+   * how far off the stretch's line its lanes may be set keeping `soft` (`room0`, `room1`) or
+   * `HARD_CLEAR` (`firm0`, `firm1`) off nodes, names, walls and borders. Packed into 16 contiguous
+   * bytes per stretch so all four loads hit one cache line in `RouteSearch`.
    */
-  room0: Float32Array;
-  room1: Float32Array;
-  /** The same, keeping only `HARD_CLEAR` off stations, names, walls and borders (`firm`). */
-  firm0: Float32Array;
-  firm1: Float32Array;
+  rooms: Float32Array;
   /** Precomputed `length * (badge ? UNDER_BADGE : 1)` per stretch (static across all searches). */
   plainBase: Float64Array;
   /** Precomputed `plainBase * (border ? ALONG_BORDER : 1)` per stretch (static across all searches). */
@@ -118,6 +114,10 @@ export interface Lane {
   unrelCrowd: Float64Array;
   /** 1 when `unrelCrowd[stretch]` needs recomputation after occupancy changed on stretch or ±1 neighbor. */
   unrelCrowdDirty: Uint8Array;
+  /** Cached lane count for unrelated searches (`friendly === 0`) when `use[stretch] >= 2`. */
+  unrelLanes: Uint8Array;
+  /** 1 when `unrelLanes[stretch]` needs recomputation after occupancy changed on stretch. */
+  unrelLanesDirty: Uint8Array;
 }
 
 /**
@@ -495,10 +495,7 @@ function markRoom(
 ): void {
   const { xs, ys, W } = grid;
   for (const lane of [grid.level, grid.upright]) {
-    lane.room0.fill(BUNDLE_WIDTH);
-    lane.room1.fill(BUNDLE_WIDTH);
-    lane.firm0.fill(BUNDLE_WIDTH);
-    lane.firm1.fill(BUNDLE_WIDTH);
+    lane.rooms.fill(BUNDLE_WIDTH);
   }
   // Something `[near0, near1]` across the lines of one way and `[par0, par1]` along them: a line
   // before it keeps `toIt` off it, one after it `fromIt` (none where NaN). A border (`edge`) is no
@@ -520,21 +517,24 @@ function markRoom(
     const a0 = Math.max(0, firstAbove(along, par0 + 1) - 1);
     const at = (line: number, a: number): number => (level ? line * W + a : a * W + line);
     if (!Number.isNaN(toIt)) {
-      const to1 = firm ? lane.firm1 : lane.room1;
+      const rooms = lane.rooms;
+      const off = firm ? 3 : 1;
       const reach = near0 - toIt - BUNDLE_WIDTH;
       for (let i = firstAbove(across, reach) - 1; i < across.length; i++) {
         if (i < 0) continue;
         const c = across[i] as number;
         if (edge ? c >= near0 : c > near0) break;
+        const v = near0 - toIt - c;
         for (let a = a0; a + 1 < along.length && (along[a] as number) + 1 < par1; a++) {
           if ((along[a + 1] as number) - 1 <= par0) continue;
-          const s = at(i, a);
-          to1[s] = Math.min(to1[s] as number, near0 - toIt - c);
+          const idx = (at(i, a) << 2) + off;
+          if (v < (rooms[idx] as number)) rooms[idx] = v;
         }
       }
     }
     if (!Number.isNaN(fromIt)) {
-      const to0 = firm ? lane.firm0 : lane.room0;
+      const rooms = lane.rooms;
+      const off = firm ? 2 : 0;
       const reach = near1 + fromIt + BUNDLE_WIDTH;
       for (
         let i = Math.max(0, firstAbove(across, near1) - (edge ? 0 : 1));
@@ -544,10 +544,11 @@ function markRoom(
         const c = across[i] as number;
         if (c > reach) break;
         if (c < near1) continue;
+        const v = c - near1 - fromIt;
         for (let a = a0; a + 1 < along.length && (along[a] as number) + 1 < par1; a++) {
           if ((along[a + 1] as number) - 1 <= par0) continue;
-          const s = at(i, a);
-          to0[s] = Math.min(to0[s] as number, c - near1 - fromIt);
+          const idx = (at(i, a) << 2) + off;
+          if (v < (rooms[idx] as number)) rooms[idx] = v;
         }
       }
     }
@@ -658,14 +659,13 @@ const lane = (size: number): Lane => ({
   routes: new Array(size),
   badge: new Uint8Array(size),
   border: new Uint8Array(size),
-  room0: new Float32Array(size),
-  room1: new Float32Array(size),
-  firm0: new Float32Array(size),
-  firm1: new Float32Array(size),
+  rooms: new Float32Array(size * 4),
   plainBase: new Float64Array(size),
   fullBase: new Float64Array(size),
   unrelCrowd: new Float64Array(size),
   unrelCrowdDirty: new Uint8Array(size),
+  unrelLanes: new Uint8Array(size),
+  unrelLanesDirty: new Uint8Array(size),
 });
 
 interface GridBufferPool {
@@ -708,6 +708,7 @@ function slicePooledLane(p: Lane, size: number, reset: boolean, dirty: number[])
   const badge = p.badge.subarray(0, size);
   const border = p.border.subarray(0, size);
   const unrelCrowdDirty = p.unrelCrowdDirty.subarray(0, size);
+  const unrelLanesDirty = p.unrelLanesDirty.subarray(0, size);
   if (reset) {
     block.fill(-1);
     door.fill(0);
@@ -719,6 +720,7 @@ function slicePooledLane(p: Lane, size: number, reset: boolean, dirty: number[])
     // `unrelCrowd` keeps the last grid's values, marked clean: the search reads one only where
     // `nearUse` is not 0, and `bumpNear`, the one way to raise it, marks the value dirty.
     unrelCrowdDirty.fill(0);
+    unrelLanesDirty.fill(0);
     clearDirty(p.routes, dirty);
   }
   return {
@@ -730,14 +732,13 @@ function slicePooledLane(p: Lane, size: number, reset: boolean, dirty: number[])
     routes: p.routes,
     badge,
     border,
-    room0: p.room0.subarray(0, size),
-    room1: p.room1.subarray(0, size),
-    firm0: p.firm0.subarray(0, size),
-    firm1: p.firm1.subarray(0, size),
+    rooms: p.rooms.subarray(0, size * 4),
     plainBase: p.plainBase.subarray(0, size),
     fullBase: p.fullBase.subarray(0, size),
     unrelCrowd: p.unrelCrowd.subarray(0, size),
     unrelCrowdDirty,
+    unrelLanes: p.unrelLanes.subarray(0, size),
+    unrelLanesDirty,
   };
 }
 
@@ -1027,6 +1028,7 @@ function touchStretchUse(
 ): void {
   if (delta > 0) l.use[stretch] = Math.min(255, (l.use[stretch] as number) + 1);
   else if ((l.use[stretch] as number) > 0) l.use[stretch] = (l.use[stretch] as number) - 1;
+  l.unrelLanesDirty[stretch] = 1;
   bumpNear(l, stretch, delta);
   const at = (isLevel ? grid.pToY[stretch] : grid.pToX[stretch]) as number;
   const step = isLevel ? grid.W : 1;

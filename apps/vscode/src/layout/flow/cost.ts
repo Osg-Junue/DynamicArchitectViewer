@@ -418,29 +418,44 @@ export class Costs extends Packing {
         // of it shares no end with it.
         for (let oj = oi + 1; oj < ns; oj++) {
           if ((pMinX[oj] as number) >= amaxx) break;
-          if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
+          if ((pMaxY[oj] as number) <= aminy || (pMinY[oj] as number) >= amaxy) continue;
           const cdy = pDy[oj] as number;
           const d3 = (pDx[oj] as number) * ay - cdy * ax + (pC[oj] as number);
           const d4 = d3 - cdy * abx;
-          if (d3 * d4 < 0) crossings++;
+          if (d3 * d4 < 0 && ++crossings > most) return crossings;
         }
         continue;
       }
       // Where two share an end, one of the products is 0.
       const cA = pC[oi] as number;
       const fast = this.lastSolveFast;
-      for (let oj = oi + 1; oj < ns; oj++) {
+      let oj = oi + 1;
+      if (fast) {
+        for (; oj < ns; oj++) {
+          const cx = pMinX[oj] as number;
+          if (cx !== ax) break;
+          if ((pMaxX[oj] as number) === amaxx) {
+            if ((ay - (pAy[oj] as number)) * (by - (pBy[oj] as number)) < 0 && ++crossings > most)
+              return crossings;
+            continue;
+          }
+          if ((pMaxY[oj] as number) <= aminy || (pMinY[oj] as number) >= amaxy) continue;
+          const d1 = abx * ((pAy[oj] as number) - ay);
+          const d2 = abx * (pBy[oj] as number) - aby * (pMaxX[oj] as number) + cA;
+          if (d1 * d2 >= 0) continue;
+          const cdx = pDx[oj] as number;
+          const cdy = pDy[oj] as number;
+          const cC = pC[oj] as number;
+          const d3 = cdx * ay - cdy * ax + cC;
+          const d4 = cdx * by - cdy * amaxx + cC;
+          if (d3 * d4 < 0 && ++crossings > most) return crossings;
+        }
+      }
+      for (; oj < ns; oj++) {
         const cx = pMinX[oj] as number;
         if (cx >= amaxx) break;
-        if (fast && cx === ax && pMaxX[oj] === amaxx) {
-          if ((ay - (pAy[oj] as number)) * (by - (pBy[oj] as number)) < 0) crossings++;
-          continue;
-        }
-        if (((pMaxY[oj] as number) - aminy) * (amaxy - (pMinY[oj] as number)) <= 0) continue;
-        const d1 =
-          fast && cx === ax
-            ? abx * ((pAy[oj] as number) - ay)
-            : abx * (pAy[oj] as number) - aby * cx + cA;
+        if ((pMaxY[oj] as number) <= aminy || (pMinY[oj] as number) >= amaxy) continue;
+        const d1 = abx * (pAy[oj] as number) - aby * cx + cA;
         const d2 = abx * (pBy[oj] as number) - aby * (pMaxX[oj] as number) + cA;
         if (d1 * d2 >= 0) continue;
         const cdx = pDx[oj] as number;
@@ -448,7 +463,7 @@ export class Costs extends Packing {
         const cC = pC[oj] as number;
         const d3 = cdx * ay - cdy * ax + cC;
         const d4 = cdx * by - cdy * amaxx + cC;
-        if (d3 * d4 < 0) crossings++;
+        if (d3 * d4 < 0 && ++crossings > most) return crossings;
       }
     }
     return crossings;
@@ -468,35 +483,36 @@ export class Costs extends Packing {
       this;
     const py = NH + prm.gapFlowY;
     /** The lines of the flow and the static ones that a stretch across at height y crosses. */
-    const across = (y: number, x0: number, x1: number): number => {
+    const across = (y: number, x0: number, x1: number, maxCr: number): number => {
+      if (maxCr <= 0) return 0;
       let c = 0;
       if (sorted) {
         for (let i = 0; i < ns; i++) {
           const ax = pMinX[i] as number;
           if (ax >= x1) break;
           const bx = pMaxX[i] as number;
-          if (bx < x0) continue;
+          if (bx <= x0) continue;
           const ay = pAy[i] as number;
           const by = pBy[i] as number;
-          if ((ay - y) * (by - y) >= 0) continue;
+          if ((ay <= y && by <= y) || (ay >= y && by >= y)) continue;
           const x = ax + ((y - ay) / (by - ay)) * (bx - ax);
-          if (x > x0 && x < x1) c++;
+          if (x > x0 && x < x1 && ++c >= maxCr) return c;
         }
         return c;
       }
       for (let i = 0; i < ns; i++) {
         const ay = segAy[i] as number;
         const by = segBy[i] as number;
-        if ((ay - y) * (by - y) >= 0) continue;
+        if ((ay <= y && by <= y) || (ay >= y && by >= y)) continue;
         const ax = segMinX[i] as number;
         const x = ax + ((y - ay) / (by - ay)) * ((segMaxX[i] as number) - ax);
-        if (x > x0 && x < x1) c++;
+        if (x > x0 && x < x1 && ++c >= maxCr) return c;
       }
       return c;
     };
     /** Those that a stretch down at x crosses: none where it has no length. */
-    const down = (x: number, ya: number, yb: number): number => {
-      if (ya === yb) return 0;
+    const down = (x: number, ya: number, yb: number, maxCr: number): number => {
+      if (ya === yb || maxCr <= 0) return 0;
       const y0 = Math.min(ya, yb);
       const y1 = Math.max(ya, yb);
       let c = 0;
@@ -505,10 +521,10 @@ export class Costs extends Packing {
           const ax = pMinX[i] as number;
           if (ax >= x) break;
           const bx = pMaxX[i] as number;
-          if (bx <= x || (pMaxY[i] as number) < y0 || (pMinY[i] as number) > y1) continue;
+          if (bx <= x || (pMaxY[i] as number) <= y0 || (pMinY[i] as number) >= y1) continue;
           const ay = pAy[i] as number;
           const y = ay + ((x - ax) / (bx - ax)) * ((pBy[i] as number) - ay);
-          if (y > y0 && y < y1) c++;
+          if (y > y0 && y < y1 && ++c >= maxCr) return c;
         }
         return c;
       }
@@ -518,12 +534,12 @@ export class Costs extends Packing {
         if (ax >= x || bx <= x) continue;
         const ay = segAy[i] as number;
         const y = ay + ((x - ax) / (bx - ax)) * ((segBy[i] as number) - ay);
-        if (y > y0 && y < y1) c++;
+        if (y > y0 && y < y1 && ++c >= maxCr) return c;
       }
       return c;
     };
-    const price = (blocks: number, crossings: number): number =>
-      (blocks > 0 ? prm.block * (1 + 0.25 * (blocks - 1)) : 0) + prm.cross * crossings;
+    const crossW = prm.cross;
+    const blockW = prm.block;
     let sum = 0;
     for (let k = 0; k < nBack; k++) {
       const ei = this.backBuf[k] as number;
@@ -535,23 +551,30 @@ export class Costs extends Packing {
       const vy = (gy[v] as number) + CY;
       const x0 = Math.min(ux, vx);
       const x1 = Math.max(ux, vx);
-      /** From u up or down to height y, across to v's column, and from there to v. */
-      const by = (y: number): number =>
-        price(
-          this.hitV(u, v, ux, uy, y) + this.hitH(u, v, y, x0, x1) + this.hitV(u, v, vx, y, vy),
-          down(ux, uy, y) + across(y, x0, x1) + down(vx, y, vy),
-        );
-      let best = by(uy);
-      if (best > 0 && uy !== vy) best = Math.min(best, by(vy));
+      /** From u up or down to height y, across to v's column, and from there to v; aborts once >= limit. */
+      const by = (y: number, extra: number, limit: number): number => {
+        if (extra >= limit) return limit;
+        const blocks =
+          this.hitV(u, v, ux, uy, y) + this.hitH(u, v, y, x0, x1) + this.hitV(u, v, vx, y, vy);
+        const base = extra + (blocks > 0 ? blockW * (1 + 0.25 * (blocks - 1)) : 0);
+        if (base >= limit) return limit;
+        if (crossW <= 0) return base;
+        const maxCr = Math.ceil((limit - base) / crossW - 1e-12);
+        let cr = down(ux, uy, y, maxCr);
+        if (cr >= maxCr) return limit;
+        cr += across(y, x0, x1, maxCr - cr);
+        if (cr >= maxCr) return limit;
+        cr += down(vx, y, vy, maxCr - cr);
+        return base + crossW * cr;
+      };
+      let best = by(uy, 0, Number.POSITIVE_INFINITY);
+      if (best > 0 && uy !== vy) best = Math.min(best, by(vy, 0, best));
       if (best > 0 && x0 !== x1) {
         const over = Math.min(uy, vy) - CY - 8;
         const under = Math.max(uy, vy) - CY + NH + 8;
         // there and back, besides the height between the two ends
-        best = Math.min(
-          best,
-          (2 * prm.mu * (CY + 8)) / py + by(over),
-          (2 * prm.mu * (NH - CY + 8)) / py + by(under),
-        );
+        best = Math.min(best, by(over, (2 * prm.mu * (CY + 8)) / py, best));
+        best = Math.min(best, by(under, (2 * prm.mu * (NH - CY + 8)) / py, best));
       }
       sum += best;
     }
@@ -583,7 +606,7 @@ export class Costs extends Packing {
       let c = -2;
       for (let i = s; i < e; i++) {
         const bx = byYLeft[i] as number;
-        if ((bx - bxLo) * (bxHi - bx) > 0) c++;
+        if (bx > bxLo && bx < bxHi) c++;
       }
       return c;
     }
@@ -598,7 +621,7 @@ export class Costs extends Packing {
       let c = -2;
       for (let i = s; i < e; i++) {
         const by = byXTop[i] as number;
-        if ((by - byLo) * (byHi - by) > 0) c++;
+        if (by > byLo && by < byHi) c++;
       }
       return c;
     }
@@ -624,7 +647,7 @@ export class Costs extends Packing {
       a = -subHu;
       for (let i = hs1; i < he1; i++) {
         const bx = byYLeft[i] as number;
-        if ((bx - bxLo) * (bxHi - bx) > 0) a++;
+        if (bx > bxLo && bx < bxHi) a++;
       }
     }
     const vs1 = nodeXLo[v] as number;
@@ -633,7 +656,7 @@ export class Costs extends Packing {
       a -= subV;
       for (let i = vs1; i < ve1; i++) {
         const by = byXTop[i] as number;
-        if ((by - byLo) * (byHi - by) > 0) a++;
+        if (by > byLo && by < byHi) a++;
       }
     }
     if (a === 0) return 0;
@@ -644,7 +667,7 @@ export class Costs extends Packing {
       b = -subV;
       for (let i = vs2; i < ve2; i++) {
         const by = byXTop[i] as number;
-        if ((by - byLo) * (byHi - by) > 0 && ++b >= a) return a;
+        if (by > byLo && by < byHi && ++b >= a) return a;
       }
     }
     const hs2 = nodeYLo[v] as number;
@@ -653,7 +676,7 @@ export class Costs extends Packing {
       b -= subHv;
       for (let i = hs2; i < he2; i++) {
         const bx = byYLeft[i] as number;
-        if ((bx - bxLo) * (bxHi - bx) > 0 && ++b >= a) return a;
+        if (bx > bxLo && bx < bxHi && ++b >= a) return a;
       }
     }
     return b;

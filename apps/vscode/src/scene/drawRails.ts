@@ -105,7 +105,7 @@ function gapFits(
   return !kept?.some(([pLo, pHi]) => a < pHi && b > pLo);
 }
 
-function emitStraightCmds(
+function straightSolids(
   p0: Point,
   p1: Point,
   style: ResolvedEdge['style'],
@@ -114,19 +114,19 @@ function emitStraightCmds(
   marginEnd: number,
   gapsByLine: CrossingGaps,
   protectedIntervals?: readonly Interval[],
-): string[] {
+): { axis: 'h' | 'v'; dir: 1 | -1; solids: Interval[] } | undefined {
   const dx = p1.x - p0.x;
   const dy = p1.y - p0.y;
-  if (Math.hypot(dx, dy) <= 0.05) return [`L ${fmtPt(p1)}`];
+  if (Math.hypot(dx, dy) <= 0.05) return undefined;
   const axis: 'h' | 'v' | null = Math.abs(dy) <= 0.05 ? 'h' : Math.abs(dx) <= 0.05 ? 'v' : null;
-  if (!axis) return [`L ${fmtPt(p1)}`];
+  if (!axis) return undefined;
   const fixedKey = Math.round((axis === 'h' ? p0.y : p0.x) * 10);
   const crossings = gapsByLine.get(crossingGapKey(emphasized, style, axis, fixedKey));
-  if (!crossings || crossings.length === 0) return [`L ${fmtPt(p1)}`];
+  if (!crossings || crossings.length === 0) return undefined;
 
   const start = axis === 'h' ? p0.x : p0.y;
   const end = axis === 'h' ? p1.x : p1.y;
-  const dir = end >= start ? 1 : -1;
+  const dir: 1 | -1 = end >= start ? 1 : -1;
   const lo = Math.min(start, end);
   const hi = Math.max(start, end);
   const marginLo = dir > 0 ? marginStart : marginEnd;
@@ -137,7 +137,7 @@ function emitStraightCmds(
     if (!gapFits(c, lo, hi, marginLo, marginHi, protectedIntervals)) continue;
     rawGaps.push([c - CROSSING_GAP_HALF, c + CROSSING_GAP_HALF]);
   }
-  if (rawGaps.length === 0) return [`L ${fmtPt(p1)}`];
+  if (rawGaps.length === 0) return undefined;
 
   rawGaps.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const mergedGaps: Array<[number, number]> = [rawGaps[0] as [number, number]];
@@ -154,9 +154,33 @@ function emitStraightCmds(
   }
 
   const solids = subtractIntervals(lo, hi, mergedGaps);
-  if (solids.length === 0) return [`L ${fmtPt(p1)}`];
+  if (solids.length === 0) return undefined;
   if (dir < 0) solids.reverse();
+  return { axis, dir, solids };
+}
 
+function emitStraightCmds(
+  p0: Point,
+  p1: Point,
+  style: ResolvedEdge['style'],
+  emphasized: boolean,
+  marginStart: number,
+  marginEnd: number,
+  gapsByLine: CrossingGaps,
+  protectedIntervals?: readonly Interval[],
+): string[] {
+  const split = straightSolids(
+    p0,
+    p1,
+    style,
+    emphasized,
+    marginStart,
+    marginEnd,
+    gapsByLine,
+    protectedIntervals,
+  );
+  if (!split) return [`L ${fmtPt(p1)}`];
+  const { axis, dir, solids } = split;
   const pt = (along: number): Point =>
     axis === 'h' ? { x: along, y: p0.y } : { x: p0.x, y: along };
   const cmds: string[] = [];
@@ -167,6 +191,54 @@ function emitStraightCmds(
     cmds.push(idx === solids.length - 1 ? `L ${fmtPt(p1)}` : `L ${fmtPt(pt(segEnd))}`);
   });
   return cmds;
+}
+
+const roundPt = (p: Point): Point => ({ x: round(p.x), y: round(p.y) });
+
+function appendStraightPieces(
+  out: DrawnPiece[],
+  at: Point,
+  p0: Point,
+  p1: Point,
+  style: ResolvedEdge['style'],
+  emphasized: boolean,
+  marginStart: number,
+  marginEnd: number,
+  gapsByLine: CrossingGaps,
+  protectedIntervals?: readonly Interval[],
+): Point {
+  const split = straightSolids(
+    p0,
+    p1,
+    style,
+    emphasized,
+    marginStart,
+    marginEnd,
+    gapsByLine,
+    protectedIntervals,
+  );
+  if (!split) {
+    const to = roundPt(p1);
+    out.push({ from: at, to });
+    return to;
+  }
+  const { axis, dir, solids } = split;
+  const ry = round(p0.y);
+  const rx = round(p0.x);
+  const pt = (along: number): Point =>
+    axis === 'h' ? { x: round(along), y: ry } : { x: rx, y: round(along) };
+  let cur = at;
+  const last = solids.length - 1;
+  for (let idx = 0; idx < solids.length; idx++) {
+    const [a, b] = solids[idx] as Interval;
+    const segStart = dir > 0 ? a : b;
+    const segEnd = dir > 0 ? b : a;
+    if (idx > 0) cur = pt(segStart);
+    const to = idx === last ? roundPt(p1) : pt(segEnd);
+    out.push({ from: cur, to });
+    cur = to;
+  }
+  return cur;
 }
 
 /**
@@ -231,22 +303,26 @@ function routeMargins(
 }
 
 /** The straight stretches of a route drawn on its own. */
-function routeRuns(e: ResolvedEdge): Run[] {
+function routeRuns(e: ResolvedEdge, pieces?: readonly RoutePiece[]): Run[] {
   if (!('points' in e.path) || e.path.points.length < 2) return [];
-  const pieces = routePieces(e.path as Route);
+  const ps = pieces ?? routePieces(e.path as Route);
   const runs: Run[] = [];
-  pieces.forEach((piece, i) => {
+  ps.forEach((piece, i) => {
     if (piece.via) return;
-    const run = runOf(piece.from, piece.to, ...routeMargins(e, pieces, i));
+    const run = runOf(piece.from, piece.to, ...routeMargins(e, ps, i));
     if (run) runs.push(run);
   });
   return runs;
 }
 
-function formatOrthogonalRoute(e: ResolvedEdge, gapsByLine: CrossingGaps): string {
+function formatOrthogonalRoute(
+  e: ResolvedEdge,
+  gapsByLine: CrossingGaps,
+  cachedPieces?: readonly RoutePiece[],
+): string {
   if (!('points' in e.path) || e.path.points.length < 2) return svgPath(e.path);
   const route = e.path as Route;
-  const pieces = routePieces(route);
+  const pieces = cachedPieces ?? routePieces(route);
   const first = pieces[0];
   if (!first) return svgPath(route);
   const emphasized = e.color !== THEME_COLOR.edge;
@@ -364,6 +440,7 @@ interface MergedStraight {
 interface OrthogonalEdgeInfo {
   edgeIdx: number;
   edge: ResolvedEdge;
+  pieces: readonly RoutePiece[];
   straights: StraightSeg[];
   corners: CornerArc[];
   arrows: ArrowTip[];
@@ -431,7 +508,7 @@ function extractOrthogonalEdge(edgeIdx: number, edge: ResolvedEdge): OrthogonalE
       }
     }
   }
-  return { edgeIdx, edge, straights, corners, arrows };
+  return { edgeIdx, edge, pieces, straights, corners, arrows };
 }
 
 /**
@@ -574,12 +651,31 @@ function computeCrossingGaps(
       }),
     );
 
+  // Index runs by compId -> line for O(1) fits() lookup instead of scanning every run in the component.
+  const runsByCompLine = new Map<number, Map<string, Run[]>>();
+  for (const [compId, list] of runs) {
+    const byLine = new Map<string, Run[]>();
+    for (const r of list) {
+      let arr = byLine.get(r.line);
+      if (!arr) {
+        arr = [];
+        byLine.set(r.line, arr);
+      }
+      arr.push(r);
+    }
+    runsByCompLine.set(compId, byLine);
+  }
+
   /** Whether the gap of a crossing at `at` can be cut in a rail's straight stretch. */
   const fits = (seg: MergedStraight, at: number): boolean => {
     const line = `${seg.axis}:${seg.fixedKey}`;
-    return (runs.get(seg.compId) ?? []).some(
-      (r) => r.line === line && gapFits(at, r.lo, r.hi, r.marginLo, r.marginHi, r.kept),
-    );
+    const list = runsByCompLine.get(seg.compId)?.get(line);
+    if (!list) return false;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i] as Run;
+      if (gapFits(at, r.lo, r.hi, r.marginLo, r.marginHi, r.kept)) return true;
+    }
+    return false;
   };
   // Whether every way through a trunk is a connection that is drawn: from where each of its rails
   // comes from to where each of them leads.
@@ -603,29 +699,79 @@ function computeCrossingGaps(
   // the crossings whose gap may be cut in either rail: the rail it is cut in and where, then the other
   const free: Array<[MergedStraight, number, MergedStraight, number]> = [];
 
+  // Sort copies of `vert` and `horiz` by `fixedKey` for O(log N + k) range queries while preserving
+  // exact original `vert` iteration order in `free` and `cuts`.
+  const vertByX = vert
+    .map((seg, idx) => ({ seg, idx }))
+    .sort((a, b) => a.seg.fixedKey - b.seg.fixedKey || a.idx - b.idx);
+  const horizByY = horiz
+    .map((seg, idx) => ({ seg, idx }))
+    .sort((a, b) => a.seg.fixedKey - b.seg.fixedKey || a.idx - b.idx);
+  const lowerBoundSeg = (
+    arr: ReadonlyArray<{ seg: MergedStraight; idx: number }>,
+    fk: number,
+  ): number => {
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if ((arr[mid] as { seg: MergedStraight }).seg.fixedKey < fk) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const vCand: Array<{ seg: MergedStraight; idx: number }> = [];
+
   for (const hSeg of horiz) {
     const cy = hSeg.fixedKey / 10;
-    for (const vSeg of vert) {
+    // Maximum outward tolerance on hSeg is TOUCH (1.5)
+    const minFk = Math.floor((hSeg.lo - TOUCH) * 10) - 1;
+    const maxFk = Math.ceil((hSeg.hi + TOUCH) * 10) + 1;
+    let vi = lowerBoundSeg(vertByX, minFk);
+    vCand.length = 0;
+    for (; vi < vertByX.length; vi++) {
+      const item = vertByX[vi] as { seg: MergedStraight; idx: number };
+      if (item.seg.fixedKey > maxFk) break;
+      // Fast reject vertical span (max outward tolerance is TOUCH = 1.5)
+      if (cy <= item.seg.lo - TOUCH - 0.05 || cy >= item.seg.hi + TOUCH + 0.05) continue;
+      vCand.push(item);
+    }
+    if (vCand.length > 1) vCand.sort((a, b) => a.idx - b.idx);
+    for (let ci = 0; ci < vCand.length; ci++) {
+      const vSeg = (vCand[ci] as { seg: MergedStraight }).seg;
       const cx = vSeg.fixedKey / 10;
       const hOver = overPasses(hSeg.style, hSeg.emphasized, vSeg.style, vSeg.emphasized, true);
       const alike = hSeg.style === vSeg.style && hSeg.emphasized === vSeg.emphasized;
-      // a crossing right where the corner of a rail ends counts for the rail that passes over; between
-      // two rails drawn alike, so does one at any end of either (the gap goes to the one it can be
-      // cut in), and one where a rail only touches the other with the cap of its end
-      const endTol = (over: boolean, corner: boolean): number =>
-        corner ? (over || alike ? -0.05 : CROSSING_END_TOL) : alike ? -TOUCH : CROSSING_END_TOL;
-      if (
-        cx <= hSeg.lo + endTol(hOver, hSeg.hasCornerLo) ||
-        cx >= hSeg.hi - endTol(hOver, hSeg.hasCornerHi)
-      ) {
-        continue;
-      }
-      if (
-        cy <= vSeg.lo + endTol(!hOver, vSeg.hasCornerLo) ||
-        cy >= vSeg.hi - endTol(!hOver, vSeg.hasCornerHi)
-      ) {
-        continue;
-      }
+      const endTolLoH = hSeg.hasCornerLo
+        ? hOver || alike
+          ? -0.05
+          : CROSSING_END_TOL
+        : alike
+          ? -TOUCH
+          : CROSSING_END_TOL;
+      const endTolHiH = hSeg.hasCornerHi
+        ? hOver || alike
+          ? -0.05
+          : CROSSING_END_TOL
+        : alike
+          ? -TOUCH
+          : CROSSING_END_TOL;
+      if (cx <= hSeg.lo + endTolLoH || cx >= hSeg.hi - endTolHiH) continue;
+      const endTolLoV = vSeg.hasCornerLo
+        ? !hOver || alike
+          ? -0.05
+          : CROSSING_END_TOL
+        : alike
+          ? -TOUCH
+          : CROSSING_END_TOL;
+      const endTolHiV = vSeg.hasCornerHi
+        ? !hOver || alike
+          ? -0.05
+          : CROSSING_END_TOL
+        : alike
+          ? -TOUCH
+          : CROSSING_END_TOL;
+      if (cy <= vSeg.lo + endTolLoV || cy >= vSeg.hi - endTolHiV) continue;
       if (
         hSeg.compId === vSeg.compId &&
         cornerViasByComp.get(hSeg.compId)?.has(`${vSeg.fixedKey},${hSeg.fixedKey}`) &&
@@ -647,8 +793,6 @@ function computeCrossingGaps(
         ? [vSeg, cy, hSeg, cx]
         : [hSeg, cx, vSeg, cy];
       cut(pair[0], pair[1]);
-      // between two rails drawn alike, neither of which ends there in an arrowhead, the gap may be cut
-      // in either where it fits both
       if (
         alike &&
         vHead === hHead &&
@@ -677,7 +821,11 @@ function computeCrossingGaps(
     const yMax = Math.max(vy, vyEnd);
 
     if (xMax - xMin > 0.1) {
-      for (const vSeg of vert) {
+      const minFk = Math.floor((xMin + 0.05) * 10);
+      const maxFk = Math.ceil((xMax - 0.05) * 10);
+      for (let vi = lowerBoundSeg(vertByX, minFk); vi < vertByX.length; vi++) {
+        const vSeg = (vertByX[vi] as { seg: MergedStraight }).seg;
+        if (vSeg.fixedKey > maxFk) break;
         const cx = vSeg.fixedKey / 10;
         if (cx <= xMin + 0.05 || cx >= xMax - 0.05) continue;
         if (
@@ -693,7 +841,11 @@ function computeCrossingGaps(
       }
     }
     if (yMax - yMin > 0.1) {
-      for (const hSeg of horiz) {
+      const minFk = Math.floor((yMin + 0.05) * 10);
+      const maxFk = Math.ceil((yMax - 0.05) * 10);
+      for (let hi = lowerBoundSeg(horizByY, minFk); hi < horizByY.length; hi++) {
+        const hSeg = (horizByY[hi] as { seg: MergedStraight }).seg;
+        if (hSeg.fixedKey > maxFk) break;
         const cy = hSeg.fixedKey / 10;
         if (cy <= yMin + 0.05 || cy >= yMax - 0.05) continue;
         if (
@@ -1180,15 +1332,7 @@ function resolvedEdgesTrunkCompat(a: ResolvedEdge, b: ResolvedEdge): boolean {
   return a.from === b.from || a.to === b.to;
 }
 
-/**
- * Builds the `dav-layer-edges` elements: unmerged edges emit individually as `<g class="dav-edge">`,
- * while edges of identical `(style, color)` that overlap collinearly along a shared trunk are
- * deduplicated per connected component so dashed/solid trunks render crisply once.
- */
-export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
-  edges: VElement[];
-  flows: VElement[];
-} {
+function prepareEdgeComponents(edges: readonly ResolvedEdge[]) {
   const buckets = new Map<string, OrthogonalEdgeInfo[]>();
   const orthByIdx = new Map<number, OrthogonalEdgeInfo>();
   edges.forEach((e, idx) => {
@@ -1275,7 +1419,8 @@ export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
     const straights = mergeComponentStraights(root, comp);
     compStraights.set(root, straights);
     if (comp.length < 2) {
-      runs.set(root, routeRuns((comp[0] as OrthogonalEdgeInfo).edge));
+      const single = comp[0] as OrthogonalEdgeInfo;
+      runs.set(root, routeRuns(single.edge, single.pieces));
     } else {
       const shape = trunkShape(comp, straights);
       shapes.set(root, shape);
@@ -1288,7 +1433,19 @@ export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
     if (e.direction === 'bidirectional') drawn.add(sayKey(e.style, e.to, e.from));
   }
   const gapsByLine = computeCrossingGaps(comps, compStraights, runs, drawn);
+  return { orthByIdx, find, comps, shapes, gapsByLine };
+}
 
+/**
+ * Builds the `dav-layer-edges` elements: unmerged edges emit individually as `<g class="dav-edge">`,
+ * while edges of identical `(style, color)` that overlap collinearly along a shared trunk are
+ * deduplicated per connected component so dashed/solid trunks render crisply once.
+ */
+export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
+  edges: VElement[];
+  flows: VElement[];
+} {
+  const { orthByIdx, find, comps, shapes, gapsByLine } = prepareEdgeComponents(edges);
   const emitted = new Set<number>();
   const out: VElement[] = [];
   const flows: VElement[] = [];
@@ -1307,9 +1464,10 @@ export function edgeLayerElements(edges: readonly ResolvedEdge[]): {
   };
   edges.forEach((e, idx) => {
     const r = find(idx);
-    const comp = orthByIdx.has(idx) ? comps.get(r) : undefined;
+    const info = orthByIdx.get(idx);
+    const comp = info ? comps.get(r) : undefined;
     if (!comp || comp.length < 2) {
-      const d = comp ? formatOrthogonalRoute(e, gapsByLine) : svgPath(e.path);
+      const d = comp ? formatOrthogonalRoute(e, gapsByLine, info?.pieces) : svgPath(e.path);
       out.push(
         h(
           'g',
@@ -1344,44 +1502,122 @@ export interface DrawnLine {
   pieces: DrawnPiece[];
 }
 
+function parseSvgPathPieces(d: string, pieces: DrawnPiece[]): void {
+  const t = d.split(' ');
+  const num = (k: number): number => Number(t[k]);
+  let at: Point | undefined;
+  for (let i = 0; i < t.length; ) {
+    const cmd = t[i];
+    if (cmd === 'M') {
+      at = { x: num(i + 1), y: num(i + 2) };
+      i += 3;
+    } else if (cmd === 'L') {
+      const to = { x: num(i + 1), y: num(i + 2) };
+      if (at) pieces.push({ from: at, to });
+      at = to;
+      i += 3;
+    } else if (cmd === 'Q') {
+      const via = { x: num(i + 1), y: num(i + 2) };
+      const to = { x: num(i + 3), y: num(i + 4) };
+      if (at) pieces.push({ from: at, via, to });
+      at = to;
+      i += 5;
+    } else break;
+  }
+}
+
 /**
  * The lines of rails as they are drawn (`edgeLayerElements`): a rail on its own, or the rails of a
  * trunk as one line; their straight stretches between the gaps cut where they pass under another, and
  * their rounded corners. Rails that are not routes (loops) are left out.
  */
 export function drawnLines(edges: readonly ResolvedEdge[]): DrawnLine[] {
-  const byId = new Map(edges.map((e) => [e.id, e]));
+  const { orthByIdx, find, comps, shapes, gapsByLine } = prepareEdgeComponents(edges);
+  const emitted = new Set<number>();
   const out: DrawnLine[] = [];
-  for (const g of edgeLayerElements(edges).edges) {
-    const ids = String(g.attrs['data-ids'] ?? g.attrs['data-id'] ?? '').split(',');
-    const first = byId.get(ids[0] as string);
-    if (!first || !('points' in first.path)) continue;
+  for (let idx = 0; idx < edges.length; idx++) {
+    const e = edges[idx] as ResolvedEdge;
+    const r = find(idx);
+    const info = orthByIdx.get(idx);
+    const comp = info ? comps.get(r) : undefined;
+    if (!comp || comp.length < 2) {
+      if (!('points' in e.path)) continue;
+      const pieces: DrawnPiece[] = [];
+      if (comp && info && info.pieces.length > 0) {
+        const emphasized = e.color !== THEME_COLOR.edge;
+        const ps = info.pieces;
+        let at = roundPt((ps[0] as RoutePiece).from);
+        for (let i = 0; i < ps.length; i++) {
+          const piece = ps[i] as RoutePiece;
+          if (piece.via) {
+            const to = roundPt(piece.to);
+            pieces.push({ from: at, via: roundPt(piece.via), to });
+            at = to;
+            continue;
+          }
+          const [marginStart, marginEnd] = routeMargins(e, ps, i);
+          at = appendStraightPieces(
+            pieces,
+            at,
+            piece.from,
+            piece.to,
+            e.style,
+            emphasized,
+            marginStart,
+            marginEnd,
+            gapsByLine,
+          );
+        }
+      } else {
+        parseSvgPathPieces(svgPath(e.path), pieces);
+      }
+      out.push({ ids: [e.id], style: e.style, color: e.color, pieces });
+      continue;
+    }
+    if (emitted.has(r)) continue;
+    emitted.add(r);
+    const first = (comp[0] as OrthogonalEdgeInfo).edge;
+    if (!('points' in first.path)) continue;
+    const { chains, stubs, protectedByLine } = shapes.get(r) as TrunkShape;
+    const emphasized = first.color !== THEME_COLOR.edge;
     const pieces: DrawnPiece[] = [];
-    for (const path of g.children) {
-      if (typeof path === 'string' || path.attrs.class !== 'dav-rail') continue;
-      const t = String(path.attrs.d).split(' ');
-      const num = (k: number): number => Number(t[k]);
-      let at: Point | undefined;
-      for (let i = 0; i < t.length; ) {
-        const cmd = t[i];
-        if (cmd === 'M') {
-          at = { x: num(i + 1), y: num(i + 2) };
-          i += 3;
-        } else if (cmd === 'L') {
-          const to = { x: num(i + 1), y: num(i + 2) };
-          if (at) pieces.push({ from: at, to });
+    for (const c of chains) {
+      const seg0 = c.segs[0];
+      if (!seg0) continue;
+      let at = roundPt(seg0.p0);
+      for (let i = 0; i < c.segs.length; i++) {
+        const seg = c.segs[i] as DrawPrim;
+        if (seg.via) {
+          const to = roundPt(seg.p1);
+          pieces.push({ from: at, via: roundPt(seg.via), to });
           at = to;
-          i += 3;
-        } else if (cmd === 'Q') {
-          const via = { x: num(i + 1), y: num(i + 2) };
-          const to = { x: num(i + 3), y: num(i + 4) };
-          if (at) pieces.push({ from: at, via, to });
-          at = to;
-          i += 5;
-        } else break;
+          continue;
+        }
+        const [marginStart, marginEnd, kept] = chainMargins(c, i, protectedByLine);
+        at = appendStraightPieces(
+          pieces,
+          at,
+          seg.p0,
+          seg.p1,
+          first.style,
+          emphasized,
+          marginStart,
+          marginEnd,
+          gapsByLine,
+          kept,
+        );
       }
     }
-    out.push({ ids, style: first.style, color: first.color, pieces });
+    for (const a of stubs) {
+      const tail: Point = { x: a.tip.x - a.dir[0] * 0.1, y: a.tip.y - a.dir[1] * 0.1 };
+      pieces.push({ from: roundPt(tail), to: roundPt(a.tip) });
+    }
+    out.push({
+      ids: comp.map((i) => i.edge.id),
+      style: first.style,
+      color: first.color,
+      pieces,
+    });
   }
   return out;
 }

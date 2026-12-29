@@ -15,7 +15,13 @@ import type { Steps } from './flow/jobs';
 import { byRules, type FlowLayoutStats, type Picture, pictureOf, rulesOf } from './flow/judge';
 import { buildModel, type Names } from './flow/model';
 import { DEFAULT_FLOW_PARAMS, type FlowParams } from './flow/params';
-import { registeredSearch, type Search, type SearchAsync } from './flow/searchHere';
+import {
+  prepareSearch,
+  registeredSearch,
+  type Search,
+  type SearchAsync,
+  searchHere,
+} from './flow/searchHere';
 import { type Found, steps } from './flow/settle';
 import { type Layout, ORIGIN, rectRecord } from './metrics';
 import { getRailEvaluator } from './routerHook';
@@ -109,6 +115,7 @@ export function arrangeFlow(
   options?: EngineOptions,
   search: Search = registeredSearch(),
 ): Arranged {
+  if (search !== searchHere) prepareSearch(doc.nodes.length);
   const begun = begin(doc, params, options);
   return end(begun, begun.search && search(begun.search.doer, begun.search.steps));
 }
@@ -120,6 +127,7 @@ export async function arrangeFlowAsync(
   options: EngineOptions | undefined,
   search: SearchAsync,
 ): Promise<Arranged> {
+  prepareSearch(doc.nodes.length);
   const begun = begin(doc, params, options);
   return end(begun, begun.search && (await search(begun.search.doer, begun.search.steps)));
 }
@@ -143,7 +151,15 @@ function begin(doc: DavDocument, params: Partial<FlowParams>, options?: EngineOp
   const noted: FlowLayoutStats = { evals, lines, copies: copies.length, alike: alike.length };
   const begun: Begun = { first, prm, options, noted };
   if (!pieceLined[0] || !getRailEvaluator()) return begun;
-  const doer = new Doer(bare, prm, first.eng.prm.fold, options, model);
+  const doer = new Doer(
+    bare,
+    prm,
+    first.eng.prm.fold,
+    options,
+    model,
+    first.eng.kept(),
+    first.eng.extractCells(),
+  );
   // The boxes of the diagram in use: a part that nothing joins to it changes nothing of its search.
   const parts = first.eng.boxesOf(0).length - 1;
   return { ...begun, search: { doer, steps: steps(doer.handOver(first), prm, parts) } };

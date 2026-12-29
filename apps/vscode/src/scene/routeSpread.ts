@@ -1507,11 +1507,32 @@ function widen(
     const items: Near[] = sepItems(lines, up)
       .map((item) => ({ item, span: span(item) }))
       .sort((a, b) => at(a.item) - at(b.item));
-    // the rails across these lines, with where they stand along them
-    const across = lines.flatMap((line) =>
-      line.up === up ? [] : line.st.map((t) => ({ t, pos: line.fx + t.o })),
-    );
+    // the rails across these lines, sorted by where they stand along them for O(log N + k) queries
+    const across = lines
+      .flatMap((line) => (line.up === up ? [] : line.st.map((t) => ({ t, pos: line.fx + t.o }))))
+      .sort((a, b) => a.pos - b.pos);
     const placeOf = new Map(across.map(({ t, pos }) => [t, pos]));
+    const lowerBoundAcross = (v: number): number => {
+      let lo = 0;
+      let hi = across.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if ((across[mid] as { pos: number }).pos < v) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    // Pre-extract axis-aligned blocks sorted by `a0` for early break in `room()`
+    const maxBlockClear = blocks.reduce((m, b) => Math.max(b[1], m), 0);
+    const axisBlocks = blocks
+      .map(([r, clear, kind, k]) => {
+        const a0 = up ? r.y : r.x;
+        const a1 = a0 + (up ? r.height : r.width);
+        const b0 = up ? r.x : r.y;
+        const b1 = b0 + (up ? r.width : r.height);
+        return { r, clear, zone: kind === 'zone', solid: kind === 'solid', k, a0, a1, b0, b1 };
+      })
+      .sort((x, y) => x.a0 - y.a0);
     /**
      * How far `item` may move towards `d` (+1: right or down): the moves it may make, as ranges
      * from the least to the most, the first one starting where it stands. With `slide`, its ends
@@ -1568,14 +1589,15 @@ function widen(
       // the borders of zones ahead it may move into, how far ahead
       const crossed: number[] = [];
       const own = endsOf(item);
-      for (const [r, clear, kind, k] of blocks) {
-        const zone = kind === 'zone';
-        const a0 = up ? r.y : r.x;
-        const a1 = a0 + (up ? r.height : r.width);
+      const aLimit = l1 + maxBlockClear;
+      for (let bi = 0; bi < axisBlocks.length; bi++) {
+        const blk = axisBlocks[bi] as (typeof axisBlocks)[number];
+        if (blk.a0 > aLimit) break;
+        const { r, clear, zone, solid, k, a0, a1, b0, b1 } = blk;
         if (a1 < l0 - clear || a0 > l1 + clear) continue;
         // the nearest side ahead: of a zone the rail runs in (or the box), the far one
-        const p0 = ahead(up ? r.x : r.y);
-        const p1 = ahead(up ? r.x + r.width : r.y + r.height);
+        const p0 = ahead(b0);
+        const p1 = ahead(b1);
         // the border a rail stands on, and leaves (`offBorders`), is behind it
         if (leaving && zone && Math.abs(Math.max(p0, p1)) <= ON_BORDER) continue;
         const nearSide =
@@ -1584,7 +1606,7 @@ function widen(
         // room between them to keep it out: it moves no further in, nor out (a node it meets on
         // its line holds the rail's end, which slides along its station)
         if (
-          kind === 'solid' &&
+          solid &&
           nearSide < 0 &&
           Math.max(p0, p1) > 0 &&
           Math.min(a1, l1) - Math.max(a0, l0) > 0.5 &&
@@ -1648,8 +1670,10 @@ function widen(
         }
       }
       // rails across it, its own legs too: crossed (or met) as before, and none reached
-      for (const { t, pos } of across) {
-        if (pos < l0 - 0.5 || pos > l1 + 0.5) continue;
+      const hiPos = l1 + 0.5;
+      for (let ai = lowerBoundAcross(l0 - 0.5); ai < across.length; ai++) {
+        const { t, pos } = across[ai] as { t: Stretch; pos: number };
+        if (pos > hiPos) break;
         const t0 = ahead(t.lo + (t.a0?.o ?? 0));
         const t1 = ahead(t.hi + (t.a1?.o ?? 0));
         const far = Math.max(t0, t1);
@@ -1677,12 +1701,18 @@ function widen(
           if (!leg || y === undefined || ahead(farOf(leg, s)) >= 0) continue;
           const style = leg.e?.style;
           // the line the leg lies on, as drawn now by it and the rails that share its track
-          const drawn = merged(
-            across.flatMap(({ t, pos }) =>
-              t.e?.style === style && Math.abs(pos - y) < 0.5 ? [spanAhead(t)] : [],
-            ),
-          );
-          for (const { t, pos } of across) {
+          const sameLineSpans: Array<[number, number]> = [];
+          const yLo0 = lowerBoundAcross(y - 0.5);
+          for (let ai = yLo0; ai < across.length; ai++) {
+            const { t, pos } = across[ai] as { t: Stretch; pos: number };
+            if (pos >= y + 0.5) break;
+            if (t.e?.style === style) sameLineSpans.push(spanAhead(t));
+          }
+          const drawn = merged(sameLineSpans);
+          const dHi = y + DOUBLE_LINE;
+          for (let ai = lowerBoundAcross(y - DOUBLE_LINE); ai < across.length; ai++) {
+            const { t, pos } = across[ai] as { t: Stretch; pos: number };
+            if (pos >= dHi) break;
             const gap = Math.abs(pos - y);
             if (t.e?.style !== style || gap < 0.5 || gap >= DOUBLE_LINE) continue;
             if (item.st.some((own) => own.a0 === t || own.a1 === t)) continue;

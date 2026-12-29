@@ -37,16 +37,36 @@ export class Rng {
   }
 }
 
+/** Reusable zero-alloc scratch buffers for `dagRemakeLocal`. */
+let DR_EXT_SP = new Float64Array(64);
+let DR_EXT_WP = new Float64Array(64);
+let DR_EXT_SR = new Float64Array(64);
+let DR_EXT_WR = new Float64Array(64);
+let DR_P = new Float64Array(64);
+let DR_LC = new Int32Array(64);
+let DR_LR = new Int32Array(64);
+let DR_ORD = new Int32Array(64);
+let DR_SLOTS = new Int32Array(64);
+
+function ensureDagScratch(k: number): void {
+  if (k <= DR_P.length) return;
+  const cap = k * 2;
+  DR_EXT_SP = new Float64Array(cap);
+  DR_EXT_WP = new Float64Array(cap);
+  DR_EXT_SR = new Float64Array(cap);
+  DR_EXT_WR = new Float64Array(cap);
+  DR_P = new Float64Array(cap);
+  DR_LC = new Int32Array(cap);
+  DR_LR = new Int32Array(cap);
+  DR_ORD = new Int32Array(cap);
+  DR_SLOTS = new Int32Array(cap);
+}
+
 /**
  * Computes internal flow-DAG stages + 4-sweep 1D Gauss-Seidel harmonic terminal propagation for
  * leaf group `g`, placing its core leaves at integer offsets starting at `(baseC, baseR)` and
  * aligning its border pins. Does NOT legalize ancestors yet (call `st.legalizeFrom(parent[g])`
  * after, or use `dagRemake`).
- *
- * - `orient = 0`: stages run left-to-right (columns), perpendicular harmonic pull along rows.
- * - `orient = 1`: stages run top-to-bottom (rows), perpendicular harmonic pull along columns.
- * - `peerWidth > 0`: for a peer pool (1 internal stage) or folded DAG, target number of columns
- *   (`orient = 0`) or rows (`orient = 1`).
  */
 export function dagRemakeLocal(
   st: GridState,
@@ -80,112 +100,28 @@ export function dagRemakeLocal(
     return;
   }
 
-  const idxOf = new Map<number, number>();
-  for (let i = 0; i < k; i++) idxOf.set(kids[i] as number, i);
+  const dag = meta.leafDag[g];
+  if (!dag) return;
+  const { maxRank, adjAt, adjList, stageAt, stageNodes } = dag;
 
-  // Build internal flow DAG among core kids (work edges; break any cycle by flowIdx)
-  const out: number[][] = Array.from({ length: k }, () => []);
-  const inp: number[][] = Array.from({ length: k }, () => []);
-  const indeg = new Int32Array(k);
-  const internalAdj: number[][] = Array.from({ length: k }, () => []);
-  const seenEdge = new Set<number>();
-
-  const addInternalEdge = (ui: number, vi: number, isWork: boolean): void => {
-    if (ui === vi) return;
-    (internalAdj[ui] as number[]).push(vi);
-    (internalAdj[vi] as number[]).push(ui);
-    if (!isWork) return;
-    const key = ui * k + vi;
-    if (seenEdge.has(key)) return;
-    seenEdge.add(key);
-    (out[ui] as number[]).push(vi);
-    (inp[vi] as number[]).push(ui);
-    indeg[vi] = (indeg[vi] as number) + 1;
-  };
-
-  for (let i = 0; i < k; i++) {
-    const u = kids[i] as number;
-    const es = edgesOfBox[u] as Int32Array;
-    for (let j = 0; j < es.length; j++) {
-      const e = m.edges[es[j] as number] as (typeof m.edges)[number];
-      if (e.u !== u) continue;
-      const vi = idxOf.get(e.v);
-      if (vi === undefined) continue;
-      addInternalEdge(i, vi, e.kind === 0 && e.work);
-    }
-  }
-  // Also mirror internal edges that exist only in a follower of `g` (e.g., `gw2 --> arch2` in a copy)
-  const wls = meta.writtenByRoot.get(g);
-  if (wls) {
-    for (const wl of wls) {
-      const fToIdx = new Map<number, number>();
-      for (const [rb, fb] of wl.allPairs) {
-        const idx = idxOf.get(rb);
-        if (idx !== undefined) fToIdx.set(fb, idx);
-      }
-      for (const [fb, ui] of fToIdx) {
-        const es = edgesOfBox[fb] as Int32Array;
-        for (let j = 0; j < es.length; j++) {
-          const e = m.edges[es[j] as number] as (typeof m.edges)[number];
-          if (e.u !== fb) continue;
-          const vi = fToIdx.get(e.v);
-          if (vi === undefined) continue;
-          addInternalEdge(ui, vi, e.kind === 0 && e.work);
-        }
-      }
-    }
-  }
-
-  // Topological sort (Kahn) -> ASAP longest-path stages
-  const rank = new Int32Array(k);
-  const q: number[] = [];
-  const rem = indeg.slice();
-  for (let i = 0; i < k; i++) if (rem[i] === 0) q.push(i);
-  const topo: number[] = [];
-  for (let h = 0; h < q.length; h++) {
-    const u = q[h] as number;
-    topo.push(u);
-    const ru = rank[u] as number;
-    for (const v of out[u] as number[]) {
-      if (ru + 1 > (rank[v] as number)) rank[v] = ru + 1;
-      rem[v] = (rem[v] as number) - 1;
-      if (rem[v] === 0) q.push(v);
-    }
-  }
-  // Any residual cycle members get ordered by flowIdx
-  if (topo.length < k) {
-    for (let i = 0; i < k; i++) {
-      if ((rem[i] as number) > 0) topo.push(i);
-    }
-  }
-
-  let maxRank = 0;
-  for (let i = 0; i < k; i++) if ((rank[i] as number) > maxRank) maxRank = rank[i] as number;
-
-  // Pull pure sources forward (ALAP tightening) so single-step branches stand right next to what they feed
-  if (maxRank > 0) {
-    for (let ti = topo.length - 1; ti >= 0; ti--) {
-      const u = topo[ti] as number;
-      if ((inp[u] as number[]).length > 0 || (out[u] as number[]).length === 0) continue;
-      let minChild = maxRank;
-      for (const v of out[u] as number[]) {
-        if ((rank[v] as number) - 1 < minChild) minChild = (rank[v] as number) - 1;
-      }
-      if (minChild > (rank[u] as number)) rank[u] = minChild;
-    }
-  }
-
-  // Harmonic terminal propagation along the perpendicular axis (4 Gauss-Seidel sweeps)
-  // Also compute parallel external pull for peer pools (maxRank === 0).
-  const extSumPerp = new Float64Array(k);
-  const extWtPerp = new Float64Array(k);
-  const extSumPar = new Float64Array(k);
-  const extWtPar = new Float64Array(k);
+  ensureDagScratch(k);
+  const extSumPerp = DR_EXT_SP;
+  const extWtPerp = DR_EXT_WP;
+  const extSumPar = DR_EXT_SR;
+  const extWtPar = DR_EXT_WR;
+  extSumPerp.fill(0, 0, k);
+  extWtPerp.fill(0, 0, k);
+  extSumPar.fill(0, 0, k);
+  extWtPar.fill(0, 0, k);
 
   if (useExternalCoords) {
     for (let i = 0; i < k; i++) {
       const u = kids[i] as number;
       const es = edgesOfBox[u] as Int32Array;
+      let sp = 0;
+      let wp = 0;
+      let sr = 0;
+      let wr = 0;
       for (let j = 0; j < es.length; j++) {
         const e = m.edges[es[j] as number] as (typeof m.edges)[number];
         const other = e.u === u ? e.v : e.u;
@@ -196,19 +132,22 @@ export function dagRemakeLocal(
         const w = e.kind === 0 ? 3.0 : 1.5;
         const perp = orient === 0 ? or - baseR : oc - baseC;
         const par = orient === 0 ? oc - baseC : or - baseR;
-        extSumPerp[i] = (extSumPerp[i] as number) + w * perp;
-        extWtPerp[i] = (extWtPerp[i] as number) + w;
-        extSumPar[i] = (extSumPar[i] as number) + w * par;
-        extWtPar[i] = (extWtPar[i] as number) + w;
+        sp += w * perp;
+        wp += w;
+        sr += w * par;
+        wr += w;
       }
+      extSumPerp[i] = sp;
+      extWtPerp[i] = wp;
+      extSumPar[i] = sr;
+      extWtPar[i] = wr;
     }
   }
 
-  const p = new Float64Array(k);
-  const flowOrder = kids.map((u, i) => ({ i, f: (m.flowIdx[u] as number) * 1e-4 + i * 1e-6 }));
+  const p = DR_P;
   for (let i = 0; i < k; i++) {
     const wt = extWtPerp[i] as number;
-    const tie = (flowOrder[i] as { f: number }).f;
+    const tie = (m.flowIdx[kids[i] as number] as number) * 1e-4 + i * 1e-6;
     p[i] = wt > 0 ? (extSumPerp[i] as number) / wt : i * 0.5 + tie;
   }
 
@@ -216,27 +155,28 @@ export function dagRemakeLocal(
     for (let i = 0; i < k; i++) {
       let num = (extSumPerp[i] as number) + 0.08 * ((m.flowIdx[kids[i] as number] as number) % 32);
       let den = (extWtPerp[i] as number) + 0.08;
-      const nb = internalAdj[i] as number[];
-      for (let j = 0; j < nb.length; j++) {
-        num += p[nb[j] as number] as number;
+      const to = adjAt[i + 1] as number;
+      for (let j = adjAt[i] as number; j < to; j++) {
+        num += p[adjList[j] as number] as number;
         den += 1.0;
       }
       p[i] = num / den;
     }
   }
 
-  const localC = new Int32Array(k);
-  const localR = new Int32Array(k);
+  const localC = DR_LC;
+  const localR = DR_LR;
 
   if (maxRank === 0) {
     // Peer pool (no internal flow edges): arrange in a grid of `W` columns (orient 0) or rows (orient 1)
-    const order = Array.from({ length: k }, (_, i) => i).sort((a, b) => {
+    const order = DR_ORD;
+    for (let i = 0; i < k; i++) order[i] = i;
+    const horizRow = orient === 0 && (peerWidth >= k || (peerWidth === 0 && k <= 4));
+    const cmpPeer = (a: number, b: number): number => {
       const pa =
         (extWtPar[a] as number) > 0 ? (extSumPar[a] as number) / (extWtPar[a] as number) : 0;
       const pb =
         (extWtPar[b] as number) > 0 ? (extSumPar[b] as number) / (extWtPar[b] as number) : 0;
-      // When forming a horizontal row (`span === k` with orient 0), sort by horizontal partner coordinate `par` first!
-      const horizRow = orient === 0 && (peerWidth >= k || (peerWidth === 0 && k <= 4));
       if (horizRow) {
         if (Math.abs(pa - pb) > 0.05) return pa - pb;
         const da = (p[a] as number) - (p[b] as number);
@@ -249,7 +189,16 @@ export function dagRemakeLocal(
       return (
         (m.flowIdx[kids[a] as number] as number) - (m.flowIdx[kids[b] as number] as number) || a - b
       );
-    });
+    };
+    for (let i = 1; i < k; i++) {
+      const key = order[i] as number;
+      let j = i - 1;
+      while (j >= 0 && cmpPeer(order[j] as number, key) > 0) {
+        order[j + 1] = order[j] as number;
+        j--;
+      }
+      order[j + 1] = key;
+    }
     const span =
       peerWidth > 0 ? Math.max(1, Math.min(k, peerWidth)) : Math.max(1, Math.ceil(Math.sqrt(k)));
     for (let pos = 0; pos < k; pos++) {
@@ -265,51 +214,72 @@ export function dagRemakeLocal(
   } else {
     // Multi-stage internal flow DAG!
     const numStages = maxRank + 1;
-    const stages: number[][] = Array.from({ length: numStages }, () => []);
-    for (let i = 0; i < k; i++) (stages[rank[i] as number] as number[]).push(i);
     let maxH = 1;
-    for (const s of stages) {
-      s.sort(
-        (a, b) =>
-          (p[a] as number) - (p[b] as number) ||
-          (m.flowIdx[kids[a] as number] as number) - (m.flowIdx[kids[b] as number] as number) ||
-          a - b,
-      );
-      if (s.length > maxH) maxH = s.length;
+    for (let s = 0; s < numStages; s++) {
+      const len = (stageAt[s + 1] as number) - (stageAt[s] as number);
+      if (len > maxH) maxH = len;
+    }
+    // Sort each stage's slice in scratch `DR_ORD` (indexed identically to `stageNodes`)
+    const sortedNodes = DR_ORD;
+    for (let s = 0; s < numStages; s++) {
+      const from = stageAt[s] as number;
+      const to = stageAt[s + 1] as number;
+      for (let i = from; i < to; i++) sortedNodes[i] = stageNodes[i] as number;
+      for (let i = from + 1; i < to; i++) {
+        const key = sortedNodes[i] as number;
+        const pk = p[key] as number;
+        const fk = m.flowIdx[kids[key] as number] as number;
+        let j = i - 1;
+        while (j >= from) {
+          const prev = sortedNodes[j] as number;
+          const pp = p[prev] as number;
+          if (
+            pp > pk ||
+            (pp === pk &&
+              ((m.flowIdx[kids[prev] as number] as number) > fk ||
+                ((m.flowIdx[kids[prev] as number] as number) === fk && prev > key)))
+          ) {
+            sortedNodes[j + 1] = prev;
+            j--;
+          } else {
+            break;
+          }
+        }
+        sortedNodes[j + 1] = key;
+      }
     }
 
-    // Optional 2-row folding for long chains when requested (`peerWidth >= 2 && peerWidth < numStages`)
     if (orient === 0 && peerWidth >= 2 && peerWidth < numStages && maxH <= 2) {
       for (let s = 0; s < numStages; s++) {
         const band = Math.floor(s / peerWidth);
         const colInBand = s % peerWidth;
-        const stNodes = stages[s] as number[];
-        for (let j = 0; j < stNodes.length; j++) {
-          const idx = stNodes[j] as number;
+        const from = stageAt[s] as number;
+        const to = stageAt[s + 1] as number;
+        for (let i = from; i < to; i++) {
+          const idx = sortedNodes[i] as number;
           localC[idx] = colInBand;
-          localR[idx] = band * maxH + j;
+          localR[idx] = band * maxH + (i - from);
         }
       }
     } else {
-      // Snap sparse stages to their harmonic target slot within [0..maxH-1]!
-      // Normalize `p` into `[0..maxH-1]` range for snapping
       let pMin = Number.POSITIVE_INFINITY;
       let pMax = Number.NEGATIVE_INFINITY;
       for (let i = 0; i < k; i++) {
-        if ((p[i] as number) < pMin) pMin = p[i] as number;
-        if ((p[i] as number) > pMax) pMax = p[i] as number;
+        const pi = p[i] as number;
+        if (pi < pMin) pMin = pi;
+        if (pi > pMax) pMax = pi;
       }
       const pSpan = pMax - pMin;
+      const slots = DR_SLOTS;
 
       for (let s = 0; s < numStages; s++) {
-        const stNodes = stages[s] as number[];
-        const mLen = stNodes.length;
-        const slots = new Int32Array(mLen);
+        const from = stageAt[s] as number;
+        const mLen = (stageAt[s + 1] as number) - from;
         if (mLen === maxH || maxH === 1) {
           for (let j = 0; j < mLen; j++) slots[j] = j;
         } else {
           for (let j = 0; j < mLen; j++) {
-            const idx = stNodes[j] as number;
+            const idx = sortedNodes[from + j] as number;
             const norm =
               pSpan > 1e-6
                 ? (((p[idx] as number) - pMin) / pSpan) * (maxH - 1)
@@ -318,16 +288,16 @@ export function dagRemakeLocal(
             if (j > 0 && want <= (slots[j - 1] as number)) want = (slots[j - 1] as number) + 1;
             slots[j] = want;
           }
-          // Pull back if overflowed maxH - 1
           const overflow = (slots[mLen - 1] as number) - (maxH - 1);
           if (overflow > 0) {
             for (let j = mLen - 1; j >= 0; j--) {
-              slots[j] = Math.min(slots[j] as number, maxH - 1 - (mLen - 1 - j));
+              const lim = maxH - 1 - (mLen - 1 - j);
+              if ((slots[j] as number) > lim) slots[j] = lim;
             }
           }
         }
         for (let j = 0; j < mLen; j++) {
-          const idx = stNodes[j] as number;
+          const idx = sortedNodes[from + j] as number;
           if (orient === 0) {
             localC[idx] = s;
             localR[idx] = slots[j] as number;
@@ -378,6 +348,47 @@ function unitBounds(
   return { c0, c1, r0, r1 };
 }
 
+/** Reusable zero-alloc scratch buffers for `alongAxis` and `carryUnit`. */
+let AA_WAITS = new Int32Array(64);
+let AA_ORDER = new Int32Array(64);
+let AA_LEAST = new Int32Array(64);
+let AA_LAST = new Int32Array(64);
+let CU_C0 = new Int32Array(64);
+let CU_R0 = new Int32Array(64);
+let CU_W = new Int32Array(64);
+let CU_H = new Int32Array(64);
+let CU_WANTC = new Int32Array(64);
+let CU_WANTR = new Int32Array(64);
+let CU_ATC = new Int32Array(64);
+let CU_ATR = new Int32Array(64);
+let CU_DIFF = new Int32Array(64);
+let CU_LEFT = new Uint8Array(64 * 64);
+let CU_ABOVE = new Uint8Array(64 * 64);
+
+function ensureCarryScratch(k: number): void {
+  if (k > CU_C0.length) {
+    const cap = k * 2;
+    AA_WAITS = new Int32Array(cap);
+    AA_ORDER = new Int32Array(cap);
+    AA_LEAST = new Int32Array(cap);
+    AA_LAST = new Int32Array(cap);
+    CU_C0 = new Int32Array(cap);
+    CU_R0 = new Int32Array(cap);
+    CU_W = new Int32Array(cap);
+    CU_H = new Int32Array(cap);
+    CU_WANTC = new Int32Array(cap);
+    CU_WANTR = new Int32Array(cap);
+    CU_ATC = new Int32Array(cap);
+    CU_ATR = new Int32Array(cap);
+    CU_DIFF = new Int32Array(cap);
+  }
+  if (k * k > CU_LEFT.length) {
+    const cap2 = k * k * 2;
+    CU_LEFT = new Uint8Array(cap2);
+    CU_ABOVE = new Uint8Array(cap2);
+  }
+}
+
 /**
  * Where the units of a box stand along one axis, from which of them must stand before which
  * (`before[i * k + j]`: `i` wholly before `j`): each as near as it can be to where it is wanted, inside
@@ -391,145 +402,195 @@ function alongAxis(
   want: Int32Array,
   out: Int32Array,
 ): boolean {
-  // The order in which every unit comes after those that must stand before it.
-  const waits = new Int32Array(k);
+  const waits = AA_WAITS;
+  const order = AA_ORDER;
+  const least = AA_LEAST;
+  const last = AA_LAST;
+  waits.fill(0, 0, k);
   for (let i = 0; i < k; i++) {
-    for (let j = 0; j < k; j++) if (before[i * k + j]) waits[j] = (waits[j] as number) + 1;
+    const rowOff = i * k;
+    for (let j = 0; j < k; j++) if (before[rowOff + j]) waits[j] = (waits[j] as number) + 1;
   }
-  const order = new Int32Array(k);
   let n = 0;
   for (let i = 0; i < k; i++) if (waits[i] === 0) order[n++] = i;
   for (let h = 0; h < n; h++) {
     const i = order[h] as number;
+    const rowOff = i * k;
     for (let j = 0; j < k; j++) {
-      if (!before[i * k + j]) continue;
-      waits[j] = (waits[j] as number) - 1;
-      if (waits[j] === 0) order[n++] = j;
+      if (!before[rowOff + j]) continue;
+      const wj = (waits[j] as number) - 1;
+      waits[j] = wj;
+      if (wj === 0) order[n++] = j;
     }
   }
   if (n < k) return false;
-  // The least place of each, and with them the least extent.
-  const least = new Int32Array(k);
+  least.fill(0, 0, k);
   let extent = 0;
   for (let h = 0; h < k; h++) {
     const i = order[h] as number;
     const end = (least[i] as number) + (size[i] as number);
     if (end > extent) extent = end;
+    const rowOff = i * k;
+    const nextStart = end + 1;
     for (let j = 0; j < k; j++) {
-      if (before[i * k + j] && end + 1 > (least[j] as number)) least[j] = end + 1;
+      if (before[rowOff + j] && nextStart > (least[j] as number)) least[j] = nextStart;
     }
   }
-  // The last place of each inside that extent.
-  const last = new Int32Array(k);
   for (let h = k - 1; h >= 0; h--) {
     const i = order[h] as number;
-    let hi = extent - (size[i] as number);
+    const si = size[i] as number;
+    let hi = extent - si;
+    const rowOff = i * k;
     for (let j = 0; j < k; j++) {
-      if (before[i * k + j] && (last[j] as number) - (size[i] as number) - 1 < hi) {
-        hi = (last[j] as number) - (size[i] as number) - 1;
+      if (before[rowOff + j]) {
+        const cand = (last[j] as number) - si - 1;
+        if (cand < hi) hi = cand;
       }
     }
     last[i] = hi;
   }
-  // Each where it is wanted, as far as those before it and the extent let it.
   for (let h = 0; h < k; h++) {
     const i = order[h] as number;
     let lo = 0;
     for (let j = 0; j < k; j++) {
-      if (before[j * k + i] && (out[j] as number) + (size[j] as number) + 1 > lo) {
-        lo = (out[j] as number) + (size[j] as number) + 1;
+      if (before[j * k + i]) {
+        const cand = (out[j] as number) + (size[j] as number) + 1;
+        if (cand > lo) lo = cand;
       }
     }
     const w = want[i] as number;
-    out[i] = w < lo ? lo : w > (last[i] as number) ? (last[i] as number) : w;
+    const hi = last[i] as number;
+    out[i] = w < lo ? lo : w > hi ? hi : w;
   }
   return true;
 }
 
+/** Zero-alloc median shift helper for `carryUnit`. */
+function medianShift(k: number, ui: number, at: Int32Array, want: Int32Array): number {
+  const d = CU_DIFF;
+  let m = 0;
+  for (let i = 0; i < k; i++) {
+    if (i !== ui) d[m++] = (at[i] as number) - (want[i] as number);
+  }
+  for (let i = 1; i < m; i++) {
+    const v = d[i] as number;
+    let j = i - 1;
+    while (j >= 0 && (d[j] as number) > v) {
+      d[j + 1] = d[j] as number;
+      j--;
+    }
+    d[j + 1] = v;
+  }
+  return d[(m - 1) >> 1] as number;
+}
+
 /**
  * Carries sibling unit `ui` of group `g` to the place beside its sibling `vi` (`side`: 0 right of it,
- * 1 below, 2 left, 3 above), past whatever stands between them. How the other units stand to one
- * another is kept: of every two, which is left of or above which is read from the cells; the unit
- * carried stands to each of them as `vi` does. The cells then follow from these relations alone, each
- * unit staying where it stood unless one has to pass or the box can be smaller: the place left closes,
- * the place taken opens, and nothing is pushed out of the way through others. With `ui < 0` nothing
- * is carried and the box is only closed up.
+ * 1 below, 2 left, 3 above), past whatever stands between them.
  */
 export function carryUnit(st: GridState, g: number, ui: number, vi: number, side: number): boolean {
   const { meta } = st;
   const units = meta.unitsOf[g] as SiblingUnit[];
   const k = units.length;
   if (k < 2 || ui === vi || ui >= k || vi >= k) return false;
-  const c0 = new Int32Array(k);
-  const r0 = new Int32Array(k);
-  const w = new Int32Array(k);
-  const h = new Int32Array(k);
+  ensureCarryScratch(k);
+  const c0 = CU_C0;
+  const r0 = CU_R0;
+  const w = CU_W;
+  const h = CU_H;
+  const stC0 = st.c0;
+  const stC1 = st.c1;
+  const stR0 = st.r0;
+  const stR1 = st.r1;
   for (let i = 0; i < k; i++) {
-    const b = unitBounds(st, units[i] as SiblingUnit);
-    c0[i] = b.c0;
-    r0[i] = b.r0;
-    w[i] = b.c1 - b.c0;
-    h[i] = b.r1 - b.r0;
+    const ms = (units[i] as SiblingUnit).members;
+    let lc = 1 << 29;
+    let rc = -(1 << 29);
+    let tr = 1 << 29;
+    let br = -(1 << 29);
+    for (let mi = 0; mi < ms.length; mi++) {
+      const mb = ms[mi] as number;
+      if ((stC0[mb] as number) < lc) lc = stC0[mb] as number;
+      if ((stC1[mb] as number) > rc) rc = stC1[mb] as number;
+      if ((stR0[mb] as number) < tr) tr = stR0[mb] as number;
+      if ((stR1[mb] as number) > br) br = stR1[mb] as number;
+    }
+    c0[i] = lc;
+    r0[i] = tr;
+    w[i] = rc - lc;
+    h[i] = br - tr;
   }
-  const left = new Uint8Array(k * k);
-  const above = new Uint8Array(k * k);
+  const left = CU_LEFT;
+  const above = CU_ABOVE;
+  left.fill(0, 0, k * k);
+  above.fill(0, 0, k * k);
   for (let i = 0; i < k; i++) {
     if (i === ui) continue;
+    const c0i = c0[i] as number;
+    const r0i = r0[i] as number;
+    const wi = w[i] as number;
+    const hi = h[i] as number;
     for (let j = i + 1; j < k; j++) {
       if (j === ui) continue;
-      // Cells between the two, across and down (less than none: they share columns, or rows).
-      const gapX =
-        Math.max(
-          (c0[j] as number) - (c0[i] as number) - (w[i] as number),
-          (c0[i] as number) - (c0[j] as number) - (w[j] as number),
-        ) - 1;
-      const gapY =
-        Math.max(
-          (r0[j] as number) - (r0[i] as number) - (h[i] as number),
-          (r0[i] as number) - (r0[j] as number) - (h[j] as number),
-        ) - 1;
+      const c0j = c0[j] as number;
+      const r0j = r0[j] as number;
+      const gx1 = c0j - c0i - wi;
+      const gx2 = c0i - c0j - (w[j] as number);
+      const gapX = (gx1 > gx2 ? gx1 : gx2) - 1;
+      const gy1 = r0j - r0i - hi;
+      const gy2 = r0i - r0j - (h[j] as number);
+      const gapY = (gy1 > gy2 ? gy1 : gy2) - 1;
       if (gapX < 0 && gapY < 0) return false;
       if (gapX >= 0 && (gapY < 0 || gapX >= gapY)) {
-        if ((c0[i] as number) < (c0[j] as number)) left[i * k + j] = 1;
+        if (c0i < c0j) left[i * k + j] = 1;
         else left[j * k + i] = 1;
-      } else if ((r0[i] as number) < (r0[j] as number)) above[i * k + j] = 1;
+      } else if (r0i < r0j) above[i * k + j] = 1;
       else above[j * k + i] = 1;
     }
   }
   if (ui >= 0) {
+    const uOff = ui * k;
+    const vOff = vi * k;
     for (let x = 0; x < k; x++) {
       if (x === ui || x === vi) continue;
-      left[ui * k + x] = left[vi * k + x] as number;
+      left[uOff + x] = left[vOff + x] as number;
       left[x * k + ui] = left[x * k + vi] as number;
-      above[ui * k + x] = above[vi * k + x] as number;
+      above[uOff + x] = above[vOff + x] as number;
       above[x * k + ui] = above[x * k + vi] as number;
     }
-    if (side === 0) left[vi * k + ui] = 1;
-    else if (side === 1) above[vi * k + ui] = 1;
-    else if (side === 2) left[ui * k + vi] = 1;
-    else above[ui * k + vi] = 1;
+    if (side === 0) left[vOff + ui] = 1;
+    else if (side === 1) above[vOff + ui] = 1;
+    else if (side === 2) left[uOff + vi] = 1;
+    else above[uOff + vi] = 1;
   }
-  // The copies of a pile stand in one column: what is left or right of one is so of all.
   const pilesHere = meta.pileUnits.get(g);
   if (pilesHere) {
-    for (const us of pilesHere) {
-      const lead = us.includes(ui) ? [ui] : us;
+    for (let pi = 0; pi < pilesHere.length; pi++) {
+      const us = pilesHere[pi] as number[];
+      const uiInPile = us.includes(ui);
       for (let x = 0; x < k; x++) {
         if (us.includes(x)) continue;
         let l = 0;
         let r = 0;
-        for (const u of lead) {
-          l |= left[u * k + x] as number;
-          r |= left[x * k + u] as number;
+        if (uiInPile) {
+          l = left[ui * k + x] as number;
+          r = left[x * k + ui] as number;
+        } else {
+          for (let i = 0; i < us.length; i++) {
+            const u = us[i] as number;
+            l |= left[u * k + x] as number;
+            r |= left[x * k + u] as number;
+          }
         }
-        for (const u of us) {
+        for (let i = 0; i < us.length; i++) {
+          const u = us[i] as number;
           left[u * k + x] = l;
           left[x * k + u] = r;
         }
       }
       for (let i = 0; i < us.length; i++) {
+        const a = us[i] as number;
         for (let j = i + 1; j < us.length; j++) {
-          const a = us[i] as number;
           const b = us[j] as number;
           above[a * k + b] = 1;
           above[b * k + a] = 0;
@@ -540,8 +601,6 @@ export function carryUnit(st: GridState, g: number, ui: number, vi: number, side
     }
   }
 
-  // Where each is wanted: where it stood; the unit carried, in the middle of what its lines lead to
-  // (beside `vi` where it has no lines).
   let baseC = 1 << 29;
   let baseR = 1 << 29;
   for (let i = 0; i < k; i++) {
@@ -549,14 +608,15 @@ export function carryUnit(st: GridState, g: number, ui: number, vi: number, side
     if ((c0[i] as number) < baseC) baseC = c0[i] as number;
     if ((r0[i] as number) < baseR) baseR = r0[i] as number;
   }
-  const wantC = new Int32Array(k);
-  const wantR = new Int32Array(k);
+  const wantC = CU_WANTC;
+  const wantR = CU_WANTR;
   for (let i = 0; i < k; i++) {
     wantC[i] = (c0[i] as number) - baseC;
     wantR[i] = (r0[i] as number) - baseR;
   }
   if (ui >= 0) {
     const u = units[ui] as SiblingUnit;
+    const ms = u.members;
     let sumC = 0;
     let sumR = 0;
     let wt = 0;
@@ -566,10 +626,17 @@ export function carryUnit(st: GridState, g: number, ui: number, vi: number, side
       for (let j = 0; j < es.length; j++) {
         const e = meta.m.edges[es[j] as number] as (typeof meta.m.edges)[number];
         const other = e.u === l ? e.v : e.u;
-        if (u.members.some((mb) => isInside(meta.m, other, mb))) continue;
+        let inside = false;
+        for (let mi = 0; mi < ms.length; mi++) {
+          if (isInside(meta.m, other, ms[mi] as number)) {
+            inside = true;
+            break;
+          }
+        }
+        if (inside) continue;
         const wgt = e.kind === 0 ? 2 : 1;
-        sumC += wgt * (((st.c0[other] as number) + (st.c1[other] as number)) * 0.5);
-        sumR += wgt * (((st.r0[other] as number) + (st.r1[other] as number)) * 0.5);
+        sumC += wgt * (((stC0[other] as number) + (stC1[other] as number)) * 0.5);
+        sumR += wgt * (((stR0[other] as number) + (stR1[other] as number)) * 0.5);
         wt += wgt;
       }
     }
@@ -580,24 +647,21 @@ export function carryUnit(st: GridState, g: number, ui: number, vi: number, side
   }
 
   if (pilesHere && ui >= 0) {
-    for (const us of pilesHere) {
-      if (us.includes(ui)) for (const u of us) wantC[u] = wantC[ui] as number;
+    for (let pi = 0; pi < pilesHere.length; pi++) {
+      const us = pilesHere[pi] as number[];
+      if (us.includes(ui)) {
+        const wcu = wantC[ui] as number;
+        for (let i = 0; i < us.length; i++) wantC[us[i] as number] = wcu;
+      }
     }
   }
 
-  const atC = new Int32Array(k);
-  const atR = new Int32Array(k);
+  const atC = CU_ATC;
+  const atR = CU_ATR;
   if (!alongAxis(k, left, w, wantC, atC) || !alongAxis(k, above, h, wantR, atR)) return false;
 
-  // The whole is set so that most of the others stay where they stood (the middle one of their shifts).
-  const shiftOf = (at: Int32Array, want: Int32Array): number => {
-    const d: number[] = [];
-    for (let i = 0; i < k; i++) if (i !== ui) d.push((at[i] as number) - (want[i] as number));
-    d.sort((a, b) => a - b);
-    return d[(d.length - 1) >> 1] as number;
-  };
-  const backC = shiftOf(atC, wantC);
-  const backR = shiftOf(atR, wantR);
+  const backC = medianShift(k, ui, atC, wantC);
+  const backR = medianShift(k, ui, atR, wantR);
   let moved = false;
   for (let i = 0; i < k; i++) {
     const dc = (atC[i] as number) - backC + baseC - (c0[i] as number);
@@ -690,9 +754,15 @@ function moveNodeSlide(st: GridState, rng: Rng): boolean {
       st.row[u] = tr;
       st.col[hit] = uc;
       st.row[hit] = ur;
-      st.recomputeSpans();
-      if (meta.writtenLikes.length > 0) st.syncWrittenLike();
-      return st.validate() === '';
+      st.c0[u] = st.c1[u] = tc;
+      st.r0[u] = st.r1[u] = tr;
+      st.c0[hit] = st.c1[hit] = uc;
+      st.r0[hit] = st.r1[hit] = ur;
+      if (meta.writtenLikes.length > 0) {
+        st.syncWrittenLike();
+        return st.validate() === '';
+      }
+      return true;
     }
     // Occupied by non-sibling or pin: shift & legalize
   }
@@ -739,68 +809,75 @@ function moveNodeSlide(st: GridState, rng: Rng): boolean {
     }
     if (!boxHit) {
       st.recomputeSpans();
-      st.compressEmpty();
-      return st.validate() === '';
+      st.compressEmpty(true);
+      return st.validate(g) === '';
     }
   }
 
   if (!st.legalizeFrom(g, meta.unitIdxOf[u] as number, -1)) return false;
-  return st.validate() === '';
+  return st.validate(g) === '';
 }
 
-/** Local Node Swap: swaps two distinct non-pin core leaf siblings inside the same group. */
+/** Local Node Swap: swaps two distinct non-pin core leaf siblings inside the same group (zero-alloc). */
 function moveNodeSwap(st: GridState, rng: Rng): boolean {
   const { meta } = st;
-  // Pick a random movable node, then another movable core sibling in its parent
   if (meta.movableNodes.length < 2) return false;
   const u = meta.movableNodes[rng.int(meta.movableNodes.length)] as number;
   const g = meta.m.parent[u] as number;
-  const cores = meta.coreKids[g] as number[];
-  const sibs: number[] = [];
-  for (const c of cores) {
-    if (c !== u && meta.isLeaf[c] && !meta.m.phantom[c] && !meta.inWrittenFollower[c]) sibs.push(c);
+  const sibs = meta.coreLeafSibs[g] as Int32Array;
+  const len = sibs.length;
+  if (len < 2) return false;
+  // Exact RNG draw parity with `[c of cores where c !== u]`:
+  let uPos = -1;
+  for (let i = 0; i < len; i++) {
+    if (sibs[i] === u) {
+      uPos = i;
+      break;
+    }
   }
-  if (sibs.length === 0) return false;
-  const v = sibs[rng.int(sibs.length)] as number;
+  const pick = rng.int(uPos >= 0 ? len - 1 : len);
+  const v = sibs[uPos >= 0 && pick >= uPos ? pick + 1 : pick] as number;
   const uc = st.col[u] as number;
   const ur = st.row[u] as number;
-  st.col[u] = st.col[v] as number;
-  st.row[u] = st.row[v] as number;
+  const vc = st.col[v] as number;
+  const vr = st.row[v] as number;
+  st.col[u] = vc;
+  st.row[u] = vr;
   st.col[v] = uc;
   st.row[v] = ur;
-  st.recomputeSpans();
-  if (meta.writtenLikes.length > 0) st.syncWrittenLike();
-  if ((meta.pinsOf[g] as number[]).length > 0) {
+  st.c0[u] = st.c1[u] = vc;
+  st.r0[u] = st.r1[u] = vr;
+  st.c0[v] = st.c1[v] = uc;
+  st.r0[v] = st.r1[v] = ur;
+  const hasPins = (meta.pinsOf[g] as number[]).length > 0;
+  if (meta.writtenLikes.length > 0) {
+    st.syncWrittenLike();
+    if (hasPins) {
+      st.alignPins(g);
+      st.recomputeSpans();
+      st.syncWrittenLike();
+    }
+    return st.validate() === '';
+  }
+  if (hasPins) {
     st.alignPins(g);
     st.recomputeSpans();
-    if (meta.writtenLikes.length > 0) st.syncWrittenLike();
+    return st.validate(g) === '';
   }
-  return st.validate() === '';
+  return true;
 }
 
 /**
- * Picks a macro-group weighted by its sibling count and depth priority (top-level groups with many
- * sibling zones carry the global skeleton and must not be starved by dozens of tiny 2-node subgroups!).
+ * Picks a macro-group weighted by its sibling count and depth priority (precomputed cumulative weights).
  */
 function pickMacroGroup(st: GridState, rng: Rng): number {
   const { meta } = st;
   const groups = meta.macroGroups;
   if (groups.length === 1) return groups[0] as number;
-  let totalW = 0;
+  const pick = rng.int(meta.macroGroupTotalW);
+  const cumW = meta.macroGroupCumW;
   for (let i = 0; i < groups.length; i++) {
-    const g = groups[i] as number;
-    const k = (meta.unitsOf[g] as SiblingUnit[]).length;
-    // Root & shallow groups with many zones get strong proportional weight (zero size-branching!)
-    const depthBoost = g === 0 ? 4 : meta.depth[g] === 1 ? 2 : 1;
-    totalW += k * depthBoost;
-  }
-  let pick = rng.int(totalW);
-  for (let i = 0; i < groups.length; i++) {
-    const g = groups[i] as number;
-    const k = (meta.unitsOf[g] as SiblingUnit[]).length;
-    const depthBoost = g === 0 ? 4 : meta.depth[g] === 1 ? 2 : 1;
-    pick -= k * depthBoost;
-    if (pick < 0) return g;
+    if (pick < (cumW[i] as number)) return groups[i] as number;
   }
   return groups[0] as number;
 }
@@ -903,7 +980,7 @@ function moveZoneRelocate(st: GridState, rng: Rng): boolean {
   // Coupled interior adaptation: if U is a leaf group (or pile whose head is a leaf group), snap its interior!
   if (rng.int(2) === 0) {
     const head = u.members[0] as number;
-    if (meta.leafGroups.includes(head)) {
+    if (meta.isLeafGroup[head]) {
       const curW = (st.c1[head] as number) - (st.c0[head] as number);
       const curH = (st.r1[head] as number) - (st.r0[head] as number);
       const orient: 0 | 1 = curW >= curH ? 0 : 1;
@@ -942,7 +1019,7 @@ function moveZoneCarry(st: GridState, rng: Rng): boolean {
   if (flowDir > 0 && rng.int(4) < 3) side = rng.int(2) === 0 ? 2 : 3;
   else if (flowDir < 0 && rng.int(4) < 3) side = rng.int(2) === 0 ? 0 : 1;
   else side = rng.int(4);
-  return carryUnit(st, g, ui, vi, side) && st.validate() === '';
+  return carryUnit(st, g, ui, vi, side) && st.validate(g) === '';
 }
 
 /** Elastic Sibling Swap: swaps two sibling units in parent `g` + elastic push-compaction. */
@@ -966,7 +1043,7 @@ function moveZoneSwap(st: GridState, rng: Rng): boolean {
   st.shiftLeaves(v.leaves, bu.c0 - bv.c0, bu.r0 - bv.r0);
 
   if (!st.legalizeFrom(g, ui, vi)) return false;
-  return st.validate() === '';
+  return st.validate(g) === '';
 }
 
 /**
@@ -1003,7 +1080,7 @@ function moveLeafReshape(st: GridState, rng: Rng): boolean {
   }
   if (!dagRemake(st, g, orient, width)) return false;
   st.alignNodesToPartners(g);
-  return st.validate() === '';
+  return st.validate(g) === '';
 }
 
 /** Compact Pull: shifts a sibling unit 1–2 cells toward its connected partners to close dead space. */
@@ -1022,13 +1099,21 @@ function moveCompactPull(st: GridState, rng: Rng): boolean {
   let sumC = 0;
   let sumR = 0;
   let wt = 0;
+  const ms = u.members;
   for (let i = 0; i < u.leaves.length; i++) {
     const l = u.leaves[i] as number;
     const es = meta.edgesOfBox[l] as Int32Array;
     for (let j = 0; j < es.length; j++) {
       const e = meta.m.edges[es[j] as number] as (typeof meta.m.edges)[number];
       const other = e.u === l ? e.v : e.u;
-      if (u.members.some((mb) => isInside(meta.m, other, mb))) continue;
+      let inside = false;
+      for (let mi = 0; mi < ms.length; mi++) {
+        if (isInside(meta.m, other, ms[mi] as number)) {
+          inside = true;
+          break;
+        }
+      }
+      if (inside) continue;
       const w = e.kind === 0 ? 2 : 1;
       sumC += w * (((st.c0[other] as number) + (st.c1[other] as number)) * 0.5);
       sumR += w * (((st.r0[other] as number) + (st.r1[other] as number)) * 0.5);
@@ -1048,7 +1133,7 @@ function moveCompactPull(st: GridState, rng: Rng): boolean {
 
   st.shiftLeaves(u.leaves, stepC, stepR);
   if (!st.legalizeFrom(g, ui, -1)) return false;
-  return st.validate() === '';
+  return st.validate(g) === '';
 }
 
 /** Border Pin Flip: switches a `mount: border` pin to another face (0/1/2/3) of its group. */
@@ -1062,7 +1147,7 @@ function movePinFlip(st: GridState, rng: Rng): boolean {
   const g = meta.m.parent[p] as number;
   st.alignPins(g);
   if (!st.legalizeFrom(g, -1, -1)) return false;
-  return st.validate() === '';
+  return st.validate(g) === '';
 }
 
 /** Straight-line alignment move: pulls leaf nodes inside a group (or all leaf groups) straight to partner columns. */
@@ -1072,7 +1157,7 @@ function moveAlignNodes(st: GridState, rng: Rng): boolean {
   const target =
     rng.int(3) === 0 ? -1 : (meta.leafGroups[rng.int(meta.leafGroups.length)] as number);
   if (!st.alignNodesToPartners(target)) return false;
-  return st.validate() === '';
+  return st.validate(target) === '';
 }
 
 /**

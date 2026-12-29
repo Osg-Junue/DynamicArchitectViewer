@@ -12,6 +12,7 @@ import {
   headingOf,
   type Lane,
   LOOP_SIDE_WIDTH_AT_MOST,
+  NODE_BOTTOM_CLEAR,
   occupy,
   PORT_WIDTH,
   PORT_WIDTH_AT_MOST,
@@ -155,13 +156,11 @@ let poolBest = new Float64Array(0);
 let poolCameFrom = new Int32Array(0);
 let poolStamp = new Uint8Array(0);
 /**
- * For the way to a state, the line it runs on as far as it has: the room either side (`room0`, `room1`
- * of the grid, and `firm0`, `firm1`) that all its stretches leave, and the most lanes one of them takes.
+ * For the way to a state, the line it runs on as far as it has: the interleaved room either side
+ * (`[state*4 + 0..3]` = `room0, room1, firm0, firm1`) that all its stretches leave, and the most
+ * lanes one of them takes.
  */
-let poolLegRoom0 = new Float32Array(0);
-let poolLegRoom1 = new Float32Array(0);
-let poolLegFirm0 = new Float32Array(0);
-let poolLegFirm1 = new Float32Array(0);
+let poolLegRooms = new Float32Array(0);
 let poolLegLanes = new Uint8Array(0);
 let poolSize = 0;
 let poolStraightCrossVal = new Float32Array(0);
@@ -221,6 +220,10 @@ let scGEndX0 = 0;
 let scGEndX1 = -1;
 let scGEndY0 = 0;
 let scGEndY1 = -1;
+let scSBoxX0 = 0;
+let scSBoxX1 = -1;
+let scSBoxY0 = 0;
+let scSBoxY1 = -1;
 
 // Each size is set after its arrays: an allocation that throws leaves the pool as it was.
 function ensurePool(states: number, size: number, zones: number, W: number, H: number): void {
@@ -228,10 +231,7 @@ function ensurePool(states: number, size: number, zones: number, W: number, H: n
     poolBest = new Float64Array(states);
     poolCameFrom = new Int32Array(states);
     poolStamp = new Uint8Array(states);
-    poolLegRoom0 = new Float32Array(states);
-    poolLegRoom1 = new Float32Array(states);
-    poolLegFirm0 = new Float32Array(states);
-    poolLegFirm1 = new Float32Array(states);
+    poolLegRooms = new Float32Array(states * 4);
     poolLegLanes = new Uint8Array(states);
     poolStates = states;
   }
@@ -341,7 +341,10 @@ function overflow(width: number, lanes: number): number {
 
 /** What a line costs a rail where its lanes, `lanes` of them, have `room` and `firm` across. */
 function squeezeOf(room: number, firm: number, lanes: number): number {
-  return lanes <= 1 ? 0 : SQUEEZED * overflow(room, lanes) + CRAMMED * overflow(firm, lanes);
+  if (lanes <= 1) return 0;
+  const need = (lanes - 1) * CLEAR_GAP;
+  if (room >= need && firm >= need) return 0;
+  return SQUEEZED * overflow(room, lanes) + CRAMMED * overflow(firm, lanes);
 }
 
 /**
@@ -583,35 +586,57 @@ export class RouteSearch {
    * may have to run between the trunk's links, which then take a lane each.
    */
   #lanesOn(lane: Lane, isUp: 0 | 1, stretch: number): number {
+    const list = lane.routes[stretch];
+    if (!list) return 1;
+    const len = list.length;
+    const friend = this.#friend;
+    if (len === 1) return (friend[list[0] as number] as number) >= 3 ? 1 : 2;
     const run = this.#run;
+    const fcRun = isUp === 0 ? poolFriendCrowdRun0 : poolFriendCrowdRun1;
+    if (fcRun[stretch] !== run) {
+      if (lane.unrelLanesDirty[stretch] === 0) return lane.unrelLanes[stretch] as number;
+      const outKey = this.#outKey;
+      const inKey = this.#inKey;
+      let count = 0;
+      for (let a = 0; a < len; a++) {
+        const ia = list[a] as number;
+        const o = outKey[ia] as number;
+        const n = inKey[ia] as number;
+        let joins = false;
+        for (let b = 0; b < a && !joins; b++) {
+          const ib = list[b] as number;
+          joins = (o >= 0 && outKey[ib] === o) || (n >= 0 && inKey[ib] === n);
+        }
+        if (!joins) count++;
+      }
+      const res = Math.min(255, count + 1);
+      lane.unrelLanes[stretch] = res;
+      lane.unrelLanesDirty[stretch] = 0;
+      return res;
+    }
     const known = isUp === 0 ? poolLanesRun0 : poolLanesRun1;
     const lanes = isUp === 0 ? poolLanes0 : poolLanes1;
     if (known[stretch] === run) return lanes[stretch] as number;
-    const list = lane.routes[stretch];
-    const friend = this.#friend;
     const outKey = this.#outKey;
     const inKey = this.#inKey;
     let mine = 1;
     let count = 0;
-    if (list) {
-      for (let a = 0; a < list.length; a++) {
-        const ia = list[a] as number;
-        if ((friend[ia] as number) >= 3) {
-          mine = 0;
-          continue;
-        }
-        const o = outKey[ia] as number;
-        const n = inKey[ia] as number;
-        const ok = o >= 0 && o >> 2 !== this.#splitOut;
-        const nk = n >= 0 && n >> 2 !== this.#splitIn;
-        let joins = false;
-        for (let b = 0; b < a && !joins; b++) {
-          const ib = list[b] as number;
-          joins =
-            (friend[ib] as number) < 3 && ((ok && outKey[ib] === o) || (nk && inKey[ib] === n));
-        }
-        if (!joins) count++;
+    for (let a = 0; a < len; a++) {
+      const ia = list[a] as number;
+      if ((friend[ia] as number) >= 3) {
+        mine = 0;
+        continue;
       }
+      const o = outKey[ia] as number;
+      const n = inKey[ia] as number;
+      const ok = o >= 0 && o >> 2 !== this.#splitOut;
+      const nk = n >= 0 && n >> 2 !== this.#splitIn;
+      let joins = false;
+      for (let b = 0; b < a && !joins; b++) {
+        const ib = list[b] as number;
+        joins = (friend[ib] as number) < 3 && ((ok && outKey[ib] === o) || (nk && inKey[ib] === n));
+      }
+      if (!joins) count++;
     }
     lanes[stretch] = Math.min(255, count + mine);
     known[stretch] = run;
@@ -1182,17 +1207,19 @@ export class RouteSearch {
 
       const here = lane.use[stretch] === 0 ? 1 : this.#lanesOn(lane, level ? 0 : 1, stretch);
       const was = k === 0 || nd !== d ? 0 : squeezeOf(room0 + room1, firm0 + firm1, lanes);
+      const lr = lane.rooms;
+      const s4 = stretch << 2;
       if (k === 0 || nd !== d) {
-        room0 = lane.room0[stretch] as number;
-        room1 = lane.room1[stretch] as number;
-        firm0 = lane.firm0[stretch] as number;
-        firm1 = lane.firm1[stretch] as number;
+        room0 = lr[s4] as number;
+        room1 = lr[s4 + 1] as number;
+        firm0 = lr[s4 + 2] as number;
+        firm1 = lr[s4 + 3] as number;
         lanes = here;
       } else {
-        room0 = Math.min(room0, lane.room0[stretch] as number);
-        room1 = Math.min(room1, lane.room1[stretch] as number);
-        firm0 = Math.min(firm0, lane.firm0[stretch] as number);
-        firm1 = Math.min(firm1, lane.firm1[stretch] as number);
+        room0 = Math.min(room0, lr[s4] as number);
+        room1 = Math.min(room1, lr[s4 + 1] as number);
+        firm0 = Math.min(firm0, lr[s4 + 2] as number);
+        firm1 = Math.min(firm1, lr[s4 + 3] as number);
         lanes = Math.max(lanes, here);
       }
       step += squeezeOf(room0 + room1, firm0 + firm1, lanes) - was;
@@ -1484,6 +1511,36 @@ export class RouteSearch {
           ];
     [scSEndX0, scSEndX1, scSEndY0, scSEndY1] = endBox(startNode);
     [scGEndX0, scGEndX1, scGEndY0, scGEndY1] = endBox(goalNode);
+    if (startNode.groupBorder) {
+      scSBoxX0 = W;
+      scSBoxX1 = -1;
+      scSBoxY0 = H;
+      scSBoxY1 = -1;
+    } else {
+      const xMin = startNode.labelArea
+        ? Math.min(startNode.area.x, startNode.labelArea.x)
+        : startNode.area.x;
+      const xMax = startNode.labelArea
+        ? Math.max(
+            startNode.area.x + startNode.area.width,
+            startNode.labelArea.x + startNode.labelArea.width,
+          )
+        : startNode.area.x + startNode.area.width;
+      const yMin = startNode.labelArea
+        ? Math.min(startNode.area.y, startNode.labelArea.y)
+        : startNode.area.y;
+      const yMax =
+        (startNode.labelArea
+          ? Math.max(
+              startNode.area.y + startNode.area.height,
+              startNode.labelArea.y + startNode.labelArea.height,
+            )
+          : startNode.area.y + startNode.area.height) + NODE_BOTTOM_CLEAR;
+      scSBoxX0 = Math.max(0, lowerBound(xs, xMin) - 1);
+      scSBoxX1 = Math.min(W - 1, lowerBound(xs, xMax + 1e-9));
+      scSBoxY0 = Math.max(0, lowerBound(ys, yMin) - 1);
+      scSBoxY1 = Math.min(H - 1, lowerBound(ys, yMax + 1e-9));
+    }
     scMinLevel = minLevel;
     scMaxLevel = maxLevel;
     scMinUpright = minUpright;
@@ -1876,10 +1933,7 @@ export class RouteSearch {
     const leastShare = this.#leastShare;
     const hasClosed = this.#hasClosed;
     const dotted = this.#dotted;
-    const legRoom0 = poolLegRoom0;
-    const legRoom1 = poolLegRoom1;
-    const legFirm0 = poolLegFirm0;
-    const legFirm1 = poolLegFirm1;
+    const legRooms = poolLegRooms;
     const legLanes = poolLegLanes;
 
     const cStartY = startNode.mountedAxis !== 'y' ? startY : -1;
@@ -1890,11 +1944,7 @@ export class RouteSearch {
     const eTo = edge.to;
     const maxIx = W - 1;
     const maxIy = grid.H - 1;
-
-    /** Whether a crossing is so near an end of the link that turning there costs more (`#endTurnExtra`). */
-    const nearEnd = (x: number, y: number): boolean =>
-      (x >= scSEndX0 && x <= scSEndX1 && y >= scSEndY0 && y <= scSEndY1) ||
-      (x >= scGEndX0 && x <= scGEndX1 && y >= scGEndY0 && y <= scGEndY1);
+    const bendUnit = BEND * leastShare;
 
     let heapSize = this.#seedStarts(starts, goalX, goalY, goalIsBorder, startOpenTag, cutoff);
     let heapCost = heapCostPool;
@@ -1913,8 +1963,13 @@ export class RouteSearch {
         const half = heapSize >> 1;
         while (i <= half) {
           const l = i << 1;
-          const ch = l + Number((heapCost[l + 1] as number) < (heapCost[l] as number));
-          const cc = heapCost[ch] as number;
+          let ch = l;
+          let cc = heapCost[l] as number;
+          const rc = heapCost[l + 1] as number;
+          if (rc < cc) {
+            ch = l + 1;
+            cc = rc;
+          }
           if (cc >= lc) break;
           heapCost[i] = cc;
           heapState[i] = heapState[ch] as number;
@@ -1937,8 +1992,8 @@ export class RouteSearch {
       const leaving = st === startOpenTag;
       if (
         !leaving &&
-        (goalIsBorder || ((d & 1) === 0 ? ix === goalX : iy === goalY)) &&
         goalRun[p] === run &&
+        (goalIsBorder || ((d & 1) === 0 ? ix === goalX : iy === goalY)) &&
         Number.isFinite(poolGoalCost[p * 4 + d] as number)
       ) {
         return state;
@@ -1953,10 +2008,29 @@ export class RouteSearch {
       const colIsCenter = ix === cStartX || ix === cGoalX;
       const vUse = !leaving ? (vertexUse[p] as number) : 0;
       let splitDone = false;
-      const isNearEnd = nearEnd(ix, iy);
+      const isNearEnd =
+        (ix >= scSEndX0 && ix <= scSEndX1 && iy >= scSEndY0 && iy <= scSEndY1) ||
+        (ix >= scGEndX0 && ix <= scGEndX1 && iy >= scGEndY0 && iy <= scGEndY1);
       // still in the node it leaves: it turns only once out of it, so that it leaves by the side whose door it
       // paid for (a turn inside, on a line of the ports, would be drawn from that side's end)
-      const inStart = !leaving && eFrom !== eTo && this.#inside(p, d, eFrom);
+      let inStart = false;
+      if (
+        !leaving &&
+        eFrom !== eTo &&
+        ix >= scSBoxX0 &&
+        ix <= scSBoxX1 &&
+        iy >= scSBoxY0 &&
+        iy <= scSBoxY1
+      ) {
+        inStart =
+          d === RIGHT
+            ? ix < maxIx && lvlBlock[p] === eFrom
+            : d === LEFT
+              ? ix > 0 && lvlBlock[p - 1] === eFrom
+              : d === DOWN
+                ? iy < maxIy && upBlock[p] === eFrom
+                : iy > 0 && upBlock[p - W] === eFrom;
+      }
 
       const ndEnd = leaving ? d + 1 : 4;
       for (let nd = leaving ? d : 0; nd < ndEnd; nd++) {
@@ -1990,10 +2064,10 @@ export class RouteSearch {
               continue;
             }
           }
+          if (hasClosed && poolClosedRun0[stretch] === run) continue;
           step =
             ((rowIsCenter ? lvlPlain[stretch] : lvlFull[stretch]) as number) *
             (homeMult[(lvlZone[stretch] as number) + 1] as number);
-          if (hasClosed && poolClosedRun0[stretch] === run) continue;
           if (hasTrunk && poolTrunkRun[stretch * 4 + nd] === run)
             step *= shareOf(poolTrunkOn[stretch * 4 + nd] as number);
         } else {
@@ -2019,10 +2093,10 @@ export class RouteSearch {
               continue;
             }
           }
+          if (hasClosed && poolClosedRun1[stretch] === run) continue;
           step =
             ((colIsCenter ? upPlain[stretch] : upFull[stretch]) as number) *
             (homeMult[(upZone[stretch] as number) + 1] as number);
-          if (hasClosed && poolClosedRun1[stretch] === run) continue;
           if (hasTrunk && poolTrunkRun[stretch * 4 + nd] === run)
             step *= shareOf(poolTrunkOn[stretch * 4 + nd] as number);
         }
@@ -2030,18 +2104,22 @@ export class RouteSearch {
         // the line the way runs on, as far as it has: the room its stretches leave, and its lanes
         const line = isUp === 0 ? grid.level : grid.upright;
         const here = line.use[stretch] === 0 ? 1 : this.#lanesOn(line, isUp, stretch);
-        let room0 = line.room0[stretch] as number;
-        let room1 = line.room1[stretch] as number;
-        let firm0 = line.firm0[stretch] as number;
-        let firm1 = line.firm1[stretch] as number;
+        const lr = line.rooms;
+        const s4 = stretch << 2;
+        let room0 = lr[s4] as number;
+        let room1 = lr[s4 + 1] as number;
+        let firm0 = lr[s4 + 2] as number;
+        let firm1 = lr[s4 + 3] as number;
         let lanes = here;
         let squeeze: number;
-        if (leaving || nd !== d) squeeze = squeezeOf(room0 + room1, firm0 + firm1, lanes);
-        else {
-          const r0 = legRoom0[state] as number;
-          const r1 = legRoom1[state] as number;
-          const f0 = legFirm0[state] as number;
-          const f1 = legFirm1[state] as number;
+        if (leaving || nd !== d) {
+          squeeze = lanes <= 1 ? 0 : squeezeOf(room0 + room1, firm0 + firm1, lanes);
+        } else {
+          const st4 = state << 2;
+          const r0 = legRooms[st4] as number;
+          const r1 = legRooms[st4 + 1] as number;
+          const f0 = legRooms[st4 + 2] as number;
+          const f1 = legRooms[st4 + 3] as number;
           const was = legLanes[state] as number;
           if (r0 < room0) room0 = r0;
           if (r1 < room1) room1 = r1;
@@ -2061,7 +2139,12 @@ export class RouteSearch {
           vUse !== 0 && hasTrunk && poolTrunkRun[stretch * 4 + nd] === run
             ? shareOf(this.#alongAt(edge, p, revD, nd))
             : 1;
-        if (vUse !== 0 && hasTrunk && this.#meetsAgain(edge, p, revD, nd)) {
+        if (
+          vUse !== 0 &&
+          hasTrunk &&
+          poolFriendVertexRun[p] === run &&
+          this.#meetsAgain(edge, p, revD, nd)
+        ) {
           extra += CROSS * SHARED_CROSS;
         }
         if (zone !== cameZone && !leaving) extra += share * this.#borderCost(cameZone, zone);
@@ -2071,7 +2154,7 @@ export class RouteSearch {
         }
         let endExtra = 0;
         let isGoalHit = false;
-        if ((goalIsBorder || (isUp === 0 ? nx === goalX : ny === goalY)) && goalRun[q] === run) {
+        if (goalRun[q] === run && (goalIsBorder || (isUp === 0 ? nx === goalX : ny === goalY))) {
           const arrival = poolGoalCost[q * 4 + nd] as number;
           if (Number.isFinite(arrival)) {
             endExtra = arrival + (!goalIsBorder && nd === UP ? OWN_LABELS : 0);
@@ -2091,9 +2174,15 @@ export class RouteSearch {
         // Where another way came to that crossing for less by what turning there can cost, all this one
         // could lead on to is had from that one for no more. Told without looking how the two go on,
         // so in one search of a thousand a way is missed that costs a little less.
-        if (poolCameRun[q] === run && !isGoalHit && !nearEnd(nx, ny)) {
+        if (poolCameRun[q] === run && !isGoalHit) {
           const more = total - (poolCameFor[q] as number) - BEND;
-          if (more >= 0) {
+          if (
+            more >= 0 &&
+            !(
+              (nx >= scSEndX0 && nx <= scSEndX1 && ny >= scSEndY0 && ny <= scSEndY1) ||
+              (nx >= scGEndX0 && nx <= scGEndX1 && ny >= scGEndY0 && ny <= scGEndY1)
+            )
+          ) {
             const by = poolCameBy[q] as number;
             const byZone =
               (by & 1) === 0 ? lvlZone[by === RIGHT ? q - 1 : q] : upZone[by === DOWN ? q - W : q];
@@ -2103,8 +2192,6 @@ export class RouteSearch {
 
         let bendRem = 0;
         if (!goalIsBorder && !isGoalHit) {
-          // The turns still needed to reach the goal (0, 1, 2), as `#seedStarts` counts them for
-          // a start: the two must count alike for the estimate to stay below the true cost.
           const more =
             isUp === 0
               ? nd === RIGHT
@@ -2129,7 +2216,7 @@ export class RouteSearch {
                   : minLevel <= ny
                     ? 1
                     : 2;
-          bendRem = more * BEND * leastShare;
+          bendRem = more * bendUnit;
         }
         const h = isGoalHit
           ? 0
@@ -2137,14 +2224,10 @@ export class RouteSearch {
         if (total + h > cutoff) continue;
 
         if ((isUp === 0 ? lvlNearUse[stretch] : upNearUse[stretch]) !== 0) {
-          const lane = isUp === 0 ? grid.level : grid.upright;
-          // The first case of `#laneCrowd` written out. `unrelCrowd` is only read past the check
-          // above: on a grid taken again from the pool it keeps old values marked clean, and a
-          // stretch gets a `nearUse` only through `bumpNear`, which marks it dirty.
           const crowd =
             (isUp === 0 ? poolFriendCrowdRun0 : poolFriendCrowdRun1)[stretch] !== run &&
-            lane.unrelCrowdDirty[stretch] === 0
-              ? (lane.unrelCrowd[stretch] as number)
+            line.unrelCrowdDirty[stretch] === 0
+              ? (line.unrelCrowd[stretch] as number)
               : this.#laneCrowd(isUp, stretch, run);
           step *= 1 + crowd;
           total = cost + (step + extra + endExtra);
@@ -2205,10 +2288,11 @@ export class RouteSearch {
         stamp[next] = openTag;
         best[next] = total;
         cameFrom[next] = state;
-        legRoom0[next] = room0;
-        legRoom1[next] = room1;
-        legFirm0[next] = firm0;
-        legFirm1[next] = firm1;
+        const n4 = next << 2;
+        legRooms[n4] = room0;
+        legRooms[n4 + 1] = room1;
+        legRooms[n4 + 2] = firm0;
+        legRooms[n4 + 3] = firm1;
         legLanes[next] = lanes;
         if (poolCameRun[q] !== run || total < (poolCameFor[q] as number)) {
           poolCameRun[q] = run;

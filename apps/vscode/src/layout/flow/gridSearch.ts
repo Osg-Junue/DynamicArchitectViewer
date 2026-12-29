@@ -17,10 +17,10 @@
 import type { CellSnap } from './arrangement';
 import { CellJudge, type CellScore, compareCellScore, walked } from './cellJudge';
 import type { Engine } from './engine';
-import { estimatePass0 } from './estimate';
+import { estimatePass0, estimatePass0Blame } from './estimate';
 import { applyRandomMove, carryUnit, dagRemake, Rng } from './gridMoves';
 import { GZ } from './gz';
-import type { GridMeta, GridState, SiblingUnit } from './gridState';
+import { type GridMeta, GridState, type SiblingUnit } from './gridState';
 import { byRules, rulesOf, type Shape, shapeOf } from './judge';
 import type { FlowParams } from './params';
 
@@ -749,23 +749,16 @@ function bestMoveForPart(
   let bestKind = '';
   enumeratePartMoves(pt, base, work, most, () => {
     counter.tried++;
-    const rules = judge.rulesOf(work);
-    if (
-      !allowSoftAstray &&
-      (rules.unstacked > bestSc.unstacked ||
-        (rules.unstacked === bestSc.unstacked && rules.astray > bestSc.astray))
-    ) {
-      return;
-    }
-    const told = judge.foresee(work, rules);
-    let limit = Number.POSITIVE_INFINITY;
-    if (allowSoftAstray) {
-      const bestE = bestSc.cost + 12 * bestSc.astray + 100 * bestSc.unstacked;
-      limit = bestE - GAIN_EPS - 12 * told.astray - 100 * told.unstacked - told.shapeCost;
-    } else if (told.unstacked === bestSc.unstacked && told.astray === bestSc.astray) {
-      limit = bestSc.cost - GAIN_EPS - told.shapeCost;
-    }
-    const cs = judge.weigh(work, told, limit, baseScore.portCost, MARGIN);
+    const cs = judge.weighPart(
+      work,
+      bestSc.unstacked,
+      bestSc.astray,
+      bestSc.cost,
+      allowSoftAstray,
+      GAIN_EPS,
+      baseScore.portCost,
+      MARGIN,
+    );
     judge.abortTrial(base);
     if (!cs) return;
     if (allowSoftAstray) {
@@ -1065,7 +1058,7 @@ export function runGridChain(
   const { parts, aroundOf } = buildSearchParts(meta);
   let judge = new CellJudge(meta);
   const taps: ReturnType<GridState['snap']>[] = [];
-  const tapped = new Set<number>();
+  const tapped = TAPS > 0 ? new Set<number>() : undefined;
   const work = start.clone();
   const rng = new Rng(seed);
   const counter = { tried: 0 };
@@ -1140,6 +1133,7 @@ export function runGridChain(
     const cur = best.clone();
     const bak = cur.clone();
     let sc = bestSc;
+    let curHash = cur.hash();
     judge.setBase(cur);
     const T0 = 2.6 * (GZ.t0 ?? 1);
     const T1 = 0.08 * (GZ.t1 ?? 1);
@@ -1169,8 +1163,6 @@ export function runGridChain(
       const prog = step / saBudget;
       const wAstray = prog < 0.7 ? 2.2 + 10.0 * prog : 30.0;
       const curE = sc.cost + wAstray * sc.astray + 100 * sc.unstacked;
-      bak.copyFrom(cur);
-      const bh = bak.hash();
       // (experiment) the share of the moves of zones falls as the annealing goes on: GZ.zHi to GZ.zLo
       const zones =
         GZ.zHi !== undefined ? Math.round(GZ.zHi + ((GZ.zLo ?? GZ.zHi) - GZ.zHi) * prog) : -1;
@@ -1178,19 +1170,22 @@ export function runGridChain(
         cur.copyFrom(bak);
         continue;
       }
-      if (cur.hash() === bh) continue;
+      const ch = cur.hash();
+      if (ch === curHash) continue;
       counter.tried++;
       // How much worse this step may be is drawn first, so a step that is not to be taken is given up early.
       const worse = -Math.max(1e-6, T) * Math.log(Math.max(1e-300, rng.next()));
-      const told = judge.foresee(cur, judge.rulesOf(cur));
-      const limit = curE + worse - wAstray * told.astray - 100 * told.unstacked - told.shapeCost;
-      const cs = SA_WHOLE ? judge.evalTrial(cur) : judge.weigh(cur, told, limit, sc.portCost, SA_MARGIN);
+      const cs = SA_WHOLE
+        ? judge.evalTrial(cur)
+        : judge.weighSA(cur, curE, worse, wAstray, sc.portCost, SA_MARGIN);
       if (cs && cs.cost + wAstray * cs.astray + 100 * cs.unstacked <= curE + worse) {
         judge = judge.commitTrial(cur);
+        bak.copyFrom(cur);
         sc = cs;
+        curHash = ch;
         taken++;
         if (strictlyBetter(cs, bestSc)) {
-          best = cur.clone();
+          best.copyFrom(cur);
           bestSc = cs;
           recordElite(best, bestSc);
         }
@@ -1199,13 +1194,18 @@ export function runGridChain(
         cur.copyFrom(bak);
       }
       T *= cool;
-      if (TAPS > 0 && prog >= TAP_FROM && (work !== undefined
+      if (
+        TAPS > 0 &&
+        tapped &&
+        prog >= TAP_FROM &&
+        (work !== undefined
           ? Math.floor(step / tapEach) !== lastTap
-          : Math.floor(step / tapEach) !== Math.floor((step - stride) / tapEach)) && sc.unstacked === 0) {
+          : Math.floor(step / tapEach) !== Math.floor((step - stride) / tapEach)) &&
+        sc.unstacked === 0
+      ) {
         lastTap = Math.floor(step / tapEach);
-        const h = cur.hash();
-        if (!tapped.has(h)) {
-          tapped.add(h);
+        if (!tapped.has(curHash)) {
+          tapped.add(curHash);
           taps.push(cur.snap());
         }
       }
@@ -1557,9 +1557,191 @@ export function polishWithPass0(
   };
 
   const allPartIds = parts.map((p) => p.id);
-  const firstPass = settlePass0(best, bestPx, allPartIds, opt.rounds);
-  best = firstPass.st;
-  bestPx = firstPass.px;
+  if ((GZ.h4d ?? 1) === 0) {
+    const firstPass = settlePass0(best, bestPx, allPartIds, opt.rounds);
+    best = firstPass.st;
+    bestPx = firstPass.px;
+  } else {
+    // Global CellJudge + exact Pass-0 blame-prioritized polish (`H4d`):
+    // - Prevents low-`evals` budgets from spending all Pass-0 evals on the first few unranked group
+    //   units while starving leaf nodes and border pins.
+    // - Caches initial `CellJudge` top-2 moves so untouched states do zero duplicate `CellJudge` scans.
+    // - Gates the 2nd candidate (`cands[1].score.cost <= cell.cost + 1.5`) so `maxPass0Evals` covers
+    //   ~50% more distinct parts across BOTH groups AND blamed leaf nodes / border pins.
+    // - Runs a surgical `beside`-only leaf/pin cleanup (`<= 10` Pass-0 evals) ONLY when `estimatePass0`
+    //   detects non-zero `beside` (0 ms overhead when already `beside === 0`).
+    const getBlame = (
+      st: GridState,
+    ): { blame: Float64Array; beside: Int32Array; totalBeside: number } => {
+      eng.setGridCells(st.snap());
+      const lay = eng.finish();
+      const b = estimatePass0Blame(eng.m, lay, prm.estimate);
+      let totalBeside = 0;
+      for (let i = 0; i < b.beside.length; i++) totalBeside += b.beside[i] as number;
+      return { blame: b.blame, beside: b.beside, totalBeside };
+    };
+    const partBlame = (
+      pid: number,
+      blame: Float64Array,
+      beside: Int32Array,
+    ): { b: number; bs: number } => {
+      const pt = parts[pid] as SearchPart;
+      let bSum = 0;
+      let bsSum = 0;
+      for (let i = 0; i < pt.leaves.length; i++) {
+        const l = pt.leaves[i] as number;
+        bSum += blame[l] as number;
+        bsSum += beside[l] as number;
+      }
+      const norm = Math.sqrt(Math.max(1, pt.leaves.length));
+      return { b: bSum / norm, bs: bsSum / norm };
+    };
+
+    const { blame, beside } = getBlame(best);
+    let cell = judge.setBase(best);
+    let stateVer = 0;
+    const cachedCands: Array<Array<{ st: GridState; score: CellScore }> | undefined> = new Array(
+      parts.length,
+    );
+    const rankedParts: Array<{ pid: number; prio: number; kind: SearchPart['kind']; bs: number }> =
+      [];
+
+    for (let pid = 0; pid < parts.length; pid++) {
+      const pt = parts[pid] as SearchPart;
+      const mLim = pt.kind === 'unit' ? Math.min(opt.partMost, 22) : 14;
+      const top = topMovesForPart(
+        pt,
+        best,
+        cell,
+        judge,
+        work,
+        mLim,
+        2,
+        4.0,
+        counter,
+        bestPx.astray > 0,
+        pt.kind !== 'unit',
+      );
+      if (top.length === 0) continue;
+      cachedCands[pid] = top;
+      const c0 = top[0] as { st: GridState; score: CellScore };
+      const delta =
+        (c0.score.unstacked - cell.unstacked) * 200 +
+        (c0.score.astray - cell.astray) * 15 +
+        (c0.score.cost - cell.cost);
+      const { b, bs } = partBlame(pid, blame, beside);
+      const prio = delta - 0.35 * b - 0.9 * bs;
+      rankedParts.push({ pid, prio, kind: pt.kind, bs });
+    }
+    rankedParts.sort((a, b) => a.prio - b.prio || a.pid - b.pid);
+
+    const prioByPid = new Map<number, { prio: number; bs: number }>();
+    for (const rp of rankedParts) prioByPid.set(rp.pid, { prio: rp.prio, bs: rp.bs });
+    const unitOrder = rankedParts.filter((x) => x.kind === 'unit').map((x) => x.pid);
+    const leafOrder = rankedParts.filter((x) => x.kind !== 'unit').map((x) => x.pid);
+    const merged: number[] = [];
+    let ui = 0;
+    let li = 0;
+    while (ui < unitOrder.length || li < leafOrder.length) {
+      if (ui < unitOrder.length) merged.push(unitOrder[ui++] as number);
+      if (li < leafOrder.length) merged.push(leafOrder[li++] as number);
+      if (li < leafOrder.length) {
+        const peek = prioByPid.get(leafOrder[li] as number);
+        if (peek && (peek.bs > 0 || peek.prio < -0.2)) merged.push(leafOrder[li++] as number);
+      }
+    }
+
+    const sweepList = (
+      ids: readonly number[],
+      budgetCap: number,
+      useCache: boolean,
+    ): Set<number> => {
+      const nextDirty = new Set<number>();
+      for (let i = 0; i < ids.length && pass0Tried < budgetCap; i++) {
+        const pid = ids[i] as number;
+        const pt = parts[pid] as SearchPart;
+        let cands: Array<{ st: GridState; score: CellScore }>;
+        if (useCache && stateVer === 0 && cachedCands[pid]) {
+          cands = cachedCands[pid] as Array<{ st: GridState; score: CellScore }>;
+        } else {
+          const mLim = pt.kind === 'unit' ? Math.min(opt.partMost, 22) : 14;
+          cands = topMovesForPart(
+            pt,
+            best,
+            cell,
+            judge,
+            work,
+            mLim,
+            2,
+            4.0,
+            counter,
+            best.cols > 0 && bestPx.astray > 0,
+            pt.kind !== 'unit',
+          );
+        }
+        let bestCand: GridState | undefined;
+        let bestCandPx = bestPx;
+        for (let ci = 0; ci < cands.length; ci++) {
+          if (pass0Tried >= budgetCap) break;
+          const c = cands[ci] as { st: GridState; score: CellScore };
+          if (ci > 0 && c.score.astray === cell.astray && c.score.cost > cell.cost + 1.5) break;
+          const ev = evalPass0Pixel(eng, c.st, prm);
+          pass0Tried++;
+          if (pxBetter(ev, bestCandPx)) {
+            bestCand = c.st;
+            bestCandPx = ev;
+          }
+        }
+        if (bestCand) {
+          best = bestCand;
+          bestPx = bestCandPx;
+          cell = judge.setBase(best);
+          stateVer++;
+          taken++;
+          for (const nb of aroundOf[pid] as number[]) nextDirty.add(nb);
+        }
+      }
+      return nextDirty;
+    };
+
+    let dirty = sweepList(merged, opt.maxPass0Evals, true);
+    for (let r = 1; r < opt.rounds && dirty.size > 0 && pass0Tried < opt.maxPass0Evals; r++) {
+      const dirtyIds = merged.filter((pid) => dirty.has(pid));
+      dirty = sweepList(dirtyIds, opt.maxPass0Evals, false);
+    }
+
+    // Straight-line partner alignment check (1 Pass-0 eval)
+    if (pass0Tried < opt.maxPass0Evals + 1) {
+      work.copyFrom(best);
+      if (work.alignNodesToPartners(-1) && work.validate() === '') {
+        const ev = evalPass0Pixel(eng, work, prm);
+        pass0Tried++;
+        if (pxBetter(ev, bestPx)) {
+          best = work.clone();
+          bestPx = ev;
+          cell = judge.setBase(best);
+          taken++;
+        }
+      }
+    }
+
+    // Surgical `beside`-only leaf/pin cleanup (<= 10 Pass-0 evals, 0 ms when already `beside === 0`)
+    const bCheck = getBlame(best);
+    if (bCheck.totalBeside > 0) {
+      const bsParts = parts
+        .filter((pt) => pt.kind !== 'unit' && (bCheck.beside[pt.box] as number) > 0)
+        .sort(
+          (a, b) =>
+            (bCheck.beside[b.box] as number) - (bCheck.beside[a.box] as number) ||
+            (bCheck.blame[b.box] as number) - (bCheck.blame[a.box] as number) ||
+            a.id - b.id,
+        )
+        .map((pt) => pt.id);
+      if (bsParts.length > 0) {
+        sweepList(bsParts, pass0Tried + Math.min(10, bsParts.length * 2), false);
+      }
+    }
+  }
 
   // Unified budget continuation: if steepest descent converged with Pass-0 budget remaining,
   // run guided `around`-scoped macro shakes directly verified by Pass-0!
@@ -1664,6 +1846,88 @@ export function polishWithPass0(
     shakenTried,
     shakenTaken,
   };
+}
+
+/** A single scanned drawn-polish candidate before cross-shard deduplication and Pass-0 re-ranking. */
+export interface ScannedDrawnCand {
+  part: number;
+  snap: CellSnap;
+  score: CellScore;
+  hash: number;
+}
+
+/** Reusable per-Doer state for `scanDrawnPolishCandidates` so 1T / small diagrams avoid 8x setup. */
+export interface DrawnScanCache {
+  parts?: SearchPart[];
+  snap?: CellSnap;
+  base?: GridState;
+  work?: GridState;
+  judge?: CellJudge;
+  baseSc?: CellScore;
+  baseHash?: number;
+}
+
+/**
+ * Scans every `stride`-th search part from `share` onward using `topMovesForPart`, returning
+ * exact per-part candidate snapshots and `CellScore`s so 8 threads can scan in parallel and merge
+ * in ascending part order with 100% bit-exact equivalence to sequential `generateDrawnPolishCandidates`.
+ */
+export function scanDrawnPolishCandidates(
+  meta: GridMeta,
+  snap: CellSnap,
+  slack: number,
+  share: number,
+  stride = 8,
+  cache?: DrawnScanCache,
+): { scanned: ScannedDrawnCand[]; tried: number } {
+  let parts = cache?.parts;
+  if (!parts) {
+    parts = buildSearchParts(meta).parts;
+    if (cache) cache.parts = parts;
+  }
+  if (parts.length === 0) return { scanned: [], tried: 0 };
+  let base: GridState;
+  let work: GridState;
+  let judge: CellJudge;
+  let baseSc: CellScore;
+  let baseHash: number;
+  if (cache && cache.snap === snap && cache.base && cache.work && cache.judge && cache.baseSc) {
+    base = cache.base;
+    work = cache.work;
+    judge = cache.judge;
+    baseSc = cache.baseSc;
+    baseHash = cache.baseHash as number;
+  } else {
+    base = GridState.fromSnap(meta, snap);
+    work = base.clone();
+    judge = new CellJudge(meta);
+    baseSc = judge.setBase(base);
+    baseHash = base.hash();
+    if (cache) {
+      cache.snap = snap;
+      cache.base = base;
+      cache.work = work;
+      cache.judge = judge;
+      cache.baseSc = baseSc;
+      cache.baseHash = baseHash;
+    }
+  }
+  const counter = { tried: 0 };
+  const scanned: ScannedDrawnCand[] = [];
+  const seen = new Set<number>([baseHash]);
+
+  for (let i = share; i < parts.length; i += stride) {
+    const pt = parts[i] as SearchPart;
+    const lim = pt.kind === 'unit' ? 18 : 12;
+    const top = topMovesForPart(pt, base, baseSc, judge, work, lim, 2, slack, counter, false, true);
+    for (const c of top) {
+      const h = c.st.hash();
+      if (seen.has(h)) continue;
+      seen.add(h);
+      scanned.push({ part: i, snap: c.st.snap(), score: c.score, hash: h });
+    }
+  }
+  return { scanned, tried: counter.tried };
 }
 
 /**

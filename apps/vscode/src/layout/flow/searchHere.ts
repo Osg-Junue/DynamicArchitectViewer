@@ -13,14 +13,29 @@ export type Search = (doer: Doer, search: Steps<Found>) => Found;
 /** A `Search` that lets this thread go on meanwhile, as where it cannot wait for others (`searchAhead`). */
 export type SearchAsync = (doer: Doer, search: Steps<Found>) => Promise<Found>;
 
+/** Optional hook to start worker threads ahead of `begin(first)` (`arrangeFlow`). */
+export type PrepareSearch = (nodes: number) => void;
+
 let registered: Search | undefined;
+let registeredPrepare: PrepareSearch | undefined;
 
 /**
  * Has every search (`arrangeFlow`) done by `search`, as with the threads of a Node process
  * (`exporter/threads.ts`); with `undefined`, here (`searchHere`). It finds the same picture.
  */
-export function registerSearch(search: Search | undefined): void {
+export function registerSearch(search: Search | undefined, prepare?: PrepareSearch): void {
   registered = search;
+  if (prepare !== undefined || search === undefined) registeredPrepare = prepare;
+}
+
+/** Registers a pre-spawn hook invoked before `begin(first)` when a non-local search is active. */
+export function registerPrepareSearch(prepare: PrepareSearch | undefined): void {
+  registeredPrepare = prepare;
+}
+
+/** Starts worker threads asynchronously ahead of `begin(first)` if a pool is registered. */
+export function prepareSearch(nodes: number): void {
+  registeredPrepare?.(nodes);
 }
 
 /** The search `registerSearch` was given, or this thread's. */

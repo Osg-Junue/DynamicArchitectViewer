@@ -15,9 +15,11 @@ import { Engine, type EngineOptions } from './engine';
 import { estimatePass0 } from './estimate';
 import { dagRemake } from './gridMoves';
 import {
+  type DrawnScanCache,
   generateDrawnPolishCandidates,
   polishWithPass0,
   runGridChain,
+  scanDrawnPolishCandidates,
   shakeLot,
 } from './gridSearch';
 import { buildStartBySlot, growInPlace, IN_PLACE_PRESETS, type InPlacePreset } from './gridStarts';
@@ -31,6 +33,7 @@ import {
   MOVES_PARTS,
   type Moved,
   type Plain,
+  type ScannedDrawn,
   WIDEST,
 } from './jobs';
 import { asksOf, byRules, type Picture, pictureOf, rulesOf, type Shape, shapeOf } from './judge';
@@ -86,11 +89,13 @@ export interface Given {
   prm: FlowParams;
   fold: number;
   options?: EngineOptions | undefined;
+  first?: Kept | undefined;
+  firstCells?: CellSnap | undefined;
 }
 
 /** A doer made from what another was made from: it does every job as that one does. */
-export const doerOf = ({ bare, prm, fold, options }: Given): Doer =>
-  new Doer(bare, prm, fold, options);
+export const doerOf = ({ bare, prm, fold, options, first, firstCells }: Given): Doer =>
+  new Doer(bare, prm, fold, options, undefined, first, firstCells);
 
 /** So many boxes, over all the pictures a `Doer` keeps finished, at most (`Doer.finish`). */
 const FINISHED_BOXES = 100_000;
@@ -143,6 +148,7 @@ export class Doer {
   private gridMeta: GridMeta | undefined;
   private apartMeta: GridMeta | undefined;
   private firstCellsCache: CellSnap | undefined;
+  private drawnScanCache: DrawnScanCache | undefined;
 
   /**
    * `bare`: the diagram without names (`unnamed`); `prm`: the search's; `fold`: the engine's, as the
@@ -155,9 +161,13 @@ export class Doer {
     readonly fold: number,
     readonly options?: EngineOptions,
     model?: Model,
+    private readonly first?: Kept,
+    firstCells?: CellSnap,
   ) {
     this.m = model ?? buildModel(bare, prm);
     this.eng = new Engine(this.m, { ...prm, fold }, options);
+    if (first) this.eng.take(first);
+    if (firstCells) this.firstCellsCache = firstCells;
     this.finishedMost = Math.ceil(FINISHED_BOXES / this.m.n);
     for (const { kind, u, v } of this.m.edges)
       if (kind === 0) this.flow.push([this.m.ids[u] as string, this.m.ids[v] as string]);
@@ -165,8 +175,15 @@ export class Doer {
 
   /** What it was made from, to make one like it on another thread (`doerOf`). */
   get given(): Given {
-    const { bare, prm, fold, options } = this;
-    return { bare, prm, fold, options };
+    const { bare, prm, fold, options, first, firstCellsCache } = this;
+    return {
+      bare,
+      prm,
+      fold,
+      options,
+      ...(first ? { first } : {}),
+      ...(firstCellsCache ? { firstCells: firstCellsCache } : {}),
+    };
   }
 
   /** Does a job: what comes of it depends on the job alone. */
@@ -200,6 +217,10 @@ export class Doer {
       }
       case 'gridDrawnCands':
         return { pictures: this.gridDrawnCands(job), count };
+      case 'gridDrawnScan':
+        return { scanned: this.gridDrawnScan(job), count };
+      case 'gridDrawnEval':
+        return { evaluated: this.gridDrawnEval(job), count };
       case 'gridLot':
         return { ...this.gridLot(job), count };
     }
@@ -220,8 +241,12 @@ export class Doer {
   }
 
   private handOverGrid(st: GridState, origin: number, knownAsks?: number): Plain {
+    return this.handOverSnap(st.snap(), origin, knownAsks);
+  }
+
+  private handOverSnap(snap: CellSnap, origin: number, knownAsks?: number): Plain {
     const { eng, prm } = this;
-    eng.setGridCells(st.snap());
+    eng.setGridCells(snap);
     const layout = eng.finish();
     const shape = { ...shapeOf(eng.m, layout, prm), unlike: eng.unlike };
     const stats = rulesOf(eng);
@@ -405,6 +430,30 @@ export class Doer {
     );
     this.count.tried += tried;
     return cands.map(({ st, asks }) => this.handOverGrid(st, job.origin, asks));
+  }
+
+  private gridDrawnScan(job: Job & { kind: 'gridDrawnScan' }): ScannedDrawn[] {
+    const meta = this.ensureApartMeta();
+    this.drawnScanCache ??= {};
+    const { scanned, tried } = scanDrawnPolishCandidates(
+      meta,
+      job.snap,
+      5.0,
+      job.share,
+      8,
+      this.drawnScanCache,
+    );
+    this.count.tried += tried;
+    return scanned;
+  }
+
+  private gridDrawnEval(job: Job & { kind: 'gridDrawnEval' }): Array<{ idx: number; pic: Plain }> {
+    const out: Array<{ idx: number; pic: Plain }> = [];
+    for (const { idx, snap } of job.items) {
+      this.count.tried++;
+      out.push({ idx, pic: this.handOverSnap(snap, job.origin) });
+    }
+    return out;
   }
 
   /**

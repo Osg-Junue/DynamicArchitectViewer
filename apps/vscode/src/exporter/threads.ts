@@ -23,7 +23,7 @@ import {
 import '../scene/registerLayoutEvaluator';
 import { type Doer, doerOf, type Given } from '../layout/flow/doer';
 import type { Done, Job, Steps } from '../layout/flow/jobs';
-import { registerSearch } from '../layout/flow/searchHere';
+import { registerPrepareSearch, registerSearch } from '../layout/flow/searchHere';
 import type { Found } from '../layout/flow/settle';
 import { bareLayout, type Layout } from '../layout/metrics';
 import {
@@ -69,10 +69,13 @@ const HAND_OVER_FROM = 48;
 const START_AFTER_MS = 250;
 
 /**
- * A thread that has held a job of a search for so many times as long as the longest such job took on
- * the searching thread is late: the job is done there (`Threads.search`).
+ * A thread that has held a job of a search for so many times as long as the longest such job took
+ * (and at least `MIN_LATE_MS`) is late: the job is done here (`Threads.search`).
  */
-const LATE_AFTER = 3;
+const LATE_AFTER = 8;
+
+/** Floor on worker job timeout so cold worker JIT on short jobs never falsely times out. */
+const MIN_LATE_MS = 250;
 
 /**
  * Where a thread is free, the searching thread leaves it the job it asks for: for one part in so many
@@ -143,12 +146,13 @@ interface Named {
   since: Float64Array;
 }
 
-/** Where a job that was posted stands: its place in its batch (`Named`), and the batch's rank. */
+/** Where a job that was posted stands: its place in its batch (`Named`), its rank, and its kind. */
 interface Posted {
   claims: Int32Array;
   since: Float64Array;
   i: number;
   rank: number;
+  kind: Job['kind'];
 }
 
 /** The time of day in ms, the same on every thread. */
@@ -208,6 +212,8 @@ interface Member {
   alive: boolean;
   /** It said it serves (`Up`): the jobs of a search are handed to it. */
   up: boolean;
+  /** Set aside after timing out on a job; stays out of subsequent searches until it answers again. */
+  timedOut: boolean;
   task: Task | undefined;
 }
 
@@ -234,13 +240,48 @@ export class Threads {
     this.#entry = entry;
     this.size = size;
     this.#from = from;
+    if (size > 0) registerPrepareSearch((nodes) => this.prepare(nodes));
   }
 
-  #start(): Member[] {
-    if (this.#members) return this.#members;
-    const members: Member[] = [];
+  /**
+   * Number of worker threads used alongside the main thread during `search()`: main participates
+   * directly in every wave, so `size - 1` workers + main = `size` concurrent threads (at least 1).
+   */
+  #searchSize(): number {
+    return Math.max(1, this.size - 1);
+  }
+
+  /**
+   * Starts worker threads asynchronously ahead of `begin(first)` when the diagram is large enough,
+   * overlapping worker spawn + ESM parse with `begin(first)`.
+   */
+  prepare(nodes: number): void {
+    if (nodes >= this.#from) this.#start(this.#searchSize());
+  }
+
+  /**
+   * Terminates all started worker threads asynchronously so isolate teardown can overlap with
+   * single-threaded `exportSvg` in single-diagram CLI runs.
+   */
+  close(): Promise<void> {
+    const members = this.#members;
+    this.#members = undefined;
+    if (!members || members.length === 0) return Promise.resolve();
+    const done: Array<Promise<number>> = [];
+    for (const m of members) {
+      m.alive = false;
+      m.up = false;
+      m.port.close();
+      done.push(m.worker.terminate());
+    }
+    return Promise.all(done).then(() => undefined);
+  }
+
+  #start(limit = this.size): Member[] {
+    const members = this.#members ?? [];
     this.#members = members;
-    for (let index = 0; index < this.size; index++) {
+    const target = Math.min(this.size, Math.max(0, limit));
+    for (let index = members.length; index < target; index++) {
       const { port1, port2 } = new MessageChannel();
       const data: ThreadData = {
         port: port2,
@@ -260,6 +301,7 @@ export class Threads {
         port: port1,
         alive: true,
         up: false,
+        timedOut: false,
         task: undefined,
       };
       worker.on('message', (reply: { value?: unknown; error?: string }) =>
@@ -358,7 +400,8 @@ export class Threads {
    */
   search(doer: Doer, steps: Steps<Found>): Found {
     const began = performance.now();
-    if (doer.bare.nodes.length >= this.#from) this.#start();
+    const target = this.#searchSize();
+    if (doer.bare.nodes.length >= this.#from) this.#start(target);
     /** The threads that take part in this search. */
     const members: Member[] = [];
     /** The threads that are late, each until it answers. */
@@ -372,14 +415,22 @@ export class Threads {
     const given: Searching = { search, given: doer.given };
     /** The batches posted that may still hold a job no one has taken: for a thread that joins later. */
     let open: Named[] = [];
-    /** Takes in the threads that are up and free by now; a search that goes on starts them first. */
+    /** Takes in the threads that are started and free by now; a search that goes on starts them first. */
     const join = (): void => {
-      if (!this.#members && performance.now() - began >= START_AFTER_MS) this.#start();
+      if (!this.#members && performance.now() - began >= START_AFTER_MS) this.#start(target);
       for (const m of this.#members ?? []) {
+        if (members.length >= target) break;
         if (!m.alive || m.task || members.includes(m)) continue;
-        // What it said since: that it is up (answers to what is over are dropped).
-        while (receiveMessageOnPort(m.port)) m.up = true;
-        if (!m.up) continue;
+        // Drain any stale messages from earlier searches; mark up if it already signaled.
+        while (receiveMessageOnPort(m.port)) {
+          m.up = true;
+          m.timedOut = false;
+        }
+        // A thread that timed out in an earlier search stays out until it answers again.
+        if (m.timedOut) continue;
+        // Post `given` and open batches immediately even while a pre-spawned worker is finishing
+        // boot: MessagePort queues them until the worker attaches, so it claims free jobs as soon
+        // as it is ready without waiting for main to finish its current job.
         m.port.postMessage(given);
         open = open.filter(holdsFree);
         for (const batch of open) m.port.postMessage(batch);
@@ -400,10 +451,19 @@ export class Threads {
       const batch = batchOf(search, rank, jobs);
       const { claims, since } = batch;
       for (const m of members) m.port.postMessage(batch);
-      jobs.forEach(({ key }, i) => {
-        posted.set(key, { claims, since, i, rank });
+      jobs.forEach(({ key, kind }, i) => {
+        posted.set(key, { claims, since, i, rank, kind });
       });
-      if (members.length < this.size) open = [...open.filter(holdsFree), batch];
+      if (members.length < target) open = [...open.filter(holdsFree), batch];
+    };
+    /** The longest job done in this search: of any kind, and of each kind (main + workers). */
+    let longest = 0;
+    const longestOf = new Map<Job['kind'], number>();
+    const noteDuration = (kind: Job['kind'], took: number): void => {
+      if (!(took > 0)) return;
+      if (took > longest) longest = took;
+      const prev = longestOf.get(kind) ?? 0;
+      if (took > prev) longestOf.set(kind, took);
     };
     const read = (): void => {
       for (const m of members) {
@@ -411,12 +471,18 @@ export class Threads {
           const answer = got.message as Partial<JobDone & Up>;
           // whatever it answers, it is up (again), and waited for again
           m.up = true;
+          m.timedOut = false;
           late.delete(m);
           if (answer.search !== search || answer.key === undefined) continue;
+          const at = posted.get(answer.key);
+          if (at) {
+            const startedAt = at.since[at.i] as number;
+            if (startedAt > 0) noteDuration(at.kind, clock() - startedAt);
+            posted.delete(answer.key);
+          }
           warm.add(m);
           answers.set(answer.key, answer.done);
           elsewhere.add(answer.key);
-          posted.delete(answer.key);
         }
       }
     };
@@ -443,26 +509,21 @@ export class Threads {
         const by = Atomics.load(claims, i);
         if (by > 0) busy.add(by - 1);
       }
-      for (const m of among) if (m.alive && !busy.has(m.index)) return true;
+      for (const m of among) if (m.alive && m.up && !late.has(m) && !busy.has(m.index)) return true;
       return false;
     };
-    /** The longest job done here in this search: of any kind, and of each kind. */
-    let longest = 0;
-    const longestOf = new Map<Job['kind'], number>();
     const here = (job: Job): Done => {
       const t = performance.now();
       const done = doer.do(job);
-      const took = performance.now() - t;
-      longest = Math.max(longest, took);
-      longestOf.set(job.kind, Math.max(longestOf.get(job.kind) ?? 0, took));
+      noteDuration(job.kind, performance.now() - t);
       return done;
     };
-    /** How long such a job takes here: the longest of its kind so far, or of any where none was done. */
-    const such = (job: Job): number => longestOf.get(job.kind) ?? longest;
+    /** How long such a job takes: at least the longest of its kind or of any job so far. */
+    const such = (job: Job): number => Math.max(longestOf.get(job.kind) ?? 0, longest);
     try {
       for (let turn = steps.next(); ; ) {
         if (turn.done) return turn.value;
-        if (members.length < this.size) join();
+        if (members.length < target) join();
         read();
         // What the steps beside the search asked for is handed in place of the need's, as long as
         // it is in (`beside` in `drawn.ts`): the search asks for its own again each time, and what
@@ -494,10 +555,12 @@ export class Threads {
           if (Atomics.compareExchange(claims, i, FREE, HERE) <= FREE) posted.delete(key);
         }
         if (members.length > 0) {
-          // The job asked for is posted only where it is left to a thread (below): where one that
-          // has answered in this search is free, and for long enough for a thread to take it. So
-          // not before this thread has done a job, and knows how long that is.
-          const left = such(need) / LEFT_FOR > TAKEN_IN_MS && freeThread(warm);
+          // When no `beside` steps are running, main participates directly in every wave: it posts
+          // `likely` to the `size - 1` workers and runs `need` itself (zero IPC, warm JIT, exact
+          // timing calibration for the wave). When `beside` is present, main leaves `need` to a
+          // free warm thread so it stays free to deliver `beside` answers as they arrive.
+          const left =
+            beside !== undefined && such(need) / LEFT_FOR > TAKEN_IN_MS && freeThread(warm);
           const fresh: [Job[], Job[]] = [[], []];
           for (const [key, { job, rank }] of named) {
             if (answers.has(key) || posted.has(key) || (key === need.key && !left)) continue;
@@ -505,11 +568,12 @@ export class Threads {
           }
           for (const [rank, jobs] of fresh.entries()) if (jobs.length > 0) post(rank, jobs);
         }
-        // The job asked for that no one has taken is left to a free thread, for a part of the time
-        // it takes here: this thread then stays free to read what comes in and to name what follows.
-        // Only where one that has answered in this search is free: while the threads have only just
-        // started, each would keep this thread waiting for many times as long as the job takes here.
-        if (!answers.has(need.key) && isFree(need.key) && freeThread(warm)) {
+        if (
+          beside !== undefined &&
+          !answers.has(need.key) &&
+          isFree(need.key) &&
+          freeThread(warm)
+        ) {
           const until = performance.now() + such(need) / LEFT_FOR;
           for (
             let wait = until - performance.now();
@@ -544,11 +608,13 @@ export class Threads {
               answers.set(next.key, here(next));
               continue;
             }
-            const wait = LATE_AFTER * such(need) - (clock() - (at.since[at.i] || waiting));
+            const limit = Math.max(MIN_LATE_MS, LATE_AFTER * such(need));
+            const wait = limit - (clock() - (at.since[at.i] || waiting));
             if (wait <= 0) {
               // Late: set aside, in this search and in those after it, until it answers.
               late.add(taken);
               taken.up = false;
+              taken.timedOut = true;
               this.waitedOut++;
               break;
             }
@@ -644,7 +710,10 @@ export function startThreads(
   const threads = new Threads(entry, size);
   started = threads;
   registerRailsElsewhere((doc, layouts, flow) => threads.handOver(doc, layouts, flow));
-  registerSearch((doer, steps) => threads.search(doer, steps));
+  registerSearch(
+    (doer, steps) => threads.search(doer, steps),
+    (nodes) => threads.prepare(nodes),
+  );
   return threads;
 }
 

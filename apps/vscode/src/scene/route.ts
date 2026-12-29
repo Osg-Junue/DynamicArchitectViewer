@@ -157,7 +157,9 @@ export function routeEdges(
         if (left.length >= fewest.length) continue;
         best = { i, way, close, rails: next };
         fewest = left;
+        if (fewest.length === 0) break;
       }
+      if (fewest.length === 0) break;
     }
     if (!best) break;
     search.take(best.i, ways.get(best.i) as number[]);

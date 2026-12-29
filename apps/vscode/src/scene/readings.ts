@@ -42,7 +42,11 @@ interface Piece {
   rail: DrawnRail;
 }
 
+const piecesCache = new WeakMap<DrawnRail, Piece[]>();
+
 function piecesOf(rail: DrawnRail): Piece[] {
+  const cached = piecesCache.get(rail);
+  if (cached) return cached;
   const out: Piece[] = [];
   for (let i = 1; i < rail.points.length; i++) {
     const a = rail.points[i - 1] as Point;
@@ -67,6 +71,7 @@ function piecesOf(rail: DrawnRail): Piece[] {
       });
     }
   }
+  piecesCache.set(rail, out);
   return out;
 }
 

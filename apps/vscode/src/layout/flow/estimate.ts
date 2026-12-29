@@ -249,6 +249,10 @@ class Forecast {
   private readonly last = new Map<number, number>();
   /** The kept picture asked of now: its counts are at `COUNTS * entry` of `keptCounts`. */
   private entry = 0;
+  /** Optional per-box blame & beside counts filled when `wantBlame` is enabled. */
+  private readonly boxBlame: Float64Array;
+  private readonly boxBeside: Int32Array;
+  private wantBlame = false;
 
   constructor(
     private readonly m: Model,
@@ -351,6 +355,47 @@ class Forecast {
     this.leadsOn = new Uint8Array(n);
     this.place = new Float64Array(BOX * n);
     this.bits = new Int32Array(this.place.buffer);
+    this.boxBlame = new Float64Array(n);
+    this.boxBeside = new Int32Array(n);
+  }
+
+  /** What the drawn lines of `layout` are foretold to ask, plus per-box blame & beside counts. */
+  asksWithBlame(
+    layout: Layout,
+    w: FlowParams['estimate'],
+  ): { asks: number; blame: Float64Array; beside: Int32Array } {
+    this.setPlace(layout);
+    this.wantBlame = true;
+    this.boxBlame.fill(0);
+    this.boxBeside.fill(0);
+    // Compute directly into entry 0 without polluting recall cache if already cached
+    const prevEntry = this.entry;
+    this.entry = this.nKept;
+    if (this.entry >= this.chain.length) {
+      // Ensure room exists via normal recall path first
+      this.wantBlame = false;
+      const asks = this.asks(layout, w);
+      this.wantBlame = true;
+      this.count();
+      this.wantBlame = false;
+      return { asks, blame: this.boxBlame.slice(), beside: this.boxBeside.slice() };
+    }
+    this.count();
+    this.wantBlame = false;
+    const c = this.keptCounts;
+    const at = COUNTS * this.entry;
+    const asks =
+      (w.length * (c[at] as number)) / UNIT +
+      w.turn * (c[at + 1] as number) +
+      w.met * (c[at + 2] as number) +
+      w.crossed * (c[at + 3] as number) +
+      w.beside * (c[at + 4] as number) +
+      w.flowTurn * (c[at + 5] as number) +
+      w.zones * (c[at + 6] as number) +
+      w.shared * (c[at + 7] as number) +
+      (w.against * (c[at + 8] as number)) / UNIT;
+    this.entry = prevEntry;
+    return { asks, blame: this.boxBlame.slice(), beside: this.boxBeside.slice() };
   }
 
   /** What the drawn lines of `layout` are foretold to ask. */
@@ -477,9 +522,22 @@ class Forecast {
       const turned = (this.pieces[way] as number) - 1;
       // a turn beyond the second counts twice, as on the drawn lines (`RailMeasure.railWinds`)
       turns += turned + Math.max(0, turned - 2);
-      meets += this.met[way] as number;
+      const metHere = this.met[way] as number;
+      meets += metHere;
       if ((this.zoned[way] as number) < 0) this.zoned[way] = this.zonesOf(way, u, v);
-      zonesPassed += this.zoned[way] as number;
+      const zHere = this.zoned[way] as number;
+      zonesPassed += zHere;
+      if (this.wantBlame) {
+        const eb =
+          0.5 * metHere +
+          1.0 * zHere +
+          0.3 * Math.max(0, turned - 1) +
+          (run > LONG * UNIT ? (0.3 * (run - LONG * UNIT)) / UNIT : 0);
+        if (eb > 0) {
+          this.boxBlame[u] = (this.boxBlame[u] as number) + eb;
+          this.boxBlame[v] = (this.boxBlame[v] as number) + eb;
+        }
+      }
       if (this.flow[i]) {
         leadsOn[u] = (leadsOn[u] as number) | (this.leaves[way] as number);
         comesIn[v] = (comesIn[v] as number) | (this.arrives[way] as number);
@@ -523,11 +581,34 @@ class Forecast {
           y2[j] as number,
         );
         if (ends === 1) {
-          sharedCrossed += common >> SHIFT;
+          const sh = common >> SHIFT;
+          sharedCrossed += sh;
+          if (this.wantBlame && sh > 0) {
+            const sb = 0.3 * sh;
+            this.boxBlame[u] = (this.boxBlame[u] as number) + sb;
+            this.boxBlame[v] = (this.boxBlame[v] as number) + sb;
+            this.boxBlame[uj] = (this.boxBlame[uj] as number) + sb;
+            this.boxBlame[vj] = (this.boxBlame[vj] as number) + sb;
+          }
           continue;
         }
-        crossed += common >> SHIFT;
-        beside += common & BESIDES;
+        const cr = common >> SHIFT;
+        const bs = common & BESIDES;
+        crossed += cr;
+        beside += bs;
+        if (this.wantBlame && (cr > 0 || bs > 0)) {
+          const pb = 0.55 * cr + 0.4 * bs;
+          this.boxBlame[u] = (this.boxBlame[u] as number) + pb;
+          this.boxBlame[v] = (this.boxBlame[v] as number) + pb;
+          this.boxBlame[uj] = (this.boxBlame[uj] as number) + pb;
+          this.boxBlame[vj] = (this.boxBlame[vj] as number) + pb;
+          if (bs > 0) {
+            this.boxBeside[u] = (this.boxBeside[u] as number) + bs;
+            this.boxBeside[v] = (this.boxBeside[v] as number) + bs;
+            this.boxBeside[uj] = (this.boxBeside[uj] as number) + bs;
+            this.boxBeside[vj] = (this.boxBeside[vj] as number) + bs;
+          }
+        }
       }
     }
     let flowTurns = 0;
@@ -1451,4 +1532,18 @@ export function estimatePass0(m: Model, layout: Layout, w: FlowParams['estimate'
     forecastsPass0.set(m, forecast);
   }
   return forecast.asks(layout, w);
+}
+
+/** Pass-0 `Forecast` returning per-box blame & `beside` counts for targeted pre-draw leaf/pin polish. */
+export function estimatePass0Blame(
+  m: Model,
+  layout: Layout,
+  w: FlowParams['estimate'],
+): { asks: number; blame: Float64Array; beside: Int32Array } {
+  let forecast = forecastsPass0.get(m);
+  if (!forecast) {
+    forecast = new Forecast(m, 1);
+    forecastsPass0.set(m, forecast);
+  }
+  return forecast.asksWithBlame(layout, w);
 }

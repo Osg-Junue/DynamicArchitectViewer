@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 import { parse } from '../dsl';
 import { exportHtml, exportSvg } from '../exporter';
 import { startedThreads } from '../exporter/threads';
+import { computeLayout } from '../layout';
 import type { DavDocument, DavLocale } from '../model/types';
 import { diagnosticLine } from '../skill/lines';
 import {
@@ -246,7 +247,12 @@ function readExisting(target: string): string | null {
  * file is read here, in its turn, as if nothing had been started ahead: an export started from
  * another text is not used.
  */
-async function exportFile(file: string, plan: ExportPlan, ahead?: Ahead): Promise<boolean> {
+async function exportFile(
+  file: string,
+  plan: ExportPlan,
+  ahead?: Ahead,
+  singleFile = false,
+): Promise<boolean> {
   const text = readDav(file);
   const { document, diagnostics } = parse(text);
   for (const d of diagnostics) console.error(diagnosticLine(file, text, d));
@@ -266,8 +272,16 @@ async function exportFile(file: string, plan: ExportPlan, ahead?: Ahead): Promis
     console.error(`${file}: not exported, because the export would replace the diagram itself`);
     return false;
   }
+  // For a single-diagram CLI export, compute the layout first and start shutting down the worker
+  // pool immediately so isolate teardown overlaps with single-threaded RailRouter + SVG rendering.
+  let closing: Promise<void> | undefined;
+  if (singleFile && !ahead) {
+    computeLayout(document);
+    closing = startedThreads()?.close();
+  }
   const content = await rendered(text, document, plan, ahead);
   if (plan.check) {
+    await closing;
     const existing = readExisting(target);
     if (existing === content) {
       console.log(`${target}: up to date`);
@@ -283,6 +297,7 @@ async function exportFile(file: string, plan: ExportPlan, ahead?: Ahead): Promis
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, content);
   console.log(`${target}: ${Math.max(1, Math.round(content.length / 1024))} KB`);
+  await closing;
   return true;
 }
 
@@ -318,9 +333,10 @@ export async function runExport(args: readonly string[]): Promise<number> {
   let clean = true;
   let unread = false;
   const ahead = exportAhead(files, plan);
+  const singleFile = files.length === 1;
   for (const [i, file] of files.entries()) {
     try {
-      if (!(await exportFile(file, plan, ahead(i)))) clean = false;
+      if (!(await exportFile(file, plan, ahead(i), singleFile))) clean = false;
     } catch (error) {
       // The other diagrams are still exported, as they are after one with an error.
       console.error(`${file}: ${errorMessage(error)}`);

@@ -14,6 +14,7 @@
  */
 import type { CellSnap } from './arrangement';
 import type { Engine } from './engine';
+import { GZ } from './gz';
 import type { Model } from './model';
 import { NH, NW } from './params';
 import { partsOf, partsOfFollower } from './piles';
@@ -53,6 +54,16 @@ export interface CellFan {
   from: number;
   to: Int32Array;
   aside: Int32Array;
+}
+
+/** Precomputed static internal flow DAG for a leaf group (used by zero-alloc `dagRemakeLocal`). */
+export interface LeafDag {
+  readonly rank: Int32Array;
+  readonly maxRank: number;
+  readonly adjAt: Int32Array;
+  readonly adjList: Int32Array;
+  readonly stageAt: Int32Array;
+  readonly stageNodes: Int32Array;
 }
 
 /** Precomputed structural metadata for the active piece of a `Model`. */
@@ -114,6 +125,19 @@ export interface GridMeta {
   readonly movableNodes: number[];
   /** Editable non-follower border pins (for pin side flips/slides). */
   readonly movablePins: number[];
+  /** Unique parents of written `like` followers, sorted deepest-first (for zero-alloc `legalizeFrom`). */
+  readonly writtenFollowerParents: Int32Array;
+  /** Non-phantom, non-follower leaf core kids per group (for zero-alloc `moveNodeSwap`). */
+  readonly coreLeafSibs: Int32Array[];
+  /** Non-phantom leaf core kids per group (for zero-alloc `alignNodesToPartners`). */
+  readonly coreLeafKids: Int32Array[];
+  /** 1 for every group in `leafGroups`. */
+  readonly isLeafGroup: Uint8Array;
+  /** Precomputed cumulative weights & total weight for `pickMacroGroup`. */
+  readonly macroGroupCumW: Int32Array;
+  readonly macroGroupTotalW: number;
+  /** Precomputed static internal DAG for leaf groups (for zero-alloc `dagRemakeLocal`). */
+  readonly leafDag: Array<LeafDag | undefined>;
   /** 1 for groups locked as a straight single row of work or folded text-like chain (`isLockedGroup`). */
   readonly lockedGroups: Uint8Array;
   /** 1 for boxes connected directly OR via a mirrored follower counterpart (`m.connected` union). */
@@ -516,6 +540,162 @@ export function buildGridMeta(eng: Engine, apart = false): GridMeta {
     }
   }
 
+  // Precomputed zero-alloc move/compaction tables
+  const wfParentSet = new Set<number>();
+  for (const wl of writtenLikes) wfParentSet.add(m.parent[wl.follower] as number);
+  const writtenFollowerParents = Int32Array.from(
+    [...wfParentSet].sort((a, b) => (depth[b] as number) - (depth[a] as number) || a - b),
+  );
+  const coreLeafSibs: Int32Array[] = Array.from({ length: n }, () => new Int32Array(0));
+  const coreLeafKids: Int32Array[] = Array.from({ length: n }, () => new Int32Array(0));
+  for (const g of groupList) {
+    const ck = coreKids[g] as number[];
+    const sibs: number[] = [];
+    const lks: number[] = [];
+    for (let i = 0; i < ck.length; i++) {
+      const c = ck[i] as number;
+      if (isLeaf[c] === 1 && !m.phantom[c]) {
+        lks.push(c);
+        if (!inWrittenFollower[c]) sibs.push(c);
+      }
+    }
+    coreLeafSibs[g] = Int32Array.from(sibs);
+    coreLeafKids[g] = Int32Array.from(lks);
+  }
+  const isLeafGroup = new Uint8Array(n);
+  for (const g of leafGroups) isLeafGroup[g] = 1;
+  const macroGroupCumW = new Int32Array(macroGroups.length);
+  let macroGroupTotalW = 0;
+  for (let i = 0; i < macroGroups.length; i++) {
+    const g = macroGroups[i] as number;
+    const k = (unitsOf[g] as SiblingUnit[]).length;
+    const depthBoost = g === 0 ? 4 : depth[g] === 1 ? 2 : 1;
+    const lv = (subLeaves[g] as Int32Array).length;
+    const megaBoost =
+      (GZ.mw7 ?? 1) !== 0 && g > 0 && lv > 4 ? Math.min(2.5, Math.sqrt(lv / 4)) : 1;
+    macroGroupTotalW += Math.max(1, Math.round(k * depthBoost * megaBoost));
+    macroGroupCumW[i] = macroGroupTotalW;
+  }
+
+  // Precompute static internal flow DAGs for leaf groups (replaces per-call Kahn topo in dagRemakeLocal)
+  const leafDag: Array<LeafDag | undefined> = new Array(n);
+  for (const g of groupList) {
+    if (lockedGroups[g]) continue;
+    const ck = coreKids[g] as number[];
+    const k = ck.length;
+    if (k < 2) continue;
+    const idxOf = new Map<number, number>();
+    for (let i = 0; i < k; i++) idxOf.set(ck[i] as number, i);
+    const out: number[][] = Array.from({ length: k }, () => []);
+    const inp: number[][] = Array.from({ length: k }, () => []);
+    const indeg = new Int32Array(k);
+    const internalAdj: number[][] = Array.from({ length: k }, () => []);
+    const seenEdge = new Set<number>();
+    const addInternalEdge = (ui: number, vi: number, isWork: boolean): void => {
+      if (ui === vi) return;
+      (internalAdj[ui] as number[]).push(vi);
+      (internalAdj[vi] as number[]).push(ui);
+      if (!isWork) return;
+      const key = ui * k + vi;
+      if (seenEdge.has(key)) return;
+      seenEdge.add(key);
+      (out[ui] as number[]).push(vi);
+      (inp[vi] as number[]).push(ui);
+      indeg[vi] = (indeg[vi] as number) + 1;
+    };
+    for (let i = 0; i < k; i++) {
+      const u = ck[i] as number;
+      const es = edgesOfBox[u] as Int32Array;
+      for (let j = 0; j < es.length; j++) {
+        const e = m.edges[es[j] as number] as (typeof m.edges)[number];
+        if (e.u !== u) continue;
+        const vi = idxOf.get(e.v);
+        if (vi === undefined) continue;
+        addInternalEdge(i, vi, e.kind === 0 && e.work);
+      }
+    }
+    const wls = writtenByRoot.get(g);
+    if (wls) {
+      for (const wl of wls) {
+        const fToIdx = new Map<number, number>();
+        for (const [rb, fb] of wl.allPairs) {
+          const idx = idxOf.get(rb);
+          if (idx !== undefined) fToIdx.set(fb, idx);
+        }
+        for (const [fb, ui] of fToIdx) {
+          const es = edgesOfBox[fb] as Int32Array;
+          for (let j = 0; j < es.length; j++) {
+            const e = m.edges[es[j] as number] as (typeof m.edges)[number];
+            if (e.u !== fb) continue;
+            const vi = fToIdx.get(e.v);
+            if (vi === undefined) continue;
+            addInternalEdge(ui, vi, e.kind === 0 && e.work);
+          }
+        }
+      }
+    }
+    const rank = new Int32Array(k);
+    const q: number[] = [];
+    const rem = indeg.slice();
+    for (let i = 0; i < k; i++) if (rem[i] === 0) q.push(i);
+    const topo: number[] = [];
+    for (let h = 0; h < q.length; h++) {
+      const u = q[h] as number;
+      topo.push(u);
+      const ru = rank[u] as number;
+      for (const v of out[u] as number[]) {
+        if (ru + 1 > (rank[v] as number)) rank[v] = ru + 1;
+        rem[v] = (rem[v] as number) - 1;
+        if (rem[v] === 0) q.push(v);
+      }
+    }
+    if (topo.length < k) {
+      for (let i = 0; i < k; i++) {
+        if ((rem[i] as number) > 0) topo.push(i);
+      }
+    }
+    let maxRank = 0;
+    for (let i = 0; i < k; i++) if ((rank[i] as number) > maxRank) maxRank = rank[i] as number;
+    if (maxRank > 0) {
+      for (let ti = topo.length - 1; ti >= 0; ti--) {
+        const u = topo[ti] as number;
+        if ((inp[u] as number[]).length > 0 || (out[u] as number[]).length === 0) continue;
+        let minChild = maxRank;
+        for (const v of out[u] as number[]) {
+          if ((rank[v] as number) - 1 < minChild) minChild = (rank[v] as number) - 1;
+        }
+        if (minChild > (rank[u] as number)) rank[u] = minChild;
+      }
+    }
+    const adjAt = new Int32Array(k + 1);
+    let totAdj = 0;
+    for (let i = 0; i < k; i++) {
+      adjAt[i] = totAdj;
+      totAdj += (internalAdj[i] as number[]).length;
+    }
+    adjAt[k] = totAdj;
+    const adjList = new Int32Array(totAdj);
+    for (let i = 0; i < k; i++) {
+      const arr = internalAdj[i] as number[];
+      const off = adjAt[i] as number;
+      for (let j = 0; j < arr.length; j++) adjList[off + j] = arr[j] as number;
+    }
+    const numStages = maxRank + 1;
+    const stageCounts = new Int32Array(numStages);
+    for (let i = 0; i < k; i++) stageCounts[rank[i] as number] = (stageCounts[rank[i] as number] as number) + 1;
+    const stageAt = new Int32Array(numStages + 1);
+    for (let s = 0; s < numStages; s++) stageAt[s + 1] = (stageAt[s] as number) + (stageCounts[s] as number);
+    const stageCur = stageAt.slice(0, numStages);
+    const stageNodes = new Int32Array(k);
+    for (let i = 0; i < k; i++) {
+      const s = rank[i] as number;
+      const pos = stageCur[s] as number;
+      stageNodes[pos] = i;
+      stageCur[s] = pos + 1;
+    }
+    leafDag[g] = { rank, maxRank, adjAt, adjList, stageAt, stageNodes };
+  }
+
   // Precompute exact cell-space shape tables (matching judge.ts: turnedOf, partedOf, climbOf, aboveOf)
   // 1. Branches (turnedOf)
   const bFrom: number[] = [];
@@ -673,6 +853,13 @@ export function buildGridMeta(eng: Engine, apart = false): GridMeta {
     macroGroups,
     movableNodes,
     movablePins,
+    writtenFollowerParents,
+    coreLeafSibs,
+    coreLeafKids,
+    isLeafGroup,
+    macroGroupCumW,
+    macroGroupTotalW,
+    leafDag,
     lockedGroups,
     connected,
     unitFlow,
@@ -707,8 +894,25 @@ let UC0 = new Int32Array(64);
 let UC1 = new Int32Array(64);
 let UR0 = new Int32Array(64);
 let UR1 = new Int32Array(64);
+let PILE_AT = new Int32Array(64);
+let RANK_AT = new Int32Array(64);
 let CELL_AT = new Int32Array(4096);
 let cellStamp = 0;
+
+/** Reusable zero-alloc scratch buffers for `compressEmpty`. */
+let SC_CU = new Uint8Array(128);
+let SC_RU = new Uint8Array(128);
+let SC_CM = new Int32Array(128);
+let SC_RM = new Int32Array(128);
+
+/** Reusable zero-alloc scratch buffers for `alignNodesToPartners`. */
+let AL_BHEAD = new Int32Array(128);
+let AL_BTAIL = new Int32Array(128);
+let AL_BSTAMP = new Int32Array(128);
+let AL_BKEYS = new Int32Array(128);
+let AL_BNEXT = new Int32Array(128);
+let AL_LINE = new Int32Array(128);
+let alStamp = 0;
 
 /** Mutable integer grid-cell state for fast search and compaction. */
 export class GridState {
@@ -1033,28 +1237,46 @@ export class GridState {
     const { writtenLikes, piles } = this.meta;
     if (writtenLikes.length === 0 && piles.length === 0) return;
     this.recomputeSpans();
-    const { col, row, side, c0, r0 } = this;
+    const { col, row, side, c0, r0, r1 } = this;
 
     // 1. Copy relative leaf offsets & pin sides from root into each follower (deepest-first)
-    for (const wl of writtenLikes) {
+    let anyChanged = false;
+    for (let wi = 0; wi < writtenLikes.length; wi++) {
+      const wl = writtenLikes[wi] as WrittenLike;
       const rc0 = c0[wl.root] as number;
       const rr0 = r0[wl.root] as number;
       const fc0 = c0[wl.follower] as number;
       const fr0 = r0[wl.follower] as number;
-      for (let i = 0; i < wl.leafPairs.length; i++) {
-        const [rb, fb] = wl.leafPairs[i] as readonly [number, number];
-        col[fb] = fc0 + ((col[rb] as number) - rc0);
-        row[fb] = fr0 + ((row[rb] as number) - rr0);
-        side[fb] = side[rb] as number;
+      const lp = wl.leafPairs;
+      let changed = false;
+      for (let i = 0; i < lp.length; i++) {
+        const pair = lp[i] as readonly [number, number];
+        const rb = pair[0];
+        const fb = pair[1];
+        const nc = fc0 + ((col[rb] as number) - rc0);
+        const nr = fr0 + ((row[rb] as number) - rr0);
+        const ns = side[rb] as number;
+        if (col[fb] !== nc || row[fb] !== nr || side[fb] !== ns) {
+          col[fb] = nc;
+          row[fb] = nr;
+          side[fb] = ns;
+          changed = true;
+        }
       }
-      this.recomputeSpans();
+      if (changed) {
+        anyChanged = true;
+        if (wi + 1 < writtenLikes.length) this.recomputeSpans();
+      }
     }
+    if (anyChanged) this.recomputeSpans();
 
     // 2. Keep every sibling pile tightly stacked vertically in one column (`c0[p_i] === c0[p_0]`)
-    for (const pile of piles) {
+    let pileMoved = false;
+    for (let pi = 0; pi < piles.length; pi++) {
+      const pile = piles[pi] as number[];
       const head = pile[0] as number;
       const hc0 = c0[head] as number;
-      let nextR = (this.r1[head] as number) + 1;
+      let nextR = (r1[head] as number) + 1;
       for (let i = 1; i < pile.length; i++) {
         const p = pile[i] as number;
         const dc = hc0 - (c0[p] as number);
@@ -1062,11 +1284,80 @@ export class GridState {
         const dr = this.meta.apart && gap > 0 ? 0 : -gap;
         if (dc !== 0 || dr !== 0) {
           this.shiftLeaves(this.meta.subLeaves[p] as Int32Array, dc, dr);
+          pileMoved = true;
         }
-        nextR = (this.r1[p] as number) + dr + 1;
+        nextR = (r1[p] as number) + dr + 1;
       }
     }
-    this.recomputeSpans();
+    if (pileMoved) this.recomputeSpans();
+  }
+
+  private shiftUnitInLegalize(
+    units: readonly SiblingUnit[],
+    idx: number,
+    dc: number,
+    dr: number,
+  ): void {
+    this.shiftBoxes(units[idx] as SiblingUnit, dc, dr);
+    UC0[idx] = (UC0[idx] as number) + dc;
+    UC1[idx] = (UC1[idx] as number) + dc;
+    UR0[idx] = (UR0[idx] as number) + dr;
+    UR1[idx] = (UR1[idx] as number) + dr;
+  }
+
+  private shiftAllInLegalize(
+    units: readonly SiblingUnit[],
+    pilesHere: number[][] | undefined,
+    idx: number,
+    dc: number,
+    dr: number,
+  ): void {
+    if (dc !== 0 && pilesHere && (PILE_AT[idx] as number) >= 0) {
+      const us = pilesHere[PILE_AT[idx] as number] as number[];
+      for (let i = 0; i < us.length; i++) this.shiftUnitInLegalize(units, us[i] as number, dc, 0);
+      if (dr !== 0) this.shiftUnitInLegalize(units, idx, 0, dr);
+    } else {
+      this.shiftUnitInLegalize(units, idx, dc, dr);
+    }
+  }
+
+  private straightenPilesInLegalize(
+    units: readonly SiblingUnit[],
+    pilesHere: number[][] | undefined,
+    anchorA: number,
+    anchorB: number,
+  ): boolean {
+    if (!pilesHere) return false;
+    let any = false;
+    for (let pi = 0; pi < pilesHere.length; pi++) {
+      const us = pilesHere[pi] as number[];
+      let at = us.indexOf(anchorA);
+      if (at < 0) at = us.indexOf(anchorB);
+      if (at < 0) at = 0;
+      const c = UC0[us[at] as number] as number;
+      for (let i = 0; i < us.length; i++) {
+        const u = us[i] as number;
+        if (UC0[u] !== c) {
+          this.shiftUnitInLegalize(units, u, c - (UC0[u] as number), 0);
+          any = true;
+        }
+      }
+      for (let i = at + 1; i < us.length; i++) {
+        const d = (UR1[us[i - 1] as number] as number) + 1 - (UR0[us[i] as number] as number);
+        if (d > 0) {
+          this.shiftUnitInLegalize(units, us[i] as number, 0, d);
+          any = true;
+        }
+      }
+      for (let i = at - 1; i >= 0; i--) {
+        const d = (UR1[us[i] as number] as number) + 1 - (UR0[us[i + 1] as number] as number);
+        if (d > 0) {
+          this.shiftUnitInLegalize(units, us[i] as number, 0, -d);
+          any = true;
+        }
+      }
+    }
+    return any;
   }
 
   /**
@@ -1097,6 +1388,8 @@ export class GridState {
       UC1 = new Int32Array(2 * k);
       UR0 = new Int32Array(2 * k);
       UR1 = new Int32Array(2 * k);
+      PILE_AT = new Int32Array(2 * k);
+      RANK_AT = new Int32Array(2 * k);
     }
     const uc0 = UC0;
     const uc1 = UC1;
@@ -1105,18 +1398,12 @@ export class GridState {
     if (!fresh) this.recomputeSpans();
     this.boundUnits(units);
 
-    const shiftUnit = (idx: number, dc: number, dr: number): void => {
-      this.shiftBoxes(units[idx] as SiblingUnit, dc, dr);
-      uc0[idx] = (uc0[idx] as number) + dc;
-      uc1[idx] = (uc1[idx] as number) + dc;
-      ur0[idx] = (ur0[idx] as number) + dr;
-      ur1[idx] = (ur1[idx] as number) + dr;
-    };
     // The copies of a pile keep one column and their order; what stands between them may stay.
     const pilesHere = this.meta.pileUnits.get(g);
-    const pileAt = pilesHere ? new Int32Array(k).fill(-1) : undefined;
-    const rankAt = pilesHere ? new Int32Array(k) : undefined;
+    const pileAt = pilesHere ? PILE_AT : undefined;
+    const rankAt = pilesHere ? RANK_AT : undefined;
     if (pilesHere && pileAt && rankAt) {
+      pileAt.fill(-1, 0, k);
       for (let p = 0; p < pilesHere.length; p++) {
         const us = pilesHere[p] as number[];
         for (let i = 0; i < us.length; i++) {
@@ -1125,45 +1412,8 @@ export class GridState {
         }
       }
     }
-    const shiftAll = (idx: number, dc: number, dr: number): void => {
-      if (dc !== 0 && pilesHere && pileAt && (pileAt[idx] as number) >= 0) {
-        for (const u of pilesHere[pileAt[idx] as number] as number[]) shiftUnit(u, dc, 0);
-        if (dr !== 0) shiftUnit(idx, 0, dr);
-      } else shiftUnit(idx, dc, dr);
-    };
-    const straighten = (): boolean => {
-      if (!pilesHere) return false;
-      let any = false;
-      for (const us of pilesHere) {
-        let at = us.indexOf(anchorA);
-        if (at < 0) at = us.indexOf(anchorB);
-        if (at < 0) at = 0;
-        const c = uc0[us[at] as number] as number;
-        for (const u of us) {
-          if (uc0[u] !== c) {
-            shiftUnit(u, c - (uc0[u] as number), 0);
-            any = true;
-          }
-        }
-        for (let i = at + 1; i < us.length; i++) {
-          const d = (ur1[us[i - 1] as number] as number) + 1 - (ur0[us[i] as number] as number);
-          if (d > 0) {
-            shiftUnit(us[i] as number, 0, d);
-            any = true;
-          }
-        }
-        for (let i = at - 1; i >= 0; i--) {
-          const d = (ur1[us[i] as number] as number) + 1 - (ur0[us[i + 1] as number] as number);
-          if (d > 0) {
-            shiftUnit(us[i] as number, 0, -d);
-            any = true;
-          }
-        }
-      }
-      return any;
-    };
 
-    let shifted = straighten();
+    let shifted = this.straightenPilesInLegalize(units, pilesHere, anchorA, anchorB);
     const maxPasses = 8;
     for (let pass = 0; pass < maxPasses; pass++) {
       let moved = false;
@@ -1267,7 +1517,7 @@ export class GridState {
               dr = need;
             }
           }
-          shiftAll(who, dc, dr);
+          this.shiftAllInLegalize(units, pilesHere, who, dc, dr);
           moved = true;
           if (who === i || (dc !== 0 && pileAt && (pileAt[i] as number) >= 0)) {
             ic0 = uc0[i] as number;
@@ -1277,7 +1527,7 @@ export class GridState {
           }
         }
       }
-      if (straighten()) moved = true;
+      if (this.straightenPilesInLegalize(units, pilesHere, anchorA, anchorB)) moved = true;
       if (!moved) break;
       shifted = true;
     }
@@ -1343,7 +1593,7 @@ export class GridState {
               nextC0 !== (uc0[i] as number) &&
               Math.abs(nextC0 + w * 0.5 - sumC / wt) < Math.abs(curMidC - sumC / wt) - 0.1
             ) {
-              shiftAll(i, nextC0 - (uc0[i] as number), 0);
+              this.shiftAllInLegalize(units, pilesHere, i, nextC0 - (uc0[i] as number), 0);
               compacted = true;
             }
           }
@@ -1370,7 +1620,7 @@ export class GridState {
               nextR0 !== (ur0[i] as number) &&
               Math.abs(nextR0 + h * 0.5 - sumR / wt) < Math.abs(curMidR - sumR / wt) - 0.1
             ) {
-              shiftUnit(i, 0, nextR0 - (ur0[i] as number));
+              this.shiftUnitInLegalize(units, i, 0, nextR0 - (ur0[i] as number));
               compacted = true;
             }
           }
@@ -1445,23 +1695,18 @@ export class GridState {
     // Only mirror written `like` followers when the edit actually touched a written leader (or root)!
     if (writtenLikes.length > 0 && (touchedLeader || startG === 0)) {
       this.syncWrittenLike();
-      const dirtyParents = new Set<number>();
-      for (const wl of writtenLikes) {
-        dirtyParents.add(m.parent[wl.follower] as number);
-      }
-      const sorted = [...dirtyParents].sort(
-        (a, b) => (this.meta.depth[b] as number) - (this.meta.depth[a] as number) || a - b,
-      );
-      for (const dp of sorted) {
-        if (!this.legalizeGroup(dp, -1, -1)) return false;
+      const sorted = this.meta.writtenFollowerParents;
+      for (let si = 0; si < sorted.length; si++) {
+        const dp = sorted[si] as number;
+        if (!this.legalizeGroup(dp, -1, -1, true)) return false;
         for (let x = dp; x > 0; ) {
           const px = m.parent[x] as number;
-          if (!this.legalizeGroup(px, -1, -1)) return false;
+          if (!this.legalizeGroup(px, -1, -1, true)) return false;
           x = px;
         }
       }
       this.syncWrittenLike();
-      this.compressEmpty();
+      this.compressEmpty(true);
       return true;
     }
 
@@ -1474,7 +1719,7 @@ export class GridState {
    * NEVER collapsing an empty column/row that would break span equality of any written `like` twin.
    */
   compressEmpty(fresh = false): void {
-    const { leaves, writtenTwinSpans } = this.meta;
+    const { leaves, writtenTwinSpans, writtenLikes } = this.meta;
     const { col, row, c0, c1, r0, r1 } = this;
     let minC = 1 << 29;
     let maxC = -(1 << 29);
@@ -1506,8 +1751,18 @@ export class GridState {
 
     const W = maxC + 1;
     const H = maxR + 1;
-    const colUsed = new Uint8Array(W);
-    const rowUsed = new Uint8Array(H);
+    if (W > SC_CU.length) {
+      SC_CU = new Uint8Array(W * 2);
+      SC_CM = new Int32Array(W * 2);
+    }
+    if (H > SC_RU.length) {
+      SC_RU = new Uint8Array(H * 2);
+      SC_RM = new Int32Array(H * 2);
+    }
+    const colUsed = SC_CU;
+    const rowUsed = SC_RU;
+    colUsed.fill(0, 0, W);
+    rowUsed.fill(0, 0, H);
     for (let i = 0; i < leaves.length; i++) {
       const l = leaves[i] as number;
       colUsed[col[l] as number] = 1;
@@ -1515,24 +1770,23 @@ export class GridState {
     }
 
     // Lock any empty column/row inside a twin/follower if its counterpart offset is used
-    if (writtenTwinSpans.length > 0 || this.meta.writtenLikes.length > 0) {
-      const spanPairs: Array<readonly [number, number]> = [...writtenTwinSpans];
-      for (const wl of this.meta.writtenLikes) {
-        if (!wl.written) spanPairs.push([wl.root, wl.follower]);
-      }
+    if (writtenTwinSpans.length > 0 || writtenLikes.length > 0) {
       let changed = true;
       for (let iter = 0; iter < 6 && changed; iter++) {
         changed = false;
-        for (const [a, b] of spanPairs) {
+        for (let ti = 0; ti < writtenTwinSpans.length; ti++) {
+          const pair = writtenTwinSpans[ti] as readonly [number, number];
+          const a = pair[0];
+          const b = pair[1];
           const wa = (c1[a] as number) - (c0[a] as number);
           const wb = (c1[b] as number) - (c0[b] as number);
           if (wa === wb) {
+            const ac0 = c0[a] as number;
+            const bc0 = c0[b] as number;
             for (let d = 0; d <= wa; d++) {
-              const ca = (c0[a] as number) + d;
-              const cb = (c0[b] as number) + d;
-              if (colUsed[ca] !== colUsed[cb]) {
-                colUsed[ca] = 1;
-                colUsed[cb] = 1;
+              if (colUsed[ac0 + d] !== colUsed[bc0 + d]) {
+                colUsed[ac0 + d] = 1;
+                colUsed[bc0 + d] = 1;
                 changed = true;
               }
             }
@@ -1540,12 +1794,44 @@ export class GridState {
           const ha = (r1[a] as number) - (r0[a] as number);
           const hb = (r1[b] as number) - (r0[b] as number);
           if (ha === hb) {
+            const ar0 = r0[a] as number;
+            const br0 = r0[b] as number;
             for (let d = 0; d <= ha; d++) {
-              const ra = (r0[a] as number) + d;
-              const rb = (r0[b] as number) + d;
-              if (rowUsed[ra] !== rowUsed[rb]) {
-                rowUsed[ra] = 1;
-                rowUsed[rb] = 1;
+              if (rowUsed[ar0 + d] !== rowUsed[br0 + d]) {
+                rowUsed[ar0 + d] = 1;
+                rowUsed[br0 + d] = 1;
+                changed = true;
+              }
+            }
+          }
+        }
+        for (let wi = 0; wi < writtenLikes.length; wi++) {
+          const wl = writtenLikes[wi] as WrittenLike;
+          if (wl.written) continue;
+          const a = wl.root;
+          const b = wl.follower;
+          const wa = (c1[a] as number) - (c0[a] as number);
+          const wb = (c1[b] as number) - (c0[b] as number);
+          if (wa === wb) {
+            const ac0 = c0[a] as number;
+            const bc0 = c0[b] as number;
+            for (let d = 0; d <= wa; d++) {
+              if (colUsed[ac0 + d] !== colUsed[bc0 + d]) {
+                colUsed[ac0 + d] = 1;
+                colUsed[bc0 + d] = 1;
+                changed = true;
+              }
+            }
+          }
+          const ha = (r1[a] as number) - (r0[a] as number);
+          const hb = (r1[b] as number) - (r0[b] as number);
+          if (ha === hb) {
+            const ar0 = r0[a] as number;
+            const br0 = r0[b] as number;
+            for (let d = 0; d <= ha; d++) {
+              if (rowUsed[ar0 + d] !== rowUsed[br0 + d]) {
+                rowUsed[ar0 + d] = 1;
+                rowUsed[br0 + d] = 1;
                 changed = true;
               }
             }
@@ -1554,12 +1840,12 @@ export class GridState {
       }
     }
 
-    const colMap = new Int32Array(W);
+    const colMap = SC_CM;
     let nc = 0;
     for (let c = 0; c < W; c++) {
       if (colUsed[c]) colMap[c] = nc++;
     }
-    const rowMap = new Int32Array(H);
+    const rowMap = SC_RM;
     let nr = 0;
     for (let r = 0; r < H; r++) {
       if (rowUsed[r]) rowMap[r] = nr++;
@@ -1607,19 +1893,21 @@ export class GridState {
    */
   alignNodesToPartners(targetGroup = -1): boolean {
     const { meta } = this;
-    const { m, coreKids, isLeaf, inWrittenFollower, edgesOfBox, pinsOf, writtenLikes } = meta;
-    const groups = targetGroup >= 0 ? [targetGroup] : meta.leafGroups;
+    const { m, coreLeafKids, inWrittenFollower, edgesOfBox, pinsOf, writtenLikes, leafGroups } =
+      meta;
+    const nGroups = targetGroup >= 0 ? 1 : leafGroups.length;
     let anyMoved = false;
 
-    for (let gi = 0; gi < groups.length; gi++) {
-      const g = groups[gi] as number;
+    for (let gi = 0; gi < nGroups; gi++) {
+      const g = targetGroup >= 0 ? targetGroup : (leafGroups[gi] as number);
       if (g > 0 && inWrittenFollower[g]) continue;
-      const cores = coreKids[g] as number[];
-      if (cores.length === 0) continue;
+      const leafCores = coreLeafKids[g] as Int32Array;
+      const mLen = leafCores.length;
+      if (mLen === 0) continue;
       const hasPins = (pinsOf[g] as number[]).length > 0;
       const parentG = g > 0 ? (m.parent[g] as number) : -1;
 
-      // Compute safe expansion envelope of `g` inside `parentG` (how far `g` can stretch without hitting any sibling of `g`!)
+      // Compute safe expansion envelope of `g` inside `parentG`
       let envC0 = 0;
       let envC1 = Math.max(this.cols - 1, this.c1[g] as number);
       let envR0 = 0;
@@ -1629,37 +1917,45 @@ export class GridState {
         const gC1 = this.c1[g] as number;
         const gR0 = this.r0[g] as number;
         const gR1 = this.r1[g] as number;
-        // If g is inside a written leader or has pins, don't expand g's outer envelope here (stay inside [gC0..gC1])
         if (hasPins || writtenLikes.length > 0) {
           envC0 = gC0;
           envC1 = gC1;
           envR0 = gR0;
           envR1 = gR1;
         } else {
-          // Safe stretch inside parentG up to nearest sibling blocking each side
           envC0 = parentG === 0 ? 0 : (this.c0[parentG] as number);
           envC1 = parentG === 0 ? Math.max(this.cols - 1, gC1) : (this.c1[parentG] as number);
           envR0 = parentG === 0 ? 0 : (this.r0[parentG] as number);
           envR1 = parentG === 0 ? Math.max(this.rows - 1, gR1) : (this.r1[parentG] as number);
-          for (const sib of meta.kids[parentG] as number[]) {
+          const pkids = meta.kids[parentG] as number[];
+          for (let ki = 0; ki < pkids.length; ki++) {
+            const sib = pkids[ki] as number;
             if (sib === g) continue;
             if ((this.r0[sib] as number) <= gR1 && gR0 <= (this.r1[sib] as number)) {
-              if ((this.c1[sib] as number) < gC0)
-                envC0 = Math.max(envC0, (this.c1[sib] as number) + 1);
-              if ((this.c0[sib] as number) > gC1)
-                envC1 = Math.min(envC1, (this.c0[sib] as number) - 1);
+              if ((this.c1[sib] as number) < gC0) {
+                const w = (this.c1[sib] as number) + 1;
+                if (w > envC0) envC0 = w;
+              }
+              if ((this.c0[sib] as number) > gC1) {
+                const w = (this.c0[sib] as number) - 1;
+                if (w < envC1) envC1 = w;
+              }
             }
             if ((this.c0[sib] as number) <= gC1 && gC0 <= (this.c1[sib] as number)) {
-              if ((this.r1[sib] as number) < gR0)
-                envR0 = Math.max(envR0, (this.r1[sib] as number) + 1);
-              if ((this.r0[sib] as number) > gR1)
-                envR1 = Math.min(envR1, (this.r0[sib] as number) - 1);
+              if ((this.r1[sib] as number) < gR0) {
+                const w = (this.r1[sib] as number) + 1;
+                if (w > envR0) envR0 = w;
+              }
+              if ((this.r0[sib] as number) > gR1) {
+                const w = (this.r0[sib] as number) - 1;
+                if (w < envR1) envR1 = w;
+              }
             }
           }
-          // Shrink envC0/envR0 if pins on parentG reserve its outer border
-          if ((pinsOf[parentG] as number[]).length > 0) {
-            for (const pk of pinsOf[parentG] as number[]) {
-              const s = this.side[pk] as number;
+          const ppins = pinsOf[parentG] as number[];
+          if (ppins.length > 0) {
+            for (let pi = 0; pi < ppins.length; pi++) {
+              const s = this.side[ppins[pi] as number] as number;
               if (s === 0) envC0 = Math.max(envC0, (this.c0[parentG] as number) + 1);
               else if (s === 1) envC1 = Math.min(envC1, (this.c1[parentG] as number) - 1);
               else if (s === 2) envR0 = Math.max(envR0, (this.r0[parentG] as number) + 1);
@@ -1669,23 +1965,68 @@ export class GridState {
         }
       }
 
-      // 1D horizontal slack pull along each row of `g` (preserves left-to-right sibling order -> 0 overlaps!)
-      const leafCores = cores.filter((c) => isLeaf[c] === 1 && !m.phantom[c]);
-      if (leafCores.length === 0) continue;
-
-      // Group leaf cores by row
-      const byRow = new Map<number, number[]>();
-      for (const u of leafCores) {
-        const r = this.row[u] as number;
-        const arr = byRow.get(r);
-        if (arr) arr.push(u);
-        else byRow.set(r, [u]);
+      if (mLen > AL_BNEXT.length) {
+        const cap = mLen * 2;
+        AL_BNEXT = new Int32Array(cap);
+        AL_LINE = new Int32Array(cap);
+        AL_BKEYS = new Int32Array(cap);
       }
 
-      for (const rowNodes of byRow.values()) {
-        rowNodes.sort((a, b) => (this.col[a] as number) - (this.col[b] as number));
-        for (let idx = 0; idx < rowNodes.length; idx++) {
-          const u = rowNodes[idx] as number;
+      // 1D horizontal slack pull along each row of `g` (zero-alloc flat buckets preserving insertion order!)
+      const needDim = Math.max(this.rows, this.cols, envR1, envC1) + 4;
+      if (needDim > AL_BHEAD.length) {
+        const cap = Math.max(needDim * 2, AL_BHEAD.length * 2);
+        AL_BHEAD = new Int32Array(cap);
+        AL_BTAIL = new Int32Array(cap);
+        AL_BSTAMP = new Int32Array(cap);
+      }
+      let stp = ++alStamp;
+      let nKeys = 0;
+      for (let i = 0; i < mLen; i++) {
+        const r = this.row[leafCores[i] as number] as number;
+        if (r < 0) continue;
+        if (r >= AL_BHEAD.length) {
+          const cap = (r + 16) * 2;
+          const nh = new Int32Array(cap);
+          const nt = new Int32Array(cap);
+          const ns = new Int32Array(cap);
+          nh.set(AL_BHEAD);
+          nt.set(AL_BTAIL);
+          ns.set(AL_BSTAMP);
+          AL_BHEAD = nh;
+          AL_BTAIL = nt;
+          AL_BSTAMP = ns;
+        }
+        if (AL_BSTAMP[r] !== stp) {
+          AL_BSTAMP[r] = stp;
+          AL_BHEAD[r] = i;
+          AL_BTAIL[r] = i;
+          AL_BKEYS[nKeys++] = r;
+        } else {
+          AL_BNEXT[AL_BTAIL[r] as number] = i;
+          AL_BTAIL[r] = i;
+        }
+        AL_BNEXT[i] = -1;
+      }
+
+      for (let ki = 0; ki < nKeys; ki++) {
+        const rKey = AL_BKEYS[ki] as number;
+        let cnt = 0;
+        for (let idx = AL_BHEAD[rKey] as number; idx >= 0; idx = AL_BNEXT[idx] as number) {
+          AL_LINE[cnt++] = leafCores[idx] as number;
+        }
+        for (let i = 1; i < cnt; i++) {
+          const nd = AL_LINE[i] as number;
+          const nc = this.col[nd] as number;
+          let j = i - 1;
+          while (j >= 0 && (this.col[AL_LINE[j] as number] as number) > nc) {
+            AL_LINE[j + 1] = AL_LINE[j] as number;
+            j--;
+          }
+          AL_LINE[j + 1] = nd;
+        }
+        for (let idx = 0; idx < cnt; idx++) {
+          const u = AL_LINE[idx] as number;
           const es = edgesOfBox[u] as Int32Array;
           if (es.length === 0) continue;
           let sumC = 0;
@@ -1699,13 +2040,11 @@ export class GridState {
             const other = e.u === u ? e.v : e.u;
             const oc = Math.round(((this.c0[other] as number) + (this.c1[other] as number)) * 0.5);
             const or = Math.round(((this.r0[other] as number) + (this.r1[other] as number)) * 0.5);
-            // Only vertical/diagonal partners pull horizontally!
             if (or !== ur) {
               const w = e.kind === 0 ? 3 : 1;
               sumC += w * oc;
               wt += w;
             }
-            // Arrow rule guard: don't create astray!
             if (meta.edgeIsWork[ei]) {
               if (e.v === u && ur <= (this.r1[e.u] as number)) {
                 const need =
@@ -1723,18 +2062,13 @@ export class GridState {
             }
           }
           if (wt === 0) continue;
-          const lo = Math.max(
-            flowMinC,
-            idx > 0 ? (this.col[rowNodes[idx - 1] as number] as number) + 1 : envC0,
-          );
-          const hi = Math.min(
-            flowMaxC,
-            idx + 1 < rowNodes.length
-              ? (this.col[rowNodes[idx + 1] as number] as number) - 1
-              : envC1,
-          );
+          const prevC = idx > 0 ? (this.col[AL_LINE[idx - 1] as number] as number) + 1 : envC0;
+          const nextC = idx + 1 < cnt ? (this.col[AL_LINE[idx + 1] as number] as number) - 1 : envC1;
+          const lo = flowMinC > prevC ? flowMinC : prevC;
+          const hi = flowMaxC < nextC ? flowMaxC : nextC;
           if (lo > hi) continue;
-          const want = Math.max(lo, Math.min(hi, Math.round(sumC / wt)));
+          const rw = Math.round(sumC / wt);
+          const want = rw < lo ? lo : rw > hi ? hi : rw;
           if (want !== this.col[u]) {
             this.col[u] = want;
             anyMoved = true;
@@ -1742,19 +2076,54 @@ export class GridState {
         }
       }
 
-      // Symmetric 1D vertical slack pull along each column of `g` (preserves top-to-bottom order!)
-      const byCol = new Map<number, number[]>();
-      for (const u of leafCores) {
-        const c = this.col[u] as number;
-        const arr = byCol.get(c);
-        if (arr) arr.push(u);
-        else byCol.set(c, [u]);
+      // Symmetric 1D vertical slack pull along each column of `g`
+      stp = ++alStamp;
+      nKeys = 0;
+      for (let i = 0; i < mLen; i++) {
+        const c = this.col[leafCores[i] as number] as number;
+        if (c < 0) continue;
+        if (c >= AL_BHEAD.length) {
+          const cap = (c + 16) * 2;
+          const nh = new Int32Array(cap);
+          const nt = new Int32Array(cap);
+          const ns = new Int32Array(cap);
+          nh.set(AL_BHEAD);
+          nt.set(AL_BTAIL);
+          ns.set(AL_BSTAMP);
+          AL_BHEAD = nh;
+          AL_BTAIL = nt;
+          AL_BSTAMP = ns;
+        }
+        if (AL_BSTAMP[c] !== stp) {
+          AL_BSTAMP[c] = stp;
+          AL_BHEAD[c] = i;
+          AL_BTAIL[c] = i;
+          AL_BKEYS[nKeys++] = c;
+        } else {
+          AL_BNEXT[AL_BTAIL[c] as number] = i;
+          AL_BTAIL[c] = i;
+        }
+        AL_BNEXT[i] = -1;
       }
 
-      for (const colNodes of byCol.values()) {
-        colNodes.sort((a, b) => (this.row[a] as number) - (this.row[b] as number));
-        for (let idx = 0; idx < colNodes.length; idx++) {
-          const u = colNodes[idx] as number;
+      for (let ki = 0; ki < nKeys; ki++) {
+        const cKey = AL_BKEYS[ki] as number;
+        let cnt = 0;
+        for (let idx = AL_BHEAD[cKey] as number; idx >= 0; idx = AL_BNEXT[idx] as number) {
+          AL_LINE[cnt++] = leafCores[idx] as number;
+        }
+        for (let i = 1; i < cnt; i++) {
+          const nd = AL_LINE[i] as number;
+          const nr = this.row[nd] as number;
+          let j = i - 1;
+          while (j >= 0 && (this.row[AL_LINE[j] as number] as number) > nr) {
+            AL_LINE[j + 1] = AL_LINE[j] as number;
+            j--;
+          }
+          AL_LINE[j + 1] = nd;
+        }
+        for (let idx = 0; idx < cnt; idx++) {
+          const u = AL_LINE[idx] as number;
           const es = edgesOfBox[u] as Int32Array;
           if (es.length === 0) continue;
           let sumR = 0;
@@ -1768,7 +2137,6 @@ export class GridState {
             const other = e.u === u ? e.v : e.u;
             const oc = Math.round(((this.c0[other] as number) + (this.c1[other] as number)) * 0.5);
             const or = Math.round(((this.r0[other] as number) + (this.r1[other] as number)) * 0.5);
-            // Horizontal/diagonal partners pull vertically!
             if (oc !== uc) {
               const w = e.kind === 0 ? 3 : 1;
               sumR += w * or;
@@ -1791,18 +2159,13 @@ export class GridState {
             }
           }
           if (wt === 0) continue;
-          const lo = Math.max(
-            flowMinR,
-            idx > 0 ? (this.row[colNodes[idx - 1] as number] as number) + 1 : envR0,
-          );
-          const hi = Math.min(
-            flowMaxR,
-            idx + 1 < colNodes.length
-              ? (this.row[colNodes[idx + 1] as number] as number) - 1
-              : envR1,
-          );
+          const prevR = idx > 0 ? (this.row[AL_LINE[idx - 1] as number] as number) + 1 : envR0;
+          const nextR = idx + 1 < cnt ? (this.row[AL_LINE[idx + 1] as number] as number) - 1 : envR1;
+          const lo = flowMinR > prevR ? flowMinR : prevR;
+          const hi = flowMaxR < nextR ? flowMaxR : nextR;
           if (lo > hi) continue;
-          const want = Math.max(lo, Math.min(hi, Math.round(sumR / wt)));
+          const rw = Math.round(sumR / wt);
+          const want = rw < lo ? lo : rw > hi ? hi : rw;
           if (want !== this.row[u]) {
             this.row[u] = want;
             anyMoved = true;
@@ -1814,7 +2177,7 @@ export class GridState {
     if (anyMoved) {
       this.recomputeSpans();
       if (writtenLikes.length > 0) this.syncWrittenLike();
-      this.compressEmpty();
+      this.compressEmpty(true);
     }
     return anyMoved;
   }
@@ -1894,9 +2257,11 @@ export class GridState {
 
   /**
    * Full structural invariant verification. Returns `''` if valid, else a diagnostic reason.
+   * When `onlyAncestorsOf >= 0` (and no written-like sync touched unrelated subtrees), checks
+   * only groups along the ancestor chain of `onlyAncestorsOf` (skipping untouched subtrees).
    */
-  validate(): string {
-    const { leaves, groupsShallow, kids, isPin, pinsOf, writtenLikes, alikePairs } = this.meta;
+  validate(onlyAncestorsOf = -1): string {
+    const { leaves, groupsShallow, kids, isPin, pinsOf, writtenLikes, alikePairs, m } = this.meta;
     const { col, row, side, c0, c1, r0, r1 } = this;
 
     // 1. Unique non-negative leaf cells
@@ -1914,64 +2279,84 @@ export class GridState {
       CELL_AT[key] = at;
     }
 
-    // 2. No sibling overlaps in any group
-    for (let gi = 0; gi < groupsShallow.length; gi++) {
-      const g = groupsShallow[gi] as number;
+    // 2 & 3. No sibling overlaps and border-pin placement
+    const checkGroup = (g: number): string => {
       const ks = kids[g] as number[];
-      for (let i = 0; i < ks.length; i++) {
+      const klen = ks.length;
+      for (let i = 0; i < klen; i++) {
         const a = ks[i] as number;
-        for (let j = i + 1; j < ks.length; j++) {
+        const ac0 = c0[a] as number;
+        const ac1 = c1[a] as number;
+        const ar0 = r0[a] as number;
+        const ar1 = r1[a] as number;
+        for (let j = i + 1; j < klen; j++) {
           const b = ks[j] as number;
           if (
-            (c1[a] as number) >= (c0[b] as number) &&
-            (c1[b] as number) >= (c0[a] as number) &&
-            (r1[a] as number) >= (r0[b] as number) &&
-            (r1[b] as number) >= (r0[a] as number)
+            ac1 >= (c0[b] as number) &&
+            (c1[b] as number) >= ac0 &&
+            ar1 >= (r0[b] as number) &&
+            (r1[b] as number) >= ar0
           ) {
             return `overlap ${a} and ${b} in ${g}`;
           }
         }
       }
-      // 3. Border pins strictly on outer edge, clear of non-pinned siblings on their border line, clear of corners
       const pins = pinsOf[g] as number[];
       if (pins.length > 0 && g > 0) {
-        let hasL = false;
-        let hasR = false;
-        let hasT = false;
-        let hasB = false;
-        for (const p of pins) {
+        let mask = 0;
+        const gc0 = c0[g] as number;
+        const gc1 = c1[g] as number;
+        const gr0 = r0[g] as number;
+        const gr1 = r1[g] as number;
+        for (let pi = 0; pi < pins.length; pi++) {
+          const p = pins[pi] as number;
           const s = side[p] as number;
           if (s === 0) {
-            hasL = true;
-            if (col[p] !== c0[g]) return `left pin ${p} off c0`;
+            mask |= 1;
+            if (col[p] !== gc0) return `left pin ${p} off c0`;
           } else if (s === 1) {
-            hasR = true;
-            if (col[p] !== c1[g]) return `right pin ${p} off c1`;
+            mask |= 2;
+            if (col[p] !== gc1) return `right pin ${p} off c1`;
           } else if (s === 2) {
-            hasT = true;
-            if (row[p] !== r0[g]) return `top pin ${p} off r0`;
+            mask |= 4;
+            if (row[p] !== gr0) return `top pin ${p} off r0`;
           } else if (s === 3) {
-            hasB = true;
-            if (row[p] !== r1[g]) return `bot pin ${p} off r1`;
+            mask |= 8;
+            if (row[p] !== gr1) return `bot pin ${p} off r1`;
           } else return `bad pin side ${p}`;
         }
-        // Non-pin siblings cannot share a pinned outer border line, and perpendicular pins cannot share a corner
-        for (const k of ks) {
+        for (let i = 0; i < klen; i++) {
+          const k = ks[i] as number;
           const s = isPin[k] ? (side[k] as number) : -1;
-          if (hasL && s !== 0 && (c0[k] as number) === (c0[g] as number))
+          if ((mask & 1) !== 0 && s !== 0 && (c0[k] as number) === gc0)
             return `box ${k} on left pin col`;
-          if (hasR && s !== 1 && (c1[k] as number) === (c1[g] as number))
+          if ((mask & 2) !== 0 && s !== 1 && (c1[k] as number) === gc1)
             return `box ${k} on right pin col`;
-          if (hasT && s !== 2 && (r0[k] as number) === (r0[g] as number))
+          if ((mask & 4) !== 0 && s !== 2 && (r0[k] as number) === gr0)
             return `box ${k} on top pin row`;
-          if (hasB && s !== 3 && (r1[k] as number) === (r1[g] as number))
+          if ((mask & 8) !== 0 && s !== 3 && (r1[k] as number) === gr1)
             return `box ${k} on bot pin row`;
         }
+      }
+      return '';
+    };
+
+    if (onlyAncestorsOf >= 0 && writtenLikes.length === 0) {
+      for (let g = onlyAncestorsOf; ; g = m.parent[g] as number) {
+        const err = checkGroup(g);
+        if (err !== '') return err;
+        if (g === 0) break;
+      }
+    } else {
+      for (let gi = 0; gi < groupsShallow.length; gi++) {
+        const err = checkGroup(groupsShallow[gi] as number);
+        if (err !== '') return err;
       }
     }
 
     // 4. Written `like` exact internal relative offset + pin side equality
-    for (const wl of writtenLikes) {
+    for (let wi = 0; wi < writtenLikes.length; wi++) {
+      const wl = writtenLikes[wi] as WrittenLike;
       if (!wl.written) continue;
       const rc0 = c0[wl.root] as number;
       const rr0 = r0[wl.root] as number;
@@ -1983,7 +2368,11 @@ export class GridState {
       ) {
         return `like span mismatch ${wl.root} vs ${wl.follower}`;
       }
-      for (const [rb, fb] of wl.leafPairs) {
+      const lp = wl.leafPairs;
+      for (let i = 0; i < lp.length; i++) {
+        const pair = lp[i] as readonly [number, number];
+        const rb = pair[0];
+        const fb = pair[1];
         if (
           (col[rb] as number) - rc0 !== (col[fb] as number) - fc0 ||
           (row[rb] as number) - rr0 !== (row[fb] as number) - fr0 ||
@@ -1995,7 +2384,10 @@ export class GridState {
     }
 
     // 5. Written `like` sibling piles stacked vertically in one column
-    for (const [a, b] of alikePairs) {
+    for (let i = 0; i < alikePairs.length; i++) {
+      const pair = alikePairs[i] as readonly [number, number];
+      const a = pair[0];
+      const b = pair[1];
       if ((r1[a] as number) >= (r0[b] as number) || c0[a] !== c0[b] || c1[a] !== c1[b]) {
         return `unstacked ${a} above ${b}`;
       }

@@ -11,17 +11,19 @@
  * The search is told as steps, the jobs it asks for (`jobs.ts`): the picture taken is the same
  * wherever they are done.
  */
+import { compareCellScore } from './cellJudge';
+import { GZ } from './gz';
 import {
   type Count,
   distinct,
   drawOf,
   type Job,
   type Plain,
+  type ScannedDrawn,
   type Settled,
   type Steps,
 } from './jobs';
 import { type Asked, askedOf, byRules, type Counted, countedOf, readsBetter } from './judge';
-import { GZ } from './gz';
 import type { FlowParams } from './params';
 
 /** Which of two keeps the rules better, or as well and is foretold to ask less. */
@@ -389,7 +391,8 @@ export function* steps(first: Plain, prm: FlowParams, parts: number): Steps<Foun
     judged.push({ ...countedOf(drawnObj), taken: took });
   }
 
-  // Stage 3B: 1 tight parallel round of Pass-0-reranked Drawn Polish around Stage-3A winner (<= 8 draws!)
+  // Stage 3B: Pass-0-reranked Drawn Polish around Stage-3A winner.
+  // `drRounds < 0` disables Stage 3B completely (skipping both sharded rounds and 8-way `drRounds === 0`).
   const drawnCount: Count = { tried: 0, taken: 0 };
   const drRounds = GZ.drRounds ?? 0;
   const drDraws = GZ.drDraws ?? 16;
@@ -436,16 +439,62 @@ export function* steps(first: Plain, prm: FlowParams, parts: number): Steps<Foun
     stale = took ? 0 : stale + 1;
   }
   if (drRounds === 0 && bestAsked && bestPic.kept.cells) {
-    const candJob: Job = {
-      key: `gdrawn ${bestPic.print}`,
-      kind: 'gridDrawnCands',
-      snap: bestPic.kept.cells,
-      origin: bestPic.origin,
-      maxCands: GRID_POLISH_DRAWS,
-    };
-    const candRes = yield { need: candJob, likely: [] };
-    drawnCount.tried += candRes.count.tried;
-    const polishCands = distinct(candRes.pictures ?? [])
+    // 8-way exact parallel split of `generateDrawnPolishCandidates`:
+    // Wave A (`gridDrawnScan`): 8 threads scan parts `share, share+8, ...` in parallel;
+    // merge in ascending part order with exact global `seen` deduplication and stable sort.
+    // Wave B (`gridDrawnEval`): 8 threads Pass-0-evaluate the shortlist (~3 snaps/thread) in parallel.
+    const baseSnap = bestPic.kept.cells;
+    const scanJobs: Job[] = Array.from({ length: GRID_DRAWS }, (_, share) => ({
+      key: `gdrawnScan ${bestPic.print} ${share}`,
+      kind: 'gridDrawnScan',
+      snap: baseSnap,
+      share,
+    }));
+    const raw: ScannedDrawn[] = [];
+    for (let i = 0; i < scanJobs.length; i++) {
+      const done = yield { need: scanJobs[i] as Job, likely: scanJobs.slice(i + 1) };
+      drawnCount.tried += done.count.tried;
+      if (done.scanned) raw.push(...done.scanned);
+    }
+    raw.sort((a, b) => a.part - b.part);
+    const seenHash = new Set<number>();
+    const pool: ScannedDrawn[] = [];
+    for (const item of raw) {
+      if (seenHash.has(item.hash)) continue;
+      seenHash.add(item.hash);
+      pool.push(item);
+    }
+    pool.sort((a, b) => compareCellScore(a.score, b.score));
+    const shortlist = pool.slice(0, Math.max(GRID_POLISH_DRAWS * 3, 20));
+    const evaluated: Array<{ idx: number; pic: Plain }> = [];
+    if (shortlist.length > 0) {
+      const evalJobs: Job[] = [];
+      for (let share = 0; share < GRID_DRAWS; share++) {
+        const items: Array<{ idx: number; snap: NonNullable<Plain['kept']['cells']> }> = [];
+        for (let idx = share; idx < shortlist.length; idx += GRID_DRAWS) {
+          items.push({ idx, snap: (shortlist[idx] as ScannedDrawn).snap });
+        }
+        if (items.length > 0) {
+          evalJobs.push({
+            key: `gdrawnEval ${bestPic.print} ${share}`,
+            kind: 'gridDrawnEval',
+            items,
+            origin: bestPic.origin,
+          });
+        }
+      }
+      for (let i = 0; i < evalJobs.length; i++) {
+        const done = yield { need: evalJobs[i] as Job, likely: evalJobs.slice(i + 1) };
+        drawnCount.tried += done.count.tried;
+        if (done.evaluated) evaluated.push(...done.evaluated);
+      }
+      evaluated.sort((a, b) => a.idx - b.idx);
+    }
+    const reranked = evaluated
+      .map((e) => e.pic)
+      .sort((a, b) => byRules(a.stats, b.stats) || a.asks - b.asks)
+      .slice(0, GRID_POLISH_DRAWS);
+    const polishCands = distinct(reranked)
       .filter((p) => !drawnSeen.has(p.print) && byRules(p.stats, bestPic.stats) <= 0)
       .slice(0, GRID_POLISH_DRAWS);
     const pDrawJobs = polishCands.map(drawOf);

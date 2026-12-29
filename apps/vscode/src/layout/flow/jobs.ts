@@ -9,6 +9,7 @@
 import type { Layout } from '../metrics';
 import type { RailMeasure } from '../routerHook';
 import type { CellSnap, Kept } from './arrangement';
+import type { CellScore } from './cellJudge';
 import type { Picture, Shape } from './judge';
 import type { How } from './search';
 
@@ -158,6 +159,18 @@ export type Job =
     }
   | {
       key: string;
+      kind: 'gridDrawnScan';
+      snap: CellSnap;
+      share: number;
+    }
+  | {
+      key: string;
+      kind: 'gridDrawnEval';
+      items: Array<{ idx: number; snap: CellSnap }>;
+      origin: number;
+    }
+  | {
+      key: string;
       kind: 'gridLot';
       snap: CellSnap;
       origin: number;
@@ -168,12 +181,24 @@ export type Job =
       wide: number;
     };
 
+/** A scanned single-move drawn-polish candidate before global dedup and Pass-0 evaluation. */
+export interface ScannedDrawn {
+  part: number;
+  snap: CellSnap;
+  score: CellScore;
+  hash: number;
+}
+
 /** What came of a job: what its kind gives, and what it counted. */
 export interface Done {
   /** Of `start`, `lot`, `gridStart`, `gridPolish`: the picture; of `try`: the one its move made, where taken. */
   picture?: Plain;
   /** Of `gridChain` and `gridDrawnCands`: multiple distinct candidate pictures. */
   pictures?: Plain[];
+  /** Of `gridDrawnScan`: scanned single-move candidates for this share of parts. */
+  scanned?: ScannedDrawn[];
+  /** Of `gridDrawnEval`: Pass-0-evaluated pictures paired with their shortlist index. */
+  evaluated?: Array<{ idx: number; pic: Plain }>;
   /** Of `list`: the moves, in their order. */
   listed?: Listed[];
   /** Of `draw`, and of `lot` where its picture is to be drawn: its lines, where they can be drawn. */

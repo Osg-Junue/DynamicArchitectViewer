@@ -195,7 +195,9 @@ export class Packing extends Rules {
     this.stillBuf = new Int32Array(maxE);
     this.rxX = new Float64Array(nv);
     this.rxMark = new Int32Array(nv);
-    this.rxSt = new Int32Array(nv + 1);
+    let qCap = 1;
+    while (qCap < nv + 1) qCap <<= 1;
+    this.rxSt = new Int32Array(qCap);
     this.rxInSt = new Int32Array(nv);
     this.rxExtraHead = new Int32Array(nv);
     this.rxExtraMark = new Int32Array(nv);
@@ -615,7 +617,7 @@ export class Packing extends Rules {
       this.addRule(exLen++, from, to, step, exStamp);
       if ((x[to] as number) < (x[from] as number) + step) {
         x[to] = (x[from] as number) + step;
-        this.raise(to, s, exStamp);
+        this.raiseInf(to, s, exStamp);
       }
     }
     return x;
@@ -668,27 +670,20 @@ export class Packing extends Rules {
     return false;
   }
 
-  /**
-   * Sets on what variable `v0`, just set further on, pushes by the rules across of the subtree of s
-   * and the extra ones of `stamp`, in breadth-first FIFO order so diamond joins relax downstream
-   * subgraphs in waves rather than DFS cascades. Returns the steps left of `steps`: below 0 where
-   * they ran out.
-   */
-  private raise(v0: number, s: number, stamp: number, steps = Number.POSITIVE_INFINITY): number {
+  /** Unbounded fast path of `raise` (zero step-counter overhead, power-of-2 ring mask). */
+  private raiseInf(v0: number, s: number, stamp: number): void {
     const { rxX: x, rxSt: q, rxInSt: waits, xArenaH: heads, xArenaL: lens, vStart, vEnd } = this;
     const { rxExtraHead, rxExtraMark, rxExtraTo, rxExtraLen, rxExtraNext } = this;
-    const cap = q.length;
+    const mask = q.length - 1;
     const stop = 2 * s + 1;
     const now = ++this.rxRaiseStamp;
-    let left = steps;
     let qHead = 0;
     let qTail = 1;
     q[0] = v0;
     waits[v0] = now;
     while (qHead !== qTail) {
-      if (--left < 0) return left;
       const v = q[qHead] as number;
-      if (++qHead === cap) qHead = 0;
+      qHead = (qHead + 1) & mask;
       waits[v] = 0;
       const xv = x[v] as number;
       if (v !== stop) {
@@ -701,7 +696,7 @@ export class Packing extends Rules {
           if (waits[h] === now) continue;
           waits[h] = now;
           q[qTail] = h;
-          if (++qTail === cap) qTail = 0;
+          qTail = (qTail + 1) & mask;
         }
       }
       if (rxExtraMark[v] !== stamp) continue;
@@ -713,7 +708,57 @@ export class Packing extends Rules {
         if (waits[h] === now) continue;
         waits[h] = now;
         q[qTail] = h;
-        if (++qTail === cap) qTail = 0;
+        qTail = (qTail + 1) & mask;
+      }
+    }
+  }
+
+  /**
+   * Sets on what variable `v0`, just set further on, pushes by the rules across of the subtree of s
+   * and the extra ones of `stamp`, in breadth-first FIFO order so diamond joins relax downstream
+   * subgraphs in waves rather than DFS cascades. Returns the steps left of `steps`: below 0 where
+   * they ran out.
+   */
+  private raise(v0: number, s: number, stamp: number, steps = Number.POSITIVE_INFINITY): number {
+    const { rxX: x, rxSt: q, rxInSt: waits, xArenaH: heads, xArenaL: lens, vStart, vEnd } = this;
+    const { rxExtraHead, rxExtraMark, rxExtraTo, rxExtraLen, rxExtraNext } = this;
+    const mask = q.length - 1;
+    const stop = 2 * s + 1;
+    const now = ++this.rxRaiseStamp;
+    let left = steps;
+    let qHead = 0;
+    let qTail = 1;
+    q[0] = v0;
+    waits[v0] = now;
+    while (qHead !== qTail) {
+      if (--left < 0) return left;
+      const v = q[qHead] as number;
+      qHead = (qHead + 1) & mask;
+      waits[v] = 0;
+      const xv = x[v] as number;
+      if (v !== stop) {
+        const end = vEnd[v] as number;
+        for (let k = vStart[v] as number; k < end; k++) {
+          const h = heads[k] as number;
+          const least = xv + (lens[k] as number);
+          if ((x[h] as number) >= least) continue;
+          x[h] = least;
+          if (waits[h] === now) continue;
+          waits[h] = now;
+          q[qTail] = h;
+          qTail = (qTail + 1) & mask;
+        }
+      }
+      if (rxExtraMark[v] !== stamp) continue;
+      for (let i = rxExtraHead[v] as number; i !== -1; i = rxExtraNext[i] as number) {
+        const h = rxExtraTo[i] as number;
+        const least = xv + (rxExtraLen[i] as number);
+        if ((x[h] as number) >= least) continue;
+        x[h] = least;
+        if (waits[h] === now) continue;
+        waits[h] = now;
+        q[qTail] = h;
+        qTail = (qTail + 1) & mask;
       }
     }
     return left;
